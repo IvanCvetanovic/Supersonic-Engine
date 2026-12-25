@@ -8,6 +8,7 @@
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/HeightfieldCache.hpp"
+#include "core/MeshColliderCache.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/ProjectileSystem.hpp"
@@ -105,6 +106,7 @@ constexpr uint64_t kHeightmapDomain = 0x4845494748544d50ull;    // "HEIGHTMP": t
 constexpr uint64_t kProjectileDomain = 0x50524f4a45435449ull;   // "PROJECTI": a projectile's running state (HP1)
 constexpr uint64_t kPlayerAimDomain = 0x504c415941494d21ull;    // "PLAYAIM!": a first-person aim (HP10)
 constexpr uint64_t kRecoilDomain = 0x5245434f494c2121ull;       // "RECOIL!!": its recoil offset (HP10)
+constexpr uint64_t kMeshColliderDomain = 0x4d455348434f4c4cull; // "MESHCOLL": the triangles a mesh collider is built from (HP11)
 
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
 // them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
@@ -275,6 +277,9 @@ uint64_t Compute(const entt::registry& registry) {
     // S25: read once as well. A world with no heightfield collider, which is every world that has no terrain, never looks for a source.
     const auto* terrainStorage = registry.storage<HeightfieldColliderComponent>();
     const bool anyTerrain = terrainStorage != nullptr && !terrainStorage->empty();
+    // HP11: the same.
+    const auto* meshColliderStorage = registry.storage<MeshColliderComponent>();
+    const bool anyMeshCollider = meshColliderStorage != nullptr && !meshColliderStorage->empty();
 
     for (auto entity : registry.view<entt::entity>()) {
         // Seeded with the entity, so a value found on a different entity is a
@@ -603,6 +608,19 @@ uint64_t Compute(const entt::registry& registry) {
             if (const auto* terrain = registry.try_get<const HeightfieldColliderComponent>(entity); terrain != nullptr && !terrain->sourcePath.empty()) {
                 const HeightfieldCache::SourceDigest digest = HeightfieldCache::DigestOf(registry, *terrain);
                 hash = mix(hash, &kHeightmapDomain, sizeof(kHeightmapDomain));
+                const unsigned char status = digest.ok ? 1u : 0u;
+                hash = mix(hash, &status, 1);
+                hash = mix(hash, &digest.contentHash, sizeof(digest.contentHash));
+            }
+        }
+
+        // THE TRIANGLES A MESH COLLIDER COLLIDES (MeshColliderComponent, core/MeshColliderCache.hpp, HP11): whether there is a mesh and the hash of its welded content, so a run that
+        // recorded against one model and a replay that finds another, or none, diverges at the first checkpoint. Folded only for an entity that has the component, which no world had
+        // before it existed. The authored flags and layers stay unhashed, as every collider's do; the digest loads through the registry's cache, so cold and warm hash alike.
+        if (anyMeshCollider) {
+            if (const auto* meshCollider = registry.try_get<const MeshColliderComponent>(entity)) {
+                const MeshColliderCache::Digest digest = MeshColliderCache::DigestOf(registry, entity, *meshCollider);
+                hash = mix(hash, &kMeshColliderDomain, sizeof(kMeshColliderDomain));
                 const unsigned char status = digest.ok ? 1u : 0u;
                 hash = mix(hash, &status, 1);
                 hash = mix(hash, &digest.contentHash, sizeof(digest.contentHash));

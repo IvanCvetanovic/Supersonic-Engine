@@ -449,6 +449,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(CapsuleColliderComponent, "CapsuleCollider", Carry::Scene, ""),
         SS_STORAGE(ConvexHullColliderComponent, "ConvexHullCollider", Carry::Scene, ""),
         SS_STORAGE(HeightfieldColliderComponent, "HeightfieldCollider", Carry::Scene, ""),
+        SS_STORAGE(MeshColliderComponent, "MeshCollider", Carry::Scene, ""),
         SS_STORAGE(JointComponent, "Joint", Carry::Scene, ""),
         SS_STORAGE(TilemapComponent, "Tilemap", Carry::Scene, ""),
         SS_STORAGE(TilemapColliderComponent, "TilemapCollider", Carry::Scene, ""),

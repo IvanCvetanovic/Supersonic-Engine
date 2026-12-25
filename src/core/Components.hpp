@@ -1993,6 +1993,26 @@ struct ConvexHullColliderComponent {
     uint32_t collidesWith{CollisionLayer::kAll};
 };
 
+// A level, as something you can stand on and be stopped by: the TRIANGLES of a mesh, not a hull of them (HP11).
+//
+// STATIC ONLY. A mesh collider has no mass and no velocity, whatever the entity's RigidBodyComponent says, and it never touches another mesh, a
+// heightfield or a tilemap. It is one-sided by default: a shape is stopped from the side each triangle's winding faces (counter-clockwise seen from
+// there), which is what an exported level is wound as, and `doubleSided` makes both sides solid. Moving the entity moves the mesh; it is collided
+// where the entity's world transform, scale included, puts it.
+//
+// Which geometry, in the order the hull collider asks: `sourcePath` (a .obj, .gltf or .glb), else `sourcePrimitive`, else the entity's own
+// MeshComponent, so the usual collider is the mesh you see. The triangles are welded and indexed once per source by core/MeshColliderCache, and
+// read again when the file changes. The state hash folds the content of what was built.
+struct MeshColliderComponent {
+    std::string sourcePath;
+    std::string sourcePrimitive;
+    bool doubleSided{false};
+
+    bool isTrigger{false};
+    uint32_t layer{CollisionLayer::kDefault};
+    uint32_t collidesWith{CollisionLayer::kAll};
+};
+
 // The terrain, as something you can stand on.
 //
 // The gap this closes was in the README for a long time: the procedurally

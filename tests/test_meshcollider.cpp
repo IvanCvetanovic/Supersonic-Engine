@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <string>
 #include <vector>
@@ -12,7 +14,12 @@
 #include <glm/glm.hpp>
 
 #include "TestHarness.hpp"
+#include "core/MeshColliderCache.hpp"
 #include "core/MeshContacts.hpp"
+#include "core/Components.hpp"
+#include "core/RuntimeState.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/StateHash.hpp"
 #include "core/TriangleMesh.hpp"
 
 using namespace Supersonic;
@@ -777,6 +784,173 @@ void testABoxInACornerAndOverARidge() {
     }
 }
 
+
+// ---- The component, its cache, the file formats and the hash -----------------------------------------------------------------
+
+std::string writeObj(const std::string& name, const Soup& soup) {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / name;
+    std::ofstream file(path, std::ios::binary);
+    for (const glm::vec3& v : soup.positions) file << "v " << v.x << " " << v.y << " " << v.z << "\n";
+    for (size_t i = 0; i + 2 < soup.indices.size(); i += 3) {
+        file << "f " << soup.indices[i] + 1 << " " << soup.indices[i + 1] + 1 << " " << soup.indices[i + 2] + 1 << "\n";
+    }
+    return path.string();
+}
+
+void testTheCacheBuildsOnceAndRemembersFailure() {
+    MeshColliderCache cache;
+    const TriangleMesh* box = cache.Get("Cube", "");
+    CHECK(box != nullptr);
+    if (box) {
+        CHECK_EQ(box->triangles().size(), size_t{12});
+        CHECK_EQ(box->vertices().size(), size_t{8});
+        // The primitives wind outward: a one-sided collider made of one is solid from outside.
+        for (const TriangleMesh::Triangle& t : box->triangles()) {
+            const glm::vec3 centre = (box->vertices()[t.v[0]] + box->vertices()[t.v[1]] + box->vertices()[t.v[2]]) / 3.0f;
+            CHECK(glm::dot(t.normal, centre) > 0.0f);
+        }
+    }
+    CHECK(cache.Get("Cube", "") == box);
+    const TriangleMesh* plane = cache.Get("Plane", "");
+    CHECK(plane != nullptr);
+    if (plane) {
+        for (const TriangleMesh::Triangle& t : plane->triangles()) CHECK_NEAR(t.normal.y, 1.0f);
+    }
+    const TriangleMesh* ball = cache.Get("Sphere", "");
+    CHECK(ball != nullptr);
+    if (ball) {
+        for (const TriangleMesh::Triangle& t : ball->triangles()) {
+            CHECK(glm::dot(t.normal, ball->vertices()[t.v[0]]) > 0.0f);
+        }
+    }
+    CHECK_EQ(cache.size(), size_t{3});
+    CHECK(cache.Get("Nonsense", "") == nullptr);
+    CHECK(cache.Get("", "no/such/file.obj") == nullptr);
+    CHECK_EQ(cache.size(), size_t{5});
+    CHECK(cache.Get("Nonsense", "") == nullptr);
+    CHECK_EQ(cache.size(), size_t{5});
+
+    const std::string path = writeObj("hp11_cache.obj", grid(1, 1.0f));
+    const TriangleMesh* flat = cache.Get("", path);
+    CHECK(flat != nullptr && flat->triangles().size() == 2);
+    writeObj("hp11_cache.obj", grid(2, 1.0f));
+    CHECK(cache.Get("", path) == flat && flat->triangles().size() == 2);
+    CHECK_EQ(cache.Invalidate(path), size_t{1});
+    CHECK_EQ(cache.Invalidate(path), size_t{0});
+    const TriangleMesh* again = cache.Get("", path);
+    CHECK(again != nullptr && again->triangles().size() == 8);
+}
+
+void testTheCacheKeepsWhatTheLastStepUsed() {
+    MeshColliderCache cache;
+    std::vector<std::string> paths;
+    for (size_t i = 0; i <= MeshColliderCache::kMaxMeshes; ++i) paths.push_back(writeObj("hp11_trim" + std::to_string(i) + ".obj", grid(1, 1.0f)));
+    cache.Trim();
+    for (const std::string& path : paths) CHECK(cache.Get("", path) != nullptr);
+    CHECK_EQ(cache.size(), MeshColliderCache::kMaxMeshes + 1);
+    cache.Trim();
+    // All were used by the generation just ended, so all stay.
+    CHECK_EQ(cache.size(), MeshColliderCache::kMaxMeshes + 1);
+    CHECK(cache.Get("", paths[0]) != nullptr);
+    cache.Trim();
+    CHECK_EQ(cache.size(), size_t{1});
+    entt::registry registry;
+    CHECK(&MeshColliderCache::For(registry) == &MeshColliderCache::For(registry));
+}
+
+void testAnEmptySourceIsTheMeshYouSee() {
+    entt::registry registry;
+    MeshColliderCache& cache = MeshColliderCache::For(registry);
+    const entt::entity drawn = registry.create();
+    registry.emplace<MeshComponent>(drawn).primitiveType = "Cube";
+    registry.emplace<MeshColliderComponent>(drawn);
+    const entt::entity bare = registry.create();
+    registry.emplace<MeshColliderComponent>(bare);
+    const TriangleMesh* mesh = cache.Get(registry, drawn, registry.get<MeshColliderComponent>(drawn));
+    CHECK(mesh != nullptr && mesh->triangles().size() == 12);
+    CHECK(cache.Get(registry, bare, registry.get<MeshColliderComponent>(bare)) == nullptr);
+    // A source of its own wins over the drawn mesh.
+    MeshColliderComponent own;
+    own.sourcePrimitive = "Plane";
+    const TriangleMesh* plane = cache.Get(registry, drawn, own);
+    CHECK(plane != nullptr && plane->triangles().size() != 12);
+}
+
+void testTheSceneFileCarriesTheCollider() {
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TagComponent>(entity).tag = "Level";
+    registry.emplace<TransformComponent>(entity);
+    MeshColliderComponent& collider = registry.emplace<MeshColliderComponent>(entity);
+    collider.sourcePath = "assets/models/level.obj";
+    collider.sourcePrimitive = "Cube";
+    collider.doubleSided = true;
+    collider.isTrigger = true;
+    collider.layer = 4u;
+    collider.collidesWith = 5u;
+    const entt::entity plain = registry.create();
+    registry.emplace<TagComponent>(plain).tag = "Plain";
+    registry.emplace<TransformComponent>(plain);
+    registry.emplace<MeshColliderComponent>(plain);
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK(text.find("MeshCollider") != std::string::npos);
+    entt::registry back;
+    CHECK(SceneSerializer::DeserializeFromString(back, text).ok);
+    int found = 0;
+    for (auto [e, tag, mesh] : back.view<TagComponent, MeshColliderComponent>().each()) {
+        ++found;
+        if (tag.tag == "Level") {
+            CHECK(mesh.sourcePath == "assets/models/level.obj" && mesh.sourcePrimitive == "Cube");
+            CHECK(mesh.doubleSided && mesh.isTrigger);
+            CHECK_EQ(mesh.layer, 4u);
+            CHECK_EQ(mesh.collidesWith, 5u);
+        } else {
+            CHECK(mesh.sourcePath.empty() && mesh.sourcePrimitive.empty() && !mesh.doubleSided && !mesh.isTrigger);
+            CHECK_EQ(mesh.layer, CollisionLayer::kDefault);
+            CHECK_EQ(mesh.collidesWith, CollisionLayer::kAll);
+        }
+    }
+    CHECK_EQ(found, 2);
+}
+
+void testARuntimeSaveTakesIt() {
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<MeshColliderComponent>(entity).sourcePrimitive = "Cube";
+    registry.ctx().emplace<RuntimeState::DriverHooks>(
+        RuntimeState::DriverHooks{[]() { return RuntimeState::DriverState{}; }, []() { return false; }});
+    std::string why;
+    const std::string block = RuntimeState::Capture(registry, why);
+    CHECK_MSG(!block.empty() && why.empty(), why);
+}
+
+void testTheHashFollowsTheFileItCollides() {
+    const std::string path = writeObj("hp11_hash.obj", grid(1, 1.0f));
+    const auto make = [&path](entt::registry& registry) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<MeshColliderComponent>(entity).sourcePath = path;
+    };
+    entt::registry first;
+    make(first);
+    const uint64_t cold = StateHash::Compute(first);
+    CHECK_EQ(StateHash::Compute(first), cold);   // warm: the cache is not state
+    entt::registry second;
+    make(second);
+    CHECK_EQ(StateHash::Compute(second), cold);
+
+    writeObj("hp11_hash.obj", grid(2, 1.0f));
+    entt::registry changed;
+    make(changed);
+    CHECK(StateHash::Compute(changed) != cold);
+    std::filesystem::remove(path);
+    entt::registry missing;
+    make(missing);
+    CHECK(StateHash::Compute(missing) != cold);
+}
+
 void runTests() {
     testBuildWeldsAndRefuses();
     testEdgesKnowRidgesFromSeams();
@@ -795,6 +969,12 @@ void runTests() {
     testBoxContactsAgreeWithIntersection();
     testABoxOnAFloorRestsOnItsCorners();
     testABoxInACornerAndOverARidge();
+    testTheCacheBuildsOnceAndRemembersFailure();
+    testTheCacheKeepsWhatTheLastStepUsed();
+    testAnEmptySourceIsTheMeshYouSee();
+    testTheSceneFileCarriesTheCollider();
+    testARuntimeSaveTakesIt();
+    testTheHashFollowsTheFileItCollides();
 }
 
 } // namespace

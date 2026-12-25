@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A `MeshColliderComponent`, its cache and what a scene, the hash and a checkpoint say of it (HP11)    the commit that carries this entry, 25 December 2026
+Level:      Data (new optional key `"MeshCollider"`); Compile (new component, `core/MeshColliderCache.hpp`, `core/TriangleMesh.hpp`, `core/MeshContacts.hpp`, `core/CollisionSource.hpp`, a new `AssetKind::CollisionMesh` and a new `AssetReload::Targets::InvalidateMeshCollider`); no existing value changes
+Changed:    A scene can give an entity a triangle-mesh static collider: `"MeshCollider": {"Source", "Primitive", "DoubleSided", "IsTrigger", "Layer", "CollidesWith"}`; with neither a source nor a primitive it is the entity's own mesh. The state hash folds, for an entity that has one, whether the mesh could be built and a hash of its welded triangles. A Runtime checkpoint carries the component. The solver and the queries do not use it yet. The log line a hull gives for an unknown primitive now says "No collision source" (it said "No hull source").
+Affects:    A game that overrides `AssetReload::Targets` without `override` checks needs nothing; a game with types of these names inside `namespace Supersonic`; a tool that switches over every `AssetKind` without a default.
+To do:      Nothing.
+Fallout:    none: no world had the component before, so no hash, pin or recording moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshcollider`, `test_assetwatcher` on GCC 13.3; no game suite run.
+
 ### The inspector's Player Aim, Recoil and Camera Feel sections, and `PlayerAimSystem::Attach` (HP10)    the commit that carries this entry, 25 December 2026
 Level:      Compile (one new static function); the editor gains three sections and three Add Component entries
 Changed:    `Attach(registry, entity)` adds a `PlayerAimComponent` looking where the entity's camera looks now, so adding one does not turn the view; the editor's "Player Aim" entry uses it. The Player Aim section warns when the camera's fly controls are also on.

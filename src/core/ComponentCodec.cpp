@@ -704,6 +704,18 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             << indent << "},\n";
     }
 
+    if (const auto* mesh = registry.try_get<MeshColliderComponent>(entity)) {
+        // The source is an asset reference like the hull's, for the same reason: a level whose model was renamed is followed by its identity rather than left a level you fall through.
+        out << indent << "\"MeshCollider\": {\n";
+        writeAssetRef(out, indent, "Source", mesh->sourcePath, ",\n");
+        out << indent << "  \"Primitive\": \"" << Json::Escape(mesh->sourcePrimitive) << "\",\n"
+            << indent << "  \"DoubleSided\": " << (mesh->doubleSided ? "true" : "false") << ",\n"
+            << indent << "  \"IsTrigger\": " << (mesh->isTrigger ? "true" : "false") << ",\n"
+            << indent << "  \"Layer\": " << mesh->layer << ",\n"
+            << indent << "  \"CollidesWith\": " << mesh->collidesWith << "\n"
+            << indent << "},\n";
+    }
+
     if (const auto* terrain = registry.try_get<HeightfieldColliderComponent>(entity)) {
         if (terrain->sourcePath.empty()) {
             // The line it always was: a collider with no source (every procedural terrain) writes not one byte more, which is what lets the format stay as it is.
@@ -1776,6 +1788,17 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         hull.isTrigger = h["IsTrigger"].AsBool(false);
         hull.layer = asU32(h["Layer"].AsNumber(CollisionLayer::kDefault));
         hull.collidesWith = asU32(h["CollidesWith"].AsNumber(CollisionLayer::kAll));
+    }
+
+    if (node.Has("MeshCollider")) {
+        const auto& m = node["MeshCollider"];
+        auto& mesh = registry.emplace_or_replace<MeshColliderComponent>(entity);
+        mesh.sourcePath = readAssetRef(m, "Source");
+        mesh.sourcePrimitive = m["Primitive"].AsString("");
+        mesh.doubleSided = m["DoubleSided"].AsBool(false);
+        mesh.isTrigger = m["IsTrigger"].AsBool(false);
+        mesh.layer = asU32(m["Layer"].AsNumber(CollisionLayer::kDefault));
+        mesh.collidesWith = asU32(m["CollidesWith"].AsNumber(CollisionLayer::kAll));
     }
 
     if (node.Has("HeightfieldCollider")) {

@@ -31,6 +31,7 @@ Outcome Dispatch(const std::string& path, Targets& targets) {
     outcome.reloaded |= targets.ReloadAudio(path);
     outcome.reloaded |= targets.InvalidateHull(path);
     outcome.reloaded |= targets.InvalidateHeightmap(path);
+    outcome.reloaded |= targets.InvalidateMeshCollider(path);
     targets.ClearPrefabCache();
     return outcome;
 }
