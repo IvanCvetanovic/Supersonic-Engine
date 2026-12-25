@@ -514,12 +514,36 @@ void testFollowYawTurnsTheOffset() {
     World w;
     const entt::entity rig = w.rig("Rig");
     w.get(rig).followYaw = true;
-    w.heroTransform().rotation = {0.0f, glm::radians(90.0f), 0.0f};   // its -Z (forward) is now -X
+    w.heroTransform().rotation = {0.0f, glm::radians(-90.0f), 0.0f};   // its +Z (forward) is now -X
     w.tick();
     CHECK_MSG(gap(w.cam().position, {6, 3, 0}) < 1e-4f, "behind a hero facing -X is +X");
     w.get(rig).followYaw = false;
     w.tick();
     CHECK_MSG(gap(w.cam().position, {0, 3, 6}) < 1e-5f, "CONTROL: the world's offset ignores the turn");
+}
+
+// A unit a path follower turns along its travel (HU8) faces the way a followYaw rig and a first-person rig read it: the rig is behind it, and the eye looks ahead.
+void testTheRigReadsAFollowersFacing() {
+    for (const CameraRigMode mode : {CameraRigMode::Follow, CameraRigMode::FirstPerson}) {
+        World w;
+        const entt::entity rail = makeEntity(w.registry, "Rail");
+        auto& spline = w.registry.emplace<SplineComponent>(rail);
+        spline.type = SplineType::Polyline;
+        spline.points = {{0, 0, 0}, {40, 0, 0}};
+        auto& follower = w.registry.emplace<PathFollowerComponent>(w.hero);
+        follower.spline = ref(w.registry, rail);
+        follower.speed = 6.0f;
+        follower.facing = PathFacing::Yaw;
+        const entt::entity rig = w.rig("Rig");
+        w.get(rig).mode = mode;
+        w.get(rig).followYaw = true;
+        for (int i = 0; i < 60; ++i) {
+            PathFollowerSystem::Update(w.registry, kTick);
+            w.tick();
+        }
+        CHECK_MSG(w.cam().front.x > 0.9f, std::to_string(static_cast<int>(mode)) + " " + std::to_string(w.cam().front.x));
+        if (mode == CameraRigMode::Follow) CHECK_MSG(w.cam().position.x < w.heroTransform().position.x - 5.0f, std::to_string(w.cam().position.x));
+    }
 }
 
 void testAnUnreadableTargetHolds() {
@@ -1149,10 +1173,10 @@ void testFirstPersonRidesTheTarget() {
     w.heroTransform().position = {1, 2, 3};
     w.tick();
     CHECK_MSG(gap(w.cam().position, {1, 3.5f, 3}) < 1e-5f, "the eye is lookOffset above the target");
-    CHECK(std::fabs(w.cam().yaw + 90.0f) < 1e-4f && w.cam().pitch == -5.0f);
+    CHECK(std::fabs(w.cam().yaw - 90.0f) < 1e-4f && w.cam().pitch == -5.0f);   // unturned, its front is +Z
     CHECK(sameBits(w.cam().front, cr::Forward(w.cam().yaw, w.cam().pitch)));
     // A turned target turns the eye, and the offset is in its frame: right of a hero facing -X is -Z.
-    w.heroTransform().rotation = {0.0f, glm::radians(90.0f), 0.0f};
+    w.heroTransform().rotation = {0.0f, glm::radians(-90.0f), 0.0f};
     w.get(rig).lookOffset = {0.5f, 1.5f, 0.0f};
     w.tick();
     CHECK(gap(w.cam().position, {1, 3.5f, 2.5f}) < 1e-4f);
@@ -1192,11 +1216,12 @@ void testFirstPersonComposesWithTheAim() {
 
     // CONTROL: a camera that no aim drives takes the target's way, and is interpolated in it.
     w.registry.get<PlayerAimComponent>(w.camera).driveCamera = false;
+    w.heroTransform().rotation = {0.0f, glm::radians(180.0f), 0.0f};   // its front (+Z) is -Z
     w.tick();
     CHECK(std::fabs(w.cam().yaw + 90.0f) < 1e-4f);
     const auto* after = w.registry.try_get<RiggedCameraComponent>(w.camera);
     CHECK(after != nullptr && !after->aimAngles);
-    w.heroTransform().rotation = {0.0f, glm::radians(90.0f), 0.0f};
+    w.heroTransform().rotation = {0.0f, glm::radians(-90.0f), 0.0f};   // and now -X, a quarter turn across the half circle
     w.tick(0.5f);
     CHECK_MSG(std::fabs(w.cam().yaw - (-135.0f)) < 1e-2f || std::fabs(w.cam().yaw - (-225.0f)) < 1e-2f, std::to_string(w.cam().yaw));
 }
@@ -2039,6 +2064,7 @@ void runTests() {
     testTheHashSeesARig();
     testFollowTracksATarget();
     testFollowYawTurnsTheOffset();
+    testTheRigReadsAFollowersFacing();
     testAnUnreadableTargetHolds();
     testTheWinnerAndTheBlend();
     testTiesInactiveAndDestroyedRigs();

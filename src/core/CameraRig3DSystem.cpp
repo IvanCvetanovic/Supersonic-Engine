@@ -52,8 +52,9 @@ bool worldOf(const entt::registry& registry, entt::entity entity, glm::mat4& out
 }
 
 // The way the entity faces on the ground, in a camera's yaw convention (radians): its local -Z, or -Z of the world when that is straight up or down.
+// A target faces its local +Z: as a path follower turns a walking unit (PathFacing::Yaw) and as a glTF model is authored. (A camera looks along -Z; a target is not one.)
 float headingOf(const glm::mat4& world) {
-    const glm::vec3 forward = -glm::vec3(world[2]);
+    const glm::vec3 forward = glm::vec3(world[2]);
     if (!finite(forward) || !(forward.x * forward.x + forward.z * forward.z > 1e-12f)) return -kHalfPi;
     return DetMath::atan2(forward.z, forward.x);
 }

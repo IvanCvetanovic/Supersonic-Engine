@@ -110,7 +110,7 @@ bool Draw(entt::registry& registry, entt::entity entity) {
                       eye ? "The eye on the target, in its own heading frame." : "The point on the target the camera is about, above its origin.");
     if (follow) {
         edited |= vector3("Offset##camrig3d", rig->offset, "Where the camera stands from that point.");
-        edited |= flag("Follow Yaw##camrig3d", rig->followYaw, "The offset turns with the target's heading.");
+        edited |= flag("Follow Yaw##camrig3d", rig->followYaw, "The offset turns with the target's heading (it faces its local +Z).");
     }
     if (follow || orbit || rail) edited |= number("Damping (s)##camrig3d", rig->damping, 0.01f, 0.0f, 60.0f, "The time constant of a critically damped spring. 0 is at once.");
     if (orbit || rts) {

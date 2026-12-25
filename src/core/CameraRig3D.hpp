@@ -66,7 +66,8 @@ struct CameraRig3DComponent {
     uint32_t blendTicks{30};
     uint32_t blendEase{15};
 
-    // Follow: the camera from the pivot; first person: the eye from the target. x right, y up, z back (of the target's own yaw, for first person and `followYaw`).
+    // Follow: the camera from the pivot; first person: the eye from the target. x right, y up, z back (of the target's own yaw, for first person and `followYaw`; a target faces
+    // its local +Z, as a path follower turns it).
     glm::vec3 offset{0.0f, 2.0f, 6.0f};
     glm::vec3 lookOffset{0.0f, 1.0f, 0.0f};   // the pivot from the target
     bool followYaw{false};
