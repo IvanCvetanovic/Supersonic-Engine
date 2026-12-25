@@ -71,11 +71,21 @@ public:
     static void StateWeights(const AnimationGraph& graph, const AnimationGraphComponent& component, const AnimGraphState& state,
                              std::vector<double>& weights);
 
+    // One step of `dt` seconds at `speed` (a negative speed is 0): cross-fades move on, phases advance, and a layer that is not fading
+    // takes the first transition whose conditions and exit time are met. Triggers a taken transition read are cleared after every layer
+    // has looked. `events` (may be null) is appended to. A dt that is not above 0 changes nothing.
+    static void Step(const AnimationGraph& graph, const std::vector<AnimationClip>& clips, AnimationGraphComponent& component, double speed,
+                     double dt, std::vector<AnimationGraphEvent>* events);
+
     // The pose at the layer states given (the component's own, or between two of them), over the whole rig; `needed` (may be null) limits
     // the sampling to the marked joints, and the others are the rest pose's.
     static void Pose(const AnimationGraph& graph, const Skeleton& skeleton, const std::vector<AnimationClip>& clips,
                      const AnimationGraphComponent& component, const std::vector<AnimationGraphLayerState>& layers, std::vector<JointPose>& out,
                      const std::vector<std::uint8_t>* needed = nullptr);
+
+    // The layer states `alpha` of the way from the previous step to the last one, for a picture drawn between two ticks: a layer whose
+    // state or fade changed in that step is taken as it now is.
+    static std::vector<AnimationGraphLayerState> Between(const AnimationGraphComponent& component, float alpha);
 };
 
 } // namespace Supersonic

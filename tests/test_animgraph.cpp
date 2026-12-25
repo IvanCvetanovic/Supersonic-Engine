@@ -3,6 +3,7 @@
 
 #include "TestHarness.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -582,6 +583,303 @@ void testACrossFadeIsBetweenTheTwoStates() {
     for (size_t j = 0; j < 4; ++j) CHECK_MSG(sameBits(none[j], a[j]), shown(none[j]));
 }
 
+
+// ---- the state machine -------------------------------------------------------------------------------------------------------------
+
+AnimationClip timed(const std::string& name, float duration, std::vector<std::pair<float, std::string>> events = {}) {
+    AnimationClip clip;
+    clip.name = name;
+    clip.duration = duration;
+    for (const auto& [time, key] : events) clip.events.push_back({time, key});
+    return clip;
+}
+
+std::vector<AnimationClip> gaits() {
+    return {timed("Idle", 1.0f), timed("Walk", 1.0f, {{0.25f, "left"}, {0.75f, "right"}}), timed("Run", 0.5f, {{0.25f, "run"}}),
+            timed("Jump", 1.0f, {{0.5f, "apex"}}), timed("Long", 4.0f)};
+}
+
+const char* const kGaitParameters = R"({ "Name": "speed", "Type": "Float" }, { "Name": "go", "Type": "Trigger" },
+    { "Name": "flag", "Type": "Bool" }, { "Name": "count", "Type": "Int" }, { "Name": "rate", "Type": "Float", "Default": 1 })";
+
+std::string machine(const std::string& states, const std::string& transitions = "") {
+    return graphText("{ \"Name\": \"Base\", \"States\": [ " + states + " ], \"Transitions\": [ " + transitions + " ] }", kGaitParameters);
+}
+
+const char* const kStates = R"({ "Name": "Idle", "Clip": "Idle" }, { "Name": "Walk", "Clip": "Walk" },
+    { "Name": "Jump", "Clip": "Jump", "Loop": false }, { "Name": "Long", "Clip": "Long" },
+    { "Name": "Move", "Blend1D": { "Parameter": "speed", "Points": [ { "Clip": "Walk", "At": 0 }, { "Clip": "Run", "At": 1 } ] } },
+    { "Name": "Fast", "Clip": "Idle", "Speed": 2, "SpeedParameter": "rate" })";
+
+AnimationGraph built(const std::string& text) {
+    const AnimationGraphParse parsed = ParseAnimationGraph(text);
+    CHECK_MSG(parsed.ok, "line " + std::to_string(parsed.line) + ": " + parsed.error);
+    return parsed.graph;
+}
+
+std::vector<AnimationGraphEvent> stepped(const AnimationGraph& graph, AnimationGraphComponent& component, double dt, double speed = 1.0) {
+    std::vector<AnimationGraphEvent> events;
+    AnimationGraphSystem::Step(graph, gaits(), component, speed, dt, &events);
+    return events;
+}
+
+// A layer's state, or an empty one: a check on a layer that is not there fails and does not crash the run.
+AnimationGraphLayerState L(const AnimationGraphComponent& c, size_t layer = 0) { return layer < c.layers.size() ? c.layers[layer] : AnimationGraphLayerState{}; }
+
+std::string stateOf(const AnimationGraphComponent& c, size_t layer = 0) { return layer < c.layers.size() ? c.layers[layer].state : "<none>"; }
+double phaseOf(const AnimationGraphComponent& c, size_t layer = 0) { return layer < c.layers.size() ? c.layers[layer].phase : -1.0; }
+
+size_t countOf(const std::vector<AnimationGraphEvent>& events, AnimationGraphEvent::Kind kind, const std::string& what) {
+    size_t n = 0;
+    for (const AnimationGraphEvent& event : events) {
+        const std::string& said = kind == AnimationGraphEvent::Entered ? event.state : kind == AnimationGraphEvent::Key ? event.name : event.clipName;
+        if (event.kind == kind && said == what) ++n;
+    }
+    return n;
+}
+
+void testTheFirstStepEntersTheEntryStateAndThePhaseAdvances() {
+    const AnimationGraph graph = built(machine(kStates));
+    AnimationGraphComponent c;
+    stepped(graph, c, 0.0);
+    CHECK_MSG(c.layers.empty(), "no time, nothing");
+    const auto events = stepped(graph, c, 0.25);
+    CHECK_MSG(stateOf(c) == "Idle", stateOf(c));
+    CHECK(phaseOf(c) == 0.25);
+    CHECK(countOf(events, AnimationGraphEvent::Entered, "Idle") == 1);
+    stepped(graph, c, 0.5);
+    CHECK(phaseOf(c) == 0.75);
+    stepped(graph, c, 0.5);
+    CHECK_MSG(phaseOf(c) == 1.25, "the phase counts laps");
+    CHECK(countOf(stepped(graph, c, 0.25), AnimationGraphEvent::Entered, "Idle") == 0);
+}
+
+void testABlendSharesOnePhaseOverTheWeightedLength() {
+    const AnimationGraph graph = built(machine(R"({ "Name": "Move", "Blend1D": { "Parameter": "speed", "Points": [
+        { "Clip": "Walk", "At": 0 }, { "Clip": "Run", "At": 1 } ] } })"));
+    AnimationGraphComponent c;
+    AnimationGraphSystem::SetParameter(c, "speed", 0.5);
+    stepped(graph, c, 0.075);  // the mixed length is (1 + 0.5) / 2
+    CHECK_MSG(std::fabs(phaseOf(c) - 0.1) < 1.0e-12, std::to_string(phaseOf(c)));
+    AnimationGraphSystem::SetParameter(c, "speed", 1.0);
+    stepped(graph, c, 0.05);
+    CHECK_MSG(std::fabs(phaseOf(c) - 0.2) < 1.0e-12, std::to_string(phaseOf(c)));
+    AnimationGraphSystem::SetParameter(c, "speed", 0.0);
+    stepped(graph, c, 0.1);
+    CHECK_MSG(std::fabs(phaseOf(c) - 0.3) < 1.0e-12, std::to_string(phaseOf(c)));
+}
+
+void testSpeedsMultiplyAndNoneIsNegative() {
+    const AnimationGraph graph = built(machine(R"({ "Name": "Fast", "Clip": "Long", "Speed": 2, "SpeedParameter": "rate" })"));
+    AnimationGraphComponent c;
+    AnimationGraphSystem::SetParameter(c, "rate", 3.0);
+    stepped(graph, c, 0.5, 4.0);  // 0.5 * 4 * 2 * 3 over 4 seconds
+    CHECK_MSG(phaseOf(c) == 3.0, std::to_string(phaseOf(c)));
+    stepped(graph, c, 0.5, -1.0);
+    CHECK(phaseOf(c) == 3.0);
+    AnimationGraphSystem::SetParameter(c, "rate", -5.0);
+    stepped(graph, c, 0.5, 1.0);
+    CHECK(phaseOf(c) == 3.0);
+}
+
+void testEveryComparisonIsTheOneItSays() {
+    const struct { const char* op; bool below; bool at; bool above; } cases[] = {
+        {">", false, false, true}, {"<", true, false, false}, {">=", false, true, true}, {"<=", true, true, false},
+        {"==", false, true, false}, {"!=", true, false, true}};
+    for (const auto& test : cases) {
+        const AnimationGraph graph = built(machine(kStates, std::string("{ \"From\": \"Idle\", \"To\": \"Walk\", \"When\": [ { \"Param\": \"speed\", \"Op\": \"") +
+                                                              test.op + "\", \"Value\": 1 } ] }"));
+        const double values[] = {0.5, 1.0, 1.5};
+        const bool wanted[] = {test.below, test.at, test.above};
+        for (int i = 0; i < 3; ++i) {
+            AnimationGraphComponent c;
+            AnimationGraphSystem::SetParameter(c, "speed", values[i]);
+            stepped(graph, c, 0.1);
+            CHECK_MSG((stateOf(c) == "Walk") == wanted[i], std::string(test.op) + " at " + std::to_string(values[i]) + " gave " + stateOf(c));
+        }
+    }
+}
+
+void testATransitionNeedsEveryConditionAndTheFirstInFileOrderWins() {
+    const AnimationGraph graph = built(machine(kStates, R"(
+        { "From": "Idle", "To": "Walk", "When": [ { "Param": "flag" }, { "Param": "count", "Op": ">", "Value": 1 } ] },
+        { "From": "Idle", "To": "Jump", "When": [ { "Param": "flag" } ] })"));
+    AnimationGraphComponent c;
+    AnimationGraphSystem::SetParameter(c, "count", 5);
+    stepped(graph, c, 0.1);
+    CHECK_MSG(stateOf(c) == "Idle", stateOf(c));
+    AnimationGraphSystem::SetParameter(c, "flag", 1);
+    const auto events = stepped(graph, c, 0.1);
+    CHECK_MSG(stateOf(c) == "Walk", stateOf(c));
+    CHECK(countOf(events, AnimationGraphEvent::Entered, "Walk") == 1);
+    AnimationGraphComponent d;
+    AnimationGraphSystem::SetParameter(d, "flag", 1);
+    stepped(graph, d, 0.1);
+    CHECK_MSG(stateOf(d) == "Jump", stateOf(d));
+}
+
+void testATriggerIsUsedOnce() {
+    const std::string two = graphText(std::string("{ \"Name\": \"Base\", \"States\": [ ") + kStates + R"( ], "Transitions": [
+        { "From": "Idle", "To": "Walk", "When": [ { "Param": "go" } ] }, { "From": "Walk", "To": "Idle", "When": [ { "Param": "go" } ] } ] },
+        { "Name": "Top", "States": [ { "Name": "Off" }, { "Name": "On", "Clip": "Idle" } ],
+          "Transitions": [ { "From": "Off", "To": "On", "When": [ { "Param": "go" } ] } ] })", kGaitParameters);
+    const AnimationGraph graph = built(two);
+    AnimationGraphComponent c;
+    stepped(graph, c, 0.1);
+    double value = 0.0;
+    CHECK(stateOf(c) == "Idle" && stateOf(c, 1) == "Off");
+    AnimationGraphSystem::SetParameter(c, "go", 1);
+    stepped(graph, c, 0.1);
+    CHECK_MSG(stateOf(c) == "Walk" && stateOf(c, 1) == "On", "every layer sees it in the step it is used: " + stateOf(c) + " " + stateOf(c, 1));
+    CHECK_MSG(!AnimationGraphSystem::FindParameter(c, "go", value), "and then it is gone");
+    stepped(graph, c, 0.1);
+    CHECK_MSG(stateOf(c) == "Walk", stateOf(c));
+    // A trigger nothing takes stays set until something does.
+    const AnimationGraph waiting = built(machine(kStates, R"({ "From": "Idle", "To": "Walk", "When": [ { "Param": "flag" }, { "Param": "go" } ] })"));
+    AnimationGraphComponent d;
+    AnimationGraphSystem::SetParameter(d, "go", 1);
+    stepped(waiting, d, 0.1);
+    stepped(waiting, d, 0.1);
+    CHECK(AnimationGraphSystem::FindParameter(d, "go", value) && value == 1.0 && stateOf(d) == "Idle");
+    AnimationGraphSystem::SetParameter(d, "flag", 1);
+    stepped(waiting, d, 0.1);
+    CHECK(stateOf(d) == "Walk" && !AnimationGraphSystem::FindParameter(d, "go", value));
+}
+
+void testAFadeRunsItsLengthAndIsNotInterrupted() {
+    const AnimationGraph graph = built(machine(kStates, R"(
+        { "From": "*", "To": "Jump", "When": [ { "Param": "go" } ], "Duration": 0.5 },
+        { "From": "Jump", "To": "Walk", "When": [ { "Param": "flag" } ], "Duration": 0.25 })"));
+    AnimationGraphComponent c;
+    stepped(graph, c, 0.125);
+    AnimationGraphSystem::SetParameter(c, "go", 1);
+    stepped(graph, c, 0.125);
+    CHECK(stateOf(c) == "Jump" && L(c).from == "Idle" && L(c).elapsed == 0.0 && L(c).duration == 0.5);
+    CHECK(L(c).phase == 0.0 && L(c).fromPhase == 0.25);
+    AnimationGraphSystem::SetParameter(c, "flag", 1);
+    AnimationGraphSystem::SetParameter(c, "go", 1);
+    stepped(graph, c, 0.25);
+    CHECK_MSG(stateOf(c) == "Jump" && L(c).from == "Idle" && L(c).elapsed == 0.25, "nothing interrupts a fade: " + stateOf(c));
+    CHECK(L(c).phase == 0.25 && L(c).fromPhase == 0.5);
+    double value = 0.0;
+    CHECK_MSG(AnimationGraphSystem::FindParameter(c, "go", value), "a trigger that could not be used waits");
+    stepped(graph, c, 0.25);
+    CHECK_MSG(stateOf(c) == "Walk" && L(c).from == "Jump", "the fade ended and the next one began: " + stateOf(c) + " from " + L(c).from);
+    stepped(graph, c, 0.25);
+    CHECK_MSG(stateOf(c) == "Jump" && L(c).from == "Walk", "any state goes to Jump with the trigger that waited: " + stateOf(c));
+    // A "*" transition never goes to the state it is in.
+    AnimationGraphSystem::SetParameter(c, "flag", 0);
+    stepped(graph, c, 1.0);
+    AnimationGraphSystem::SetParameter(c, "go", 1);
+    stepped(graph, c, 0.1);
+    CHECK(stateOf(c) == "Jump" && L(c).from.empty());
+    CHECK(AnimationGraphSystem::FindParameter(c, "go", value));
+}
+
+void testAnExitTimeWaitsForItsPhase() {
+    const AnimationGraph once = built(machine(kStates, R"({ "From": "Jump", "To": "Walk", "ExitTime": 0.5 })"));
+    AnimationGraphComponent c;
+    c.layers.push_back(at("Jump"));
+    stepped(once, c, 0.25);
+    CHECK_MSG(stateOf(c) == "Jump", stateOf(c));
+    stepped(once, c, 0.25);
+    CHECK_MSG(stateOf(c) == "Walk", stateOf(c));
+
+    const AnimationGraph looped = built(machine(kStates, R"({ "From": "Walk", "To": "Idle", "ExitTime": 0.5, "When": [ { "Param": "flag" } ] })"));
+    AnimationGraphComponent d;
+    d.layers.push_back(at("Walk"));
+    stepped(looped, d, 0.75);  // over the first crossing without the flag
+    AnimationGraphSystem::SetParameter(d, "flag", 1);
+    stepped(looped, d, 0.25);
+    CHECK_MSG(stateOf(d) == "Walk", "a loop waits for the phase to cross its exit time again: " + stateOf(d));
+    stepped(looped, d, 0.25);
+    CHECK_MSG(stateOf(d) == "Walk", stateOf(d));
+    stepped(looped, d, 0.25);
+    CHECK_MSG(stateOf(d) == "Idle", stateOf(d));
+    // An exit time of 1 is the end of each lap.
+    const AnimationGraph lap = built(machine(kStates, R"({ "From": "Walk", "To": "Idle", "ExitTime": 1 })"));
+    AnimationGraphComponent e;
+    e.layers.push_back(at("Walk"));
+    stepped(lap, e, 0.75);
+    CHECK_MSG(stateOf(e) == "Walk", stateOf(e));
+    stepped(lap, e, 0.25);
+    CHECK_MSG(stateOf(e) == "Idle", stateOf(e));
+}
+
+void testKeysAndTheEndOfAOnceOnlyStateAreReported() {
+    const AnimationGraph graph = built(machine(kStates, R"(
+        { "From": "Walk", "To": "Jump", "When": [ { "Param": "go" } ], "Duration": 0.5, "StartPhase": 0.25 })"));
+    AnimationGraphComponent c;
+    c.layers.push_back(at("Walk"));
+    auto events = stepped(graph, c, 0.5);
+    CHECK(countOf(events, AnimationGraphEvent::Key, "left") == 1 && countOf(events, AnimationGraphEvent::Key, "right") == 0);
+    events = stepped(graph, c, 0.5);
+    CHECK(countOf(events, AnimationGraphEvent::Key, "right") == 1 && countOf(events, AnimationGraphEvent::Key, "left") == 0);
+    events = stepped(graph, c, 2.0);
+    CHECK_MSG(countOf(events, AnimationGraphEvent::Key, "left") == 2 && countOf(events, AnimationGraphEvent::Key, "right") == 2, "two laps, two of each");
+    AnimationGraphSystem::SetParameter(c, "go", 1);
+    events = stepped(graph, c, 0.125);
+    CHECK(stateOf(c) == "Jump" && L(c).phase == 0.25 && countOf(events, AnimationGraphEvent::Entered, "Jump") == 1);
+    events = stepped(graph, c, 0.25);
+    CHECK_MSG(countOf(events, AnimationGraphEvent::Key, "apex") == 1, "the key at half way");
+    CHECK_MSG(countOf(events, AnimationGraphEvent::Key, "left") == 0, "the fading state reports nothing");
+    events = stepped(graph, c, 0.5);
+    CHECK(countOf(events, AnimationGraphEvent::Finished, "Jump") == 1 && L(c).phase == 1.0);
+    events = stepped(graph, c, 0.5);
+    CHECK(countOf(events, AnimationGraphEvent::Finished, "Jump") == 0);
+    // Only the heaviest clip of a blend reports.
+    const AnimationGraph blend = built(machine(R"({ "Name": "Move", "Blend1D": { "Parameter": "speed", "Points": [
+        { "Clip": "Walk", "At": 0 }, { "Clip": "Run", "At": 1 } ] } })"));
+    AnimationGraphComponent d;
+    AnimationGraphSystem::SetParameter(d, "speed", 0.75);
+    events = stepped(blend, d, 0.625);  // the mixed length is 0.625: one lap
+    CHECK_MSG(countOf(events, AnimationGraphEvent::Key, "run") == 1 && countOf(events, AnimationGraphEvent::Key, "left") == 0, "the run is heavier");
+    AnimationGraphSystem::SetParameter(d, "speed", 0.25);
+    events = stepped(blend, d, 0.875);
+    CHECK(countOf(events, AnimationGraphEvent::Key, "left") == 1 && countOf(events, AnimationGraphEvent::Key, "run") == 0);
+}
+
+void testAStateTheGraphLostIsTheEntryAndBetweenTwoStepsIsTheirMiddle() {
+    const AnimationGraph graph = built(machine(kStates));
+    AnimationGraphComponent c;
+    c.layers.push_back(at("Gone", 3.0));
+    const auto events = stepped(graph, c, 0.25);
+    CHECK(stateOf(c) == "Idle" && phaseOf(c) == 0.25 && countOf(events, AnimationGraphEvent::Entered, "Idle") == 1);
+    stepped(graph, c, 0.5);
+    const auto middle = AnimationGraphSystem::Between(c, 0.5f);
+    CHECK(middle.size() == 1 && middle[0].state == "Idle" && middle[0].phase == 0.5);
+    const auto now = AnimationGraphSystem::Between(c, 1.0f);
+    CHECK(now.size() == 1 && now[0].phase == 0.75);
+    // A step that changed the state is drawn as it now is.
+    c.previous = c.layers;
+    c.previous.resize(1);
+    c.previous[0].state = "Walk";
+    c.previous[0].phase = 0.1;
+    const auto changed = AnimationGraphSystem::Between(c, 0.5f);
+    CHECK(changed.size() == 1 && changed[0].phase == 0.75);
+}
+
+void testTwoRunsOfTheSameStepsAreTheSameBits() {
+    const AnimationGraph graph = built(machine(kStates, R"(
+        { "From": "*", "To": "Move", "When": [ { "Param": "speed", "Op": ">", "Value": 0.1 } ], "Duration": 0.3 },
+        { "From": "Move", "To": "Idle", "When": [ { "Param": "speed", "Op": "<=", "Value": 0.1 } ], "Duration": 0.2 })"));
+    const auto run = [&]() {
+        AnimationGraphComponent c;
+        std::vector<double> record;
+        for (int i = 0; i < 240; ++i) {
+            AnimationGraphSystem::SetParameter(c, "speed", (i / 40) % 2 == 0 ? 0.0 : 0.01 * (i % 40) + 0.2);
+            stepped(graph, c, 1.0 / 60.0);
+            record.push_back(L(c).phase);
+            record.push_back(L(c).elapsed);
+            record.push_back(static_cast<double>(graph.layers[0].findState(L(c).state)));
+        }
+        return record;
+    };
+    const auto first = run();
+    CHECK(first == run());
+    CHECK_MSG(std::count(first.begin() + 0, first.end(), 4.0) > 0, "the machine moved");
+}
+
 void runTests() {
     testAFullGraphReads();
     testEveryFaultNamesItsLine();
@@ -594,6 +892,17 @@ void runTests() {
     testJointsTheMaskDoesNotReachAreTheBaseBitForBit();
     testAnAdditiveLayerAddsWhatItsClipChangedSinceItsFirstFrame();
     testACrossFadeIsBetweenTheTwoStates();
+    testTheFirstStepEntersTheEntryStateAndThePhaseAdvances();
+    testABlendSharesOnePhaseOverTheWeightedLength();
+    testSpeedsMultiplyAndNoneIsNegative();
+    testEveryComparisonIsTheOneItSays();
+    testATransitionNeedsEveryConditionAndTheFirstInFileOrderWins();
+    testATriggerIsUsedOnce();
+    testAFadeRunsItsLengthAndIsNotInterrupted();
+    testAnExitTimeWaitsForItsPhase();
+    testKeysAndTheEndOfAOnceOnlyStateAreReported();
+    testAStateTheGraphLostIsTheEntryAndBetweenTwoStepsIsTheirMiddle();
+    testTwoRunsOfTheSameStepsAreTheSameBits();
 }
 
 } // namespace

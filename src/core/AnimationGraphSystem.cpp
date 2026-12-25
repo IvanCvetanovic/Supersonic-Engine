@@ -6,6 +6,8 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include "core/ClipEvents.hpp"
+
 namespace Supersonic {
 
 namespace {
@@ -179,6 +181,64 @@ void addJoint(JointPose& out, const JointPose& layer, const JointPose& reference
     out.scale *= glm::mix(glm::vec3(1.0f), ratio, m);
 }
 
+double speedOf(const AnimationGraph& graph, const AnimationGraphComponent& component, const AnimGraphState& state, double speed) {
+    double rate = std::max(speed, 0.0) * state.speed;
+    if (state.speedParameter >= 0) rate *= std::max(AnimationGraphSystem::ParameterValue(graph, component, state.speedParameter), 0.0);
+    return rate;
+}
+
+// How long one lap of a state takes at speed 1: its clips' lengths by their weights, so a blend of a walk and a run stays in step. A
+// state with no clip the rig has turns over once a second.
+double lengthOf(const std::vector<Mixed>& mix) {
+    double sum = 0.0;
+    double total = 0.0;
+    for (const Mixed& m : mix) {
+        sum += m.weight * static_cast<double>(m.clip->duration);
+        total += m.weight;
+    }
+    const double length = total > 0.0 ? sum / total : 0.0;
+    return length > 0.0 ? length : 1.0;
+}
+
+// The keys and the end of the heaviest clip of a state, going from one phase to another.
+void report(const AnimGraphState& state, const std::vector<Mixed>& mix, std::size_t layer, double before, double after,
+            std::vector<AnimationGraphEvent>& events) {
+    if (mix.empty()) return;
+    const Mixed* heaviest = &mix.front();
+    for (const Mixed& m : mix) {
+        if (m.weight > heaviest->weight) heaviest = &m;
+    }
+    const AnimationClip& clip = *heaviest->clip;
+    const double length = static_cast<double>(clip.duration);
+    std::vector<std::uint32_t> keys;
+    const ClipEvents::CrossResult crossed =
+        ClipEvents::CrossedBetween(clip.events, clip.duration, state.loop, before * length, after * length, keys);
+    for (const std::uint32_t key : keys) {
+        events.push_back({AnimationGraphEvent::Key, layer, state.name, clip.events[key].name, clip.name, clip.events[key].time});
+    }
+    if (!state.loop && crossed.reachedEnd) events.push_back({AnimationGraphEvent::Finished, layer, state.name, {}, clip.name, clip.duration});
+}
+
+bool holds(const AnimGraphCondition& condition, double value) {
+    switch (condition.op) {
+    case AnimGraphCompare::Greater: return value > condition.value;
+    case AnimGraphCompare::Less: return value < condition.value;
+    case AnimGraphCompare::GreaterEqual: return value >= condition.value;
+    case AnimGraphCompare::LessEqual: return value <= condition.value;
+    case AnimGraphCompare::Equal: return value == condition.value;
+    case AnimGraphCompare::NotEqual: return value != condition.value;
+    case AnimGraphCompare::Set: return value != 0.0;
+    }
+    return false;
+}
+
+// Whether a looping state's phase went past its exit time in this step, on any lap; a once-only one stays past it.
+bool exitReached(const AnimGraphState& state, double exitTime, double before, double after) {
+    if (exitTime < 0.0) return true;
+    if (!state.loop) return after >= exitTime;
+    return std::floor(after - exitTime) > std::floor(before - exitTime);
+}
+
 } // namespace
 
 void AnimationGraphSystem::SetParameter(AnimationGraphComponent& component, const std::string& name, double value) {
@@ -227,6 +287,91 @@ void AnimationGraphSystem::StateWeights(const AnimationGraph& graph, const Anima
     }
 }
 
+void AnimationGraphSystem::Step(const AnimationGraph& graph, const std::vector<AnimationClip>& clips, AnimationGraphComponent& component,
+                                double speed, double dt, std::vector<AnimationGraphEvent>* events) {
+    if (!(dt > 0.0)) return;
+    component.layers.resize(graph.layers.size());
+    component.previous = component.layers;
+
+    std::vector<int> usedTriggers;
+    for (size_t l = 0; l < graph.layers.size(); ++l) {
+        const AnimGraphLayer& layer = graph.layers[l];
+        AnimationGraphLayerState& at = component.layers[l];
+        int current = layer.findState(at.state);
+        if (current < 0) {
+            // The first step, or a graph that was edited under it.
+            current = layer.entry;
+            at = AnimationGraphLayerState{};
+            at.state = layer.states[static_cast<size_t>(current)].name;
+            if (events != nullptr) events->push_back({AnimationGraphEvent::Entered, l, at.state, {}, {}, 0.0f});
+        }
+
+        int fading = at.from.empty() ? -1 : layer.findState(at.from);
+        if (fading >= 0) at.elapsed += dt;
+        if (fading < 0 || !(at.elapsed < at.duration)) {
+            fading = -1;
+            at.from.clear();
+            at.fromPhase = 0.0;
+            at.elapsed = 0.0;
+            at.duration = 0.0;
+        }
+
+        float weight = 1.0f;
+        if (l > 0) {
+            weight = layer.weight;
+            if (layer.weightParameter >= 0) {
+                weight *= static_cast<float>(std::clamp(ParameterValue(graph, component, layer.weightParameter), 0.0, 1.0));
+            }
+        }
+
+        const AnimGraphState& state = layer.states[static_cast<size_t>(current)];
+        const std::vector<Mixed> mix = mixOf(graph, component, clips, state);
+        const double before = at.phase;
+        at.phase += dt * speedOf(graph, component, state, speed) / lengthOf(mix);
+        if (!state.loop) at.phase = std::min(at.phase, 1.0);
+        if (events != nullptr && weight > 0.0f) report(state, mix, l, before, at.phase, *events);
+
+        if (fading >= 0) {
+            const AnimGraphState& old = layer.states[static_cast<size_t>(fading)];
+            at.fromPhase += dt * speedOf(graph, component, old, speed) / lengthOf(mixOf(graph, component, clips, old));
+            if (!old.loop) at.fromPhase = std::min(at.fromPhase, 1.0);
+            continue;  // a cross-fade is not interrupted
+        }
+
+        // The first transition in the file that is ready.
+        for (const AnimGraphTransition& transition : layer.transitions) {
+            if (transition.to == current || (transition.from >= 0 && transition.from != current)) continue;
+            bool ready = exitReached(state, transition.exitTime, before, at.phase);
+            for (const AnimGraphCondition& condition : transition.when) {
+                ready = ready && holds(condition, ParameterValue(graph, component, condition.parameter));
+            }
+            if (!ready) continue;
+
+            for (const AnimGraphCondition& condition : transition.when) {
+                if (graph.parameters[static_cast<size_t>(condition.parameter)].type == AnimGraphParamType::Trigger) {
+                    usedTriggers.push_back(condition.parameter);
+                }
+            }
+            if (transition.duration > 0.0) {
+                at.from = at.state;
+                at.fromPhase = at.phase;
+                at.duration = transition.duration;
+            }
+            at.elapsed = 0.0;
+            at.state = layer.states[static_cast<size_t>(transition.to)].name;
+            at.phase = transition.startPhase;
+            if (events != nullptr) events->push_back({AnimationGraphEvent::Entered, l, at.state, {}, {}, 0.0f});
+            break;
+        }
+    }
+
+    // After every layer has looked, so that two layers can answer one trigger.
+    for (const int used : usedTriggers) {
+        const std::string& name = graph.parameters[static_cast<size_t>(used)].name;
+        std::erase_if(component.parameters, [&name](const auto& entry) { return entry.first == name; });
+    }
+}
+
 void AnimationGraphSystem::Pose(const AnimationGraph& graph, const Skeleton& skeleton, const std::vector<AnimationClip>& clips,
                                 const AnimationGraphComponent& component, const std::vector<AnimationGraphLayerState>& layers,
                                 std::vector<JointPose>& out, const std::vector<std::uint8_t>* needed) {
@@ -266,6 +411,21 @@ void AnimationGraphSystem::Pose(const AnimationGraph& graph, const Skeleton& ske
             else addJoint(out[j], here.pose[j], here.reference[j], m);
         }
     }
+}
+
+std::vector<AnimationGraphLayerState> AnimationGraphSystem::Between(const AnimationGraphComponent& component, float alpha) {
+    std::vector<AnimationGraphLayerState> out = component.layers;
+    const double a = std::clamp(static_cast<double>(alpha), 0.0, 1.0);
+    if (a >= 1.0) return out;
+    for (size_t l = 0; l < out.size() && l < component.previous.size(); ++l) {
+        const AnimationGraphLayerState& before = component.previous[l];
+        AnimationGraphLayerState& now = out[l];
+        if (before.state != now.state || before.from != now.from) continue;
+        now.phase = before.phase + (now.phase - before.phase) * a;
+        now.fromPhase = before.fromPhase + (now.fromPhase - before.fromPhase) * a;
+        now.elapsed = before.elapsed + (now.elapsed - before.elapsed) * a;
+    }
+    return out;
 }
 
 } // namespace Supersonic
