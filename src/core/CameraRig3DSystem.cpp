@@ -676,6 +676,11 @@ void CameraRig3DSystem::RestoreCameras(entt::registry& registry) {
         // Where the aim decides the look, its own restore has built the vectors the way it builds them (PlayerAimSystem::RestoreCamera).
         if (!registry.get<RiggedCameraComponent>(entity).aimAngles) CameraRig3D::SetBasis(registry.get<CameraComponent>(entity));
     }
+    // The pointer a strategy rig keeps in the window is the process's request and in no checkpoint: it asks again, or a run restored into a new process has it loose.
+    for (const entt::entity entity : registry.view<const CameraRig3DComponent>()) {
+        const auto& rig = registry.get<CameraRig3DComponent>(entity);
+        if (rig.state.live && rig.mode == CameraRigMode::Rts && rig.confinePointer) Input::SetCursorMode(CursorMode::Confined);
+    }
 }
 
 } // namespace Supersonic

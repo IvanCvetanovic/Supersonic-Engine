@@ -1972,6 +1972,53 @@ void testACheckpointKeepsACutThatIsWaiting() {
     fs::remove_all(folder, ec);
 }
 
+// The confined pointer is the process's and not in a checkpoint: a restore asks for it again for the rig that asked for it.
+void testACheckpointAsksForTheConfinedPointerAgain() {
+    const fs::path folder = scratch("pointer");
+    const fs::path file = folder / "strategy.scene";
+    const fs::path menu = folder / "menu.scene";
+    {
+        World w;
+        const entt::entity rig = w.rig("Rig");
+        w.get(rig).mode = CameraRigMode::Rts;
+        w.get(rig).confinePointer = true;
+        CHECK(SceneSerializer::Serialize(w.registry, file.string()).ok);
+        World m;
+        CHECK(SceneSerializer::Serialize(m.registry, menu.string()).ok);
+    }
+    sg::WriteOptions write;
+    write.mode = sg::SnapshotMode::Runtime;
+    write.slot.name = "pointer";
+    write.slot.savedAt = 1798000000.0;
+    sg::RestoreOptions read;
+    read.mode = sg::SnapshotMode::Runtime;
+    read.recover = false;
+
+    restProcess();
+    {
+        SimulationHost host(headlessOptions(file.string()));
+        host.RunFrames(2);
+        CHECK(Input::RequestedCursorMode() == CursorMode::Confined);
+        const sg::WriteResult written = sg::Write(folder, "pointer", host.Registry(), write);
+        CHECK_MSG(written.ok, written.error);
+    }
+    restProcess();
+    Input::SetCursorMode(CursorMode::Normal);
+    {
+        SimulationHost host(headlessOptions(menu.string()));
+        host.RunFrames(2);
+        CHECK_MSG(Input::RequestedCursorMode() == CursorMode::Normal, "CONTROL: the menu asks for nothing");
+        const sg::RestoreResult restored = sg::Restore(host.Registry(), folder, "pointer", read);
+        CHECK_MSG(restored.queued, restored.error);
+        host.RunFrames(3);
+        CHECK(Input::RequestedCursorMode() == CursorMode::Confined);
+    }
+    Input::SetCursorMode(CursorMode::Normal);
+    restProcess();
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
 void runTests() {
     testTheMathsIsTheCameras();
     testLookingAt();
@@ -2019,6 +2066,7 @@ void runTests() {
     testABlendKeepsTurningTheSameWay();
     testACheckpointKeepsTheWayABlendTurns();
     testACheckpointKeepsACutThatIsWaiting();
+    testACheckpointAsksForTheConfinedPointerAgain();
 }
 
 }   // namespace
