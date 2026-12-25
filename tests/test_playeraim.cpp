@@ -573,6 +573,25 @@ static void testTheTickTurnsTheAimByTheMouseAndTheAxes() {
     CHECK(std::isfinite(w.camera().front.x) && std::isfinite(w.camera().front.y) && std::isfinite(w.camera().front.z));
 }
 
+// A live run: a frame's movement belongs to ONE tick, however many ticks that frame runs (S4's latch, which the system reads).
+static void testATickTakesTheFramesMovementOnce() {
+    restProcess();
+    {
+        AimWorld w;
+        RawInputState frame;
+        frame.mousePosition = glm::vec2(10.0f, 0.0f);
+        Input::Update(frame);       // a frame in which the pointer moved ten pixels
+        Input::BeginTickInput();    // its first tick
+        PlayerAimSystem::Update(w.registry, kTick);
+        const float once = w.aim().yaw;
+        CHECK(std::fabs(once - (-kPi / 2.0f + 10.0f * w.aim().mouseSensitivity)) < 1e-6f);
+        Input::BeginTickInput();    // a second tick of the same frame
+        PlayerAimSystem::Update(w.registry, kTick);
+        CHECK(bits(w.aim().yaw) == bits(once));
+    }
+    restProcess();
+}
+
 static void testAddingAnAimDoesNotTurnTheView() {
     entt::registry registry;
     EntityIds::Attach(registry);
@@ -1150,6 +1169,7 @@ static void runTests() {
     testARuntimeSlotBringsTheAimAndTheRecoilBack();
     testTheTickTurnsTheAimByTheMouseAndTheAxes();
     testAddingAnAimDoesNotTurnTheView();
+    testATickTakesTheFramesMovementOnce();
     testWhatDoesNotTurn();
     testAKickIsAnOffsetThatSpringsBack();
     testTheSpreadComesFromTheSimulationStream();
