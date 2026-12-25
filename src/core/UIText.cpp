@@ -160,7 +160,10 @@ Result Layout(std::string_view utf8, const Style& style, const Metrics& metrics)
         bool fits = !brokeAWord && (mostLines == 0 || pieces.size() <= mostLines);
         for (const Piece& piece : pieces) {
             if (!fits || limit <= 0.0f) break;
-            fits = measure.of(paragraphs[piece.paragraph].text.substr(piece.begin, piece.end - piece.begin)) <= limit;
+            const std::u32string& text = paragraphs[piece.paragraph].text;
+            size_t end = piece.end;
+            while (end > piece.begin && isSpace(text[end - 1])) --end;   // blanks at the end are not drawn
+            fits = measure.of(text.substr(piece.begin, end - piece.begin)) <= limit;
         }
         return fits;
     };
@@ -200,6 +203,11 @@ Result Layout(std::string_view utf8, const Style& style, const Metrics& metrics)
         std::vector<uint8_t> levels;
         if (!asIs) levels.assign(paragraph.levels.begin() + static_cast<ptrdiff_t>(piece.begin), paragraph.levels.begin() + static_cast<ptrdiff_t>(piece.end));
 
+        // Blanks at the end are not drawn: they must not make a line that fits overflow. Visible leaves the text as it was written.
+        if (style.overflow != Overflow::Visible && limit > 0.0f && measure.of(logical) > limit) {
+            while (!logical.empty() && isSpace(logical.back())) logical.pop_back();
+            if (!asIs) levels.resize(logical.size());
+        }
         const bool tooWide = limit > 0.0f && measure.of(logical) > limit;
         if (marks && (tooWide || (cutForLines && k + 1 == pieces.size()))) {
             out.truncated = true;

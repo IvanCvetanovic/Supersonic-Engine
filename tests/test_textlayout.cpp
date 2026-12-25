@@ -405,6 +405,22 @@ static void testShrinkToFitEndsForAnySize() {
     }
 }
 
+// Blanks at the end are not drawn, so a label whose visible text fits is neither marked, nor clipped, nor shrunk.
+static void testBlanksAtTheEndDoNotOverflow() {
+    for (const Overflow overflow : {Overflow::Ellipsis, Overflow::ShrinkToFit, Overflow::Clip}) {
+        UIText::Result fit = UIText::Layout("Hello      ", style(0.0f, 60.0f, overflow), fixedMetrics());
+        CHECK_MSG(fit.size == 20.0f && !fit.truncated && fit.width == 50.0f && fit.clipWidth == 0.0f && (linesOf(fit) == std::vector<std::string>{"Hello"}),
+                  std::to_string(static_cast<int>(overflow)) + ": " + std::to_string(fit.size) + " " + std::to_string(fit.width) + " " + shown(linesOf(fit)));
+        fit = UIText::Layout("Hello world      ", style(120.0f, 0.0f, overflow), fixedMetrics());
+        CHECK_MSG(fit.size == 20.0f && !fit.truncated && (linesOf(fit) == std::vector<std::string>{"Hello world"}),
+                  std::to_string(static_cast<int>(overflow)) + " wrapped: " + shown(linesOf(fit)));
+    }
+    // Control: blanks before the end are part of the text.
+    CHECK(UIText::Layout("Hello     x", style(0.0f, 60.0f, Overflow::Ellipsis), fixedMetrics()).truncated);
+    // Visible overflow leaves the text as it was written.
+    checkLines("Hello      ", style(0.0f, 60.0f, Overflow::Visible, 2), {"Hello      "}, "visible keeps them");
+}
+
 static void testAlignmentAndDirection() {
     const auto xs = [](Align align, bool rtlCanvas = false) {
         UIText::Style how = style();
@@ -1016,6 +1032,7 @@ static void runTests() {
     testTheMarkOfACutReadsWithTheParagraph();
     testShrinkToFit();
     testShrinkToFitEndsForAnySize();
+    testBlanksAtTheEndDoNotOverflow();
     testAlignmentAndDirection();
     testWhichLabelsNeedTheLayout();
     testAnArabicLabelIsJoinedAndReadFromTheRight();
