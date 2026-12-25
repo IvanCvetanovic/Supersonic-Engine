@@ -6696,6 +6696,8 @@ The determinism rule is the grid's: integers once past the heightfield read, no 
 
 **Stuck.** HS5's rule is unchanged: a unit held in a queue for `stuckSeconds` with no progress gives up as before. A game with queues sets it longer, or 0.
 
+**Limits.** Neither side of a pair has priority, so two streams meeting in a gap too narrow for two units to pass jam and untangle slowly (with the default `stuckSeconds` many give up; with 0 they do all get through). And the turn and acceleration limits are applied after the solve, which assumes a velocity is taken at once, so units with low limits overlap more than the defaults do.
+
 **Cost.** `tools/bench/crowd_bench.cpp` prints microseconds a unit for the store and for the whole system at 2,000 and 5,000 units; on the shared 4-core build box of this card about 1.2 and 1.7 (not a gate, and measured on a loaded machine).
 
 **Not in it.** Formations, avoidance of anything that is not a unit or a blocked cell, priorities between units, a per-unit opt-out, a script ABI block.

@@ -93,6 +93,8 @@ Built on `cloud/bk-crowds` from `ae6bbcd` (on top of HS5), 25 December 2026, GCC
 - A unit that stands still and has nothing to do is not pushed by one that has room to go round it (the paper's reciprocity: the mover takes the avoidance early). It is pushed when the mover cannot stop or pass.
 - The pinned run shows HS5's stuck rule in a jam: at the end of its 600 ticks, 190 of the 333 units with the default patience (1.5 s) had given up (167 units are exempt so that the jam keeps moving). See the owner decision.
 - The store files the units by cell anew each solve from the positions; it shares no grid with the game.
+- **Chokepoints jam (review).** Reciprocal avoidance gives neither side priority, so two streams meeting in a gap too narrow for two units to pass lock up and untangle slowly. With 12 units each way through a gap one cell wide, 10 of 24 are across and 14 have given up with the default `stuckSeconds`; with `stuckSeconds` 0 all 24 get across, within about 200 s (without the crowd, where units overlap, within 60 s). One stream alone goes through (12 of 12, one gives up). `test_crowd` holds that two streams clear in the end; priorities or yielding are an owner decision.
+- **Turn and acceleration limits come after the solve (review).** ORCA assumes a unit takes its new velocity at once, so a unit that cannot (a low `maxAcceleration` or `maxTurnRate`) overlaps more: two groups of 20 crossing came within 0.93 of their radii's sum at the default limits and 0.66 with `maxAcceleration` 4, and deeper in harsher cases. Constraining the solve to what a unit can reach is not done.
 
 ### Seen to fail first, and controls
 

@@ -18,6 +18,7 @@
 #include "core/NavClearance.hpp"
 #include "core/NavCostMap.hpp"
 #include "core/NavGrid.hpp"
+#include "core/NavSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
@@ -1089,6 +1090,40 @@ static void testACrowdGoesThroughAGap() {
     }
 }
 
+// Two streams meeting in a gap one cell wide, too narrow for two to pass: the avoidance has no priorities, so it jams (a documented limit, see
+// card HS6), but units that never give up do all get through in the end.
+static void testTwoStreamsThroughANarrowGapClearInTheEnd() {
+    Park park(30, 15, true);
+    for (uint32_t y = 0; y < 15; ++y) {
+        if (y != 7) CHECK(park.grid.SetCost(15, y, NavGrid::kBlocked));
+    }
+    const auto send = [&park](float x, float z, float goalX) {
+        const entt::entity unit = park.add({x, z});
+        park.registry.get<NavAgentComponent>(unit).stuckSeconds = 0.0f;
+        const NavRoute route = NavSystem::FindRoute(park.grid, park.world.bounds, {x, 0, z}, {goalX, 0, z});
+        CHECK(route.found);
+        CHECK(NavAgentSystem::FollowPath(park.registry, unit, route.waypoints));
+        return unit;
+    };
+    std::vector<entt::entity> leftward;
+    std::vector<entt::entity> rightward;
+    for (int i = 0; i < 12; ++i) {
+        const float x = 3.5f + static_cast<float>(i % 3) * 1.2f;
+        const float z = 3.5f + static_cast<float>(i / 3) * 2.0f;
+        const float back = static_cast<float>(i % 3);
+        rightward.push_back(send(x, z, 26.5f - back));
+        leftward.push_back(send(30.0f - x, z, 3.5f + back));
+    }
+    const auto across = [&park, &rightward, &leftward] {
+        int count = 0;
+        for (const entt::entity unit : rightward) count += park.at(unit).x > 16.0f ? 1 : 0;
+        for (const entt::entity unit : leftward) count += park.at(unit).x < 15.0f ? 1 : 0;
+        return count;
+    };
+    for (int t = 0; t < 6000 && across() < 24; ++t) park.tick();
+    CHECK_EQ(across(), 24);
+}
+
 // A unit with nobody and nothing near moves as it did before there was a crowd, to the bit.
 static void testALoneUnitMovesAsBefore() {
     const auto run = [](bool crowd) {
@@ -1275,6 +1310,7 @@ void runTests() {
     testAnIdleUnitMakesWayWithoutTurning();
     testTwoUnitsOnOneSpotSeparate();
     testACrowdGoesThroughAGap();
+    testTwoStreamsThroughANarrowGapClearInTheEnd();
     testALoneUnitMovesAsBefore();
     testThePinnedRunAtThreePoolSizes();
     testARecordedCrowdReplays();

@@ -14,6 +14,10 @@
 // velocities it may take, and it takes the one nearest the velocity it wants. NavAgentSystem uses it (NavAgentWorld::crowd); it is also usable
 // on its own, over any points with a radius.
 //
+// WHAT IT DOES NOT DO. Neither side of a pair has priority, so two streams meeting in a gap too narrow for two to pass jam and untangle slowly.
+// It assumes a unit takes the velocity it is given at once: a caller that limits acceleration or turning afterwards (NavAgentSystem does) lets
+// units overlap, the more the lower the limits.
+//
 // PLANAR. Positions and velocities are glm::vec2 in the plane the caller moves in (world x and z on an XZ ground, x and y on an XY one), as
 // core/Steering.hpp has them.
 //
