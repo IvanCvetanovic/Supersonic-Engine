@@ -1068,8 +1068,11 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
             renderable.surfaceShaderID = surfaces->Resolve(materialComponent->surfaceShaderPath, variant);
         }
 
-        // A soil blend (HK11) takes all five slots, so it is resolved in place of the material's own maps.
-        renderable.soilBlended = materialComponent && UsesSoilBlend(*materialComponent, renderable.surfaceShaderID, skinned);
+        // A soil blend (HK11) takes all five slots, so it is resolved in place of the material's own maps. Not on a mesh of several surfaces, each of which
+        // draws its file's own maps: there the block leaves the slots, and so the sampler and the cut-out shadow, as they are without it.
+        const GpuMesh* ownMesh = meshes.Get(renderable.meshID);
+        const bool severalSurfaces = ownMesh != nullptr && ownMesh->sections.size() > 1;
+        renderable.soilBlended = materialComponent && !severalSurfaces && UsesSoilBlend(*materialComponent, renderable.surfaceShaderID, skinned);
 
         // Both texture paths used to be fields nothing read.
         if (const auto* material = materialComponent; material && renderable.soilBlended) {

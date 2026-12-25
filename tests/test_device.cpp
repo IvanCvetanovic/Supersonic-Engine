@@ -884,6 +884,77 @@ static void testASoilBlendTakesTheFiveSlots(DeviceFixture& f) {
     f.device->GetDevice().destroyDescriptorSetLayout(layout);
 }
 
+// HK11: a mesh of several surfaces draws each with its file's own maps, so a soil block on one does nothing: the slots, the sampler and the shadow are
+// those of the same entity without it. A cut-out entity keeps the cut in its shadow, and a clamped one stays clamped.
+static void testASoilBlockDoesNothingToAMeshOfSeveralSurfaces(DeviceFixture& f) {
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+        entt::registry registry;
+
+        const std::string several = "tests/fixtures/lod_mid.gltf";
+        const auto ground = [&](const std::string& file, bool block) {
+            const entt::entity entity = registry.create();
+            registry.emplace<TransformComponent>(entity);
+            MeshComponent& mesh = registry.emplace<MeshComponent>(entity);
+            mesh.primitiveType = "Cube";
+            mesh.filePath = file;
+            registry.emplace<RenderableComponent>(entity);
+            MaterialComponent& material = registry.emplace<MaterialComponent>(entity);
+            material.albedoTexturePath = "assets/textures/floor_tiles.png";
+            material.clampToEdge = true;
+            material.alphaCutoff = 0.5f;
+            material.soilBlend.enabled = block;
+            material.soilBlend.weightMapPath = "assets/textures/uv_grid.png";
+            material.soilBlend.soilAPath = "assets/textures/spark.png";
+            return entity;
+        };
+        const auto slots = [&](entt::entity e) {
+            const RenderableComponent& r = registry.get<RenderableComponent>(e);
+            return std::array<uint32_t, 5>{r.albedoTextureID, r.normalTextureID, r.ormTextureID, r.overlayTextureID, r.glossTextureID};
+        };
+        const entt::entity with = ground(several, true);
+        const entt::entity without = ground(several, false);
+        TransformSystem::UpdateWorldTransforms(registry);
+        RenderSystem::SyncResources(registry, meshes, textures);
+
+        const GpuMesh* mesh = meshes.Get(registry.get<RenderableComponent>(with).meshID);
+        CHECK_MSG(mesh != nullptr && mesh->sections.size() == 2, "the model has two surfaces");
+        CHECK_MSG(!registry.get<RenderableComponent>(with).soilBlended && slots(with) == slots(without), "the block takes no slot");
+
+        RenderSystem::Stats stats;
+        std::vector<RenderSystem::OpaqueDraw> opaque;
+        std::vector<RenderSystem::TransparentDraw> blendedDraws;
+        const Frustum everything = Frustum::FromMatrix(glm::orthoRH_ZO(-1000.0f, 1000.0f, -1000.0f, 1000.0f, -1000.0f, 1000.0f));
+        RenderSystem::GatherDraws(registry, meshes, everything, glm::vec3(0.0f), stats, opaque, blendedDraws);
+        CHECK_EQ(opaque.size(), size_t{2});
+        for (const auto& draw : opaque) CHECK_MSG(draw.clampToEdge, "the material's sampler is kept, since no soil is sampled");
+
+        std::vector<RenderSystem::ShadowCaster> casters;
+        RenderSystem::GatherShadowCasters(registry, meshes, textures, casters);
+        CHECK_EQ(casters.size(), size_t{2});
+        for (const RenderSystem::ShadowCaster& caster : casters) {
+            CHECK_MSG(caster.alphaCutoff == 0.5f && caster.materialSet, "a cut-out entity casts its cut, as it does without the block");
+        }
+
+        // A ground of one surface that is given a model of several hands the slots back, and takes them again when it goes back.
+        const entt::entity one = ground("", true);
+        TransformSystem::UpdateWorldTransforms(registry);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(registry.get<RenderableComponent>(one).soilBlended, "a mesh of one surface is blended");
+        registry.get<MeshComponent>(one).filePath = several;
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(!registry.get<RenderableComponent>(one).soilBlended && slots(one) == slots(without), "not once the model has several");
+        registry.get<MeshComponent>(one).filePath.clear();
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(registry.get<RenderableComponent>(one).soilBlended, "and again once it has one");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
 // HK9: A DRAW THAT NAMES NO SURFACE SHADER WRITES THE RECORD IT WROTE BEFORE. The digests were taken with the gather and the record builder as they stood
 // before this item (the builder only moved, out of RenderSystem.cpp's anonymous namespace), over every draw of the two reference scenes, expanded by
 // section as the pass expands them. A digest covers what the material decides (colour, factors, emission, flags, probe, skin); the model matrix is
@@ -2836,6 +2907,7 @@ int main() {
     testTheReferenceScenesWriteTheRecordsTheyWroteBefore(*fixture);
     testAnEmissiveMapTakesTheOverlaySlotOfALitSurface(*fixture);
     testASoilBlendTakesTheFiveSlots(*fixture);
+    testASoilBlockDoesNothingToAMeshOfSeveralSurfaces(*fixture);
     testARefusedUploadDoesNotStealTheFallbackImage(*fixture);
     testAReplacedMeshKeepsItsId(*fixture);
     testAHostVisibleMeshIsWrittenWithoutWaitingOnTheQueue(*fixture);

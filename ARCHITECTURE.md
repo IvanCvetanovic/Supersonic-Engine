@@ -796,9 +796,14 @@ scene set has no lit surface, so it has no emissive map either.
 
 **Blended soils** (`MaterialComponent::soilBlend`, HK11) take all five slots
 instead. On a LIT surface, not skinned, drawn by the stock shader, whose block
-is on and names a weight map (`RenderSystem::UsesSoilBlend`), the sync loads
-the weight map as DATA into binding 0 and soils A to D as colour into bindings
-1 to 4 (`soilBlended`), and `BuildRecord` sets `PushConstantData::kSoilBlend`
+is on and names a weight map (`RenderSystem::UsesSoilBlend`), and on a mesh of
+one surface, the sync loads the weight map as DATA into binding 0 and soils A to
+D as colour into bindings 1 to 4 (`soilBlended`). A mesh of several surfaces
+draws each with its file's maps and ignores the block: its sampler and its
+cut-out shadow are those of the same entity without it. A level of detail of
+several surfaces on a blended ground draws its file's maps too, with a repeating
+sampler and a solid shadow, as the ground's own mesh decides the block.
+`BuildRecord` sets `PushConstantData::kSoilBlend`
 (bit 29) with the soil scale in `skinJointCount` as a float's bits, the UV slot
 cleared and no cut-out; the set repeats, and the shadow caster is solid.
 `shader.frag`'s `soilAlbedo` is `core/SoilBlend.hpp` on the GPU: the weight

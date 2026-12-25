@@ -636,7 +636,8 @@ public:
     static bool UsesEmissiveMap(const MaterialComponent& material, uint32_t surfaceShader);
 
     // Whether a draw of `material` made with the surface shader `surfaceShader` (0 for the stock one), skinned or not, takes its soil blend into the
-    // five map slots (HK11): the block is on and names a weight map, the material is lit, the draw is the stock shader's and it is not skinned.
+    // five map slots (HK11): the block is on and names a weight map, the material is lit, the draw is the stock shader's and it is not skinned. The sync
+    // also requires the mesh to be of one surface, which this function cannot know: a mesh of several draws each with its file's maps.
     static bool UsesSoilBlend(const MaterialComponent& material, uint32_t surfaceShader, bool skinned);
 
     // The 128 bytes one draw writes into the instance buffer: the model matrix,
