@@ -1053,6 +1053,17 @@ One merged list, deduplicated, with the handoff codes that say it. "Not stated" 
 - S2's mutants README records two survivors dismissed by narrowing the sweep's range and not answered (`ComponentCodec`'s `AllowSleep` and a box's `Center`), and its 105-defect run was made before the last edits of seven suites; the review pass re-ran 44 mutants of what it changed (S2). S35's sweep leaves 62 statements, each with a reason, and the Inspector's sections and the Import popup were not swept (ImGui) (S35).
 - Round 2's `physics_bench` comparisons are same-machine ones (each tree against its parent); whether an MSVC value other than the cloud's is a finding stays Section 5's question, and `tiles` joins the lines that are recorded and not judged (S2, S35).
 
+#### HP8, ragdolls (branch `cloud/bk-physics`)
+
+Card: [HP8.md](2026-11-27-plan/cards/HP8.md). No scene ragdolls a character by itself: activation is a C++ call (`RagdollSystem::Activate`), and the repository holds no humanoid model, so the person rows use a game's own character.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HP8.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_ragdoll`, `test_physics`, `test_checkpoint`, `test_assetwatcher`, `test_simdriver`, `test_determinism`, `test_statebreakdown`, `test_hitboxes`, `test_simanimation`, `test_animgraph`, `test_savegame` | No warning, 0 failures; `test_ragdoll` 617 checks (floor 595). A check that differs from GCC's is a finding about floating point to report, not a value to move |
+| [ ] | one laptop | person | BK.HP8.02: a humanoid glTF with a skeleton and a `Simulated` animator: Add Component > Ragdoll, and in a layer's `OnFixedUpdate` call `RagdollSystem::Activate` with an impulse on a key press | It falls like a body: no joint pulls apart to the eye, no limb stays through the floor, it settles within a few seconds and stays still, and after it freezes the pose holds |
+| [ ] | one laptop | person | BK.HP8.03: the same character: "Write Generated Definition", change a swing limit and a mass in the file, ragdoll again | The file is beside the model and the change shows without restarting |
+| [ ] | one laptop | person | BK.HP8.04: ten ragdolls within a few seconds (past the cap of 96 bodies), then twenty; watch the frame and physics times | The oldest freeze as new ones spawn; record the physics ms per frame at six live ragdolls |
+
 ## 5. Decisions waiting for the owner
 
 Merged and deduplicated. Every one has a default in force that the code or the plan took, so silence blocks nothing unless the row says otherwise. Marked raised here means this queue raises it and no handoff does.
@@ -1395,6 +1406,14 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP12: a piercing projectile and a compound | As built: it passes the whole body once. Other way: each part counts as a wall of its own, as tile cells do. | [HP12](2026-11-27-plan/cards/HP12.md) |
 | HP12: the cap on parts | As built: 32 used, the rest ignored. Other way: no cap, or a larger one. | [HP12](2026-11-27-plan/cards/HP12.md) |
 | HP12: the row's universal against platformer question | As built: nothing specific to either; one component any game may use. | [HP12](2026-11-27-plan/cards/HP12.md) |
+| HP8: is a ragdoll simulation or picture? | As built: simulation bodies, hashed, replayed and able to block the way. Other way: cosmetic bodies on the frame clock (HP4's path), cheaper and unseen by game logic. | [HP8](2026-11-27-plan/cards/HP8.md) |
+| HP8: how the limits hold | As built: one circular cone and a twist range, soft (a 12 Hz spring) on spawned ragdolls; a spawn pose past a limit widens that limit. Other way: hard stops (which pulled joints of a heap apart by 15 to 25 cm in the cloud's runs), or an elliptical cone. | [HP8](2026-11-27-plan/cards/HP8.md) |
+| HP8: what happens at rest | As built: one still for a second is put to sleep, one asleep for 2 s is frozen: the pose is kept and the bodies destroyed, so it cannot be woken or pushed. Other way: keep the bodies so that a later hit moves a corpse. | [HP8](2026-11-27-plan/cards/HP8.md) |
+| HP8: the body cap | As built: 96 live bodies, the oldest ragdoll frozen first. Other way: refuse a new one, or remove the oldest. | [HP8](2026-11-27-plan/cards/HP8.md) |
+| HP8: self collision | As built: off inside one ragdoll. Other way: on except parent and child, or per pair from the definition. | [HP8](2026-11-27-plan/cards/HP8.md) |
+| HP8: a ragdoll in a Gameplay save slot | As built: not kept; its bodies are destroyed on the first tick and the character returns with a stopped animator. Other way: the slot keeps the frozen pose. | [HP8](2026-11-27-plan/cards/HP8.md) |
+| HP8: blending and a script call | As built: none; a ragdoll starts at once from C++. Other way: a blend time from the animation into the bodies, and an ABI call. | [HP8](2026-11-27-plan/cards/HP8.md) |
+| HP8: which joint is a motion root | As built: a parentless joint whose one child branches and is nearer its own children than the root gets no body. Other way: the definition file or the rig's sidecar says which. | [HP8](2026-11-27-plan/cards/HP8.md) |
 
 ## 6. What the cloud already ran
 

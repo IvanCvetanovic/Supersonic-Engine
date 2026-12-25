@@ -7,6 +7,7 @@
 #include "core/EntityIds.hpp"
 #include "core/Joints.hpp"
 #include "core/AnimationLibrary.hpp"
+#include "core/Activation.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/Ragdoll.hpp"
 #include "core/RagdollSystem.hpp"
@@ -1047,6 +1048,22 @@ void testLimbsDoNotCollideAndACharacterThatGoesTakesItsBodies() {
     CHECK_EQ(allBones(town), 15u);
 }
 
+void testASwitchedOffCharactersRagdollIsFrozen() {
+    Town town;
+    found(town);
+    const entt::entity off = person(town, glm::vec3(0.0f, 0.5f, 0.0f));
+    const entt::entity on = person(town, glm::vec3(4.0f, 0.5f, 0.0f));
+    CHECK(RagdollSystem::Activate(town.registry, off));
+    CHECK(RagdollSystem::Activate(town.registry, on));
+    run(town, 5);
+    Activation::SetActive(town.registry, off, false);
+    run(town, 1);
+    const auto& state = town.registry.get<RagdollStateComponent>(off);
+    CHECK_MSG(state.frozen && bodiesOf(town, off) == 0u, "no bodies keep falling and colliding for a character that is switched off");
+    CHECK(!state.frozenPose.empty());
+    CHECK_MSG(!town.registry.get<RagdollStateComponent>(on).frozen && bodiesOf(town, on) == 15u, "CONTROL: the one still on keeps its bodies");
+}
+
 // ---- saving, hashing and scenes --------------------------------------------------------------------------------------------------
 
 namespace fs = std::filesystem;
@@ -1434,6 +1451,7 @@ static void runTests() {
     testASleepingRagdollIsFrozen();
     testTheCapFreezesTheOldest();
     testLimbsDoNotCollideAndACharacterThatGoesTakesItsBodies();
+    testASwitchedOffCharactersRagdollIsFrozen();
     testARuntimeSlotCarriesARagdoll();
     testTheHashSeesTheRagdoll();
     testTheCodecCarriesARagdollComponent();
@@ -1442,4 +1460,4 @@ static void runTests() {
     testTheInspectorShowsARagdollAndAFrameChangesNothing();
 }
 
-TEST_MAIN("test_ragdoll", 20)
+TEST_MAIN("test_ragdoll", 595)

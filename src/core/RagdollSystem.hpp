@@ -11,7 +11,7 @@
 //
 // THE PICTURE and every tick-side reader of a joint follow the bodies (ModelPose): a bone's joint comes from its body, every other joint hangs
 // from its parent as it did at the spawn. A ragdoll that has lain asleep for `freezeAfter` seconds is FROZEN: its pose is kept and its bodies are
-// destroyed. So is the oldest one when a new one would pass RagdollSettings::maxBodies.
+// destroyed. So is the oldest one when a new one would pass RagdollSettings::maxBodies, and one whose character is switched off (Activation).
 
 #include "core/Components.hpp"
 #include "core/Ragdoll.hpp"
@@ -141,7 +141,7 @@ public:
     static bool ModelPose(entt::registry& registry, entt::entity character, const Skeleton& skeleton, std::vector<glm::mat4>& out);
 
     // In the tick's physics step, after the solver: bodies of a character that is gone are destroyed, and a ragdoll that has lain asleep long
-    // enough is frozen. Nothing at all in a registry with no ragdoll.
+    // enough, or whose character is switched off, is frozen. Nothing at all in a registry with no ragdoll.
     static void Tick(entt::registry& registry, float tickSeconds);
 };
 

@@ -53,3 +53,35 @@ A cone-twist joint, a ragdoll definition made from a skeleton, a spawner with a 
 - Self-collision inside one ragdoll is off; a frozen ragdoll has no bodies, so it blocks nothing.
 
 **Not built**: blend-to-ragdoll, a script call, partial (upper body only) ragdolls, per-bone editing in the editor (the JSON file is edited by hand).
+
+## As built
+
+Design points 1 to 8 with the differences below. A registry with no ragdoll and no cone-twist joint is stepped and hashed as before: the replay pins and `physics_bench`'s checksums are as they were.
+
+### Where it differs
+
+- **Settling took three changes the design did not have.** Hard limits pulled a heap's joints apart by 15 to 25 cm and left some of 12 pushes moving for good; so the spawner makes the limits soft (12 Hz, critically damped, `RagdollComponent::limitFrequency`), moves the bodies after the solve (`integrateAfterSolve`, which alone held the joints to millimetres), and puts to sleep itself a ragdoll that has not moved 5 cm in a second (`restDistance`), because a creeping heap never passes the physics' own sleeping. An authored `ConeTwist` joint keeps hard stops. `angularDamping` of 1 or more zeroes the spin every step and was found to make a heap jitter; ragdoll bodies use 0.8.
+- The velocity comes from the activation or the character's rigid body; a character controller stores none.
+- A motion root (a parentless joint whose only child branches) gets no body, found on a rig whose root sits between the feet.
+- A limit the spawn pose already breaks is widened to it.
+- A scene switch keeps the bodies of a kept character by adding them to the kept set, not by rewriting references: entity handles are stable through a switch.
+- A scene file holds a marker (`"RagdollBody"`) on each body; a body loaded without its owner (a Gameplay slot) is destroyed on the first tick.
+- The pose pass poses a ragdolled entity with or without an animator, in its own pass.
+- A character that is switched off has its ragdoll frozen at the next tick, so its bodies do not go on falling unseen.
+
+### Measured (GCC 13.3, Release)
+
+The test humanoid (15 bodies) pushed six ways and upright comes to rest within 30 s; its capsules' lowest point at rest is within 5 mm of the floor (the deepest mid-fall penetration was 13 mm), the worst joint separation over the run 0.15 m (under 5 cm at rest), the swing past the cone at most 9 degrees (soft limits). Controls: without limits the swing passes 30 degrees, with no collision mask it falls through, with `restDistance` 0 some heap stays awake.
+
+### Seen to fail first, and controls
+
+Each step's tests were run before their code (the persistence tests gave 29 failures first, the inspector's section was checked by taking it out: two failures). Controls in the suite: the same arm without limits swings to the bottom and a spun one keeps turning; a lower `minBoneFraction` adds the hands; a different impulse gives a different hash; with room nobody is frozen; an unmoving `freezeAfter` 0 keeps its bodies; a Gameplay slot does not resume and leaves no body; a non-ragdoll draws its clip; a changed definition file changes the hash.
+
+### Checks run at the tip
+
+`test_ragdoll` 617 checks (floor 595). The replay pins (`MainScene`, `SupersonicHeadless`) and the `physics_bench` checksums equal the recorded ones; `tools/check.sh docs` and the tick step check pass. A full ctest and a full `WERROR` build of all targets: see the lane's report. Not run: `tools/check.sh corpus`, MSVC, Clang (the integration gate and queue rows BK.HP8.01 to .04).
+
+### Left
+
+Blend-to-ragdoll, a script ABI call (no minor taken), partial ragdolls, motors, per-limb self collision, editing bones in the editor, an elliptical cone.
+

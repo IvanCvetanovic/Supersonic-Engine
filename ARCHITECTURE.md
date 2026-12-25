@@ -2865,13 +2865,14 @@ Before this nothing did, so a door, a rope bridge, a ragdoll limb and a
 suspension arm all had to be faked by a script writing transforms — which is not
 a physical object, it is a body that ignores everything it touches.
 
-Three types, from two primitives:
+The types, from two primitives and two angle limits:
 
 | Type | What it removes | What it is for |
 |---|---|---|
 | Point | three linear degrees of freedom: the two anchors must coincide | a ragdoll shoulder, a pendulum free to spin as it swings |
 | Distance | **one**: the anchors must stay a given distance apart | a rope, a chain link, a pendulum that swings |
 | Hinge | Point, plus the two rotational degrees of freedom that are not the axis | a door, a wheel, a lid |
+| Cone twist | Point, and it stops the bone leaving a cone about the parent's axis (swing) or turning about itself past a range (twist). A soft limit (`useSpring`) yields like a spring in the velocity pass alone | a shoulder, a hip, a neck: the limbs of a ragdoll (8p) |
 
 The one degree of freedom is what makes Distance a different thing from Point
 rather than a weaker one. Everything perpendicular to the line is left
@@ -5846,7 +5847,7 @@ An animator plays one clip and cross-fades to the next when its name changes. A 
 
 The sample is `tests/smoke/animgraph.scene` with `animgraph.animgraph`: two bending bars, one on the tick, each going round two states with a masked layer over the upper bone.
 
-Not built: interrupting a cross-fade, sub-state machines, per-transition curves, layers that keep each other's phase, root motion from a graph, and ragdoll. (Root motion for a clip-driven animator, and inverse kinematics, are 8o.)
+Not built: interrupting a cross-fade, sub-state machines, per-transition curves, layers that keep each other's phase and root motion from a graph. (Root motion for a clip-driven animator, and inverse kinematics, are 8o; ragdolls, without a blend from animation, are 8p.)
 
 ### 8o. Root motion and inverse kinematics (HP6)
 
@@ -5877,6 +5878,24 @@ Two opt-in things, on two sides of the tick.
 | Sockets | Follow the drawn pose. A target, and an entity with chains, that rides a socket is read where the picture has it (between frames the world matrices are the transform pass's): a socket on the character being solved from the pose as it is being solved, one on another from its last drawn pose |
 
 There is no script ABI for either, no smoothing over time, no alignment of a foot to the slope, and no chain longer than two bones. The sample is `tests/smoke/rootmotion_ik.scene`: a bar moved by its root and looking at a cube, beside a plain one.
+
+### 8p. Ragdolls (HP8)
+
+A skinned character whose joints are moved by bodies (`core/RagdollSystem.hpp`, `core/Ragdoll.hpp`). A game calls `RagdollSystem::Activate` from a layer or a script's side of the tick; there is no component that does it by itself and no script ABI call.
+
+**The definition** says which joints get a body, its shape (a capsule or a box), mass and limits. Empty `definitionPath`: `Ragdoll::Generate` makes it from the rig's rest pose (a body for each joint with a child far enough, a capsule along one child or a box round several; a motion root gets none; `+ - * /` and `sqrt` alone, so one rig is one definition everywhere). Else a JSON file of the same fields (the header says the format); the inspector writes the generated one beside the model to be tuned. `RagdollLibrary` reads each once, keeps the last that loaded, and is told of an edit by the asset watcher.
+
+**The bodies are simulation bodies.** A transform, a rigid body (`integrateAfterSolve`, so the joints stay close), a collider, a cone-twist joint to the parent's body and `RagdollBoneComponent`. They are hashed, replayed and checkpointed like any others, do not collide with each other (`selfCollide` turns that on) or with the character, and stop the character's animator. Activation gives them the velocity and impulse asked for (else the character's rigid body's). The character's own collider, controller and movers (a NavAgent, a path follower) are not touched: a game that must not have a dead man stand in the way, or walk its corpse along, removes them. A frozen pose is in the character's space and moves with it.
+
+**The pose it starts in** is, in order, the model matrices the caller passes, else the simulated animator's (8l, 8n), else the rest pose. The frame clock's animator is never read: it is not a function of the tick.
+
+**The pose follows the bodies.** `RagdollSystem::ModelPose` puts each bone's joint where its body carries it and every other joint where it hung from its parent at the spawn. The frame's pose pass draws a ragdoll from it (with or without an animator) and widens the render bounds; the tick's joint readers (`SimAnimationSystem::JointModelMatrices`, hence hit zones and `JointWorld`) answer from it too.
+
+**Coming to rest.** A heap of jointed bodies creeps at speeds the physics' own sleeping does not pass over, so the system puts one to sleep that has not moved `restDistance` (0.05 m) in a second, and wakes it again when anything wakes one of its bodies. One asleep for `freezeAfter` (2 s) is **frozen**: the pose is kept and the bodies destroyed. `RagdollSettings::maxBodies` (96) caps the live bodies; a new ragdoll that would pass it freezes the oldest first, and one with more bones than the cap is refused. A character that is switched off (3d) has its ragdoll frozen at the next tick. `Deactivate` removes the bodies and gives the animator back.
+
+**Saving and switching.** A Runtime checkpoint carries the running state and resumes bit for bit. A Gameplay slot does not: its bodies are destroyed on the first tick and the character comes back as itself, its animator stopped. A scene switch keeps the bodies of a kept character.
+
+Not built: blending from an animation into a ragdoll or back, self-collision that knows which limbs touch at rest, per-limb ignore, a limit cone that is not circular, motors (a ragdoll that tries to stand), and a script ABI call.
 
 ### 9. Game runtime and packaging
 

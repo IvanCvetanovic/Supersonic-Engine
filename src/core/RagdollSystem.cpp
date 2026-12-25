@@ -1,5 +1,6 @@
 #include "core/RagdollSystem.hpp"
 
+#include "core/Activation.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Joints.hpp"
@@ -529,6 +530,10 @@ void RagdollSystem::Tick(entt::registry& registry, float tickSeconds) {
     std::vector<entt::entity> due;
     for (const auto [character, state] : registry.view<RagdollStateComponent>().each()) {
         if (state.frozen) continue;
+        if (!Activation::IsActive(registry, character)) {  // its bodies would go on falling and colliding unseen
+            due.push_back(character);
+            continue;
+        }
         const auto* authored = registry.try_get<RagdollComponent>(character);
         const RagdollComponent settings = authored != nullptr ? *authored : RagdollComponent{};
         rest(registry, state, settings.restDistance, tickSeconds);
