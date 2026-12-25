@@ -929,6 +929,147 @@ void testASessionWithSettingsThatCannotWorkSaysSo() {
     CHECK(!build([](TurnConfig& c) { c.link.playerCount = 1; })->Valid());
 }
 
+// ---- what the players agree on ------------------------------------------------------------------------------------------------
+
+// The first turn start at or after `from` where `values` satisfies `want`, on peer 0; ~0 for none.
+template <typename T>
+uint64_t firstWhere(const std::map<uint64_t, T>& values, const std::function<bool(const T&)>& want) {
+    for (const auto& [tick, value] : values)
+        if (want(value)) return tick;
+    return ~uint64_t{0};
+}
+
+void testPauseSpeedAndDelayTakeEffectAtTheSameTickOnEveryPeer() {
+    Match match("agreed", setupOf(3, "wifi"));
+    match.bot = movingBot;
+    CHECK(match.runTo(60));
+    CHECK(match.at(1).turns->Pause());
+    CHECK(match.runTo(180));
+    CHECK(match.at(2).turns->Resume());
+    CHECK(match.runTo(240));
+    CHECK(match.at(1).turns->SetSpeed(2.0f));
+    CHECK(match.runTo(320));
+    CHECK(match.at(0).turns->SetDelay(4));
+    CHECK(match.runTo(720));
+    CHECK(match.firstDifference({0, 1, 2}, 720) == ~uint64_t{0});
+
+    const Seen& seen = *match.at(0).seen;
+    const uint64_t held = firstWhere<bool>(seen.held, [](const bool& v) { return v; });
+    CHECK_MSG(held != ~uint64_t{0} && held >= 60, "the match was paused: from tick " + std::to_string(held));
+    uint64_t resumed = ~uint64_t{0};
+    for (const auto& [tick, v] : seen.held)
+        if (tick > held && !v) {
+            resumed = tick;
+            break;
+        }
+    CHECK_MSG(resumed != ~uint64_t{0} && resumed >= 180, "and let go: at tick " + std::to_string(resumed));
+    for (int i = 1; i < 3; ++i) CHECK(match.at(i).seen->held == seen.held);
+
+    const uint64_t fast = firstWhere<float>(seen.scale, [](const float& v) { return v == 2.0f; });
+    CHECK_MSG(fast != ~uint64_t{0} && fast >= 240, "the speed changed: at tick " + std::to_string(fast));
+    for (int i = 1; i < 3; ++i) CHECK(match.at(i).seen->scale == seen.scale);
+
+    for (int i = 0; i < 3; ++i) CHECK_EQ(match.at(i).turns->DelayTurns(), 4u);
+    // The orders said after the delay changed are carried out four turns after their own.
+    size_t after = 0;
+    for (const auto& [tick, c] : seen.executed) {
+        if (tick < 420 || c.type != static_cast<uint8_t>(CommandType::Move)) continue;
+        const uint64_t said = match.at(c.player).submitted.at(c.sequence);
+        if (said < 420 / 6) continue;
+        ++after;
+        CHECK_EQ(tick / 6, said + 5);
+    }
+    CHECK(after > 0);
+}
+
+void testTheHostsSeedReachesEveryPlayer() {
+    const auto draws = [](uint64_t seed, const char* name) {
+        MatchSetup setup = setupOf(2, "wifi");
+        setup.each = [seed](int slot, TurnConfig& c) {
+            if (slot == 0) c.seed = seed;
+            else c.seed = seed + 99;   // a joiner's is not the match's
+        };
+        Match match(name, setup);
+        CHECK(match.runTo(60));
+        CHECK(match.at(0).seen->draws == match.at(1).seen->draws);
+        CHECK_EQ(RandomService::Get(match.at(1).host->Registry()).RootSeed(), seed);
+        return match.at(0).seen->draws;
+    };
+    const auto one = draws(0xABCDEF0123456789ull, "seed1");
+    const auto other = draws(42, "seed2");
+    CHECK_MSG(one != other, "a different seed is a different match");
+}
+
+// The lone replay of peer 0's log: its turn-start hashes, and whether the log was reproduced.
+struct Replayed {
+    Seen seen;
+    bool reproduced{false};
+    uint64_t divergedAt{0};
+    std::string why;
+    std::unique_ptr<SimulationHost> host;
+};
+
+Replayed replayOf(Match& match, const CommandRecording& recording) {
+    Replayed out;
+    CommandSession replay;
+    replay.StartReplay(recording);
+    restProcess();
+    out.host = makeHost(match.scene);
+    auto layer = std::make_unique<MatchLayer>();
+    layer->log = &replay;
+    layer->ticksPerTurn = 6;
+    layer->ids = &match.ids;
+    std::shared_ptr<Seen> seen = layer->seen;
+    out.host->PushLayer(std::move(layer));
+    // A sixteenth of a tick's time a frame, so that no speed can make two ticks in one.
+    while (out.host->Tick() < recording.ticks) out.host->RunFrame(out.host->Step() / 16.0f);
+    replay.Finish(out.host->Registry());
+    out.seen = *seen;
+    out.reproduced = replay.Reproduced();
+    out.divergedAt = replay.DivergedAt();
+    out.why = replay.Why();
+    return out;
+}
+
+void testTheMatchIsItsCommandLog() {
+    MatchSetup setup = setupOf(3, "congested");
+    setup.each = [](int slot, TurnConfig& c) {
+        if (slot == 0) c.seed = 7;
+    };
+    Match match("log", setup);
+    match.bot = movingBot;
+    CHECK(match.runTo(60));
+    CHECK(match.at(2).turns->Pause());
+    CHECK(match.runTo(150));
+    CHECK(match.at(1).turns->Resume());
+    CHECK(match.at(1).turns->SetSpeed(4.0f));
+    CHECK(match.runTo(600));
+    match.at(0).log->Finish(match.at(0).host->Registry());
+    const CommandRecording recording = match.at(0).log->Log();
+    CHECK(recording.commands.size() > 10);
+
+    const Replayed replay = replayOf(match, recording);
+    CHECK_MSG(replay.reproduced, "the log plays the match: diverged at " + std::to_string(replay.divergedAt) + " " + replay.why);
+    CHECK_MSG(replay.seen.held == match.at(0).seen->held, "with its pause");
+    std::map<uint64_t, uint64_t> live;
+    for (const auto& [tick, hash] : match.at(0).seen->hashes)
+        if (tick < recording.ticks) live[tick] = hash;
+    CHECK(replay.seen.hashes == live);
+
+    // The control: one order lost from the log.
+    CommandRecording broken = recording;
+    for (auto& entry : broken.commands) {
+        auto& commands = entry.commands;
+        const auto found = std::find_if(commands.begin(), commands.end(), [](const Command& c) { return c.type == static_cast<uint8_t>(CommandType::Move); });
+        if (found != commands.end()) {
+            commands.erase(found);
+            break;
+        }
+    }
+    const Replayed parted = replayOf(match, broken);
+    CHECK_MSG(!parted.reproduced, "a log with an order lost is told apart");
+}
+
 void runTests() {
     aSilentPlayerIsDroppedForEveryoneAtOneTick(1);
     aSilentPlayerIsDroppedForEveryoneAtOneTick(0);
@@ -949,6 +1090,9 @@ void runTests() {
     testWhatAPeerCannotSayIsNothingToEveryPeer();
     testACommandTooBigForATurnIsRefusedAndAFullTurnSpills();
     testASessionWithSettingsThatCannotWorkSaysSo();
+    testPauseSpeedAndDelayTakeEffectAtTheSameTickOnEveryPeer();
+    testTheHostsSeedReachesEveryPlayer();
+    testTheMatchIsItsCommandLog();
 }
 
 TEST_MAIN("test_turnsession", 1)

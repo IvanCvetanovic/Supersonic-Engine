@@ -370,6 +370,7 @@ bool TurnSession::Submit(Command command) {
 
 void TurnSession::commit(uint64_t turn) {
     TurnPacket packet;
+    if (turn == 0 && m_config.link.localSlot == 0 && m_config.seed) packet.commands.push_back(MakeSeedCommand(*m_config.seed));
     // As many waiting commands as fit, in the order they were given; the rest wait for the next turn.
     while (!m_pending.empty() && packet.commands.size() < Commands::kMaxPerPayload) {
         packet.commands.push_back(m_pending.front());
@@ -384,7 +385,6 @@ void TurnSession::commit(uint64_t turn) {
     if (!EncodeTurnPacket(packet, m_config.ticksPerTurn, chunks)) chunks.assign(m_config.ticksPerTurn, {});
     for (std::vector<uint8_t>& chunk : chunks) m_outbox.push_back(std::move(chunk));
     ++m_counters.turnsCommitted;
-    (void)turn;
 }
 
 void TurnSession::flush() {

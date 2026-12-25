@@ -11,6 +11,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -108,6 +109,8 @@ struct TurnConfig {
     Net::LockstepConfig link;                 // the exchange's: slot, players, start tick, addresses. Its input delay and silence are the session's own and are set by it
     uint32_t ticksPerTurn{6};                 // 1 to 32; at 60 Hz, 6 is ten turns a second
     uint32_t delayTurns{2};                   // 1 and up, with ticksPerTurn * (delayTurns + 2) at most 128
+    // The match's random seed (RandomService's root), the host's: it goes to every player in turn 0 and takes effect at the start tick, before anything is drawn. A joiner's is not read.
+    std::optional<uint64_t> seed;
 };
 
 // What the run waits for, when it waits.
@@ -177,7 +180,7 @@ private:
     bool beginTick(entt::registry& registry, uint64_t runTick);
     void compose(uint64_t tick, const std::vector<std::vector<uint8_t>>& payloads);
     void assemble(uint64_t turn);
-    void commit(uint64_t turn);
+    void commit(uint64_t turn);   // says what this player wants done in `turn`
     void flush();
     uint32_t missingFor(uint64_t turn) const;
     uint32_t maxDelay() const;
