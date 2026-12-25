@@ -105,6 +105,10 @@ public:
     // Writes the aim plus the recoil into the entity's CameraComponent (yaw and pitch in degrees, the vectors with DetMath),
     // when the aim drives it. Update and Kick call it.
     static void MirrorCamera(entt::registry& registry, entt::entity entity);
+
+    // MirrorCamera for a camera that a checkpoint has just read back, which the scene's loader gave vectors made with libm: done again only where the
+    // camera's degrees are the ones the aim and the recoil give, bit for bit. A camera that stands anywhere else was not where the mirror left it.
+    static void RestoreCamera(entt::registry& registry, entt::entity entity);
 };
 
 } // namespace Supersonic

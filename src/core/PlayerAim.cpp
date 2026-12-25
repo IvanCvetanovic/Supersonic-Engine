@@ -201,6 +201,18 @@ bool PlayerAimSystem::Spread(entt::registry& registry, entt::entity entity, floa
     return true;
 }
 
+void PlayerAimSystem::RestoreCamera(entt::registry& registry, entt::entity entity) {
+    if (!registry.valid(entity)) return;
+    const auto* aim = registry.try_get<PlayerAimComponent>(entity);
+    const auto* camera = registry.try_get<CameraComponent>(entity);
+    if (aim == nullptr || camera == nullptr) return;
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    combined(*aim, registry.try_get<RecoilComponent>(entity), yaw, pitch);
+    if (camera->yaw != yaw * kDegreesPerRadian || camera->pitch != pitch * kDegreesPerRadian) return;
+    MirrorCamera(registry, entity);
+}
+
 void PlayerAimSystem::MirrorCamera(entt::registry& registry, entt::entity entity) {
     if (!registry.valid(entity)) return;
     const auto* aim = registry.try_get<PlayerAimComponent>(entity);

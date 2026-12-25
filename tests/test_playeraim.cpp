@@ -1102,6 +1102,49 @@ static void testAReplayReproducesTheShooterWithTheFeelOnOrOff() {
     restProcess();
 }
 
+// A restored slot's camera is the one that was saved, its vectors too and not only its degrees: a game may aim through them before the next Update turns the aim.
+static void testARestoredCameraHasTheVectorsItWasSavedWith() {
+    int looked = 0;
+    int different = 0;
+    for (int i = 0; i < 200; ++i) {
+        AimWorld w;
+        w.registry.emplace<RecoilComponent>(w.eye);
+        w.registry.ctx().emplace<RuntimeState::DriverHooks>(
+            RuntimeState::DriverHooks{[]() { return RuntimeState::DriverState{}; }, []() { return false; }});
+        w.aim().yaw = -kPi;
+        PlayerAimSystem::Look(w.aim(), 0.031f * static_cast<float>(i), -1.0f + 0.0101f * static_cast<float>(i));
+        CHECK(PlayerAimSystem::Kick(w.registry, w.eye, 0.0137f, -0.0071f));   // mirrors the camera
+
+        std::string why;
+        const std::string text = RuntimeState::Capture(w.registry, why);
+        Json::Value block;
+        Json::Value snapshot;
+        std::string error;
+        CHECK_MSG(!text.empty(), why);
+        if (text.empty() || !Json::Parse(text, block, error) || !Json::Parse(SceneSerializer::SerializeSnapshot(w.registry), snapshot, error)) continue;
+        const auto parsed = RuntimeState::Parse(block, snapshot, why);
+        CHECK_MSG(parsed != nullptr, why);
+        if (parsed == nullptr) continue;
+        entt::registry back;
+        EntityIds::Attach(back);
+        const SerializationResult loaded = SceneSerializer::DeserializeSnapshot(back, snapshot, true, "slot", parsed.get());
+        CHECK_MSG(loaded.ok, loaded.message);
+        RuntimeState::ApplyRegistry(back, *parsed);
+        const entt::entity eye = byTag(back, "Eye");
+        const auto* camera = eye != entt::null ? back.try_get<CameraComponent>(eye) : nullptr;
+        CHECK(camera != nullptr);
+        if (camera == nullptr) continue;
+        ++looked;
+        const CameraComponent& saved = w.camera();
+        if (!sameBits(camera->front, saved.front) || !sameBits(camera->right, saved.right) || !sameBits(camera->up, saved.up) ||
+            bits(camera->yaw) != bits(saved.yaw) || bits(camera->pitch) != bits(saved.pitch)) {
+            ++different;
+        }
+    }
+    CHECK_EQ(looked, 200);
+    CHECK_MSG(different == 0, std::to_string(different) + " of 200 restored cameras differ");
+}
+
 static void testARuntimeSlotResumesTheShooter() {
     const fs::path folder = scratch("resume");
     sg::WriteOptions write;
@@ -1181,6 +1224,7 @@ static void runTests() {
     testTheFeelRoundTripsAScene();
     testTheBobIsSnappedWithA2DRig();
     testAReplayReproducesTheShooterWithTheFeelOnOrOff();
+    testARestoredCameraHasTheVectorsItWasSavedWith();
     testARuntimeSlotResumesTheShooter();
 }
 

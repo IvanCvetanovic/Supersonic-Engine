@@ -1616,6 +1616,8 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
             recoil->quietTicks = r.quietTicks;
         }
     }
+    // After the recoil, which is part of where an aimed camera looks (PlayerAimSystem::RestoreCamera).
+    for (auto [entity, aim, camera] : registry.view<const PlayerAimComponent, const CameraComponent>().each()) PlayerAimSystem::RestoreCamera(registry, entity);
     for (const auto& [e, r] : block.rigs) {
         if (auto* rig = registry.try_get<CameraFollowComponent>(e)) {
             rig->initialised = r.initialised;

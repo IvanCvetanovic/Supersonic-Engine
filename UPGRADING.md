@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A restored slot's aimed camera has the vectors it was saved with (HP10)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a Runtime-slot restore of a camera that a `PlayerAim` drives)
+Changed:    The restore rebuilt `front`, `right` and `up` with libm from the camera's degrees, so a game that read them before the next `PlayerAimSystem::Update` got other bits than the run that was saved (122 of 200 aim angles). A camera whose degrees are the aim's and the recoil's is now mirrored again, with DetMath (`PlayerAimSystem::RestoreCamera`).
+Affects:    Only games that read those vectors on the first tick after a restore.
+To do:      Nothing.
+Fallout:    none: the vectors are not in the state hash; no hash, recording or bench checksum moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_playeraim` on GCC 13.3.
+
 ### A hull that meets a triangle of a mesh is always told so (HP11)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for a convex hull against a `MeshCollider`)
 Changed:    A hull could overlap a triangle through a side face, or with no corner over it, and get no contact (7 of 20,000 overlapping random pairs). Where the separating axes say the two meet and no touching contact was found, the part of the triangle inside the hull now gives the contacts, as deep as the axis says.
