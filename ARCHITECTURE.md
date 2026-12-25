@@ -5898,6 +5898,19 @@ Mechanism for a game that selects units; the gestures' meaning, the hotkeys and 
 | Pictures | `SelectionDraw` (`core/SelectionDraw.hpp`): rings and order lines as `WorldShapes`, a marquee as overlay lines in the world or as four `UIShapeComponent` lines on the game's own entities, mirrored for a right-to-left HUD |
 | Not built | Outlines through walls (HS20), a minimap's clicks (HS13), the commands (HS10), a script verb (no ABI block), pinch and three-finger gestures |
 
+### 8t. Visibility and fog of war (HS12)
+
+Who sees what, computed in the simulation so that hidden enemies can be gated and replayed; what a player is shown of it is a separate, unhashed step. A game opts in; nothing in the engine calls any of it, and the tick's twenty steps are unchanged (the game calls `Update` once a tick from its own layer).
+
+| | |
+|---|---|
+| Grid | `VisionGrid` (`core/VisionGrid.hpp`, pure): a ground height and a solid height per cell (whole millimetres), and per team a counter of the watchers that see each cell and an explored bit. The disc is `dx*dx + dy*dy <= r*r + r`, at most 64 cells. Line of sight is exact whole-number geometry: the ground is sampled along the major axis (a slope never hides itself), solid cells over the supercover walk (a corner touches all four, as `NavGrid::LineOfSight`), and the watcher's own footprint counts as ground to it |
+| Store | `VisionSystem` (`core/VisionSystem.hpp`): `Configure` makes it in the registry's context on a `NavBounds` grid; `Update` reads the `VisionComponent`s and `VisionBlockerComponent`s in stable-id order, adds and takes back only the masks that changed, and a moved watcher looks again when `(key + updates) % period == 0` (a new one, or another team, range or eye, at once; a removed, switched off or destroyed one gives back at once). `StampTerrain` reads heightfield terrain into the ground (XZ only), `SetWall` adds a tile map's walls |
+| Queries | `IsVisible`, `IsExplored`, `Sees` (as of the last update), `CanSee` (computed now, for AI and a shooter's perception) and `Events` (who entered or left each team's sight) |
+| State | A world term "vision" in `StateHash`, only while the store exists; `RuntimeState` carries the whole store in a `SnapshotMode::Runtime` save; a replacing scene load removes it (an additive one keeps it). A Gameplay-mode save does not carry explored memory |
+| Presentation | `core/VisionPresentation.hpp`: `FogHider` (units and their children hidden by writing `RenderableComponent::isVisible`), `ComposeFog` (an RGBA8 picture, for `UIImageStore` or a texture) and `BuildFogOverlayMesh` (a mesh that follows the ground, for `MeshRegistry::Replace`). Never hashed |
+| Not built | The scene shader sampling the fog by world position (stage 2: shader work), last-seen ghosts, vision cones, turned footprints, a script ABI block, terrain on an XY grid |
+
 ### 9. Game runtime and packaging
 
 #### The manifest

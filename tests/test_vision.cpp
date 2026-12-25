@@ -1,6 +1,7 @@
 // VISIBILITY AND FOG OF WAR (HS12, core/VisionGrid.hpp): the line of sight against two oracles (NavGrid::LineOfSight on flat ground with walls, and a brute force over every cell's
 // square on random height maps), the shapes it exists for (slopes, crests, low and high walls, a building looking out of itself), symmetry, the disc, the counters. The store
-// (core/VisionSystem.hpp): who is seen and when the events say so, the turns, the blockers, the incremental counters against a recomputation, the hash, a scene load.
+// (core/VisionSystem.hpp): who is seen and when the events say so, the turns, the blockers, the incremental counters against a recomputation, the hash, scene loads and saves, the
+// terrain as ground. The presentation (core/VisionPresentation.hpp): hidden units, the fog picture, the overlay mesh.
 
 #include "TestHarness.hpp"
 
@@ -1441,4 +1442,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_vision", 100)
+TEST_MAIN("test_vision", 7000)
