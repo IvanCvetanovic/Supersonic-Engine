@@ -3,7 +3,7 @@
 //
 // WHY THIS EXISTS. AllPasses and MainScene have one casting sun, two casting point lights, no environment, no
 // spot, no probe, no cut-out and no 2D light, so a picture gate over them says nothing about the shader paths
-// the next edits touch. tests/fixtures/ holds ten small scenes that do, and tools/fixtures.py renders them and
+// the next edits touch. tests/fixtures/ holds thirteen small scenes that do, and tools/fixtures.py renders them and
 // compares md5s. A picture is only worth gating if it is a picture OF something: a fixture whose spot light was
 // edited to not cast, or whose environment file went missing (the loader then falls back to the analytic
 // hemisphere without a word), records a different md5 and still passes every later run. So the claim each
@@ -442,6 +442,36 @@ Verdict groundDecal(entt::registry& registry) {
     return yes();
 }
 
+// HK12: a lit surface drawn by the stock shader whose emissive map has both lit and dark texels beside an emission that would show, so that the picture says where it glows.
+Verdict emissiveMap(entt::registry& registry) {
+    Verdict result = no("no lit surface with an emissive map and an emission to multiply it by");
+    registry.view<MaterialComponent, RenderableComponent>().each([&](const MaterialComponent& material, const RenderableComponent&) {
+        if (result.ok || material.unlit || !material.surfaceShaderPath.empty() || material.emissiveTexturePath.empty()) return;
+        if (material.emissiveColor == glm::vec3(0.0f) || material.emissiveStrength <= 0.0f) return;
+        int width = 0;
+        int height = 0;
+        int channels = 0;
+        unsigned char* data = stbi_load(material.emissiveTexturePath.c_str(), &width, &height, &channels, 4);
+        if (data == nullptr) {
+            result = no(material.emissiveTexturePath + " does not decode");
+            return;
+        }
+        size_t lit = 0;
+        size_t dark = 0;
+        for (int i = 0; i < width * height; ++i) {
+            const int brightest = std::max({int(data[4 * i]), int(data[4 * i + 1]), int(data[4 * i + 2])});
+            (brightest > 128 ? lit : dark)++;
+        }
+        stbi_image_free(data);
+        result = (lit > 0 && dark > 0) ? yes() : no(material.emissiveTexturePath + " glows everywhere or nowhere");
+    });
+    return result;
+}
+
+void noEmissiveMap(entt::registry& registry) {
+    registry.view<MaterialComponent>().each([](MaterialComponent& material) { material.emissiveTexturePath.clear(); });
+}
+
 const std::vector<TagDefinition>& tags() {
     static const std::vector<TagDefinition> table = {
         {"spot-shadow", spotShadow, unspot, true},
@@ -459,6 +489,7 @@ const std::vector<TagDefinition>& tags() {
         {"skin-crowd", skinCrowd, thinTheCrowd, true},
         {"lod", lodLevels, noLevels, true},
         {"decal-ground", groundDecal, noGroundBias, true},
+        {"emissive-map", emissiveMap, noEmissiveMap, true},
     };
     return table;
 }
@@ -497,7 +528,7 @@ void testTheCatalogueIsWellFormed(const std::vector<Entry>& entries) {
         }
     }
     CHECK_EQ(references, size_t{2});
-    CHECK_MSG(fixtures == 12, "twelve fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels; HK10's decal)");
+    CHECK_MSG(fixtures == 13, "thirteen fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels; HK10's decal; HK12's emissive map)");
 }
 
 void testEveryEntryLoadsAndIsWhatItSays(const std::vector<Entry>& entries) {

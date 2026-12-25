@@ -96,6 +96,12 @@
       "frames": 12,
       "window": "640x360",
       "size": [640, 360]
+    },
+    "emissive_map": {
+      "md5": "b98c6b2e16223f5e991e62971a35c702",
+      "frames": 12,
+      "window": "640x360",
+      "size": [640, 360]
     }
   }
 }

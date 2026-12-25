@@ -3530,6 +3530,125 @@ void testABlendedParticleMeetsTheBackgroundAsItsModeSays(FrameHarness& h) {
     fs::remove(picture, ec);
 }
 
+// --- the emissive map (HK12) ----------------------------------------------------------------------------------------------------------
+
+// A scene nothing lights: one directional light of no intensity with a black sky and ground (a scene with no light at all would be handed the renderer's own
+// key light), no environment and no fog. A lit surface drawn in it has the emission it adds and nothing else, so the HDR scene image can be read as that emission.
+void unlitByAnything(entt::registry& registry) {
+    linearScene(registry);
+    const entt::entity sun = registry.create();
+    registry.emplace<TransformComponent>(sun);
+    LightComponent& light = registry.emplace<LightComponent>(sun);
+    light.intensity = 0.0f;
+    light.ambient = glm::vec3(0.0f);
+    light.ambientGround = glm::vec3(0.0f);
+    light.castsShadow = false;
+}
+
+// A byte of an sRGB texture as the number the sampler returns for it: what a colour texture reads in a LinearHdr scene.
+float linearOfSrgbByte(uint8_t byte) {
+    const float c = static_cast<float>(byte) / 255.0f;
+    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+// A lit surface's emissive map glows with texel x emissiveColor x emissiveStrength, and nothing else: the whole of a 64 x 64 quad over the 64 x 64 picture, one texel
+// to a pixel, in the HDR scene image against arithmetic (a value of 3.0 is one of them, which the float target keeps). The tolerance is 1/255 of a texel, so of a
+// channel's colour x strength and never less than 1/255: a sampler's sRGB decode is allowed that much error in the texel, and lavapipe uses a little of it. The map is
+// four blocks, one of them a mid tone, so that a map read without its sRGB decode, mirrored, or left out is a different picture. The controls are the same surface with the map taken
+// away, which glows with the colour and strength everywhere (the record's switch is off and the overlay slot holds black), and the same surface with a picture in the
+// overlay slot but no switch (a lit surface never read its overlay), which glows with the colour and strength too. Needs the scene shader of HK12 step 2 (shader batch W6-1).
+void testAnEmissiveMapGlowsWhereItsTextureSays(DeviceFixture& f, FrameHarness& h) {
+    // The compact scene set draws no lit surface at all.
+    if (f.device->UsesCompactSceneSet()) return;
+
+    // Red, green, a mid tone and white, a quarter of the picture each; row 0 the top.
+    const std::array<std::array<uint8_t, 3>, 4> blocks = {{{255, 0, 0}, {0, 255, 0}, {128, 188, 64}, {255, 255, 255}}};
+    const auto blockAt = [&](uint32_t x, uint32_t y) -> const std::array<uint8_t, 3>& { return blocks[(y / 32) * 2 + x / 32]; };
+    std::vector<uint8_t> texels(64 * 64 * 4, 255);
+    for (uint32_t y = 0; y < 64; ++y) {
+        for (uint32_t x = 0; x < 64; ++x) {
+            for (uint32_t c = 0; c < 3; ++c) texels[(y * 64 + x) * 4 + c] = blockAt(x, y)[c];
+        }
+    }
+    const fs::path map = writeTexels("glow64", 64, 64, texels);
+
+    const glm::vec3 colour(1.0f, 0.5f, 0.25f);
+    const float strength = 3.0f;
+    const glm::vec3 whole = colour * strength;   // (3, 1.5, 0.75): the emission of a white texel, and of the surface with no map
+
+    const auto render = [&](const std::function<void(MaterialComponent&)>& change) {
+        h.ResetScene();
+        unlitByAnything(h.Registry());
+        MaterialComponent material;
+        material.albedoColor = glm::vec4(0.5f, 0.2f, 0.9f, 1.0f);   // nothing lights it, so it shows only if the emission is scaled by it
+        material.emissiveColor = colour;
+        material.emissiveStrength = strength;
+        change(material);
+        addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(kOrthoHeight), material);
+        h.Render(sceneCamera());
+        return h.SceneHdr();
+    };
+
+    // The largest difference, over every pixel and channel, between the picture and `expected(x, y)`, in texels: a difference over that channel's colour x
+    // strength (and never over less than 1), so that 1/255 means a texel's 1/255 whatever the surface is scaled by.
+    const auto worstOf = [&](const ImageF& image, const std::function<glm::vec3(uint32_t, uint32_t)>& expected) {
+        float worst = 0.0f;
+        for (uint32_t y = 0; y < kSize; ++y) {
+            for (uint32_t x = 0; x < kSize; ++x) {
+                const glm::vec3 want = expected(x, y);
+                for (int c = 0; c < 3; ++c) {
+                    worst = std::max(worst, std::fabs(image.At(x, y, static_cast<uint32_t>(c)) - want[c]) / std::max(whole[c], 1.0f));
+                }
+            }
+        }
+        return worst;
+    };
+    const auto describeAt = [](const ImageF& image, uint32_t x, uint32_t y) {
+        return "(" + std::to_string(image.At(x, y, 0)) + ", " + std::to_string(image.At(x, y, 1)) + ", " + std::to_string(image.At(x, y, 2)) + ")";
+    };
+    const float tolerance = 1.0f / 255.0f;
+    const auto texelEmission = [&](uint32_t x, uint32_t y) {
+        const std::array<uint8_t, 3>& block = blockAt(x, y);
+        return glm::vec3(linearOfSrgbByte(block[0]), linearOfSrgbByte(block[1]), linearOfSrgbByte(block[2])) * whole;
+    };
+    const auto allOfIt = [&](uint32_t, uint32_t) { return whole; };
+
+    const ImageF mapped = render([&](MaterialComponent& material) { material.emissiveTexturePath = map.generic_string(); });
+    const float worst = worstOf(mapped, texelEmission);
+    std::printf("  emissive map: worst difference %.5f of a texel from texel x colour x strength (tolerance %.5f); the white block reads %s, the mid tone %s\n", worst,
+                tolerance, describeAt(mapped, 48, 48).c_str(), describeAt(mapped, 16, 48).c_str());
+    CHECK_MSG(worst <= tolerance, "a mapped surface is texel x colour x strength: worst difference " + std::to_string(worst) + "; red block " +
+                                      describeAt(mapped, 16, 16) + ", green " + describeAt(mapped, 48, 16) + ", mid tone " + describeAt(mapped, 16, 48) +
+                                      ", white " + describeAt(mapped, 48, 48));
+    CHECK_MSG(mapped.At(48, 48, 0) >= 2.9f, "and the white block keeps a value above 1.0: " + describeAt(mapped, 48, 48));
+    CHECK_MSG(mapped.At(48, 16, 0) <= tolerance, "a texel with no red emits no red: " + describeAt(mapped, 48, 16));
+
+    // The map is read through the surface's UV transform like every other: shifted half a picture to the right, the left half shows what the right showed.
+    const ImageF shifted = render([&](MaterialComponent& material) {
+        material.emissiveTexturePath = map.generic_string();
+        material.uvOffset = glm::vec2(0.5f, 0.0f);
+    });
+    const float shiftedWorst = worstOf(shifted, [&](uint32_t x, uint32_t y) { return texelEmission((x + 32) % 64, y); });
+    CHECK_MSG(shiftedWorst <= tolerance, "a shifted map is shifted: worst difference " + std::to_string(shiftedWorst) + "; left of the top row " +
+                                             describeAt(shifted, 16, 16));
+
+    // The control: no map, no switch, and the surface glows with the colour and strength everywhere, as it did before there was a map.
+    const ImageF constant = render([](MaterialComponent&) {});
+    const float constantWorst = worstOf(constant, allOfIt);
+    CHECK_MSG(constantWorst <= tolerance, "with no map the whole surface is colour x strength: worst difference " + std::to_string(constantWorst) + ", " +
+                                              describeAt(constant, 16, 16));
+    CHECK_MSG(worstOf(mapped, allOfIt) > 0.5f, "and the mapped picture is not that picture");
+
+    // The switch alone decides: a picture in the overlay slot, which a lit surface never read, glows nowhere without it.
+    const ImageF overlaid = render([&](MaterialComponent& material) { material.overlayTexturePath = map.generic_string(); });
+    const float overlaidWorst = worstOf(overlaid, allOfIt);
+    CHECK_MSG(overlaidWorst <= tolerance, "an overlay map is not an emissive map: worst difference " + std::to_string(overlaidWorst) + ", " +
+                                              describeAt(overlaid, 16, 16));
+
+    std::error_code ec;
+    fs::remove(map, ec);
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -5201,6 +5320,7 @@ int main() {
             guarded("nearest texels", [&] { testANearestTextureShowsItsTexelsWholeOnASurface(h); });
             guarded("particle atlas", [&] { testAParticleAtlasPlaysOverItsLife(h); });
             guarded("particle blend", [&] { testABlendedParticleMeetsTheBackgroundAsItsModeSays(h); });
+            guarded("emissive map", [&] { testAnEmissiveMapGlowsWhereItsTextureSays(f, h); });
             guarded("surface shaders", [&] { testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(f, h); });
             // After the surface shaders, whose test counts the pipelines built for them: this one builds its own.
             guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(f, h); });
