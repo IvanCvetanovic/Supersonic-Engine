@@ -19,6 +19,7 @@
 #include "core/ClusterGrid.hpp"
 #include "core/WorldShapes.hpp"
 #include "core/ScreenOverlay.hpp"
+#include "core/EnvironmentCache.hpp"
 #include "core/Components.hpp"
 #include "core/EcsUtils.hpp"
 #include "core/ImagePixels.hpp"
@@ -239,6 +240,10 @@ void VulkanRenderer::SetOffscreenRenderPass(vk::RenderPass pass, vk::SampleCount
 }
 
 VulkanRenderer::~VulkanRenderer() {
+    // A bake still running on a worker stops at its next row: it holds no pointer to this renderer, but quitting would otherwise wait it out when the job
+    // system shuts down.
+    if (m_environmentJob) m_environmentJob->cancel->store(true);
+
     vk::Device device = m_deviceRef.GetDevice();
 
     // Whatever is still queued for deferred destruction runs NOW, before the
@@ -1234,6 +1239,12 @@ bool VulkanRenderer::InvalidateEnvironment(const std::string& path) {
     return m_environmentSlots.Invalidate(path) > 0;
 }
 
+void VulkanRenderer::logReadAgain(size_t slot, const std::string& path, double milliseconds, bool hasMap, bool keeps) const {
+    SUPERSONIC_LOG_INFO("VulkanRenderer") << "Environment slot " << slot << ": " << path << " changed on disk and was read again in "
+                                          << milliseconds << " ms"
+                                          << (hasMap ? "." : (keeps ? ", and would not read: the slot keeps the cubes it had." : ", and would not read: the slot holds no map."));
+}
+
 bool VulkanRenderer::loadEnvironmentSlot(size_t slot, const std::string& path, float intensity) {
     // A slot built again because its file changed is the one a person is waiting on, and the convolution is seconds of work done inside a frame: the
     // time is logged, so a stall in a frame is one grep from its cause (S31).
@@ -1244,15 +1255,116 @@ bool VulkanRenderer::loadEnvironmentSlot(size_t slot, const std::string& path, f
     const auto begin = std::chrono::steady_clock::now();
     const bool hasMap = m_environments[slot]->Load(path, intensity);
     if (again) {
-        const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
-        SUPERSONIC_LOG_INFO("VulkanRenderer") << "Environment slot " << slot << ": " << path << " changed on disk and was read again in "
-                                              << milliseconds << " ms"
-                                              << (hasMap ? "." : (keeps ? ", and would not read: the slot keeps the cubes it had." : ", and would not read: the slot holds no map."));
+        logReadAgain(slot, path, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count(), hasMap, keeps);
     }
     return hasMap;
 }
 
-void VulkanRenderer::syncProbes(entt::registry& registry) {
+void VulkanRenderer::SetEnvironmentLoading(EnvironmentLoading mode, std::filesystem::path cacheFolder) {
+    m_environmentLoading = mode;
+    m_environmentCache = std::move(cacheFolder);
+}
+
+void VulkanRenderer::SetEnvironmentBakeHook(std::function<void(const std::atomic<bool>&)> hook) {
+    m_environmentBakeHook = std::move(hook);
+}
+
+bool VulkanRenderer::EnvironmentLoadPending() const {
+    for (size_t slot = 0; slot < m_environments.size(); ++slot) {
+        if (m_environmentSlots.Pending(slot)) return true;
+    }
+    return false;
+}
+
+void VulkanRenderer::askEnvironmentSlot(size_t slot, const std::string& path, float intensity) {
+    using Answer = decltype(m_environmentSlots)::Answer;
+    const auto asked = m_environmentSlots.Ask(slot, path, intensity);
+    if (asked.answer != Answer::Start) return;
+    if (!path.empty() && m_environmentLoading == EnvironmentLoading::Background) {
+        m_environmentRequests[slot] = EnvironmentRequest{asked.ticket, path, intensity, std::chrono::steady_clock::now()};
+        return;
+    }
+
+    bool hasMap = false;
+    if (path.empty()) {
+        // Back to the analytic hemisphere. The black cube stays bound; the mask is what turns it off.
+        m_environments[slot]->LoadConstant(glm::vec3(0.0f));
+    } else {
+        hasMap = loadEnvironmentSlot(slot, path, intensity);
+    }
+    m_environmentSlots.Record(slot, path, intensity, hasMap);
+    // The descriptors name the OLD images otherwise: loading replaces both cube images, and a descriptor written last frame points at memory that has just
+    // been freed.
+    updateEnvironmentDescriptors();
+}
+
+void VulkanRenderer::submitEnvironmentJob(size_t slot, EnvironmentRequest request) {
+    EnvironmentJob job;
+    job.slot = slot;
+    job.cancel = std::make_shared<std::atomic<bool>>(false);
+    // Values only: the job may outlive the renderer.
+    job.result = JobSystem::SubmitValue<EnvironmentBake::Baked>(
+        [path = request.path, intensity = request.intensity, sizes = EnvironmentProbe::BakeSizes(), folder = m_environmentCache, cancel = job.cancel,
+         hook = m_environmentBakeHook] {
+            if (hook) hook(*cancel);
+            return EnvironmentBake::Bake(path, intensity, sizes, /*parallel*/ true, cancel.get(), folder);
+        });
+    job.request = std::move(request);
+    m_environmentJob = std::move(job);
+}
+
+void VulkanRenderer::applyEnvironmentJob(EnvironmentJob& job) {
+    const size_t slot = job.slot;
+    const std::string& path = job.request.path;
+    // As loadEnvironmentSlot reads them, before Record.
+    const bool again = m_environmentSlots.Stale(slot) && m_environmentSlots.Path(slot) == path;
+    const bool keeps = m_environmentSlots.KeepsOnFailedRead(slot, path);
+
+    bool hasMap = false;
+    if (job.result.handle.Failed()) {
+        SUPERSONIC_LOG_ERROR("EnvironmentProbe") << path << " could not be loaded: " << job.result.handle.Error() << std::endl;
+    } else {
+        hasMap = m_environments[slot]->Adopt(job.result.Value());
+    }
+    if (again) {
+        logReadAgain(slot, path, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - job.request.asked).count(), hasMap, keeps);
+    }
+    m_environmentSlots.Record(slot, path, job.request.intensity, hasMap);
+    if (!hasMap) return;
+    updateEnvironmentDescriptors();
+
+    // Only a result that was adopted is kept, so an intensity being dragged or a path being typed writes nothing on the way. In a job of its own: the file is
+    // megabytes, and the frame does not wait for a disk.
+    if (!m_environmentCache.empty() && !job.result.Value().fromCache) {
+        auto baked = std::make_shared<EnvironmentBake::Baked>(std::move(job.result.Value()));
+        JobSystem::Submit([folder = m_environmentCache, baked] { EnvironmentCache::Store(folder, *baked); });
+    }
+}
+
+void VulkanRenderer::stepEnvironmentLoads() {
+    if (m_environmentJob) {
+        if (!m_environmentSlots.Live(m_environmentJob->slot, m_environmentJob->request.ticket)) {
+            // Superseded or given up: told to stop, and its result is not looked at.
+            m_environmentJob->cancel->store(true);
+            m_environmentJob.reset();
+        } else if (m_environmentJob->result.handle.IsDone()) {   // asked once a frame, never waited on
+            applyEnvironmentJob(*m_environmentJob);
+            m_environmentJob.reset();
+        }
+    }
+    if (m_environmentJob) return;
+
+    // One at a time, the scene's environment first.
+    for (size_t slot = 0; slot < m_environmentRequests.size(); ++slot) {
+        EnvironmentRequest request = std::move(m_environmentRequests[slot]);
+        m_environmentRequests[slot] = EnvironmentRequest{};
+        if (!m_environmentSlots.Live(slot, request.ticket)) continue;
+        submitEnvironmentJob(slot, std::move(request));
+        break;
+    }
+}
+
+void VulkanRenderer::claimProbeSlots(entt::registry& registry) {
     // Slot 0 is the scene-wide environment and is never a probe.
     uint32_t nextSlot = 1;
 
@@ -1268,7 +1380,7 @@ void VulkanRenderer::syncProbes(entt::registry& registry) {
 
         // A probe that is switched off lights nothing and claims no slot: it takes the same branch as one over the cap
         // and MUST set the slot to -1, not merely skip - a plain continue would leave the slot the probe held last frame,
-        // and the placement loop below would go on placing it.
+        // and the placement loop would go on placing it.
         if (nextSlot >= VulkanPipeline::kMaxEnvironmentProbes || probe.hdriPath.empty() ||
             (anyInactive && !Activation::IsActive(registry, entity))) {
             // Over the cap, or authored but naming nothing, or switched off. Either way the
@@ -1280,22 +1392,24 @@ void VulkanRenderer::syncProbes(entt::registry& registry) {
 
         const uint32_t slot = nextSlot++;
         probe.resolvedSlot = static_cast<int32_t>(slot);
-
-        if (m_environmentSlots.Wants(slot, probe.hdriPath, probe.intensity)) {
-            const bool hasMap = loadEnvironmentSlot(slot, probe.hdriPath, probe.intensity);
-            m_environmentSlots.Record(slot, probe.hdriPath, probe.intensity, hasMap);
-            updateEnvironmentDescriptors();
-        }
+        askEnvironmentSlot(slot, probe.hdriPath, probe.intensity);
     }
 
     // Any slot no probe claimed this frame goes back to being nothing, or a
     // deleted probe would go on lighting whatever it used to.
     for (uint32_t slot = nextSlot; slot < VulkanPipeline::kMaxEnvironmentProbes; ++slot) {
+        // BEFORE the question below: a slot whose first load is still running has no path and no map, and its result would be adopted for a probe that is gone.
+        m_environmentSlots.Cancel(slot);
         if (!m_environmentSlots.NeedsClearing(slot)) continue;
         m_environmentSlots.Clear(slot);
         m_environments[slot]->LoadConstant(glm::vec3(0.0f));
         updateEnvironmentDescriptors();
     }
+}
+
+void VulkanRenderer::placeProbes(entt::registry& registry) {
+    const bool anyInactive = Activation::Any(registry);
+    auto probes = registry.view<ReflectionProbeComponent, TransformComponent>();
 
     // The probes that can light anything, placed ONCE: where each is and how
     // far it reaches, in the view's order. This used to be looked up again for
@@ -1311,7 +1425,11 @@ void VulkanRenderer::syncProbes(entt::registry& registry) {
     size_t placedCount = 0;
     for (auto probeEntity : probes) {
         const auto& probe = registry.get<ReflectionProbeComponent>(probeEntity);
-        if (probe.resolvedSlot < 0 || !m_environmentSlots.HasMap(static_cast<size_t>(probe.resolvedSlot))) continue;
+        if (probe.resolvedSlot < 0) continue;
+        const auto slot = static_cast<size_t>(probe.resolvedSlot);
+        // Placed only with cubes of its own file: a slot handed to another probe holds the old ones while the new file loads, and would light this room with
+        // another room's environment. A re-read of the same file keeps the probe placed.
+        if (!m_environmentSlots.HasMap(slot) || m_environmentSlots.Path(slot) != probe.hdriPath) continue;
         if (placedCount >= placed.size()) break;   // every slot is claimed by now
         placed[placedCount++] = PlacedProbe{probeWorldPosition(registry, probeEntity),
                                             glm::abs(probe.halfExtent), probe.resolvedSlot};
@@ -1991,28 +2109,14 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
         // Slot 0 is the scene-wide environment and reads EnvironmentSettings
         // exactly as it always did. The probe slots above it are filled from
-        // the scene's ReflectionProbeComponents.
-        if (m_environmentSlots.Wants(0, settings.hdriPath, settings.intensity)) {
-            bool hasMap = false;
-            if (settings.hdriPath.empty()) {
-                // Back to the analytic hemisphere. The black cube stays bound;
-                // the mask below is what turns it off.
-                m_environments[0]->LoadConstant(glm::vec3(0.0f));
-            } else {
-                hasMap = loadEnvironmentSlot(0, settings.hdriPath, settings.intensity);
-            }
-            m_environmentSlots.Record(0, settings.hdriPath, settings.intensity, hasMap);
-            // The descriptors name the OLD images otherwise: loading replaces
-            // both cube images, and a descriptor written last frame points at
-            // memory that has just been freed.
-            updateEnvironmentDescriptors();
-        }
-
-        // After slot 0, and after every system has run - including the pose
-        // pass, which is the last thing to write a renderable's bounds. Choosing
-        // a probe from bounds something else is about to rewrite is a frame-late
-        // answer that reads as a flicker.
-        syncProbes(registry);
+        // the scene's ReflectionProbeComponents. Asked first, then what has
+        // finished is applied, then the probes are placed (the choice after
+        // every system has run, including the pose pass, which is the last
+        // thing to write a renderable's bounds).
+        askEnvironmentSlot(0, settings.hdriPath, settings.intensity);
+        claimProbeSlots(registry);
+        stepEnvironmentLoads();
+        placeProbes(registry);
     }
 
     // z is a BITMASK, one bit per slot, not a count: a count cannot say that

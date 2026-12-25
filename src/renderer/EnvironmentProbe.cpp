@@ -86,7 +86,7 @@ bool EnvironmentProbe::Adopt(const EnvironmentBake::Baked& baked) {
 
     SUPERSONIC_LOG_INFO("EnvironmentProbe")
         << "Loaded " << baked.path << " (" << baked.width << "x" << baked.height << ") into a "
-        << kPrefilteredSize << " cube with " << kPrefilteredLevels << " roughness levels."
+        << kPrefilteredSize << " cube with " << kPrefilteredLevels << " roughness levels" << (baked.fromCache ? ", from the cache." : ".")
         << std::endl;
     return true;
 }
