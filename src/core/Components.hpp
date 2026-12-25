@@ -1995,7 +1995,8 @@ struct ConvexHullColliderComponent {
 
 // A level, as something you can stand on and be stopped by: the TRIANGLES of a mesh, not a hull of them (HP11).
 //
-// STATIC ONLY. A mesh collider has no mass and no velocity, whatever the entity's RigidBodyComponent says, and it never touches another mesh, a
+// STATIC ONLY. The solver reads no mass and no velocity from a mesh collider, whatever is on its entity, so a moving one pushes nothing and wakes
+// nothing (a RigidBodyComponent there still lets the integrator move the entity, as it does terrain). It never touches another mesh, a
 // heightfield or a tilemap. It is one-sided by default: a shape is stopped from the side each triangle's winding faces (counter-clockwise seen from
 // there), which is what an exported level is wound as, and `doubleSided` makes both sides solid. Moving the entity moves the mesh; it is collided
 // where the entity's world transform, scale included, puts it.

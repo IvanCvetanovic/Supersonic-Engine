@@ -6,6 +6,8 @@
 #include "core/CollisionHull.hpp"
 #include "core/ConvexHullCache.hpp"
 #include "core/HeightfieldCache.hpp"
+#include "core/MeshColliderCache.hpp"
+#include "core/MeshContacts.hpp"
 #include "core/Joints.hpp"
 #include "core/Log.hpp"
 #include "core/OneWay.hpp"
@@ -71,7 +73,7 @@ float combineFriction(float a, float b) {
 // TileGrid (S35) is the heightfield's sibling: a tilemap's cells, one static proxy for the whole map whose narrowphase asks only the cells under the other
 // shape (core/TileGrid.hpp). It is entered FIRST in the pair chain (below), because the hull branch takes every partner that is not a box for a capsule: a hull body
 // against a grid has to be collided as the hull it is.
-enum class Shape { Box, Sphere, Capsule, Heightfield, Hull, TileGrid };
+enum class Shape { Box, Sphere, Capsule, Heightfield, Hull, TileGrid, Mesh };
 
 struct Body {
     entt::entity entity{entt::null};
@@ -109,6 +111,11 @@ struct Body {
     // The grid itself, owned by the registry's HeightfieldCache and valid for
     // as long as the step is.
     const Heightfield* field{nullptr};
+
+    // ---- Triangle meshes only (HP11) ----
+    //
+    // Where the placed mesh is in the step's list of them (kept apart, so a body does not carry two matrices it has no use for).
+    size_t placed{0};
 
     // ---- Tile grids only (S35) ----
     //
@@ -1058,7 +1065,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                                  registry.storage<SphereColliderComponent>().size() +
                                  registry.storage<ConvexHullColliderComponent>().size() +
                                  registry.storage<HeightfieldColliderComponent>().size() +
-                                 registry.storage<TilemapColliderComponent>().size();
+                                 registry.storage<TilemapColliderComponent>().size() +
+                                 registry.storage<MeshColliderComponent>().size();
         bodies.reserve(colliders);
         proxies.reserve(colliders);
     }
@@ -1466,6 +1474,70 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         proxies.push_back(proxy);
     }
 
+    // Triangle meshes (HP11), after every other collider so that no pair of them is moved: a mesh is appended, and the broadphase breaks its ties on the
+    // index. The last of the one-collider precedence: an entity with any other collider is that and not a mesh. Static whatever else is on the entity, as
+    // terrain is, and more so: no rigid body is looked up, so a contact reads no velocity from it and it wakes nothing.
+    std::vector<MeshCollision::Placed> placedMeshes;
+    if (auto meshes = registry.view<MeshColliderComponent>(); !meshes.empty()) {
+        MeshColliderCache& cache = MeshColliderCache::For(registry);
+        cache.Trim();
+        for (auto entity : meshes) {
+            if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
+                                HeightfieldColliderComponent, TilemapColliderComponent>(entity)) continue;
+            if (inactive(entity)) continue;
+
+            auto* transform = registry.try_get<TransformComponent>(entity);
+            if (!transform) continue;
+
+            const auto& collider = registry.get<MeshColliderComponent>(entity);
+            const TriangleMesh* mesh = cache.Get(registry, entity, collider);
+            if (!mesh) continue;
+
+            const glm::mat4 parentWorld = parentWorldMatrix(registry, entity);
+            const glm::mat4 world = parentWorld * transform->getModelMatrix();
+
+            MeshCollision::Placed placed;
+            if (!MeshCollision::Place(*mesh, world, collider.doubleSided, placed)) continue;   // a scale of zero has no triangles
+
+            Body body;
+            body.entity = entity;
+            body.shape = Shape::Mesh;
+            body.transform = transform;
+            body.isTrigger = collider.isTrigger;
+            body.placed = placedMeshes.size();
+            body.worldToLocal = glm::inverse(glm::mat3(parentWorld));
+            body.inverseMass = 0.0f;
+            body.inverseInertia = glm::mat3(0.0f);
+            for (int axis = 0; axis < 3; ++axis) {
+                const glm::vec3 column = glm::vec3(world[axis]);
+                const float length = glm::length(column);
+                body.axes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);
+            }
+
+            const glm::vec3 localMin = mesh->boundsMin();
+            const glm::vec3 localMax = mesh->boundsMax();
+            worldBounds(world, (localMax - localMin) * 0.5f, body.centre, body.halfExtent);
+            body.centre += glm::vec3(world * glm::vec4((localMin + localMax) * 0.5f, 0.0f));
+            body.min = body.centre - body.halfExtent;
+            body.max = body.centre + body.halfExtent;
+
+            Proxy proxy;
+            proxy.entity = entity;
+            proxy.index = bodies.size();
+            proxy.min = body.min;
+            proxy.max = body.max;
+            proxy.inverseMass = 0.0f;
+            proxy.isTrigger = collider.isTrigger;
+            proxy.layer = collider.layer;
+            proxy.collidesWith = collider.collidesWith;
+            // hasBody stays false, as for terrain and maps: level geometry, whatever else is on its entity.
+
+            placedMeshes.push_back(placed);
+            bodies.push_back(body);
+            proxies.push_back(proxy);
+        }
+    }
+
     // The gather is complete: what the step has to work with, by kind. Gauges, assigned (SimCounts).
     if (sim) {
         sim->colliders = static_cast<uint32_t>(bodies.size());
@@ -1642,6 +1714,9 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // Overlaps reported to a trigger, counted here and handed to SimCounts after the loop.
     uint32_t triggerOverlaps = 0;
 
+    // One collector for every mesh pair of the step.
+    MeshCollision::Collector meshContacts;
+
     for (const auto& [pi, pj] : pairs) {
         Body& a = bodies[proxies[pi].index];
         Body& b = bodies[proxies[pj].index];
@@ -1685,12 +1760,74 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         glm::vec3 manifoldNormals[CollisionSAT::kMaxContactPoints];
         bool perPointNormals = false;
 
+        // And one depth per point, which only a triangle mesh needs: a body resting on a floor can be a gap short of the wall it is pushed against,
+        // and one allowance for the pair would stop it at the floor's distance from the wall.
+        float manifoldDepths[CollisionSAT::kMaxContactPoints] = {};
+        bool perPointDepths = false;
+
         // How far this pair can close during the step. Anything further apart
         // than this cannot meet before the next step, so reporting it would only
         // make the solver brake for something it will never reach.
         const float pairMargin = glm::length(a.sweep) + glm::length(b.sweep);
 
-        if (a.shape == Shape::TileGrid || b.shape == Shape::TileGrid) {
+        if (a.shape == Shape::Mesh || b.shape == Shape::Mesh) {
+            // A TRIANGLE MESH (HP11) against a shape. Two surfaces are both immovable and never collide: the broadphase has dropped them already unless
+            // one is a trigger with a body, which no surface is.
+            const bool aSurface = a.shape == Shape::Mesh || a.shape == Shape::Heightfield || a.shape == Shape::TileGrid;
+            const bool bSurface = b.shape == Shape::Mesh || b.shape == Shape::Heightfield || b.shape == Shape::TileGrid;
+            if (aSurface && bSurface) continue;
+
+            const bool meshIsA = a.shape == Shape::Mesh;
+            const Body& level = meshIsA ? a : b;
+            const Body& shape = meshIsA ? b : a;
+            const MeshCollision::Placed& placed = placedMeshes[level.placed];
+
+            meshContacts.Clear();
+            if (shape.shape == Shape::Hull) {
+                const glm::vec3 worldOrigin = glm::vec3(shape.centre) - shape.hullBasis * ((shape.pieces->boundsMin() + shape.pieces->boundsMax()) * 0.5f);
+                for (const ConvexHull& piece : shape.pieces->pieces()) {
+                    CollisionHull::Instance instance;
+                    if (!CollisionHull::MakeInstance(piece, worldOrigin, shape.hullBasis, instance)) continue;
+                    meshContacts.Hull(placed, instance, pairMargin);
+                }
+            } else if (shape.shape == Shape::Box) {
+                meshContacts.Hull(placed, CollisionHull::InstanceFromObb(obbOf(shape)), pairMargin);
+            } else if (shape.shape == Shape::Sphere) {
+                meshContacts.Sphere(placed, shape.centre, shape.radius, pairMargin);
+            } else {
+                glm::vec3 endA(0.0f);
+                glm::vec3 endB(0.0f);
+                capsuleEnds(shape, endA, endB);
+                meshContacts.Capsule(placed, endA, endB, shape.radius, pairMargin);
+            }
+
+            const MeshCollision::Manifold manifold = meshContacts.Reduce();
+            if (manifold.count > 0) {
+                hit = true;
+                perPointNormals = true;
+                perPointDepths = true;
+                // Deepest first. The normals come out of the mesh toward the shape, which is a-toward-b when the mesh is a.
+                const float facing = meshIsA ? 1.0f : -1.0f;
+                penetration = manifold.points[0].penetration;
+                normal = manifold.points[0].normal * facing;
+                speculative = penetration < 0.0f;
+
+                // The centroid of what touches, or of everything when nothing does.
+                glm::vec3 centroid(0.0f);
+                int touching = 0;
+                for (int i = 0; i < manifold.count; ++i) {
+                    manifoldPoints[manifoldCount] = manifold.points[static_cast<size_t>(i)].point;
+                    manifoldNormals[manifoldCount] = manifold.points[static_cast<size_t>(i)].normal * facing;
+                    manifoldDepths[manifoldCount] = manifold.points[static_cast<size_t>(i)].penetration;
+                    if (speculative || manifoldDepths[manifoldCount] >= 0.0f) {
+                        centroid += manifoldPoints[manifoldCount];
+                        ++touching;
+                    }
+                    ++manifoldCount;
+                }
+                point = centroid / static_cast<float>(touching);
+            }
+        } else if (a.shape == Shape::TileGrid || b.shape == Shape::TileGrid) {
             // A TILE GRID against anything (S35), and FIRST in the chain on purpose: the hull branch below is entered by any pair with a hull that is not a
             // heightfield pair and takes every partner that is not a box for a default capsule, so a hull body against a map collided there would be a ball of
             // radius 0.5. Here the hull is the hull. Two surfaces (a grid and a grid, or a grid and terrain) are both immovable and never collide: the broadphase
@@ -2274,11 +2411,13 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         const float gripB = rigidB ? rigidB->friction : (materialB ? materialB->friction : solver.defaultFriction);
         const float grip = combineFriction(gripA, gripB);
 
-        // A speculative pair is apart; the allowance is how fast it may still
-        // close without going through.
-        const float allowedApproach = speculative ? (-penetration / deltaTime) : 0.0f;
-
         for (int pointIndex = 0; pointIndex < manifoldCount; ++pointIndex) {
+            // A speculative point is apart; the allowance is how fast it may still close without going through. A mesh says it point by point, every
+            // other shape for the pair.
+            const bool pointSpeculative = perPointDepths ? manifoldDepths[pointIndex] < 0.0f : speculative;
+            const float pointDepth = perPointDepths ? manifoldDepths[pointIndex] : penetration;
+            const float allowedApproach = pointSpeculative ? (-pointDepth / deltaTime) : 0.0f;
+
             Constraint constraint;
             constraint.bodyA = proxies[pi].index;
             constraint.bodyB = proxies[pj].index;
@@ -2337,9 +2476,9 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             // Not for a body that is moved AFTER the solve (integrateAfterSolve): it moves by the velocity the solve leaves it, so what the solve does
             // not take out of its approach it buries itself with.
             // (Under the world ground plane the flag is ignored, as the integrate loop ignores it.)
-            if (speculative && restitution > 0.0f && alongNormal < 0.0f && !(rigidA && rigidA->integrateAfterSolve && !settings.hasGroundPlane) &&
+            if (pointSpeculative && restitution > 0.0f && alongNormal < 0.0f && !(rigidA && rigidA->integrateAfterSolve && !settings.hasGroundPlane) &&
                 !(rigidB && rigidB->integrateAfterSolve && !settings.hasGroundPlane)) {
-                const float gap = -penetration;
+                const float gap = -pointDepth;
                 const float travel = -alongNormal * deltaTime;
                 if (travel >= gap && travel - gap <= solver.bounceBurial) continue;
             }

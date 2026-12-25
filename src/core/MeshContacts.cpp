@@ -500,14 +500,35 @@ Manifold Collector::Reduce() const {
     constexpr size_t kMost = static_cast<size_t>(CollisionSAT::kMaxContactPoints);
     std::vector<size_t> chosen;
     std::vector<bool> taken(unique.size(), false);
+    std::vector<bool> grouped(unique.size(), false);
     for (size_t n = 0; n < unique.size() && chosen.size() < kMost; ++n) {
-        const glm::vec3& normal = m_candidates[unique[n]].contact.normal;
-        bool surfaceSeen = false;
-        for (const size_t c : chosen) surfaceSeen = surfaceSeen || glm::dot(normal, m_candidates[unique[c]].contact.normal) > kSameSurface;
-        if (!surfaceSeen) {
-            chosen.push_back(n);
-            taken[n] = true;
+        if (grouped[n]) continue;
+        // The points of this surface, and their middle. The one taken is the outermost of the deepest, so that the points after it spread from a
+        // corner of the patch rather than from inside it, and a box set down on a seam is held by its corners.
+        const Contact& first = m_candidates[unique[n]].contact;
+        glm::vec3 middle(0.0f);
+        int members = 0;
+        for (size_t m = n; m < unique.size(); ++m) {
+            if (grouped[m] || glm::dot(first.normal, m_candidates[unique[m]].contact.normal) <= kSameSurface) continue;
+            middle += m_candidates[unique[m]].contact.point;
+            ++members;
         }
+        middle /= static_cast<float>(members);
+        size_t pick = n;
+        float outermost = dot2(first.point - middle);
+        for (size_t m = n; m < unique.size(); ++m) {
+            const Contact& other = m_candidates[unique[m]].contact;
+            if (grouped[m] || glm::dot(first.normal, other.normal) <= kSameSurface) continue;
+            grouped[m] = true;
+            if (other.penetration < first.penetration - 1e-4f) continue;
+            const float away = dot2(other.point - middle);
+            if (away > outermost) {
+                outermost = away;
+                pick = m;
+            }
+        }
+        chosen.push_back(pick);
+        taken[pick] = true;
     }
     while (chosen.size() < kMost) {
         size_t best = unique.size();

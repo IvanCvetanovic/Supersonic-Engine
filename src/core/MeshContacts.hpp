@@ -91,6 +91,8 @@ public:
                  uint64_t* tests = nullptr);
     void Hull(const Placed& placed, const CollisionHull::Instance& hull, float margin, uint64_t* visits = nullptr, uint64_t* tests = nullptr);
     Manifold Reduce() const;
+    // Forgets what has been gathered, so one collector serves pair after pair without allocating again.
+    void Clear() { m_candidates.clear(); }
 
 private:
     struct Candidate {

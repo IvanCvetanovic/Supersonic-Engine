@@ -16,7 +16,10 @@
 #include "TestHarness.hpp"
 #include "core/MeshColliderCache.hpp"
 #include "core/MeshContacts.hpp"
+#include "core/PhysicsSettings.hpp"
+#include "core/PhysicsSystem.hpp"
 #include "core/Components.hpp"
+#include "core/ModelLoader.hpp"
 #include "core/RuntimeState.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
@@ -951,6 +954,308 @@ void testTheHashFollowsTheFileItCollides() {
     CHECK(StateHash::Compute(missing) != cold);
 }
 
+
+// ---- The solver --------------------------------------------------------------------------------------------------------------
+
+struct Field {
+    entt::registry registry;
+    int files{0};
+
+    entt::entity addMesh(const Soup& soup, const std::string& name, const glm::vec3& at = glm::vec3(0.0f), bool doubleSided = false) {
+        const std::string path = writeObj("hp11_" + name + ".obj", soup);
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity).position = at;
+        MeshColliderComponent& collider = registry.emplace<MeshColliderComponent>(entity);
+        collider.sourcePath = path;
+        collider.doubleSided = doubleSided;
+        // No bounce from the level, so a body that stops stays where it stopped.
+        registry.emplace<PhysicsMaterialComponent>(entity).restitution = 0.0f;
+        return entity;
+    }
+    entt::entity body(const glm::vec3& at, const glm::vec3& velocity, float friction = 0.4f) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity).position = at;
+        RigidBodyComponent& rigid = registry.emplace<RigidBodyComponent>(entity);
+        rigid.velocity = velocity;
+        rigid.restitution = 0.0f;
+        rigid.friction = friction;
+        return entity;
+    }
+    entt::entity box(const glm::vec3& at, const glm::vec3& size, const glm::vec3& velocity = glm::vec3(0.0f), float friction = 0.4f) {
+        const entt::entity entity = body(at, velocity, friction);
+        registry.emplace<BoxColliderComponent>(entity).size = size;
+        return entity;
+    }
+    entt::entity sphere(const glm::vec3& at, float radius, const glm::vec3& velocity = glm::vec3(0.0f), float friction = 0.4f) {
+        const entt::entity entity = body(at, velocity, friction);
+        registry.emplace<SphereColliderComponent>(entity).radius = radius;
+        return entity;
+    }
+    entt::entity capsule(const glm::vec3& at, float radius, float height, const glm::vec3& velocity = glm::vec3(0.0f)) {
+        const entt::entity entity = body(at, velocity);
+        CapsuleColliderComponent& collider = registry.emplace<CapsuleColliderComponent>(entity);
+        collider.radius = radius;
+        collider.height = height;
+        return entity;
+    }
+    glm::vec3 at(entt::entity entity) const { return registry.get<TransformComponent>(entity).position; }
+    void step(int ticks, std::vector<PhysicsSystem::Contact>* contacts = nullptr) {
+        for (int i = 0; i < ticks; ++i) PhysicsSystem::Update(registry, 1.0f / 60.0f, contacts);
+    }
+};
+
+Soup stairs() {
+    Soup soup;
+    const auto quad = [&soup](const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, const glm::vec3& d) {
+        const uint32_t base = static_cast<uint32_t>(soup.positions.size());
+        for (const glm::vec3& v : {a, b, c, d}) soup.positions.push_back(v);
+        for (const uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) soup.indices.push_back(base + i);
+    };
+    for (int k = 0; k < 4; ++k) {
+        const float x0 = static_cast<float>(k);
+        const float y = 0.25f * static_cast<float>(k);
+        quad({x0, y, -2.0f}, {x0, y, 2.0f}, {x0 + 1.0f, y, 2.0f}, {x0 + 1.0f, y, -2.0f});   // tread, up
+        if (k > 0) quad({x0, y - 0.25f, -2.0f}, {x0, y - 0.25f, 2.0f}, {x0, y, 2.0f}, {x0, y, -2.0f});   // riser, -x
+    }
+    return soup;
+}
+
+void testBodiesRestOnAMeshFloor() {
+    Field field;
+    field.addMesh(grid(10, 1.0f), "floor");
+    const entt::entity box = field.box({0.1f, 1.0f, -0.2f}, glm::vec3(1.0f));
+    const entt::entity ball = field.sphere({2.5f, 1.0f, 2.0f}, 0.5f);
+    const entt::entity pill = field.capsule({-2.5f, 1.5f, 1.0f}, 0.3f, 1.2f);
+    std::vector<PhysicsSystem::Contact> contacts;
+    field.step(1);
+    field.step(180, &contacts);
+    CHECK_MSG(std::fabs(field.at(box).y - 0.5f) < 0.02f, "box " + std::to_string(field.at(box).y));
+    CHECK_MSG(std::fabs(field.at(ball).y - 0.5f) < 0.02f, "ball " + std::to_string(field.at(ball).y));
+    CHECK_MSG(std::fabs(field.at(pill).y - 0.6f) < 0.02f, "capsule " + std::to_string(field.at(pill).y));
+    // It drifts a little as it lands, on a box floor as on a mesh one (the solver takes its points in turn): the same box on a box of that size is
+    // the measure.
+    Field boxes;
+    const entt::entity slab = boxes.registry.create();
+    boxes.registry.emplace<TransformComponent>(slab).position = glm::vec3(0.0f, -0.5f, 0.0f);
+    boxes.registry.emplace<BoxColliderComponent>(slab).size = glm::vec3(10.0f, 1.0f, 10.0f);
+    boxes.registry.emplace<PhysicsMaterialComponent>(slab).restitution = 0.0f;
+    const entt::entity twin = boxes.box({0.1f, 1.0f, -0.2f}, glm::vec3(1.0f));
+    boxes.step(181);
+    CHECK_MSG(std::fabs(field.at(box).x - boxes.at(twin).x) < 0.03f && std::fabs(field.at(box).z - boxes.at(twin).z) < 0.03f,
+              std::to_string(field.at(box).x) + " " + std::to_string(field.at(box).z) + " against " + std::to_string(boxes.at(twin).x) + " " +
+                  std::to_string(boxes.at(twin).z));
+    CHECK(field.registry.get<RigidBodyComponent>(box).isSleeping);
+    CHECK(field.registry.get<RigidBodyComponent>(ball).isSleeping);
+    CHECK(!contacts.empty());
+}
+
+void testSlidingAndRollingAcrossSeamsIsSmooth() {
+    Field field;
+    field.addMesh(grid(16, 0.5f), "seams");
+    const entt::entity box = field.box({-3.0f, 0.5f, -1.5f}, glm::vec3(1.0f), {4.0f, 0.0f, 0.3f}, 0.0f);
+    const entt::entity ball = field.sphere({-3.0f, 0.25f, 1.5f}, 0.25f, {4.0f, 0.0f, 0.2f}, 0.0f);
+    float worstBox = 0.0f;
+    float worstBall = 0.0f;
+    for (int i = 0; i < 80; ++i) {
+        field.step(1);
+        worstBox = std::max(worstBox, std::fabs(field.at(box).y - 0.5f));
+        worstBall = std::max(worstBall, std::fabs(field.at(ball).y - 0.25f));
+    }
+    CHECK_MSG(worstBox < 0.01f, "box bumps " + std::to_string(worstBox));
+    CHECK_MSG(worstBall < 0.01f, "ball bumps " + std::to_string(worstBall));
+    CHECK_MSG(field.at(box).x > 2.0f, "box keeps going " + std::to_string(field.at(box).x));
+    CHECK_MSG(field.at(ball).x > 2.0f, "ball keeps going " + std::to_string(field.at(ball).x));
+}
+
+void testStairs() {
+    Field field;
+    field.addMesh(stairs(), "stairs");
+    const entt::entity low = field.sphere({0.5f, 0.8f, 0.0f}, 0.3f);
+    const entt::entity high = field.box({3.5f, 2.0f, 0.0f}, glm::vec3(0.6f));
+    // Rolled at the riser from the tread below it, it stops against it, on the tread.
+    const entt::entity roller = field.sphere({1.5f, 0.45f, 1.2f}, 0.2f, {2.0f, 0.0f, 0.0f}, 0.0f);
+    field.step(200);
+    CHECK_MSG(std::fabs(field.at(low).y - 0.3f) < 0.02f, "low " + std::to_string(field.at(low).y));
+    CHECK_MSG(std::fabs(field.at(high).y - 1.05f) < 0.02f, "high " + std::to_string(field.at(high).y));
+    CHECK_MSG(field.at(roller).x < 2.0f - 0.18f && field.at(roller).x > 2.0f - 0.25f, "roller " + std::to_string(field.at(roller).x));
+    CHECK_MSG(std::fabs(field.at(roller).y - 0.45f) < 0.02f, "roller height " + std::to_string(field.at(roller).y));
+}
+
+// A wall a gap away while the floor touches: the mesh must treat the wall as two boxes would treat it, gap and all, and not as a pair that already
+// touches. The same room made of boxes is the oracle, for a ball that stops at the wall and one that bounces off it.
+void testAGapIsAGapWhateverElseTouches() {
+    const auto run = [](bool mesh, float speed, float bounce) {
+        Field field;
+        if (mesh) {
+            const entt::entity room = field.addMesh(cube(4.0f, true), "room");
+            field.registry.get<PhysicsMaterialComponent>(room).restitution = bounce;
+        } else {
+            for (const auto& [centre, size] : {std::pair<glm::vec3, glm::vec3>{{0.0f, -4.5f, 0.0f}, {8.0f, 1.0f, 8.0f}},
+                                               std::pair<glm::vec3, glm::vec3>{{4.5f, 0.0f, 0.0f}, {1.0f, 8.0f, 8.0f}}}) {
+                const entt::entity wall = field.registry.create();
+                field.registry.emplace<TransformComponent>(wall).position = centre;
+                field.registry.emplace<BoxColliderComponent>(wall).size = size;
+                field.registry.emplace<PhysicsMaterialComponent>(wall).restitution = bounce;
+            }
+        }
+        const entt::entity ball = field.sphere({1.0f, -3.751f, 0.0f}, 0.25f, {speed, 0.0f, 0.0f}, 0.0f);
+        field.registry.get<RigidBodyComponent>(ball).restitution = bounce;
+        std::vector<float> xs;
+        for (int i = 0; i < 60; ++i) {
+            field.step(1);
+            xs.push_back(field.at(ball).x);
+        }
+        return xs;
+    };
+    for (const float speed : {5.3f, 7.0f, 11.0f}) {
+        for (const float bounce : {0.0f, 0.8f}) {
+            const std::vector<float> boxes = run(false, speed, bounce);
+            const std::vector<float> triangles = run(true, speed, bounce);
+            float worst = 0.0f;
+            for (size_t i = 0; i < boxes.size(); ++i) worst = std::max(worst, std::fabs(boxes[i] - triangles[i]));
+            CHECK_MSG(worst < 0.01f, "speed " + std::to_string(speed) + " bounce " + std::to_string(bounce) + " differs by " + std::to_string(worst));
+        }
+    }
+}
+
+void testAFastSphereDoesNotPassThrough() {
+    Field field;
+    field.addMesh(grid(4, 4.0f), "thin");
+    const entt::entity ball = field.sphere({0.3f, 1.0f, 0.3f}, 0.1f, {0.0f, -40.0f, 0.0f});
+    field.step(30);
+    CHECK_MSG(field.at(ball).y > 0.05f, "through: " + std::to_string(field.at(ball).y));
+    CHECK_MSG(field.at(ball).y < 0.2f, "left hanging: " + std::to_string(field.at(ball).y));
+}
+
+void testOneSidedMeshInTheSolver() {
+    Field one;
+    one.addMesh(grid(4, 1.0f), "onesided");
+    const entt::entity below = one.sphere({0.0f, -0.3f, 0.0f}, 0.2f);
+    one.step(60);
+    CHECK_MSG(one.at(below).y < -2.0f, "a shape under a one-sided floor falls on: " + std::to_string(one.at(below).y));
+    Field two;
+    two.addMesh(grid(4, 1.0f), "twosided", glm::vec3(0.0f), true);
+    const entt::entity under = two.sphere({0.0f, -1.0f, 0.0f}, 0.2f, {0.0f, 12.0f, 0.0f});
+    two.step(3);
+    CHECK_MSG(two.at(under).y < -0.19f, "a double-sided floor stops a shape from below: " + std::to_string(two.at(under).y));
+}
+
+// Spheres dropped on a bumpy triangle field: none may end up deeper in it than the solver's slop, by the brute-force distance to every triangle.
+void testSpheresDroppedOnBumpyGroundRestOnIt() {
+    Lcg rng{77u};
+    Soup ground = grid(12, 0.5f);
+    for (glm::vec3& v : ground.positions) v.y = rng.point(0.25f).x;
+    Field field;
+    const entt::entity level = field.addMesh(ground, "bumps");
+    std::vector<entt::entity> balls;
+    for (int i = 0; i < 25; ++i) {
+        const float x = -2.0f + static_cast<float>(i % 5);
+        const float z = -2.0f + static_cast<float>(i / 5);
+        balls.push_back(field.sphere({x * 0.9f, 1.0f + 0.1f * static_cast<float>(i % 3), z * 0.9f}, 0.2f, glm::vec3(0.0f), 0.8f));
+    }
+    field.step(360);
+    const TriangleMesh* mesh = MeshColliderCache::For(field.registry).Get(field.registry, level, field.registry.get<MeshColliderComponent>(level));
+    CHECK(mesh != nullptr);
+    if (!mesh) return;
+    const auto distanceTo = [mesh](const glm::vec3& p, float& above) {
+        float nearest = 1e9f;
+        for (const TriangleMesh::Triangle& t : mesh->triangles()) {
+            MeshCollision::WorldTriangle world;
+            for (int k = 0; k < 3; ++k) world.p[static_cast<size_t>(k)] = mesh->vertices()[t.v[static_cast<size_t>(k)]];
+            const float d = sampledDistance(p, world.p[0], world.p[1], world.p[2], 100);
+            if (d < nearest) {
+                nearest = d;
+                above = glm::dot(p - world.p[0], t.normal);
+            }
+        }
+        return nearest;
+    };
+    int resting = 0;
+    for (const entt::entity ball : balls) {
+        const glm::vec3 p = field.at(ball);
+        if (std::fabs(p.x) > 2.9f || std::fabs(p.z) > 2.9f) continue;   // rolled off the edge
+        float above = 0.0f;
+        const float d = distanceTo(p, above);
+        CHECK_MSG(above > 0.0f, "under the ground at y " + std::to_string(p.y));
+        CHECK_MSG(d > 0.2f - 0.015f, "buried " + std::to_string(0.2f - d));
+        if (d < 0.2f + 0.02f) ++resting;
+    }
+    CHECK_MSG(resting > 15, "resting " + std::to_string(resting));
+}
+
+void testAMeshThatTouchesNothingChangesNothing() {
+    const auto run = [](bool withMesh, const glm::vec3& meshAt) {
+        Field field;
+        const entt::entity floor = field.registry.create();
+        field.registry.emplace<TransformComponent>(floor).position = glm::vec3(0.0f, -0.5f, 0.0f);
+        field.registry.emplace<BoxColliderComponent>(floor).size = glm::vec3(20.0f, 1.0f, 20.0f);
+        if (withMesh) field.addMesh(grid(2, 1.0f), "far", meshAt);
+        std::vector<entt::entity> bodies;
+        for (int i = 0; i < 6; ++i) bodies.push_back(field.box({0.1f * static_cast<float>(i), 0.6f + 1.05f * static_cast<float>(i), 0.0f}, glm::vec3(1.0f)));
+        field.step(90);
+        std::vector<glm::vec3> out;
+        for (const entt::entity e : bodies) out.push_back(field.at(e));
+        return out;
+    };
+    const std::vector<glm::vec3> without = run(false, glm::vec3(0.0f));
+    const std::vector<glm::vec3> far = run(true, glm::vec3(50.0f, 0.0f, 0.0f));
+    CHECK(std::memcmp(without.data(), far.data(), without.size() * sizeof(glm::vec3)) == 0);
+    // The control: a mesh under the stack's feet, above the floor, is collided and moves the stack.
+    const std::vector<glm::vec3> near = run(true, glm::vec3(0.0f, 0.05f, 0.0f));
+    CHECK(std::memcmp(without.data(), near.data(), without.size() * sizeof(glm::vec3)) != 0);
+}
+
+void testATriggerMeshReportsAndLetsThrough() {
+    Field field;
+    const entt::entity level = field.addMesh(grid(4, 1.0f), "trigger");
+    field.registry.get<MeshColliderComponent>(level).isTrigger = true;
+    const entt::entity ball = field.sphere({0.0f, 0.5f, 0.0f}, 0.2f);
+    bool touched = false;
+    for (int i = 0; i < 60; ++i) {
+        std::vector<PhysicsSystem::Contact> contacts;
+        field.step(1, &contacts);
+        for (const PhysicsSystem::Contact& c : contacts) touched = touched || c.isTrigger;
+    }
+    CHECK(touched);
+    CHECK(field.at(ball).y < -1.0f);
+}
+
+void testAHullOnAMeshFloor() {
+    Field field;
+    field.addMesh(grid(8, 0.5f), "hullfloor");
+    const entt::entity hull = field.body({0.3f, 1.0f, 0.1f}, glm::vec3(0.0f));
+    field.registry.emplace<ConvexHullColliderComponent>(hull).sourcePrimitive = "Cube";
+    field.step(180);
+    const float half = ModelLoader::kCubeSize * 0.5f;
+    CHECK_MSG(std::fabs(field.at(hull).y - half) < 0.02f, "hull " + std::to_string(field.at(hull).y));
+}
+
+void testASecondRunIsTheSameBytes() {
+    const auto run = []() {
+        Lcg rng{5u};
+        Soup ground = grid(8, 0.5f);
+        for (glm::vec3& v : ground.positions) v.y = rng.point(0.2f).x;
+        Field field;
+        field.addMesh(ground, "twice");
+        std::vector<entt::entity> bodies;
+        for (int i = 0; i < 12; ++i) {
+            const glm::vec3 p(-1.5f + 0.3f * static_cast<float>(i), 0.8f + 0.3f * static_cast<float>(i), 0.1f * static_cast<float>(i % 4));
+            bodies.push_back(i % 3 == 0 ? field.box(p, glm::vec3(0.4f)) : i % 3 == 1 ? field.sphere(p, 0.2f) : field.capsule(p, 0.15f, 0.6f));
+        }
+        field.step(120);
+        std::vector<uint8_t> out;
+        for (const entt::entity e : bodies) {
+            const auto& t = field.registry.get<TransformComponent>(e);
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&t.position);
+            out.insert(out.end(), bytes, bytes + sizeof(t.position));
+            const auto* spin = reinterpret_cast<const uint8_t*>(&t.rotation);
+            out.insert(out.end(), spin, spin + sizeof(t.rotation));
+        }
+        return out;
+    };
+    CHECK(run() == run());
+}
+
 void runTests() {
     testBuildWeldsAndRefuses();
     testEdgesKnowRidgesFromSeams();
@@ -975,6 +1280,17 @@ void runTests() {
     testTheSceneFileCarriesTheCollider();
     testARuntimeSaveTakesIt();
     testTheHashFollowsTheFileItCollides();
+    testBodiesRestOnAMeshFloor();
+    testSlidingAndRollingAcrossSeamsIsSmooth();
+    testStairs();
+    testAGapIsAGapWhateverElseTouches();
+    testAFastSphereDoesNotPassThrough();
+    testOneSidedMeshInTheSolver();
+    testSpheresDroppedOnBumpyGroundRestOnIt();
+    testAMeshThatTouchesNothingChangesNothing();
+    testATriggerMeshReportsAndLetsThrough();
+    testAHullOnAMeshFloor();
+    testASecondRunIsTheSameBytes();
 }
 
 } // namespace

@@ -92,9 +92,19 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Bodies collide with triangle meshes (HP11)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a scene with a `MeshCollider`)
+Changed:    The solver collides boxes, spheres, capsules and hulls with the triangles of a `MeshColliderComponent`: front faces only unless `DoubleSided`, seams between triangles filtered, up to four contacts with a normal and a depth of their own each, a trigger mesh reporting and letting through. The mesh is static whatever else is on its entity (no velocity is read from it and it wakes nothing); an entity with any other collider is that and not a mesh.
+Affects:    Only scenes that have the component. Every other pair of shapes runs the same arithmetic as before, so no hash, recording or bench checksum moves for them.
+To do:      Nothing. A body asleep on a mesh that a game moves stays asleep (move a kinematic box instead, or wake it); a body wholly inside a trigger mesh, touching no triangle, is not reported (a mesh is a surface).
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshcollider` (bodies on floors, stairs, seams, walls against a room of boxes), `test_physics`, `test_determinism`, `test_replay`, `test_contacts`, `test_heightfield`, `test_tilecollision`, `test_checkpoint`, `test_character` on GCC 13.3; no game suite run.
+
 ### A `MeshColliderComponent`, its cache and what a scene, the hash and a checkpoint say of it (HP11)    the commit that carries this entry, 25 December 2026
 Level:      Data (new optional key `"MeshCollider"`); Compile (new component, `core/MeshColliderCache.hpp`, `core/TriangleMesh.hpp`, `core/MeshContacts.hpp`, `core/CollisionSource.hpp`, a new `AssetKind::CollisionMesh` and a new `AssetReload::Targets::InvalidateMeshCollider`); no existing value changes
-Changed:    A scene can give an entity a triangle-mesh static collider: `"MeshCollider": {"Source", "Primitive", "DoubleSided", "IsTrigger", "Layer", "CollidesWith"}`; with neither a source nor a primitive it is the entity's own mesh. The state hash folds, for an entity that has one, whether the mesh could be built and a hash of its welded triangles. A Runtime checkpoint carries the component. The solver and the queries do not use it yet. The log line a hull gives for an unknown primitive now says "No collision source" (it said "No hull source").
+Changed:    A scene can give an entity a triangle-mesh static collider: `"MeshCollider": {"Source", "Primitive", "DoubleSided", "IsTrigger", "Layer", "CollidesWith"}`; with neither a source nor a primitive it is the entity's own mesh. The state hash folds, for an entity that has one, whether the mesh could be built and a hash of its welded triangles. A Runtime checkpoint carries the component. The log line a hull gives for an unknown primitive now says "No collision source" (it said "No hull source").
 Affects:    A game that overrides `AssetReload::Targets` without `override` checks needs nothing; a game with types of these names inside `namespace Supersonic`; a tool that switches over every `AssetKind` without a default.
 To do:      Nothing.
 Fallout:    none: no world had the component before, so no hash, pin or recording moves.
