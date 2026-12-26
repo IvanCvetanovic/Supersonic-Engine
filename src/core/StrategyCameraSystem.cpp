@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "core/Accessibility.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/CameraRig3D.hpp"
 #include "core/CameraRig3DSystem.hpp"
@@ -89,7 +90,8 @@ bool StrategyCameraSystem::Drive(entt::registry& registry, entt::entity camera, 
         const auto ground = TerrainPick::HeightUnder(registry, state.focusGoal.x, state.focusGoal.z);
         StrategyCamera::FollowGround(state, settings, ground ? *ground : settings.groundPlaneHeight, dt);
     }
-    *lens = StrategyCamera::Apply(*lens, state, settings);
+    // The shake is not drawn for a player who asked for less motion (HU10); its trauma still decays.
+    *lens = StrategyCamera::Apply(*lens, state, settings, !Accessibility::ReduceMotion(registry));
     return true;
 }
 

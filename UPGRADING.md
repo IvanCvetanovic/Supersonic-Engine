@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Reduce motion and a flash limit (HU10)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour only when a game or a player sets it. Compile (additive).
+Changed:    `AccessibilitySettings::reduceMotion` draws no camera shake (the 2D and 3D rigs', the strategy camera's and the first-person feel's) and none of the first-person view bob or field-of-view kick, and `PickingCamera` follows so a click lands on what is drawn; trauma, recoil and aim are untouched. `flashLimit` (0 to 1) draws an effect's light pulse at that fraction of its authored intensity, from its first frame. There is no other engine flash and no bloom pulse; an unlit flash material or a game's own shake is the game's to read `Accessibility::ReduceMotion` / `FlashLimit` for.
+Affects:    Nothing unless set. A game that zooms with a field-of-view kick that does not recover loses that zoom under reduce-motion (write the camera's `fov` instead).
+To do:      Nothing.
+Fallout:    none: defaults draw what was drawn; no pinned value or hash involves either.
+Migrator:   none.
+Switch:     `reduceMotion` false, `flashLimit` 1.
+Verified:   `test_accessibility`, `test_camera2d`, `test_camerarig3d`, `test_strategycamera`, `test_weaponfx`. No game suite run.
+
 ### A player's text scale (HU10)    the commit that carries this entry, 26 December 2026
 Level:      Compile (additive). Behaviour only when a game or a player sets it.
 Changed:    `AccessibilitySettings` in the registry context (`core/Accessibility.hpp`), with helpers `Accessibility::Of`, `TextScale`, `ReduceMotion`, `FlashLimit` that hold every number in its range. `textScale` (1, 0.5 to 3) multiplies every HUD text size (labels, button, toggle, field and touch-button captions, what a stack reserves, and `UISystem::MeasureText`) and nothing else: boxes, wrap widths and maximum widths keep their authored size. Settings for reduce-motion, flash limit, captions and a colour filter are declared here and used by the entries around this one.

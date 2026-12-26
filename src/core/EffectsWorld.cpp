@@ -6,6 +6,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "core/Accessibility.hpp"
 #include "core/Activation.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/EntityIds.hpp"
@@ -56,6 +57,7 @@ EffectsWorld& EffectsWorld::For(entt::registry& simulation) {
         world->m_generation = generationOf(simulation);
     }
     world->refresh(simulation);
+    world->m_flashLimit = Accessibility::FlashLimit(simulation);
     return *world;
 }
 
@@ -103,6 +105,16 @@ entt::entity EffectsWorld::Play(const std::string& prefab, const glm::vec3& posi
 
     std::vector<entt::entity> members;
     TransformSystem::CollectSubtree(*m_registry, root, members);
+    // A flash limit holds from the first frame it is drawn, not from the next Advance: an effect played by a layer's update is drawn before that one (HU10).
+    if (m_flashLimit < 1.0f) {
+        for (const entt::entity member : members) {
+            auto* pulse = m_registry->try_get<LightPulseComponent>(member);
+            auto* light = m_registry->try_get<LightComponent>(member);
+            if (pulse == nullptr || light == nullptr) continue;
+            pulse->base = light->intensity;
+            light->intensity = pulse->base * m_flashLimit;
+        }
+    }
     std::uint64_t ordinal = 0;
     for (const entt::entity member : members) {
         auto* emitter = m_registry->try_get<ParticleEmitterComponent>(member);
@@ -175,6 +187,7 @@ void EffectsWorld::place(entt::entity root, const glm::mat4& world) {
 
 void EffectsWorld::advance(entt::registry& simulation, float deltaTime, const AnimationLibrary* library) {
     const float dt = deltaTime > 0.0f && std::isfinite(deltaTime) ? deltaTime : 0.0f;
+    const float flashLimit = Accessibility::FlashLimit(simulation);
 
     for (std::size_t i = 0; i < m_effects.size();) {
         Effect& effect = m_effects[i];
@@ -210,7 +223,7 @@ void EffectsWorld::advance(entt::registry& simulation, float deltaTime, const An
             if (world) place(effect.root, *world);
         }
 
-        // A pulse fades its light linearly from the authored intensity to nothing.
+        // A pulse fades its light linearly from the authored intensity to nothing, drawn at most at the player's flash limit.
         std::vector<entt::entity> members;
         TransformSystem::CollectSubtree(*m_registry, effect.root, members);
         for (const entt::entity member : members) {
@@ -219,7 +232,7 @@ void EffectsWorld::advance(entt::registry& simulation, float deltaTime, const An
             if (pulse == nullptr || light == nullptr) continue;
             if (pulse->base < 0.0f) pulse->base = light->intensity;
             const float left = pulse->duration > 0.0f ? 1.0f - effect.age / pulse->duration : 0.0f;
-            light->intensity = pulse->base * std::max(0.0f, left);
+            light->intensity = pulse->base * std::max(0.0f, left) * flashLimit;
         }
         ++i;
     }

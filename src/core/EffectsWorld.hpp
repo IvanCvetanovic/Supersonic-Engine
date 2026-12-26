@@ -30,7 +30,7 @@ namespace Supersonic {
 class AnimationLibrary;
 
 // A light in an effect that fades from its authored intensity to nothing over `duration` seconds (a muzzle's or a hit's pulse). Read by the effects world only: a light in the simulation
-// registry is not pulsed.
+// registry is not pulsed. It is the engine's one flash, and it is drawn at the player's flash limit times what is said here (core/Accessibility.hpp).
 struct LightPulseComponent {
     float duration{0.08f};
 
@@ -106,6 +106,7 @@ private:
     std::vector<Effect> m_effects;
     std::uint64_t m_plays{0};
     std::uint64_t m_dropped{0};
+    float m_flashLimit{1.0f};   // the player's (HU10), read from the simulation's context each time the world is asked for
     std::uint64_t m_generation{0};
     std::unordered_map<std::string, SurfaceLibrary> m_tables;
 };

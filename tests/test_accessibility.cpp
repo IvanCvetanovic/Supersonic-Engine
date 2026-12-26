@@ -4,7 +4,14 @@
 #include "TestHarness.hpp"
 
 #include "core/Accessibility.hpp"
+#include "core/CameraFeel.hpp"
+#include "core/CameraPresentation.hpp"
+#include "core/CameraRig3D.hpp"
 #include "core/Components.hpp"
+#include "core/EffectsWorld.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/StrategyCamera.hpp"
+#include "core/StrategyCameraSystem.hpp"
 #include "core/TouchControls.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UIInput.hpp"
@@ -14,6 +21,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <vector>
@@ -232,11 +241,152 @@ void testMeasureTextSaysWhatIsDrawn() {
     CHECK(was && doubled && doubled->x > was->x * 1.6f && doubled->y > was->y * 1.6f);
 }
 
+
+// ============================================ Reduce motion =============================================================================
+
+bool sameView(const CameraComponent& a, const CameraComponent& b) {
+    return a.position == b.position && a.front == b.front && a.up == b.up && a.right == b.right && a.fov == b.fov;
+}
+
+void reduceMotion(entt::registry& registry, bool on) {
+    AccessibilitySettings settings;
+    settings.reduceMotion = on;
+    registry.ctx().insert_or_assign(settings);
+}
+
+SimulationClock& clockAt(entt::registry& registry, uint64_t tick) {
+    SimulationClock& clock = registry.ctx().contains<SimulationClock>() ? registry.ctx().get<SimulationClock>() : registry.ctx().emplace<SimulationClock>();
+    clock.tick = tick;
+    clock.alpha = 0.5f;
+    return clock;
+}
+
+void testReduceMotionTakesTheShakeOutOfThePictureAndNotOutOfTheState() {
+    entt::registry registry;
+    clockAt(registry, 40);
+    const entt::entity camera = registry.create();
+    CameraComponent source;
+    registry.emplace<CameraComponent>(camera, source);
+    auto& follow = registry.emplace<CameraFollowComponent>(camera);
+    follow.trauma = 1.0f;
+    follow.shakeAffectsPicking = true;
+    const CameraComponent shaken = CameraPresentation::Make(registry, camera, source, 1280, 720);
+    CHECK(!sameView(shaken, source));   // CONTROL: the trauma does move the picture
+    CHECK(!sameView(CameraPresentation::PickingCamera(registry, camera, source, 1280, 720), source));
+    reduceMotion(registry, true);
+    CHECK(sameView(CameraPresentation::Make(registry, camera, source, 1280, 720), source));
+    CHECK(sameView(CameraPresentation::PickingCamera(registry, camera, source, 1280, 720), source));   // a click lands on what is drawn
+    CHECK_EQ(registry.get<CameraFollowComponent>(camera).trauma, 1.0f);   // the state is the simulation's and is not touched
+    reduceMotion(registry, false);
+    CHECK(sameView(CameraPresentation::Make(registry, camera, source, 1280, 720), shaken));
+}
+
+void testReduceMotionStillsTheFirstPersonFeelAndThe3DRig() {
+    entt::registry registry;
+    clockAt(registry, 40);
+    const entt::entity camera = registry.create();
+    CameraComponent source;
+    registry.emplace<CameraComponent>(camera, source);
+    auto& feel = registry.emplace<CameraFeelComponent>(camera);
+    feel.trauma = 1.0f;
+    feel.fovKick = 5.0f;
+    feel.bobAmount = 1.0f;
+    feel.bobPhase = 0.7f;
+    const CameraComponent felt = CameraPresentation::Make(registry, camera, source, 1280, 720);
+    CHECK(felt.fov != source.fov && felt.position != source.position && felt.front != source.front);   // CONTROL: kick, bob and shake all show
+    reduceMotion(registry, true);
+    CHECK(sameView(CameraPresentation::Make(registry, camera, source, 1280, 720), source));
+    reduceMotion(registry, false);
+
+    // The 3D rig's trauma, on a rig that drives this camera.
+    registry.remove<CameraFeelComponent>(camera);
+    auto& rig = registry.emplace<CameraRig3DComponent>(camera);
+    rig.state.live = true;
+    rig.state.trauma = 1.0f;
+    CHECK(!sameView(CameraPresentation::Make(registry, camera, source, 1280, 720), source));
+    reduceMotion(registry, true);
+    CHECK(sameView(CameraPresentation::Make(registry, camera, source, 1280, 720), source));
+}
+
+void testReduceMotionStillsTheStrategyCameraShake() {
+    entt::registry registry;
+    const entt::entity camera = registry.create();
+    registry.emplace<CameraComponent>(camera);
+    StrategyCameraState state;
+    StrategyCameraSettings settings;
+    StrategyCamera::Place(state, settings, {0.0f, 0.0f, 0.0f}, -90.0f, -55.0f, 20.0f);
+    state.trauma = 1.0f;
+    state.time = 3.0;
+    CHECK(StrategyCameraSystem::Drive(registry, camera, state, settings, 1.0f / 60.0f));
+    const CameraComponent shaken = registry.get<CameraComponent>(camera);
+    CHECK(shaken.position != StrategyCamera::Apply(shaken, state, settings, false).position);   // CONTROL
+    reduceMotion(registry, true);
+    state.trauma = 1.0f;
+    CHECK(StrategyCameraSystem::Drive(registry, camera, state, settings, 1.0f / 60.0f));
+    const CameraComponent still = registry.get<CameraComponent>(camera);
+    CHECK(still.position == StrategyCamera::Apply(still, state, settings, false).position);
+    CHECK(state.trauma > 0.0f);   // the trauma still decays on its own clock
+}
+
+// ============================================ The flash limit ============================================================================
+
+std::string writeLightPrefab(const std::string& stem, float intensity, float pulse) {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "supersonic_test_accessibility";
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path path = folder / (stem + ".prefab");
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << "{\"Version\": 2, \"Tag\": \"" << stem << "\", \"Transform\": {\"Position\": [0,0,0]},\n"
+        << " \"Script\": {\"Name\": \"TimedDestroyScript\", \"Enabled\": true, \"Parameters\": {\"Lifetime\": 5}},\n"
+        << " \"Light\": {\"Type\": 1, \"Color\": [1, 1, 1], \"Intensity\": " << intensity << ", \"Range\": 6},\n";
+    if (pulse > 0.0f) out << " \"LightPulse\": {\"Duration\": " << pulse << "},\n";
+    out << " \"HasRenderable\": false}\n";
+    return path.generic_string();
+}
+
+void setFlashLimit(entt::registry& registry, float limit) {
+    AccessibilitySettings settings;
+    settings.flashLimit = limit;
+    registry.ctx().insert_or_assign(settings);
+}
+
+float intensityOf(EffectsWorld& effects, entt::entity entity) { return effects.Registry().get<LightComponent>(entity).intensity; }
+
+void testTheFlashLimitDimsAPulseFromItsFirstFrame() {
+    entt::registry sim;
+    setFlashLimit(sim, 0.25f);
+    const std::string pulsed = writeLightPrefab("pulsed", 8.0f, 0.2f);
+    const std::string steady = writeLightPrefab("steady", 8.0f, 0.0f);
+    const entt::entity flash = EffectsWorld::For(sim).Play(pulsed, {});
+    const entt::entity lamp = EffectsWorld::For(sim).Play(steady, {});
+    CHECK(flash != entt::null && lamp != entt::null);
+    if (flash == entt::null || lamp == entt::null) return;
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    CHECK_NEAR(intensityOf(effects, flash), 2.0f);   // already at the limit, before any Advance
+    CHECK_NEAR(intensityOf(effects, lamp), 8.0f);    // CONTROL: a light with no pulse is not a flash
+    EffectsWorld::Advance(sim, 0.05f);
+    CHECK_NEAR(intensityOf(effects, flash), 6.0f * 0.25f);
+    setFlashLimit(sim, 1.0f);
+    EffectsWorld::Advance(sim, 0.05f);
+    CHECK_NEAR(intensityOf(effects, flash), 4.0f);   // the fade is from the authored intensity, not from the dimmed one
+    setFlashLimit(sim, 0.0f);
+    EffectsWorld::Advance(sim, 0.05f);
+    CHECK_NEAR(intensityOf(effects, flash), 0.0f);
+
+    entt::registry plain;   // no settings: as it always was
+    const entt::entity full = EffectsWorld::For(plain).Play(pulsed, {});
+    CHECK(full != entt::null);
+    if (full != entt::null) CHECK_NEAR(intensityOf(EffectsWorld::For(plain), full), 8.0f);
+}
+
 void runTests() {
     testTheSettingsDefaultToTodayAndAreHeld();
     testTextScaleGrowsWhatTheHudDraws();
     testAStackMakesRoomForScaledText();
     testMeasureTextSaysWhatIsDrawn();
+    testReduceMotionTakesTheShakeOutOfThePictureAndNotOutOfTheState();
+    testReduceMotionStillsTheFirstPersonFeelAndThe3DRig();
+    testReduceMotionStillsTheStrategyCameraShake();
+    testTheFlashLimitDimsAPulseFromItsFirstFrame();
 }
 
 } // namespace
