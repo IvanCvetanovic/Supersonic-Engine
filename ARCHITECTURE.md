@@ -3429,7 +3429,10 @@ hit it" and "does this body touch it" are one geometry. `QueryFilter` carries
 what a query may see (`layerMask`, `ignore`, `includeTriggers`, `moverLayer` for
 the solver's two-sided mask, which `QueryFilter::ForMover` fills) and how
 (`approximateShapes`, `hitFromInside`); every old signature is a wrapper that
-builds one.
+builds one. `ignore` names one collider, and with it the limbs of a **partial**
+ragdoll of that entity or of anything under it in the hierarchy (8x,
+`RagdollSystem::IsPartialLimbOf`), so a living character's shot or sight ray does
+not stop on its own limp arm; a whole ragdoll is met as any other body.
 
 **What the queries do NOT read: the pair exceptions and the joints, and what the character controller does about it (S2).** The solver drops a pair before the narrowphase when S1's per-pair
 exception names it (`PhysicsSystem::IgnoreCollision`, §7k) and when a joint holds the two apart. No query reads either: `Wanted`

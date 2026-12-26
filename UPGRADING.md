@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A query that ignores a character ignores its partial ragdoll's limbs too    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (partial ragdolls only, new in this batch) and Compile (only additions)
+Changed:    `QueryFilter::ignore` also covers the bones of a partial ragdoll of the ignored entity or of anything under it (`RagdollSystem::IsPartialLimbOf`, new): every ray, sweep and overlap, `PhysicsQueryIndex` included. Before, a character's own hitscan, explosion or sight ray met its own limp limb. `ignore` still names one entity otherwise, and a whole ragdoll is met as before.
+Affects:    No game that has no partial ragdoll. A query that names a character, or an ancestor of it, in `ignore` and wants to meet its partial ragdoll's limbs no longer does.
+To do:      Nothing. A query that must meet them leaves `ignore` empty and filters the hits itself.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game (no game sources here); `test_ragdoll`'s queries case (seen to fail first).
+
 ### A partial ragdoll passes through the body its character hangs in    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (partial ragdolls only, new in this batch) and Compile (only additions)
 Changed:    A partial ragdoll's limbs no longer collide with a capsule or controller on a PARENT of the mesh entity: they pass `RagdollSystem::OwnColliders` (new: the character's own entity, the colliders of its parents up to the first with a rigid body or a character controller, and the body `RootMotionComponent::body` names), and a Switch gives a kept one those pairs back. Before, the capsule held the limbs up and the controller was stopped by them.

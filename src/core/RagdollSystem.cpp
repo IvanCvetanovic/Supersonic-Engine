@@ -689,6 +689,11 @@ bool RagdollSystem::IsPartial(const entt::registry& registry, entt::entity entit
     return state != nullptr && !state->anchors.empty();
 }
 
+bool RagdollSystem::IsPartialLimbOf(const entt::registry& registry, entt::entity body, entt::entity whole) {
+    const auto* bone = registry.try_get<RagdollBoneComponent>(body);
+    return bone != nullptr && IsPartial(registry, bone->owner) && TransformSystem::IsDescendantOf(registry, bone->owner, whole);
+}
+
 void RagdollSystem::Drive(entt::registry& registry, float tickSeconds) {
     const auto* states = std::as_const(registry).storage<RagdollStateComponent>();
     if (states == nullptr || states->empty()) return;

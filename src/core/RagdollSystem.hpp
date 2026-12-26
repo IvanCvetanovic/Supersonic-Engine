@@ -155,6 +155,8 @@ public:
 
     static bool IsRagdoll(const entt::registry& registry, entt::entity entity);
     static bool IsPartial(const entt::registry& registry, entt::entity entity);
+    // Whether `body` is a bone of a partial ragdoll of `whole`, or of an entity under it: the character's own body to a query that ignores `whole`.
+    static bool IsPartialLimbOf(const entt::registry& registry, entt::entity body, entt::entity whole);
 
     // What the limbs of a PARTIAL ragdoll of `character` pass through, itself first: its own collider and those of its parents up to the first that has a
     // rigid body or a character controller (a capsule over a model, the usual shape), and the body its root motion moves (RootMotionComponent::body).

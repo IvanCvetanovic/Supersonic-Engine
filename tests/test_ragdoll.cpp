@@ -21,6 +21,7 @@
 #include "core/SimAnimator.hpp"
 #include "core/StateHash.hpp"
 #include "core/Skeleton.hpp"
+#include "core/PhysicsQueryIndex.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/ProjectileSystem.hpp"
@@ -2673,6 +2674,96 @@ void testAPartialRagdollPassesThroughTheBodyItsCharacterHangsIn() {
     CHECK_MSG(limbsPassing(town, walking.model, walking.body) == before, "kept: " + std::to_string(limbsPassing(town, walking.model, walking.body).first));
 }
 
+// A character's own queries (QueryFilter::ignore naming it, or the body it hangs in) do not meet the limbs of its partial ragdoll. Another's do, and a whole
+// ragdoll is met as before.
+void testACharactersQueriesPassThroughItsPartialRagdoll() {
+    for (const bool onParent : {false, true}) {
+        const std::string where = onParent ? "capsule on a parent: " : "capsule on the mesh: ";
+        Town town;
+        found(town);
+        entt::entity self{entt::null};
+        entt::entity model{entt::null};
+        if (onParent) {
+            const Walker w = walker(town, glm::vec3(0.0f, 0.02f, 0.0f));
+            self = w.body;
+            model = w.model;
+        } else {
+            model = soldier(town, glm::vec3(0.0f, 0.02f, 0.0f), "Droop");
+            town.registry.emplace<RigidBodyComponent>(model).isKinematic = true;
+            auto& capsule = town.registry.emplace<CapsuleColliderComponent>(model);
+            capsule.radius = 0.35f;
+            capsule.height = 1.8f;
+            capsule.center = glm::vec3(0.0f, 0.9f, 0.0f);
+            self = model;
+        }
+        // The character's capsule on a layer the queries below do not ask for, so that a ray can reach its limbs inside it.
+        town.registry.get<CapsuleColliderComponent>(self).layer = 2u;
+        const entt::entity enemy = town.registry.create();
+        town.registry.emplace<TransformComponent>(enemy, glm::vec3(5.0f, 1.3f, 0.0f));
+        town.registry.emplace<BoxColliderComponent>(enemy).size = glm::vec3(1.0f);
+
+        RagdollActivation arm;
+        arm.from = "arm.L";
+        CHECK(RagdollSystem::Activate(town.registry, model, arm));
+        tickAll(town, 30);
+        const entt::entity forearm = bodyOf(town, model, 8);
+        CHECK(forearm != entt::null);
+        if (forearm == entt::null) continue;
+        const glm::vec3 at = town.registry.get<TransformComponent>(forearm).position;
+        const glm::vec3 from = at + glm::vec3(0.0f, 0.0f, 3.0f);
+        const glm::vec3 towards(0.0f, 0.0f, -1.0f);
+
+        const auto limb = [&](entt::entity e) {
+            const auto* bone = town.registry.valid(e) ? town.registry.try_get<RagdollBoneComponent>(e) : nullptr;
+            return bone != nullptr && bone->owner == model;
+        };
+        const auto anyLimb = [&](const std::vector<entt::entity>& found) { return std::any_of(found.begin(), found.end(), limb); };
+
+        QueryFilter theirs;
+        theirs.layerMask = CollisionLayer::kDefault;
+        QueryFilter own = theirs;
+        own.ignore = self;
+
+        CHECK_MSG(limb(PhysicsSystem::Raycast(town.registry, from, towards, 6.0f, theirs).entity), where + "CONTROL: a ray meets the arm");
+        CHECK_MSG(!limb(PhysicsSystem::Raycast(town.registry, from, towards, 6.0f, own).entity), where + "its own ray does not");
+        CHECK_MSG(PhysicsSystem::Raycast(town.registry, glm::vec3(0.0f, 1.3f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 10.0f, own).entity == enemy,
+                  where + "its shot reaches the enemy");
+
+        std::vector<PhysicsSystem::RayHit> all;
+        PhysicsSystem::RaycastAll(town.registry, from, towards, 6.0f, own, all);
+        CHECK_MSG(std::none_of(all.begin(), all.end(), [&](const PhysicsSystem::RayHit& hit) { return limb(hit.entity); }), where + "every hit of a ray");
+
+        std::vector<entt::entity> found;
+        PhysicsSystem::OverlapSphere(town.registry, at, 0.1f, found, theirs);
+        CHECK_MSG(anyLimb(found), where + "CONTROL: a sphere finds the arm");
+        found.clear();
+        PhysicsSystem::OverlapSphere(town.registry, at, 0.1f, found, own);
+        CHECK_MSG(!anyLimb(found), where + "its own sphere does not");
+        found.clear();
+        PhysicsSystem::OverlapPoint(town.registry, at, found, own);
+        CHECK_MSG(!anyLimb(found), where + "nor a point");
+        CHECK_MSG(limb(PhysicsSystem::ShapeCast(town.registry, PhysicsShape::MakeSphere(from, 0.05f), towards * 6.0f, theirs).entity),
+                  where + "CONTROL: a cast meets the arm");
+        CHECK_MSG(!limb(PhysicsSystem::ShapeCast(town.registry, PhysicsShape::MakeSphere(from, 0.05f), towards * 6.0f, own).entity),
+                  where + "its own cast does not");
+        QueryFilter old = own;
+        old.approximateShapes = true;
+        CHECK_MSG(!limb(PhysicsSystem::Raycast(town.registry, from, towards, 6.0f, old).entity), where + "with the old shapes too");
+
+        PhysicsQueryIndex index;
+        index.Build(town.registry);
+        CHECK_MSG(limb(index.Raycast(from, towards, 6.0f, theirs).entity), where + "CONTROL: the index's ray meets the arm");
+        CHECK_MSG(!limb(index.Raycast(from, towards, 6.0f, own).entity), where + "the index's own ray does not");
+
+        // A whole ragdoll's bodies are met by the character's queries as they were.
+        CHECK(RagdollSystem::Activate(town.registry, model));
+        const entt::entity whole = bodyOf(town, model, 8);
+        const glm::vec3 there = town.registry.get<TransformComponent>(whole).position;
+        CHECK_MSG(limb(PhysicsSystem::Raycast(town.registry, there + glm::vec3(0.0f, 0.0f, 3.0f), towards, 6.0f, own).entity),
+                  where + "a whole one is met");
+    }
+}
+
 void testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll() {
     const fs::path folder = scratch("partial_slot");
     fs::path scene = folder / "partial.scene";
@@ -2833,6 +2924,7 @@ static void runTests() {
     testABlendGoesFromTheAnimationIntoTheBodies();
     testAWalkingCorpseIsNotWalkedOnByItsRootMotion();
     testAPartialRagdollPassesThroughTheBodyItsCharacterHangsIn();
+    testACharactersQueriesPassThroughItsPartialRagdoll();
     testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll();
     testADeadCharactersColliderStaysUntilTheGameSwitchesItOff();
 }

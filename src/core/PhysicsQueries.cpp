@@ -45,6 +45,7 @@
 #include "core/MeshContacts.hpp"
 #include "core/PhysicsQueryIndex.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/RayGeometry.hpp"
 #include "core/ShapeSweep.hpp"
 #include "core/TileGrid.hpp"
@@ -1306,16 +1307,18 @@ bool pointInPlaced(const QueryShape& target, const glm::vec3& point) {
     return false;
 }
 
-// The filter, as the walk's `wanted` callback.
+// The filter, as the walk's `wanted` callback. `ignore` covers the limbs of a partial ragdoll of it, or of anything under it, too: they are that living
+// character's own body (RagdollSystem::IsPartialLimbOf). A whole ragdoll is met as any other body.
 struct Wanted {
     const QueryFilter& filter;
+    const entt::registry& registry;
     bool operator()(entt::entity entity, bool isTrigger, uint32_t layer, uint32_t collidesWith) const {
         if (entity == filter.ignore) return false;
         if (isTrigger && !filter.includeTriggers) return false;
         if ((filter.layerMask & layer) == 0) return false;
         // The other half of the solver's two-sided rule: the target must collide with the mover's layer too.
         if (filter.moverLayer != 0 && (collidesWith & filter.moverLayer) == 0) return false;
-        return true;
+        return filter.ignore == entt::null || !RagdollSystem::IsPartialLimbOf(registry, entity, filter.ignore);
     }
 };
 
@@ -1352,7 +1355,7 @@ PhysicsSystem::RayHit legacyRaycast(const Source& source, const glm::vec3& origi
     const glm::vec3 ray = direction / length;
 
     float nearest = maxDistance;
-    source.All(Wanted{filter}, [&](const QueryShape& shape) {
+    source.All(Wanted{filter, registry}, [&](const QueryShape& shape) {
         const ShapeRay test = legacyShapeRay(shape, origin, ray, nearest);
         if (!test.hit || test.distance > nearest) return;
         // Parts of one compound at exactly the same distance: the first of them keeps the hit.
@@ -1417,7 +1420,7 @@ void legacyOverlapSphere(const Source& source, const glm::vec3& centre, float ra
     };
 
     entt::entity last{entt::null};   // a compound's parts come one after another: it is listed once
-    source.All(Wanted{filter}, [&](const QueryShape& shape) {
+    source.All(Wanted{filter, source.registry}, [&](const QueryShape& shape) {
         if (shape.part != kNoPart && shape.entity == last) return;
         const std::size_t before = outEntities.size();
         reaches(shape);
@@ -1558,7 +1561,7 @@ PhysicsSystem::RayHit raycastQuery(const Source& source, const glm::vec3& origin
 
     // The nearest hit so far, which is also the range a later shape is asked to beat.
     float nearest = maxDistance;
-    source.Ray(origin, ray, maxDistance, Wanted{filter}, [&](const QueryShape& shape) {
+    source.Ray(origin, ray, maxDistance, Wanted{filter, registry}, [&](const QueryShape& shape) {
         if (!shape.placeable) return;
         const ShapeRay test = exactShapeRay(shape, origin, ray, nearest);
         if (!test.hit) return;
@@ -1620,8 +1623,8 @@ void raycastAllQuery(const Source& source, const glm::vec3& origin, const glm::v
         candidates.push_back(candidate);
     };
     // The old shapes are not bounded by the boxes an index files, so they are asked of every collider.
-    if (filter.approximateShapes) source.All(Wanted{filter}, visit);
-    else source.Ray(origin, ray, maxDistance, Wanted{filter}, visit);
+    if (filter.approximateShapes) source.All(Wanted{filter, registry}, visit);
+    else source.Ray(origin, ray, maxDistance, Wanted{filter, registry}, visit);
 
     // A STRICT TOTAL ORDER: ascending distance with a NaN last, and the position in the walk to break a tie. Not
     // std::sort's stability, which it does not have (the cautionary tale is SweepAndPrune's comment).
@@ -1669,7 +1672,7 @@ void overlapShapeQuery(const Source& source, const PhysicsShape& shape, std::vec
     if (!makeProbe(shape, probe)) return;
 
     entt::entity last{entt::null};
-    source.Box(probe.boundsMin, probe.boundsMax, Wanted{filter}, [&](const QueryShape& target) {
+    source.Box(probe.boundsMin, probe.boundsMax, Wanted{filter, source.registry}, [&](const QueryShape& target) {
         if (!target.placeable) return;
         if (target.part != kNoPart && target.entity == last) return;
         PhysicsSystem::OverlapHit hit;
@@ -1687,7 +1690,7 @@ void overlapShapeHitsQuery(const Source& source, const PhysicsShape& shape, std:
     if (!makeProbe(shape, probe)) return;
 
     entt::entity last{entt::null};
-    source.Box(probe.boundsMin, probe.boundsMax, Wanted{filter}, [&](const QueryShape& target) {
+    source.Box(probe.boundsMin, probe.boundsMax, Wanted{filter, registry}, [&](const QueryShape& target) {
         if (!target.placeable) return;
         PhysicsSystem::OverlapHit hit;
         if (!overlapAgainstPlaced(target, probe, hit)) return;
@@ -1712,7 +1715,7 @@ void overlapPointQuery(const Source& source, const glm::vec3& point, std::vector
     if (!finite(point)) return;
 
     entt::entity last{entt::null};
-    source.Box(point, point, Wanted{filter}, [&](const QueryShape& target) {
+    source.Box(point, point, Wanted{filter, source.registry}, [&](const QueryShape& target) {
         if (!target.placeable) return;
         if (target.part != kNoPart && target.entity == last) return;
         // The same pre-reject as the shape overlaps, for the same reason, and the same NaN-safe spelling.
@@ -2054,7 +2057,7 @@ void shapeCastAllQuery(const Source& source, const PhysicsShape& shape, const gl
     std::vector<Candidate> candidates;
 
     size_t order = 0;
-    source.Swept(probe, motion, Wanted{filter}, [&](const QueryShape& target) {
+    source.Swept(probe, motion, Wanted{filter, registry}, [&](const QueryShape& target) {
         const size_t index = order++;
         if (!target.placeable) return;
         Candidate candidate;

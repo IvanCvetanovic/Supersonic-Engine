@@ -32,7 +32,8 @@ struct QueryFilter {
     uint32_t layerMask{kQueryAllLayers};
 
     // A collider that is never seen: the caster, so that a character's own body does not
-    // absorb every shot it fires.
+    // absorb every shot it fires. So are the limbs of a partial ragdoll of it, or of anything
+    // under it in the hierarchy (HP8); a whole ragdoll is met.
     entt::entity ignore{entt::null};
 
     // Whether trigger volumes are seen. A filter makes the choice itself; the old
