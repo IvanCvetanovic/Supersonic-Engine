@@ -1,4 +1,5 @@
 #include "core/ModelLoader.hpp"
+#include "core/AssetIO.hpp"
 #include "core/DetMath.hpp"
 #include "core/Log.hpp"
 
@@ -252,11 +253,12 @@ bool ModelLoader::GeneratePlane(float width, float height, MeshData& out) {
 bool ModelLoader::LoadOBJ(const std::string& filepath, MeshData& out) {
     out.clear();
 
-    std::ifstream file(filepath);
-    if (!file.is_open()) {
+    const std::unique_ptr<std::istream> opened = AssetIO::Open(filepath);
+    if (!opened) {
         SUPERSONIC_LOG_ERROR("ModelLoader") << "Failed to open OBJ file: " << filepath << std::endl;
         return false;
     }
+    std::istream& file = *opened;
 
     std::vector<glm::vec3> positions;
     std::vector<glm::vec3> normals;

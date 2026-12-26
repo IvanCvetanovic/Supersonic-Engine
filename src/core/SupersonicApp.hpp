@@ -161,12 +161,15 @@ public:
 
 private:
 
+    // The game's pack (HU12, GameManifest::pack). Before the job system's lifetime, so that it is destroyed after it: a worker's decode may still be reading it.
+    AssetIO::ScopedMount m_pack;
+
     // The job system's workers are started in the constructor and stopped in the destructor's body, and a constructor that
     // throws never runs its destructor. A start that failed after the workers came up (a shader that will not open, no
     // GPU the engine accepts, a refused swapchain) therefore left them waiting on the pool's condition variable, and the
     // process hung at exit in the pool's own destructor instead of returning its error: a script or a CI job waiting on
-    // that exit code waited forever. A member IS destroyed when the constructor throws, and this one is declared first so
-    // it is destroyed last, after every member a worker could still be holding a reference to. JobSystem::Shutdown is safe
+    // that exit code waited forever. A member IS destroyed when the constructor throws, and this one is declared first (after the pack
+    // mount, which outlives it) so it is destroyed last, after every member a worker could still be holding a reference to. JobSystem::Shutdown is safe
     // to call twice and without Initialize, so the destructor's own call and a start that never got that far are both fine.
     struct JobSystemLifetime {
         ~JobSystemLifetime();

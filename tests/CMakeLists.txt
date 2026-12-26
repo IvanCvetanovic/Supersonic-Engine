@@ -978,3 +978,12 @@ add_engine_test(test_touch)
 add_engine_test(test_accessibility)
 # WORKING_DIRECTORY: its caption face case loads tests/fixtures/ui/fonts.json, which resolves against the repository root.
 set_tests_properties(test_accessibility PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+# The engine's one way to read an asset (HU12, core/AssetIO.hpp): the mounts and their order, listings by bytes, a folder source, the filesystem behind them, reads from
+# threads. No device. SKIP_RETURN_CODE 77: the pack tool's linked-folder leg needs a symlink (Windows without Developer Mode cannot make one) and says NOT CHECKED there.
+add_engine_test(test_assetio)
+set_tests_properties(test_assetio PROPERTIES SKIP_RETURN_CODE 77)
+
+# HU12: every loader reads the same content out of a pack as out of loose files. It runs in the repository root, whose assets and fixtures it copies.
+add_engine_test(test_packedassets)
+set_tests_properties(test_packedassets PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

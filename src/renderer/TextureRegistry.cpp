@@ -17,6 +17,7 @@
 #include <stb_image.h>
 
 #include "core/AssetPrefetch.hpp"
+#include "core/ImageFile.hpp"
 
 namespace Supersonic {
 
@@ -374,7 +375,8 @@ TextureRegistry::Read TextureRegistry::readFile(const std::string& path, const s
     // Owned by a unique_ptr from the moment it exists: everything below can throw
     // (the upload, the .meta read), and a manual stbi_image_free at the end of the
     // function was skipped by every one of those, leaking the whole decoded image.
-    out.decoded.reset(prefetchHit ? nullptr : stbi_load(path.c_str(), &width, &height, &channels, STBI_rgb_alpha));
+    std::string reason;
+    out.decoded.reset(prefetchHit ? nullptr : ImageFile::Load(path, &width, &height, &channels, STBI_rgb_alpha, reason));
     stbi_uc* pixels = out.decoded.get();
     if (prefetchHit) {
         pixels = prefetched.rgba.data();
@@ -385,7 +387,7 @@ TextureRegistry::Read TextureRegistry::readFile(const std::string& path, const s
 
     if (!pixels || width <= 0 || height <= 0) {
         if (prewarm) return Read::Unready;   // not reachable from a ready entry; but a prewarm must never cache kNoTexture as a key's answer
-        out.error = "Could not load '" + path + "': " + (stbi_failure_reason() ? stbi_failure_reason() : "unknown");
+        out.error = "Could not load '" + path + "': " + (reason.empty() ? std::string("unknown") : reason);
         return Read::Failed;
     }
 

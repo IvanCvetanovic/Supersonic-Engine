@@ -1,6 +1,7 @@
 #include "core/ExportPreset.hpp"
 
 #include "core/AtomicFile.hpp"
+#include "core/GameRuntime.hpp"
 #include "core/Json.hpp"
 #include "core/JsonWriter.hpp"
 
@@ -79,10 +80,10 @@ std::vector<PatternToken> tokensOf(const std::u32string& pattern) {
 
 // ---- Reading a preset ---------------------------------------------------------------------------------------------------
 
-// The keys a preset may hold. "Notices" is S33's.
+// The keys a preset may hold. "Notices" is S33's, "Pack" HU12's.
 const char* const kPresetKeys[] = {"Name",       "Output",    "Platform",      "StartupScene",  "Title",       "Width",
                                    "Height",     "Fullscreen", "InputMap",     "Fonts",         "Trees",       "Exclude",
-                                   "Executable", "Libraries",  "CopyLibraries", "WriteManifest", "RequireTrees", "Notices"};
+                                   "Executable", "Libraries",  "CopyLibraries", "WriteManifest", "RequireTrees", "Notices", "Pack"};
 
 // Reads one preset object into `preset`; false with `error` (without the "preset N: " the caller puts in front).
 bool readPreset(const Json::Value& object, ExportPreset& preset, std::string& error) {
@@ -180,6 +181,15 @@ bool readPreset(const Json::Value& object, ExportPreset& preset, std::string& er
         if (!text(key, *out, false) || !relative(key, *out)) return false;
         if (out->rfind("assets/", 0) != 0) {
             error = std::string(key) + " must be a file under assets/";
+            return false;
+        }
+    }
+
+    if (object.Has("Pack")) {
+        if (!text("Pack", preset.pack, false)) return false;
+        std::string why;
+        if (!GameRuntime::IsPackName(preset.pack, &why)) {
+            error = "Pack is not the name of a file beside the program: " + why;
             return false;
         }
     }
@@ -400,6 +410,7 @@ std::string SerializeExportPresets(const std::vector<ExportPreset>& presets) {
         if (p.writeManifest != none.writeManifest) writer.Key("WriteManifest").Bool(p.writeManifest);
         if (p.requireTrees != none.requireTrees) writer.Key("RequireTrees").Bool(p.requireTrees);
         if (p.notices != none.notices) writer.Key("Notices").Bool(p.notices);
+        if (p.pack != none.pack) writer.Key("Pack").String(p.pack);
         writer.EndObject();
     }
     writer.EndArray();

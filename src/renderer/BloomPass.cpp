@@ -1,4 +1,5 @@
 #include "renderer/BloomPass.hpp"
+#include "core/AssetIO.hpp"
 #include "core/Log.hpp"
 #include "renderer/PostPlan.hpp"
 
@@ -15,24 +16,24 @@ namespace Supersonic {
 namespace {
 
 std::vector<char> readFile(const std::string& path) {
-    std::ifstream file(path, std::ios::ate | std::ios::binary);
-    if (!file.is_open()) {
+    const std::unique_ptr<std::istream> file = AssetIO::Open(path, std::ios::ate | std::ios::binary);
+    if (!file) {
         throw std::runtime_error("BloomPass could not open shader: " + path);
     }
     // SPIR-V is a stream of 32-bit words, and a shader module is created from a
     // pointer to uint32_t: a file whose size is not a multiple of four (a truncated
     // copy, an LFS pointer, an HTML error page saved under the right name) was read
     // past its end by the driver. VulkanPipeline's own loader has the same two checks.
-    const std::streamoff end = file.tellg();
+    const std::streamoff end = file->tellg();
     if (end <= 0 || end % 4 != 0) {
         throw std::runtime_error("BloomPass: " + path + " is not SPIR-V (" +
                                  std::to_string(static_cast<long long>(end)) + " bytes)");
     }
     const auto size = static_cast<size_t>(end);
     std::vector<char> buffer(size);
-    file.seekg(0);
-    file.read(buffer.data(), static_cast<std::streamsize>(size));
-    if (!file) {
+    file->seekg(0);
+    file->read(buffer.data(), static_cast<std::streamsize>(size));
+    if (!*file) {
         throw std::runtime_error("BloomPass: could not read " + path);
     }
     return buffer;

@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <string>
 
+#include "core/AssetIO.hpp"
 #include "core/DynamicResolution.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/PresentChoice.hpp"
@@ -116,6 +117,9 @@ struct GameManifest {
     // the platform's. False, the default, is the start as it always was. Set by
     // a game's main; not read from or written to game.manifest's text.
     bool pumpEventsDuringStartup{false};
+
+    // HU12: the pack file beside the program that holds its assets ("Pack" in game.manifest), mounted before anything reads. Empty: loose files.
+    std::string pack;
 
     // The lowest Vulkan 1.x minor version a GPU must report to be used: 2, the
     // default, is Vulkan 1.2 as the engine has always required; 1 accepts a GPU
@@ -264,6 +268,14 @@ GameManifest Parse(const std::string& text);
 
 // The text the packager writes. Round-trips through Parse.
 std::string Serialize(const GameManifest& manifest);
+
+// Whether `name` can name a pack beside the program: a plain file name, 1 to 128 bytes, with no '/', '\\', ':' or control character, not beginning with '.', and not
+// one of the names a package writes loose (game.manifest, package.manifest.json, licenses, assets, cache; in any case). `why` says which rule a refusal broke.
+bool IsPackName(const std::string& name, std::string* why = nullptr);
+
+// Opens the pack `name` in `folder` and mounts it into `mount`. False with `error`, a sentence, when the name or the file is not right. `holdsShaders` says whether the pack
+// has an assets/shaders folder, which is what makes the program's folder the game's own (platform/ExecutablePath.hpp).
+bool MountPack(const std::string& name, const std::filesystem::path& folder, AssetIO::ScopedMount& mount, bool& holdsShaders, std::string& error);
 
 // Name of the marker file, so the packager and the loader cannot disagree.
 inline constexpr const char* kManifestFilename = "game.manifest";

@@ -40,13 +40,13 @@ if (NOT COMMAND supersonic_add_test)
     message(FATAL_ERROR "SUBPROJECT PROBE: the engine as a subproject did not give a game supersonic_add_test")
 endif()
 
-# ... and what a game is NOT given unless it asks (the editor, the sample plugin, the engine's suites, the headless program).
-foreach (_unasked IN ITEMS SupersonicEngine GameScripts test_simdriver test_replay test_launchoptions sim_trace_headless headless_probe_host)
+# ... and what a game is NOT given unless it asks (the editor, the pack tool, the sample plugin, the engine's suites, the headless program).
+foreach (_unasked IN ITEMS SupersonicEngine SupersonicPack GameScripts test_simdriver test_replay test_launchoptions sim_trace_headless headless_probe_host)
     if (TARGET ${_unasked})
         message(FATAL_ERROR "SUBPROJECT PROBE: the engine as a subproject made the target ${_unasked}, which a game gets only when it asks for it")
     endif()
 endforeach()
-foreach (_option IN ITEMS SUPERSONIC_BUILD_EDITOR SUPERSONIC_BUILD_SCRIPT_PLUGIN SUPERSONIC_BUILD_TESTS)
+foreach (_option IN ITEMS SUPERSONIC_BUILD_EDITOR SUPERSONIC_BUILD_PACK_TOOL SUPERSONIC_BUILD_SCRIPT_PLUGIN SUPERSONIC_BUILD_TESTS)
     if (${_option})
         message(FATAL_ERROR "SUBPROJECT PROBE: ${_option} is ON in a subproject build: its default is ON only when the engine is the top-level project")
     endif()

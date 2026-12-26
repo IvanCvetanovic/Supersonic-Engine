@@ -1,4 +1,5 @@
 #include "core/SceneSerializer.hpp"
+#include "core/AssetIO.hpp"
 #include "core/AnimationEvents.hpp"
 #include "core/AssetVersion.hpp"
 #include "core/AudioLedger.hpp"
@@ -853,13 +854,13 @@ SerializationResult SceneSerializer::Serialize(entt::registry& registry, const s
 }
 
 SerializationResult SceneSerializer::Deserialize(entt::registry& registry, const std::string& filepath, LoadMode mode) {
-    std::ifstream file(filepath);
-    if (!file.is_open()) {
+    const std::unique_ptr<std::istream> file = AssetIO::Open(filepath);
+    if (!file) {
         return { false, "No scene file at " + filepath + "." };
     }
 
     std::stringstream ss;
-    ss << file.rdbuf();
+    ss << file->rdbuf();
 
     Json::Value root;
     std::string error;
@@ -1031,12 +1032,12 @@ SerializationResult SceneSerializer::DeserializeAdditive(entt::registry& registr
     if (sceneId == kPrimaryScene || SceneMembership::IsLoaded(registry, sceneId)) {
         return DeserializeAdditiveFromString(registry, std::string{}, sceneId, filepath);
     }
-    std::ifstream file(filepath);
-    if (!file.is_open()) {
+    const std::unique_ptr<std::istream> file = AssetIO::Open(filepath);
+    if (!file) {
         return { false, "No scene file at " + filepath + "." };
     }
     std::stringstream ss;
-    ss << file.rdbuf();
+    ss << file->rdbuf();
     return DeserializeAdditiveFromString(registry, ss.str(), sceneId, filepath);
 }
 

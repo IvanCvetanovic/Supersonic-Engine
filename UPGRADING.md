@@ -92,6 +92,86 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A game that mounts its own assets gets a folder to write to (HU12)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only with a source mounted) and Compile (a new enumerator, `AssetRootSource::MountedSources`, and a defaulted parameter of `ChooseAssetRoot`).
+Changed:    When no folder holds `assets/shaders` and a mounted source does (a game that mounts its own assets in its `SupersonicMain`, not through the manifest's `Pack`), `AnchorAssetRoot` now moves the working directory to the program's folder, on Android to the app's private storage, instead of leaving it and warning that the first shader will not open. `AssetIO::FolderSource` keeps its root as an absolute path, so one made with a relative path is still that folder after the move.
+Affects:    Only a game that mounts its own assets and ships none loose. A switch over `AssetRootSource` without a `default` warns about the new value.
+To do:      Nothing. A game that chdir'ed itself for this may stop.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_packedassets`, `test_assetio`, `test_gameruntime`; the Android branch with `-fsyntax-only` and `-D__ANDROID__`. No game suite run.
+
+### A weapon's surface table follows renames and is read again    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (editor and watched runs only), Compile (additive).
+Changed:    `WeaponFeedbackComponent::surfaceTable` is a row of `AssetRefs` (the new `AssetKind::SurfaceTable`): the watcher of a watched run watches it, and a changed table is read again by the next hit (`AssetReload::Targets::ReloadSurfaceTable`, `EffectsWorld::ReloadTable`). `AssetDatabase::IsAssetPath` lists `.surfaces`, so **Import Assets** writes a `.meta` beside a surface table and a rename made outside the engine is recovered by the next import, which moves the path of the open scene with it (as for a texture). Before, a rename left the old path and a change on disk was never read. The strict export checks no component's asset paths, this one included. The game's default table (`SurfaceLibrary`) is unchanged and not watched.
+Affects:    A game that switches over `AssetKind` with no default case (one more value). After an import, each `.surfaces` file under `assets/` has a `.meta` to commit, and a scene saved after it holds `SurfaceTableGuid` beside `SurfaceTable`; until then every saved byte is as before. The startup line "Assets: N with an identity, M without" counts one more without per `.surfaces` file that has none. No picture, hash or recording changes.
+To do:      Commit the new `.meta` files after the next import.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_assetwatcher`, `test_weaponfx`, `test_assetdatabase`. No game suite run.
+
+### An APK's assets as a source, on Android (HU12)    the commit that carries this entry, 26 December 2026
+Level:      Additive (Android only).
+Changed:    `platform/android/AndroidAssetSource.hpp`: `Android::MakeApkAssetSource` (the APK's assets as a mounted source, listed through `supersonic.assetindex` when it is there) and `Android::OpenApkPackReader` (a pack that is one APK asset). `core/AssetIndex.hpp` parses the index. The engine mounts neither by itself. **Not compiled with an NDK** (syntax-checked against a stand-in header): BK.HU12 in the local testing queue.
+Affects:    Nothing: an Android game that mounts nothing reads as before.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_assetio` (the index and the tool that writes it); the Android file with `-fsyntax-only` under g++ and Clang against a stand-in `android/asset_manager.h`. No game suite run.
+
+### A package can put its assets in one pack (HU12)    the commit that carries this entry, 26 December 2026
+Level:      Additive (a new preset key and manifest key).
+Changed:    An export preset may say `"Pack": "<file name>"` (`PackageOptions::packName`): what would be loose under `assets/` and `cache/` goes into that pack beside the program, `game.manifest` says `"Pack"` (`GameManifest::pack`, written only when set), and the app and the headless host mount it before anything reads. A game whose pack cannot be opened stops at startup saying why (exit 1; headless 2). `AnchorAssetRoot` takes a flag saying the pack holds the engine assets.
+Affects:    Nothing without the key: a loose export writes the same bytes. A preset or manifest that already had a key named `Pack` was refused (preset) or ignored (manifest) before.
+To do:      Nothing. A game that declares its manifest in code and packs with `"WriteManifest": false` sets `manifest.pack` itself.
+Fallout:    none.
+Migrator:   none.
+Switch:     leave `"Pack"` out.
+Verified:   `test_packaging`, `test_exportpreset`, `tools/verify-package.sh` (the packed game reaches the loose game's state hash and draws its picture). No game suite run.
+
+### A pack tool, `SupersonicPack` (HU12)    the commit that carries this entry, 26 December 2026
+Level:      Build (a new target and option).
+Changed:    `SUPERSONIC_BUILD_PACK_TOOL` (ON only when the engine is the top-level project) builds `SupersonicPack`: `create <pack> <root> [<subtree>...]`, `list`, `verify` and `index` (writes `supersonic.assetindex`, the file list an APK's listing needs). A linked file or folder is what it holds, as in a package; a link loop or a link to nothing fails the command. Its logic is `core/PackTool.hpp`.
+Affects:    A game that builds the engine as a subproject gets the target only when it asks for it.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     `-DSUPERSONIC_BUILD_PACK_TOOL=OFF`.
+Verified:   `test_assetio`. No game suite run.
+
+### The runtime reads assets through the mounts (HU12)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only with a source mounted) and Compile (additive: `core/ImageFile.hpp`).
+Changed:    Every read of game content by the runtime (scenes, prefabs, materials, models and the files they name, textures and `.meta`, audio and streams, heightmaps, environments, fonts, tables, graphs, cues, data assets, shaders, `AssetDatabase::Scan`) asks `AssetIO` first: a mounted source answers before the filesystem. A glTF's embedded texture read out of a mounted source is extracted only when the source does not already hold the same bytes under that name, and a model file that no source holds is read by the importer's own file functions, as with nothing mounted. What is written (imports, saves, caches, settings) is as it was. A prefetched asset that a mount serves is not reloaded for a loose file of the same name on disk.
+Affects:    A game that mounts nothing sees no change. A game that reads an asset with its own code gets a mounted file only if it reads through `AssetIO`.
+To do:      Nothing. A game that wants its own readers to see a pack calls `AssetIO::Open` or `AssetIO::Read`.
+Fallout:    none.
+Migrator:   none.
+Switch:     mount nothing.
+Verified:   `test_packedassets`, `test_assetio`, the loader suites, `test_device` and `test_gpupass`. No game suite run.
+
+### A pack file format and a source that reads it (HU12)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive) and Data (a new file type, `.sspk`; nothing existing changes).
+Changed:    `core/PackFile.hpp`: `WritePack` writes many files into one, uncompressed, each with a CRC-32, the same input giving the same bytes; `PackSource` reads it and is an `AssetIO` source. A pack that is not exactly what the format says is refused with a sentence, and a damaged file is a failed read, never wrong bytes.
+Affects:    Nothing by itself.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_assetio`. No game suite run.
+
+### Assets can be read from mounted sources (HU12)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive) and Build (new source files).
+Changed:    `core/AssetIO.hpp`: logical paths, `AssetSource`, `FolderSource`, `AssetIO::Mount`/`Unmount` (searched by priority, then mount order, then the filesystem), `AssetIO::Open`/`Read`/`Stat`/`ListFiles`. Nothing is mounted unless a game mounts it.
+Affects:    Nothing by itself. A game may mount a folder (a mod) with `AssetIO::Mount`.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_assetio`. No game suite run.
+
 ### The built-in sphere is the same bits on every C runtime (HP11)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (Windows, and any other C runtime that rounds sin or cos differently from glibc). Nothing moves on Linux for the built-in sphere.
 Changed:    `ModelLoader::GenerateSphere` took its vertices from the C runtime's `sin` and `cos`. A hull or triangle-mesh collider of the "Sphere" primitive is built from them, and a mesh collider's content hash is in the state hash, so two platforms could collide against different shapes. The vertices now come from `DetMath`, with one value kept at glibc's (sin of 2 pi / 31), so the 32 by 32 sphere is what Linux has always built.

@@ -39,7 +39,9 @@ std::vector<std::string> fileSystemList(const std::string& directory, const std:
 
 } // namespace
 
-bool StatAssetFile(const std::string& path, AssetStat& out) {
+bool StatAssetFile(const std::string& path, AssetStat& out) { return StatAssetPath(fs::path(path), out); }
+
+bool StatAssetPath(const fs::path& path, AssetStat& out) {
     std::error_code ec;
     const auto written = fs::last_write_time(path, ec);
     if (ec) return false;

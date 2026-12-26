@@ -1,4 +1,5 @@
 #include "core/UIFonts.hpp"
+#include "core/AssetIO.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -161,9 +162,9 @@ std::string whyNotAFont(const std::vector<char>& bytes) {
 }
 
 bool readFile(const std::string& path, std::vector<char>& out) {
-    std::ifstream file(path, std::ios::binary);
+    const std::unique_ptr<std::istream> file = AssetIO::Open(path, std::ios::binary);
     if (!file) return false;
-    out.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    out.assign(std::istreambuf_iterator<char>(*file), std::istreambuf_iterator<char>());
     return !out.empty();
 }
 
@@ -202,12 +203,12 @@ std::vector<std::string> Table::Files() const {
 
 Table ReadTable(const std::string& path) {
     Table result;
-    std::ifstream file(path, std::ios::binary);
+    const std::unique_ptr<std::istream> file = AssetIO::Open(path, std::ios::binary);
     if (!file) {
         result.message = "the font table '" + path + "' cannot be opened";
         return result;
     }
-    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const std::string text((std::istreambuf_iterator<char>(*file)), std::istreambuf_iterator<char>());
     Json::Value root;
     std::string error;
     if (!Json::Parse(text, root, error) || !root.IsObject()) {
@@ -382,8 +383,7 @@ std::vector<std::string> Files() {
 std::vector<std::string> MissingFiles() {
     std::vector<std::string> missing;
     for (const std::string& file : Files()) {
-        std::error_code ec;
-        if (!fs::is_regular_file(file, ec)) missing.push_back(file);
+        if (!AssetIO::IsFile(file)) missing.push_back(file);
     }
     return missing;
 }

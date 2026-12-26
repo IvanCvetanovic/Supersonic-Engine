@@ -247,6 +247,13 @@ SurfaceLibrary& EffectsWorld::Table(const std::string& path) {
     return library;
 }
 
+bool EffectsWorld::ReloadTable(const std::string& path) {
+    const auto found = m_tables.find(path);
+    if (found == m_tables.end()) return false;
+    found->second.Reload();   // read again by the next hit
+    return true;
+}
+
 std::vector<entt::entity> EffectsWorld::Lights(std::size_t room) const {
     std::vector<entt::entity> lights;
     const bool anyInactive = Activation::Any(*m_registry);

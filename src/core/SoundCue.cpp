@@ -1,4 +1,5 @@
 #include "core/SoundCue.hpp"
+#include "core/AssetIO.hpp"
 
 #include "core/Json.hpp"
 #include "core/Log.hpp"
@@ -241,7 +242,7 @@ const SoundCue* SoundCueLibrary::Acquire(const std::string& path) {
     const auto found = m_slots.find(path);
     if (found != m_slots.end()) return found->second.ok ? &found->second.cue : nullptr;
 
-    std::ifstream file(path, std::ios::binary);
+    const std::unique_ptr<std::istream> file = AssetIO::Open(path, std::ios::binary);
     if (!file) {
         // Remembered as missing: a source that names it is not retried every frame. Forget (a reload) tries again.
         SUPERSONIC_LOG_WARN("SoundCue") << "No cue file at '" << path << "'." << std::endl;
@@ -249,7 +250,7 @@ const SoundCue* SoundCueLibrary::Acquire(const std::string& path) {
         return nullptr;
     }
     std::ostringstream text;
-    text << file.rdbuf();
+    text << file->rdbuf();
     return Insert(path, text.str());
 }
 

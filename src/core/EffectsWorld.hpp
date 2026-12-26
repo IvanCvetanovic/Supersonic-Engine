@@ -77,6 +77,8 @@ public:
 
     // A surface table other than the game's own (a weapon's `surfaceTable`), read on first use and kept until the effects are cleared.
     SurfaceLibrary& Table(const std::string& path);
+    // That table is read again by the next hit: its file changed. False when no table was read from `path`.
+    bool ReloadTable(const std::string& path);
 
     std::size_t Live() const { return m_effects.size(); }
     std::uint64_t Dropped() const { return m_dropped; }

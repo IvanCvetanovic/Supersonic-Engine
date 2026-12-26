@@ -8,7 +8,9 @@
 # in the checkout itself. It needs the Vulkan loader for the binary to start, and no device or window but for the launch leg, which
 # runs the packaged game from an empty folder (under xvfb-run when there is no display). The legs: the refusals (exit 2, nothing
 # written), one package of MainScene (one JSON line, its file count the manifest's, licenses/ there), the same package again (byte
-# for byte), the launch, and controls that must fail (no game.manifest, no assets/shaders, one byte changed).
+# for byte), the launch, and controls that must fail (no game.manifest, no assets/shaders, one byte changed). Then the same game with its
+# assets in one pack (HU12, the preset key "Pack"): no loose assets/, the same headless state hash and the same picture as the loose
+# package, with controls that must differ or fail (a frame later, and a pack with a changed byte in its header).
 #
 # Exit status: 0 held; 1 a failure or a CONTROL BROKEN; 2 a usage error; 77 the launch leg was NOT CHECKED (no display and no
 # xvfb-run) and everything else held. SUPERSONIC_REQUIRE_DISPLAY=1 makes that a failure.
@@ -200,6 +202,88 @@ if [ "$status" -eq 0 ]; then
     fail "CONTROL BROKEN: a copy without assets/shaders exits 0"
 else
     pass "control: without assets/shaders the game exits $status"
+fi
+
+if [ "$failed" -ne 0 ]; then exit 1; fi
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# HU12: the same game, its assets in one pack. The preset is the default one plus "Pack", so that the two packages differ in nothing else.
+
+cat > "$game/export_presets.json" <<'PRESETS'
+{"Version": 1, "Presets": [{"Name": "Packed", "Output": "dist/packed", "StartupScene": "assets/scenes/MainScene.scene",
+  "InputMap": "assets/input/default.inputmap", "Pack": "game.sspk"}]}
+PRESETS
+packed="$WORK/packed/pkg"
+command_line --package "$packed" --preset Packed
+program="$(basename "$EXE")"
+if [ "$status" -ne 0 ] || is_refusal; then
+    fail "packaging MainScene into a pack: exit $status, stdout: $(head -c 600 "$WORK/cmd.out"), stderr: $(head -c 600 "$WORK/cmd.err")"
+    exit 1
+fi
+if [ ! -s "$packed/game.sspk" ] || [ -e "$packed/assets" ] || [ -e "$packed/cache" ] || ! grep -q '"Pack": "game.sspk"' "$packed/game.manifest"; then
+    fail "the packed package: $(ls "$packed" | tr '\n' ' ')"
+    exit 1
+fi
+pass "a packed package holds game.sspk, no loose assets/, and a manifest naming the pack"
+
+# Runs a package's program from an empty folder with the given flags: the status in $status, the output in $WORK/run.out.
+run_package() {
+    local folder="$1"; shift
+    rm -rf "$WORK/empty" "$folder/supersonic.log"
+    mkdir -p "$WORK/empty"
+    ( cd "$WORK/empty" && ${runner[@]+"${runner[@]}"} timeout 600 "$folder/$program" "$@" ) >"$WORK/run.out" 2>&1
+    status=$?
+}
+
+# The state hash of a headless run of a package, or nothing when the run did not end as it should.
+hash_of() {
+    run_package "$1" --headless --frames "$2"
+    [ "$status" -eq 0 ] || return 0
+    sed -n 's/^\[Headless\] .* hash=\([0-9a-f]*\) result=ok$/\1/p' "$WORK/run.out"
+}
+loose_hash="$(hash_of "$first" 60)"
+packed_hash="$(hash_of "$packed" 60)"
+later_hash="$(hash_of "$first" 61)"
+if [ -z "$loose_hash" ] || [ -z "$later_hash" ]; then
+    fail "the loose package did not run headless: $(tail -5 "$WORK/run.out")"
+elif [ "$packed_hash" != "$loose_hash" ]; then
+    fail "the packed game's state hash is '$packed_hash', the loose one's '$loose_hash': $(tail -5 "$WORK/run.out")"
+elif [ "$later_hash" = "$loose_hash" ]; then
+    fail "CONTROL BROKEN: 61 frames have the state hash of 60"
+else
+    pass "the packed game reaches the loose game's state hash after 60 frames ($packed_hash), and 61 frames do not (control)"
+fi
+
+# The pictures. A packaged game's screenshot is the scene at the window's size.
+picture_of() {
+    local folder="$1" frames="$2" to="$3"
+    rm -f "$to"
+    run_package "$folder" --hidden --fixed-step --no-audio --frames "$frames" --window 640x360 --screenshot "$to"
+}
+picture_of "$first" 30 "$WORK/loose.png"; loose_status=$status
+picture_of "$packed" 30 "$WORK/packed.png"; packed_status=$status
+picture_of "$first" 31 "$WORK/later.png"
+if [ "$loose_status" -ne 0 ] || [ "$(wc -c < "$WORK/loose.png" 2>/dev/null || echo 0)" -lt 20000 ]; then
+    fail "the loose package drew no picture (exit $loose_status): $(tail -5 "$WORK/run.out")"
+elif [ "$packed_status" -ne 0 ] || ! cmp -s "$WORK/loose.png" "$WORK/packed.png"; then
+    fail "the packed game's picture is not the loose one's (exit $packed_status)"
+elif cmp -s "$WORK/loose.png" "$WORK/later.png"; then
+    fail "CONTROL BROKEN: a frame later draws the same picture"
+else
+    pass "the packed game draws the loose game's picture, byte for byte, and a frame later is a different one (control)"
+fi
+
+# A pack with a changed byte in its header must stop the game, saying why. The first byte is the header's magic. (A changed byte in a file's data is a failed read of that
+# file only, found when it is read: test_assetio holds every flipped byte to its CRC.)
+cp -R "$packed" "$WORK/bad-pack"
+printf 'X' | dd of="$WORK/bad-pack/game.sspk" bs=1 seek=0 conv=notrunc 2>/dev/null
+run_package "$WORK/bad-pack" --headless --frames 5
+if [ "$status" -eq 0 ]; then
+    fail "CONTROL BROKEN: a pack with its first byte changed still runs"
+elif ! grep -q "pack cannot be opened" "$WORK/run.out"; then
+    fail "the damaged pack stops the game without saying it is the pack: $(tail -5 "$WORK/run.out")"
+else
+    pass "control: with a byte of the pack's header changed the game stops (exit $status), saying the pack cannot be opened"
 fi
 
 if [ "$failed" -ne 0 ]; then exit 1; fi

@@ -396,7 +396,8 @@ acknowledged through `SceneManager::SetSavedHook`).
 Which owner is told about a changed path, and in what order, is
 `AssetReload::Dispatch` over a `Targets` interface (editor panel, texture
 registry, mesh registry, HUD image store, environment slots, material library,
-animation library, audio engine, hull cache, then the prefab cache), implemented
+animation library, audio engine, hull cache and the later owners `Targets`
+declares, the effects world's weapon surface tables among them, then the prefab cache), implemented
 over the real owners by `SupersonicApp` and over fakes by a test. A `.meta` path is
 told only to the texture and the HUD image store of the picture beside it.
 
@@ -5913,6 +5914,7 @@ What a shot looks and sounds like, all of it presentation: nothing here is in a 
 | The effects world | `EffectsWorld` (`core/EffectsWorld.hpp`): a second registry in the simulation registry's context. Prefabs played there draw emitters, beams and lights only; they age by the world delta, end by their `Lifetime`, number at most 256 (the oldest is dropped) and are emptied when the scene is replaced. A tracer of a hitscan shot and following an entity or a joint are here |
 | Lights | `LightPulseComponent` fades an effect's light; effect lights fill only the slots the scene leaves and cast no shadow. An impact's root stands on the struck surface, where a point light lights none of it: give an impact prefab's light a child lifted along +Y, as `impact_metal.prefab` does |
 | The glue | `WeaponEffects` (`core/WeaponEffects.hpp`): `Muzzle` and `Impact` (the surface table's `impactEffect`, `impactCue` and `decal` (8q), 7u). A `WeaponFeedbackComponent` on a projectile has the tick call them: a flash on the tick the mover first moves it, an impact per non-trigger hit, inside the `physics` step |
+| Its table | A `surfaceTable` is a row of `AssetRefs` (kind `SurfaceTable`): a rename follows it, and the watcher of a watched run sees its file change, after which the next hit reads it again (`EffectsWorld::ReloadTable`). The game's default table is no component's field and is not watched |
 | Not built | Trails and ribbons, shell and debris spawns or their bounce, soft particles, a script verb, effects in a save or replay |
 
 ### 8q. Decals (HP4)
@@ -6087,6 +6089,26 @@ A game that moves through many levels can let go of what no level names any more
 | Held by | `test_resourceledger` (planner, census, audio, control); `test_device` (bytes freed as VMA counts them, ids and pixels back, the figures); `test_launchoptions` |
 | Not built | Environments and probes, surface shaders, font atlases, animation-library models, the prefetch cache, prefab templates and the render-texture targets (HP3, `RenderTextureTargets`, at most four) are not in the ledger, so the per-kind totals leave them out (the heap figures count the GPU ones); no script ABI call, no pin call, no automatic trim; a reload after a trim is read on the main thread unless a prefetch had decoded it |
 
+### 8ac. Reading assets: mounts, packs and the APK (HU12)
+
+Every read of game content by the runtime goes through `core/AssetIO`: a list of mounted sources, searched by priority and then mount order, and after them the filesystem. With nothing mounted a read opens the same file, with the same flags, as it did before. Nothing here is a component, saved, hashed or read by the simulation, and cache keys stay the path a component or a file names.
+
+| | |
+|---|---|
+| Paths | Logical: relative to the game folder, `/` between the parts, no `.` or `..` (`\` is read as `/`). An absolute path, or one that climbs above the root, goes to the filesystem only. A pack and an APK match names case-sensitively; a folder source matches as its disk does |
+| What a game calls | `AssetIO::Mount(source, priority)`, `Unmount`, `ScopedMount`. Sources: `FolderSource` (a mod folder, a second root), `PackSource` (`core/PackFile.hpp`), and on Android `Android::MakeApkAssetSource` |
+| What reads through it | Scenes, prefabs, materials, textures and HUD pictures, models (glTF with its buffers and images), animation graphs and events, sound cues, surface tables, ragdolls, data assets, captions, font tables and fonts, string tables, the authored input map, environments, heightmaps, audio (a streamed clip is read whole from a mount), SPIR-V, `.meta` sidecars, and the prefetch jobs' decodes. The card ([HU12](docs/planning/2026-11-27-plan/cards/HU12.md)) lists every read site |
+| What stays on the filesystem | Writes, user data and saves, the caches the engine keeps, native libraries, recordings (`--replay`, `--record`), state dumps and captures, editor scans and imports, the asset watcher (a packed file is not on disk, so nothing reloads it). Content a command line names (`--scene`, `--fonts`) is read through the mounts like any other, so a mounted file wins over a loose one |
+| Listings | Sorted by bytes, each path once, mounted and on disk together (`AssetDatabase::Scan`, `StringTable::LoadFolder`) |
+| Threads | A source is immutable and safe from any thread; the mount list is a snapshot a reader takes, so a worker reads while the main thread mounts; with nothing mounted no lock is taken |
+| Pack format | `SSPK` version 1: a header with its own CRC-32, the files stored as they are, then a table sorted strictly by path bytes (path, offset, size, CRC-32) with a CRC-32 over it. The reader refuses anything else with a sentence and reads nothing outside the pack; every read checks the file's CRC-32. The same files make the same bytes |
+| Pack tool | `SupersonicPack create | list | verify | index` (`core/PackTool.hpp`) |
+| Shipping | The export preset key `"Pack"` (section 9); a game may also mount a pack itself |
+| Where writes go | A game's relative writes (`cache/`, `assets/scenes`, a model's extracted textures) resolve from the folder `AnchorAssetRoot` picks. A manifest pack holding `assets/shaders` counts as the program's folder holding them. When no folder holds them and mounted sources do (a game that mounted its own), the root is the program's folder, and on Android the app's private storage. A folder source keeps its absolute path, so moving the directory does not move it |
+| Android | An `AAssetManager` source and a pack reader over one APK asset (`src/platform/android/AndroidAssetSource.hpp`), listed through `supersonic.assetindex` (`core/AssetIndex.hpp`) because `AAssetDir` names no folder. Nothing mounts them but the game. **Not compiled with an NDK** (BK.HU12 in the local testing queue) |
+| Held by | `test_assetio` (the mounts, the pack and every way it can be damaged, the tool, the index), `test_packedassets` (each loader answers the same from a pack in an empty folder as from loose files), `test_packaging`, `test_exportpreset`, `tools/verify-package.sh` |
+| Not built | Compression, encryption, memory mapping, streaming from a pack, the mounted sources in a manifest or a replay header (HU11), an Export dialog field for `"Pack"`, a view of a pack in the content browser, iOS |
+
 ### 9. Game runtime and packaging
 
 #### The manifest
@@ -6107,6 +6129,7 @@ one.
 | `Height` | `720` | The other half. Half a size is not a size, so a manifest naming one without the other gets the default pair rather than that width against somebody else's height. A value outside 64..16384 is refused *and logged* — a size nobody can see is a mistake, and a window they did not ask for with nothing to explain it is worse. |
 | `Fullscreen` | `false` | Open covering the monitor, at its current mode, so the render resolution is the monitor's; `Width` and `Height` are then the size it returns to when the player asks for a window. Written only when true, so a windowed game's manifest is the one it always was. `--fullscreen` and `--windowed` override it for one run, and `GameRuntime::ResolveFullscreen` is that order. `GameRuntime::ResolveStartWindow` is the whole start, `--hidden` (windowed, and fitted to nothing) included. |
 
+| `Pack` | none | A plain file name beside the program: the pack that holds what would be loose under `assets/` and `cache/` (8ac). Mounted before anything reads, and the asset root is then the program's folder when the pack holds `assets/shaders`; a game whose pack cannot be opened stops saying why. Written only when set. A relative path the pack does not hold is still read from the filesystem. |
 | `SkinPaletteMatrices` | `8192` | Joint matrices the renderer holds for a frame, never under 1,024 and never over what the device's storage buffer may hold. Written only when not the default. The packagers have no option for it and take it from the project's own `game.manifest` at the project root. |
 | `ScriptPlugin` | `false` | A game loads the script plugin (`GameScripts`) from beside its program only when this is true; a plugin that is there and not asked for is one warning that names the key. A run that is not a game loads it whenever it is there. Written only when true; the packager sets it when it ships the plugin, and a game that declares its manifest in code sets `GameManifest::scriptPlugin`. The rule is `GameRuntime::WantsScriptPlugin`, asked by the app and the headless host alike. |
 
@@ -6179,6 +6202,10 @@ libraries beside it, the chosen asset trees, the files the manifest names and a 
 file's path, size and content hash. Libraries whose name holds `.loaded` are skipped: hot reload works by loading numbered copies of the
 script plugin, so a build tree gathers `GameScripts.loaded1.dll` and friends, and shipping them would put a stale copy of the game's
 scripts in the release. When one of the libraries it copies is the script plugin itself, the manifest it writes says `"ScriptPlugin": true`.
+
+With `PackageOptions::packName` (the preset key `"Pack"`, HU12) what would be a loose file under `assets/` or `cache/` goes into one pack of that
+name beside the program instead (8ac), and the manifest says `"Pack"`; the program, the libraries, `licenses/`, `game.manifest` and
+`package.manifest.json` stay loose. A name the program or a library has, or one that is not a plain file name, refuses the export.
 
 The `game.manifest` written is made from what the caller asked for, except `SkinPaletteMatrices`, which no option can say: it is
 read from the project's own `game.manifest`, at the project root, when that file says `"Game": true`.
@@ -7447,5 +7474,5 @@ Listed rather than hidden.
 | Windows | Working. Primary development target. |
 | Linux | Builds, and every suite passes: GCC 13.3, Release, measured on 1 October 2026, and Clang 18.1.3 with libstdc++, built with `-Werror` and passing every ctest entry, measured on 28 November 2026 (libc++ has not been run). The engine itself has not been run on Linux hardware - that build had no GPU. |
 | macOS | **A game runs.** GLFW, MoltenVK linked directly (`SUPERSONIC_MOLTENVK_LIBRARY`) or through a loader, CoreAudio. Measured on GitHub's macos-15 arm64 runner (Apple Paravirtual GPU): Penumbra's suites pass and its app bundle renders a level. The README's Platforms section says what it took. |
-| Android | **A game runs** (not the editor). `src/platform/android/` implements the native-surface `Window` (`WindowBackend.hpp`), `InputPolling`, `NativeWindowControl` and `Gamepads` over NativeActivity, and owns `android_main`; the game builds as a SHARED library with a `SupersonicMain`, and its manifest names the engine's `SupersonicActivity` (`src/platform/android/java/`: immersive fullscreen, and the safe area behind `src/platform/SafeArea.hpp`). Measured on an API 33 x86_64 emulator (SwiftShader Vulkan 1.2): menu, taps, a level, suspend/resume with the surface rebuilt. The README's Platforms section lists what is not done. |
+| Android | **A game runs** (not the editor). `src/platform/android/` implements the native-surface `Window` (`WindowBackend.hpp`), `InputPolling`, `NativeWindowControl` and `Gamepads` over NativeActivity, and owns `android_main`; the game builds as a SHARED library with a `SupersonicMain`, and its manifest names the engine's `SupersonicActivity` (`src/platform/android/java/`: immersive fullscreen, and the safe area behind `src/platform/SafeArea.hpp`). Measured on an API 33 x86_64 emulator (SwiftShader Vulkan 1.2): menu, taps, a level, suspend/resume with the surface rebuilt. The README's Platforms section lists what is not done. A game can read its assets from the APK through `Android::MakeApkAssetSource` or a pack in it (8ac, HU12), neither yet compiled with an NDK. |
 | iOS | **Builds and starts a game; no frame drawn yet.** `src/platform/ios/` implements the native-surface `Window`, `InputPolling`, `NativeWindowControl` and `Gamepads` over UIKit and owns `main()`; the game defines `SupersonicMain`. In the iOS simulator the engine initialises and the game loads a level, then the first draw fails: the simulator's GPU (Metal family Apple 2) has no base-instance drawing, which `RenderSystem`'s instanced batches need. Builds for devices; not run on one (signing). |

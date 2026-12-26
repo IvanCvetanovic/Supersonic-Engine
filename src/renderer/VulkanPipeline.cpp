@@ -1,4 +1,5 @@
 #include "renderer/VulkanPipeline.hpp"
+#include "core/AssetIO.hpp"
 #include "renderer/SceneLimits.hpp"
 
 #include <vector>
@@ -598,22 +599,22 @@ vk::ShaderModule VulkanPipeline::createShaderModule(const std::vector<char>& cod
 }
 
 std::vector<char> VulkanPipeline::readFile(const std::string& filename) {
-    std::ifstream file(filename, std::ios::ate | std::ios::binary);
+    const std::unique_ptr<std::istream> file = AssetIO::Open(filename, std::ios::ate | std::ios::binary);
 
-    if (!file.is_open()) {
+    if (!file) {
         throw std::runtime_error(
             "Failed to open shader file at path: " + filename +
             "\nThe engine resolves asset paths relative to the working directory; "
             "launch it from the project root.");
     }
 
-    const auto fileSize = static_cast<size_t>(file.tellg());
+    const auto fileSize = static_cast<size_t>(file->tellg());
     std::vector<char> buffer(fileSize);
 
-    file.seekg(0);
-    file.read(buffer.data(), static_cast<std::streamsize>(fileSize));
+    file->seekg(0);
+    file->read(buffer.data(), static_cast<std::streamsize>(fileSize));
 
-    if (!file) {
+    if (!*file) {
         throw std::runtime_error("Failed to read shader file: " + filename);
     }
     return buffer;

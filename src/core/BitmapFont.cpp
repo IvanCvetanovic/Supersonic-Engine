@@ -1,4 +1,5 @@
 #include "core/BitmapFont.hpp"
+#include "core/AssetIO.hpp"
 
 #include "core/Log.hpp"
 
@@ -85,11 +86,12 @@ bool IntOf(const std::unordered_map<std::string, std::string>& pairs, const char
 } // namespace
 
 bool BitmapFont::Load(const std::string& fntPath, std::string& error) {
-    std::ifstream file(fntPath);
-    if (!file) {
+    const std::unique_ptr<std::istream> opened = AssetIO::Open(fntPath);
+    if (!opened) {
         error = fntPath + ": cannot open";
         return false;
     }
+    std::istream& file = *opened;
 
     m_glyphs.clear();
     m_pages.clear();

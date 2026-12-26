@@ -21,6 +21,7 @@
 #include "core/EnvironmentSettings.hpp"
 #include "core/RenderTextures.hpp"
 #include "core/SoundCue.hpp"
+#include "core/WeaponEffects.hpp"
 
 namespace Supersonic {
 
@@ -62,7 +63,8 @@ namespace Supersonic {
     X(UISliderComponent, fillImage, UISliderComponent, fillImage, UIImage, Standard, None)                            \
     X(UISliderComponent, handleImage, UISliderComponent, handleImage, UIImage, Standard, None)                        \
     X(AnimationGraphComponent, graphPath, AnimationGraphComponent, graphPath, AnimationGraph, Standard, None)          \
-    X(RagdollComponent, definitionPath, RagdollComponent, definitionPath, Ragdoll, Standard, None)
+    X(RagdollComponent, definitionPath, RagdollComponent, definitionPath, Ragdoll, Standard, None)                    \
+    X(WeaponFeedbackComponent, surfaceTable, WeaponFeedbackComponent, surfaceTable, SurfaceTable, Standard, None)
 
 // The same for what lives in the registry's context instead of on an entity.
 #define SUPERSONIC_ASSET_CONTEXT_ROWS(X) \
@@ -93,6 +95,8 @@ constexpr AssetRefs::AssetRefExemption kExemptions[] = {
     {"AnimatorComponent", "blendFromClip", "a clip NAME inside the animator's own asset, not a file"},
     {"AnimatorComponent", "activeClip", "a clip NAME inside the animator's own asset, not a file"},
     {"WeaponFeedbackComponent", "muzzlePrefab", "a prefab, which has no asset kind: the Effects world reads it by its path, as Effects::Play's caller does (HP9)"},
+    {"ImpactSite", "table", "runtime: WeaponEffects::Impact's argument, copied from a surfaceTable field or set by a game's code; never serialised"},
+    {"EffectsWorld", "m_tables", "runtime: the surface tables the effects world has read, by path; reloaded through AssetReload, never serialised"},
 };
 
 // Whether a path names a file: not empty, and not a render texture ("rt:<name>", core/RenderTextures.hpp), which is nothing to watch, fetch, package or move.
@@ -121,6 +125,7 @@ const char* AssetKindName(AssetKind kind) {
         case AssetKind::CollisionMesh: return "CollisionMesh";
         case AssetKind::AnimationGraph: return "AnimationGraph";
         case AssetKind::Ragdoll: return "Ragdoll";
+        case AssetKind::SurfaceTable: return "SurfaceTable";
     }
     return "?";
 }
@@ -549,7 +554,7 @@ bool looksLikeAPath(const Member& member) {
     std::string lower = member.name;
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     // The singular too: a `std::vector<std::string>` of them is named in the plural (`extraTextures`, `meshes`).
-    const std::initializer_list<const char*> suffixes = {"path", "file", "texture", "image", "hdri", "cue", "clip", "sound", "mesh", "material", "prefab", "scene", "atlas", "sheet"};
+    const std::initializer_list<const char*> suffixes = {"path", "file", "texture", "image", "hdri", "cue", "clip", "sound", "mesh", "material", "prefab", "scene", "atlas", "sheet", "table"};
     if (endsWithOneOf(lower, suffixes)) return true;
     if (lower.size() > 2 && lower.compare(lower.size() - 2, 2, "es") == 0 && endsWithOneOf(lower.substr(0, lower.size() - 2), suffixes)) return true;
     return lower.size() > 1 && lower.back() == 's' && endsWithOneOf(lower.substr(0, lower.size() - 1), suffixes);

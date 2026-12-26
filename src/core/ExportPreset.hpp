@@ -15,7 +15,10 @@
 //           "InputMap": "assets/input/default.inputmap", "Fonts": "assets/fonts/fonts.json",
 //           "Trees": ["shaders", "scenes", "textures"], "Exclude": ["assets/shaders/**/*.frag"],
 //           "Executable": "build/Release/MyGame", "Libraries": "build/Release",
-//           "CopyLibraries": true, "WriteManifest": true, "RequireTrees": false, "Notices": true } ] }
+//           "CopyLibraries": true, "WriteManifest": true, "RequireTrees": false, "Notices": true,
+//           "Pack": "game.sspk" } ] }
+//
+// "Pack" (HU12) names one file beside the program that holds what would otherwise be loose under assets/ and cache/ (core/PackFile.hpp).
 //
 // Every path in it is RELATIVE to the project root, with '/' separators, so that the file means the same on every machine
 // that has the project. It holds nothing but data: the editor's Export dialog and the command line read it, and no part of
@@ -57,6 +60,7 @@ struct ExportPreset {
     bool writeManifest{true};
     bool requireTrees{false};   // a listed tree that is missing refuses the export
     bool notices{true};         // the licence texts in licenses/ (PackageOptions::notices)
+    std::string pack;           // a file name: assets/ and cache/ go into that one pack (PackageOptions::packName); empty: loose files
 
     bool operator==(const ExportPreset&) const = default;
 };

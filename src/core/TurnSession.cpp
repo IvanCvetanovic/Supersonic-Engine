@@ -1,4 +1,5 @@
 #include "core/TurnSession.hpp"
+#include "core/AssetIO.hpp"
 
 #include "core/GlobalState.hpp"
 #include "core/RandomService.hpp"
@@ -254,8 +255,9 @@ SessionTerms TermsOf(const TurnConfig& config, std::string scene, uint64_t scene
 }
 
 std::optional<uint64_t> HashFile(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return std::nullopt;
+    const std::unique_ptr<std::istream> opened = AssetIO::Open(path, std::ios::binary);
+    if (!opened) return std::nullopt;
+    std::istream& in = *opened;
     StateHash::Mixer mix(kFileSeed);
     std::vector<char> block(65536);
     uint64_t size = 0;

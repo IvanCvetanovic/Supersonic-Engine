@@ -1,6 +1,7 @@
 #include "core/Localisation.hpp"
 #include "core/Locale.hpp"
 #include "core/SupersonicApp.hpp"
+#include "core/AssetIO.hpp"
 #include "core/CameraPresentation.hpp"
 #include "core/RunReport.hpp"
 #include "core/SimCounts.hpp"
@@ -180,6 +181,13 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // different program from "run the packaged copy".
     m_manifest = manifest ? *manifest : GameRuntime::Load();
 
+    // HU12: a game whose assets are in a pack mounts it before anything reads one of them, and stops here, saying why, when it cannot.
+    bool packHoldsAssets = false;
+    if (!m_manifest.pack.empty()) {
+        std::string why;
+        if (!GameRuntime::MountPack(m_manifest.pack, ExecutableDirectory(), m_pack, packHoldsAssets, why)) throw std::runtime_error(why);
+    }
+
     // A game settles where its assets resolve from before anything opens a
     // file by relative path. This has to happen BEFORE the renderer is built:
     // the first thing to break otherwise is shader loading, which throws during
@@ -191,7 +199,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // The editor is deliberately left alone. It is launched from the project
     // root on purpose, and a build tree is not laid out like a packaged folder.
     if (m_manifest.isGame) {
-        const AssetRootChoice anchored = AnchorAssetRoot();
+        const AssetRootChoice anchored = AnchorAssetRoot(packHoldsAssets);
         switch (anchored.source) {
         case AssetRootSource::PackagedFolder:
             SUPERSONIC_LOG_INFO("SupersonicApp")
@@ -210,6 +218,10 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
                 << "No assets beside the executable or in the working directory; they "
                    "resolve from the engine the build named (SUPERSONIC_ASSET_ROOT), "
                 << AssetRoot().string() << ".";
+            break;
+        case AssetRootSource::MountedSources:
+            SUPERSONIC_LOG_INFO("SupersonicApp")
+                << "The mounted sources hold the assets; relative paths resolve from " << AssetRoot().string() << ".";
             break;
         case AssetRootSource::Unresolved:
             SUPERSONIC_LOG_WARN("SupersonicApp")
@@ -235,10 +247,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     {
         const std::string table = GameRuntime::ResolveFontTable(
             m_manifest, m_options.fontTable, AssetRoot().generic_string(),
-            [](const std::string& path) {
-                std::error_code probe;
-                return std::filesystem::is_regular_file(path, probe);
-            });
+            [](const std::string& path) { return AssetIO::IsFile(path); });
         if (!table.empty()) {
             const UIFonts::TableResult loaded = UIFonts::LoadTable(table);
             std::string problem;
@@ -263,10 +272,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     {
         const std::string folder = GameRuntime::ResolveStringsFolder(
             m_manifest, AssetRoot().generic_string(),
-            [](const std::string& path) {
-                std::error_code probe;
-                return std::filesystem::exists(path, probe);
-            },
+            [](const std::string& path) { return AssetIO::Exists(path); },
             [](const std::string& path) { return StringTable::IsTableFile(path); });
         if (!folder.empty()) {
             Localisation strings;
@@ -743,6 +749,11 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         bool ReloadData(const std::string& path) override {
             DataAssetRegistry* data = DataAssetRegistry::Find(m_app.m_registry);
             return data != nullptr && data->Reload(path);
+        }
+        // A weapon's own surface table (HP9, HP14) the effects world has read is read again by the next hit.
+        bool ReloadSurfaceTable(const std::string& path) override {
+            EffectsWorld* effects = EffectsWorld::Find(m_app.m_registry);
+            return effects != nullptr && effects->ReloadTable(path);
         }
         // Prefabs are parsed once and kept, so a prefab edited on disk would
         // otherwise keep spawning the version the editor first read. Cheap

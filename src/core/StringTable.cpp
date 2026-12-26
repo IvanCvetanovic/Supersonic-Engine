@@ -1,4 +1,5 @@
 #include "core/StringTable.hpp"
+#include "core/AssetIO.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -129,20 +130,38 @@ bool StringTable::LoadFolder(const std::filesystem::path& folder, std::string& e
     for (std::filesystem::directory_iterator at(folder, ec), end; !ec && at != end; at.increment(ec)) {
         if (at->path().extension() == ".json" && at->is_regular_file(ec)) files.push_back(at->path());
     }
+    // A folder a mounted source holds (HU12): its files with the disk's, a mounted one winning, and a disk folder that is not there is no error then. A mount's names are
+    // UTF-8, and only when something is mounted is a path turned into one: a narrow string of a wide path is the ANSI code page on Windows and throws for a name it lacks.
+    const bool mounts = AssetIO::HasMounts();
+    const auto utf8 = [](const std::filesystem::path& path) {
+        const std::u8string text = path.generic_u8string();
+        return std::string(text.begin(), text.end());
+    };
+    if (mounts && AssetIO::MountedFolder(utf8(folder))) {
+        ec.clear();
+        for (const std::string& name : AssetIO::MountedFiles(utf8(folder), false)) {
+            const std::filesystem::path path = folder / std::filesystem::path(std::u8string(name.begin(), name.end())).filename();
+            if (path.extension() != ".json") continue;
+            if (std::find(files.begin(), files.end(), path) == files.end()) files.push_back(path);
+        }
+    }
     if (ec) {
         error = "the folder " + folder.string() + " cannot be read: " + ec.message();
         return false;
     }
     std::sort(files.begin(), files.end());
     for (const std::filesystem::path& path : files) {
-        std::ifstream file(path, std::ios::binary);
         std::string problem;
-        if (!file.is_open()) {
-            problem = "it cannot be opened";
+        std::string text;
+        if (mounts && AssetIO::Mounted(utf8(path))) {
+            std::vector<std::uint8_t> bytes;
+            if (AssetIO::Read(utf8(path), bytes, problem)) text.assign(bytes.begin(), bytes.end());
         } else {
-            const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-            (void)Add(text, problem);
+            std::ifstream file(path, std::ios::binary);
+            if (!file.is_open()) problem = "it cannot be opened";
+            else text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
         }
+        if (problem.empty()) (void)Add(text, problem);
         if (!problem.empty() && error.empty()) error = path.filename().string() + ": " + problem;
     }
     return error.empty();
@@ -236,9 +255,9 @@ std::string StringTable::Format(std::string_view text, const std::vector<TextArg
 }
 
 bool StringTable::IsTableFile(const std::string& path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file.is_open()) return false;
-    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const std::unique_ptr<std::istream> file = AssetIO::Open(path, std::ios::binary);
+    if (!file) return false;
+    const std::string text((std::istreambuf_iterator<char>(*file)), std::istreambuf_iterator<char>());
     if (LooksLikeTable(text)) return true;
     Json::Value root;
     std::string error;

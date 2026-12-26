@@ -37,6 +37,10 @@ struct PackageOptions {
     // Partial result that says so.
     bool notices{true};
     std::filesystem::path noticesRoot;
+
+    // HU12: when not empty, everything that would be a loose file under assets/ or cache/ goes into one pack of this name beside the program, and game.manifest
+    // says "Pack". A plain file name (GameRuntime::IsPackName).
+    std::string packName;
 };
 
 // One file of a package: its place in the folder ('/' separators), its size and "fnv1a64:<16 hex>" of its bytes.

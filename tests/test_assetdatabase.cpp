@@ -17,6 +17,7 @@
 #include "core/Log.hpp"
 #include "core/MaterialLibrary.hpp"
 #include "core/UIImageFiles.hpp"
+#include "core/WeaponEffects.hpp"
 #include "editor/TextureImportPanel.hpp"
 #include "platform/UserFile.hpp"
 #include "TestHarness.hpp"
@@ -82,6 +83,8 @@ void testWhatCountsAsAnAsset() {
     CHECK(AssetDatabase::IsAssetPath("assets/models/thing.glb"));
     CHECK(AssetDatabase::IsAssetPath("assets/audio/hum.wav"));
     CHECK(AssetDatabase::IsAssetPath("assets/materials/Tiles.material"));
+    // A weapon's surface table is an asset reference of a component (AssetRefs, WeaponFeedbackComponent::surfaceTable), so its identity has to survive a rename.
+    CHECK(AssetDatabase::IsAssetPath("assets/materials/weapons.surfaces"));
 
     // Case is not part of the answer: the same file is the same asset whether
     // it was saved as .PNG or .png.
@@ -336,6 +339,34 @@ void testAnOpenSceneFollowsARename() {
     // re-point rather than a fresh reference that happens to work.
     CHECK_MSG(reimported.GuidForPath(after) == guid,
               "adoption must carry the identity across, not mint a new one");
+}
+
+void testARenamedSurfaceTableIsFoundAndTheWeaponFollowsIt() {
+    // HU12's review: AssetRefs lists WeaponFeedbackComponent::surfaceTable, but the database did not track the file, so no .meta was ever minted, Import saw no rename and the
+    // weapon went on naming a file that was not there.
+    const fs::path root = freshRoot();
+    const std::string before = write(root / "materials" / "a.surfaces", "{\"surfaces\": []}");
+
+    AssetDatabase database;
+    database.Import(root.generic_string());
+    CHECK_MSG(exists(before + ".meta"), "an import mints an identity for a surface table");
+
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<WeaponFeedbackComponent>(entity).surfaceTable = before;
+
+    std::error_code ec;
+    fs::rename(root / "materials" / "a.surfaces", root / "materials" / "b.surfaces", ec);
+    CHECK_MSG(!ec, "the fixture has to actually rename the file");
+    const std::string after = AssetDatabase::NormalisePath((root / "materials" / "b.surfaces").generic_string());
+
+    AssetDatabase reimported;
+    const auto imported = reimported.Import(root.generic_string());
+    CHECK_EQ(imported.moved.size(), size_t{1});
+
+    const RepointResult repointed = RepointAssets(registry, nullptr, imported.moved);
+    CHECK_EQ(repointed.componentFields, size_t{1});
+    CHECK_MSG(registry.get<WeaponFeedbackComponent>(entity).surfaceTable == after, "the open scene's weapon names the table where it is now");
 }
 
 void testRepointingMatchesTheWholePathNotJustTheName() {
@@ -1764,6 +1795,9 @@ void runTests() {
     testResolvingOnWorkersWhileTheDatabaseIsScannedAgainNeverSeesHalfOfIt();
     testTwoWorkersCountingAtOnceEachGetTheirOwnNumbers();
     testTheSharedCountsAndTheSizeAreReadUnderTheLockWhileOthersCountAndScan();
+
+    // HU12's review.
+    testARenamedSurfaceTableIsFoundAndTheWeaponFollowsIt();
 }
 
 } // namespace
@@ -1772,4 +1806,5 @@ void runTests() {
 // X4, step 2: six cases of the database under threads (a load context that keeps its thread's counts, nesting, a quiet context, the copying PathForGuid, readers against rescans, two loads at once)
 // make it 361 (GCC 13.3, Release, Linux x64; nothing in them depends on the machine); the review pass's case of the shared counts and the size read while workers count and a scan runs
 // (for `tools/check.sh tsan`, where it kills the two lock mutants) makes it 365, in Release and under ThreadSanitizer alike.
-TEST_MAIN("test_assetdatabase", 383)
+// HU12's review: a surface table is a tracked asset and a weapon follows its rename, six checks: 389.
+TEST_MAIN("test_assetdatabase", 389)

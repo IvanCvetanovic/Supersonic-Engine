@@ -3920,6 +3920,24 @@ static void testARootWithoutTheFilesIsNoRoot() {
     CHECK(Asked(layout, kEngineRoot));
 }
 
+static void testMountedSourcesAreARootOnlyWhenNoFolderIs() {
+    // Rule 4 (HU12): with no directory holding the files and mounts that do, the root the caller names for them; a folder that holds them still wins, and with no mounts
+    // (no root named) the answer is Unresolved as it was.
+    const fs::path mounted = fs::path("/data/app/files");
+    Layout none;
+    const AssetRootChoice choice = ChooseAssetRoot(kExecutable, kGameRoot, kEngineRoot, none.Predicate(), mounted);
+    CHECK(choice.source == AssetRootSource::MountedSources);
+    CHECK(choice.root == mounted);
+    CHECK(ChooseAssetRoot(kExecutable, kGameRoot, kEngineRoot, none.Predicate(), fs::path{}).source == AssetRootSource::Unresolved);
+
+    for (const fs::path& holder : {kExecutable, kGameRoot, kEngineRoot}) {
+        Layout layout;
+        layout.holding = {holder};
+        const AssetRootChoice found = ChooseAssetRoot(kExecutable, kGameRoot, kEngineRoot, layout.Predicate(), mounted);
+        CHECK_MSG(found.source != AssetRootSource::MountedSources && found.root == holder, "a folder that holds them wins: " + holder.string());
+    }
+}
+
 static void testTheEnginesOwnBuildNamesNoRoot() {
     // The engine built for itself bakes no root. With none, there is no third
     // rule: nothing is asked about an empty path, which would otherwise be a
@@ -4766,6 +4784,7 @@ static void runTests() {
     testARunFromTheEnginesRootIsLeftAsItWas();
     testAGameInItsOwnRepositoryFindsTheEngine();
     testARootWithoutTheFilesIsNoRoot();
+    testMountedSourcesAreARootOnlyWhenNoFolderIs();
     testTheEnginesOwnBuildNamesNoRoot();
 }
 

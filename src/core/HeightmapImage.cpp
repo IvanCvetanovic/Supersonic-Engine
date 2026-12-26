@@ -1,4 +1,5 @@
 #include "core/HeightmapImage.hpp"
+#include "core/AssetIO.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -63,6 +64,25 @@ std::string rawLengthSentence(uint32_t width, uint32_t depth, uint64_t size) {
 // empty and one past `maxBytes` (decided from its length, before the buffer is sized). `admit`, when there is one, is asked the file's length before anything is read and
 // can refuse it with a sentence of its own: a raw heightmap's length is the whole of its format, so a file that cannot be one is never read.
 bool readWholeFile(const std::string& path, uint64_t maxBytes, const std::function<bool(uint64_t, std::string&)>& admit, std::vector<uint8_t>& bytes, std::string& error) {
+    if (AssetIO::Mounted(path)) {   // out of a mounted source (HU12): the same refusals, and the length is asked before the bytes are read
+        const AssetIO::Info info = AssetIO::Stat(path);
+        if (info.size == 0) {
+            error = "the file is empty";
+            return false;
+        }
+        if (info.size > maxBytes) {
+            error = "the file is " + std::to_string(info.size) + " bytes, past the " + std::to_string(maxBytes) + " a heightmap is read from";
+            return false;
+        }
+        if (admit && !admit(info.size, error)) return false;
+        std::string why;
+        if (!AssetIO::Read(path, bytes, why)) {
+            error = why;
+            return false;
+        }
+        g_bytesRead.fetch_add(static_cast<uint64_t>(bytes.size()), std::memory_order_relaxed);
+        return true;
+    }
 #if defined(_WIN32)
     std::ifstream file;
     const int wide = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);

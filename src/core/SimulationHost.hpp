@@ -154,6 +154,9 @@ private:
         bool m_claimed{false};
     } m_live;
 
+    // The game's pack (HU12, GameManifest::pack), mounted for as long as the host lives.
+    AssetIO::ScopedMount m_pack;
+
     // Declared in the app's order where the app declares them (the tracker before the registry, which holds a raw pointer to it and dies first), and the
     // driver LAST.
     ContactTracker m_contactTracker;

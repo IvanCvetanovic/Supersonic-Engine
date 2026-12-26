@@ -1,4 +1,5 @@
 #include "core/SurfaceTable.hpp"
+#include "core/AssetIO.hpp"
 
 #include "core/AtomicFile.hpp"
 #include "core/Json.hpp"
@@ -219,14 +220,13 @@ void SurfaceLibrary::load() {
     if (m_loaded) return;
     m_loaded = true;   // once, whatever it says: a failure is remembered and said once
 
-    std::error_code ec;
-    if (m_path == kDefaultPath && !std::filesystem::exists(m_path, ec)) return;   // most games have no table
-    std::ifstream file(m_path, std::ios::binary);
+    if (m_path == kDefaultPath && !AssetIO::Exists(m_path)) return;   // most games have no table
+    const std::unique_ptr<std::istream> file = AssetIO::Open(m_path, std::ios::binary);
     if (!file) {
         m_error = "No surface table at '" + m_path + "'.";
     } else {
         std::ostringstream text;
-        text << file.rdbuf();
+        text << file->rdbuf();
         std::string why;
         if (SurfaceTable::Parse(text.str(), m_table, why)) m_fromFile = true;
         else m_error = "The surface table '" + m_path + "' is not usable: " + why;

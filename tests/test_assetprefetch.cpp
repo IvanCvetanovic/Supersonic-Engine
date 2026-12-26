@@ -6,6 +6,7 @@
 // before. Everything runs on the CPU with fake decoders (a sleeper, a counter, a failure) and, once each, with the real ones on small files.
 
 #include "TestHarness.hpp"
+#include "core/AssetIO.hpp"
 #include "core/AssetPrefetch.hpp"
 #include "core/AssetWatcher.hpp"
 #include "core/AudioEngine.hpp"
@@ -944,6 +945,45 @@ static void testAPictureAndItsSidecarAreWatchedFromTheTake() {
     fs::remove_all(root, ignored);
 }
 
+// With a source mounted (HU12) a decode's stamp is the mount's, and the watcher looks at the disk: a loose file of the same name, which the mount hides, is not what was read,
+// and it must not read as a change nobody made.
+static void testAMountedDecodeIsNotReloadedForALooseFileOfTheSameName() {
+    JobSystem::Shutdown();
+    const fs::path root = scratch();
+    fs::create_directories(root / "game");
+    fs::create_directories(root / "mod");
+    writeBytes((root / "game" / "both.png").generic_string(), "loose");
+    writeBytes((root / "mod" / "both.png").generic_string(), "mounted");
+    writeBytes((root / "mod" / "only.png").generic_string(), "mounted");
+    const fs::path before = fs::current_path();
+    fs::current_path(root / "game");
+    {
+        const AssetIO::ScopedMount mount(std::make_shared<AssetIO::FolderSource>(root / "mod"));
+        freshPrefetch();
+        AssetPrefetch& cache = AssetPrefetch::Get();
+        Calls calls;
+        cache.SetDecoders(countingImages(calls));   // the decoder reads nothing: the stamp is the cache's, taken through AssetIO
+        double now = 100.0;
+        AssetWatcher watcher;
+        watcher.SetClock([&now] { return now; });
+        std::vector<std::string> fired;
+        watcher.SetCallback([&](const std::string& path) { fired.push_back(path); });
+        WatchTakenDecodes(cache, watcher, false, false);
+        DecodedImage image;
+        for (const char* name : {"both.png", "only.png"}) {
+            CHECK(cache.RequestTexture(name, true));
+            CHECK(cache.TakeImage(AssetPrefetch::TextureKey(name, true), image));
+        }
+        CHECK_EQ(watcher.WatchedCount(), size_t{2});
+        for (int i = 0; i < 400; ++i) { now += 0.05; watcher.Poll(); }
+        CHECK_MSG(fired.empty(), "nothing changed, so nothing is reloaded: " + std::to_string(fired.size()));
+        cache.ResetForTest();
+    }
+    fs::current_path(before);
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
 // A lightmap is a path a level names in the hundreds, so the sweep does not watch it unless the game asks (GameManifest::assetWatchOverlays). The hook at the take must say the same, or
 // preparing a level with hundreds of overlays would put every one of them on the list of files looked at four times a second.
 static void testAnOverlayOnlyDecodeIsWatchedOnlyWhenOverlaysAre() {
@@ -1248,10 +1288,11 @@ static void runTests() {
     testAClipEditedAfterItsUploadAndBeforeTheSwapIsReadAgain();
     testAPictureAndItsSidecarAreWatchedFromTheTake();
     testAnOverlayOnlyDecodeIsWatchedOnlyWhenOverlaysAre();
+    testAMountedDecodeIsNotReloadedForALooseFileOfTheSameName();
     testInstallReadyWorksInAFixedOrderAndStopsAtTheBudget();
     testInstallReadyOnlyOffersReadyEntriesAndNeverOffersOneTwice();
     testAKindWithNoInstallerIsLeftAlone();
     testTheSceneManagerPrewarmsAndAgesTheCacheAtEachSuccessfulLoad();
 }
 
-TEST_MAIN("test_assetprefetch", 284)
+TEST_MAIN("test_assetprefetch", 290)

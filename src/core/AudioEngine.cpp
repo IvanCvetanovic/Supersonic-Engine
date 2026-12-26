@@ -1,6 +1,7 @@
 #include "core/AssetPrefetch.hpp"
 #include "core/AudioClipInfo.hpp"
 #include "core/AudioEngine.hpp"
+#include "core/AssetIO.hpp"
 #include "core/AudioMixer.hpp"
 #include "core/Log.hpp"
 
@@ -916,9 +917,9 @@ std::shared_ptr<AudioStreamSource> AudioEngine::openStream(const std::string& pa
         SUPERSONIC_LOG_WARN("AudioEngine") << "'" << path << "' is not streamed: " << why << ". It is played as a whole clip." << std::endl;
         return nullptr;
     };
-    std::ifstream file(path, std::ios::binary);
+    const std::unique_ptr<std::istream> file = AssetIO::Open(path, std::ios::binary);
     if (!file) return cannot("it cannot be opened");
-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(*file)), std::istreambuf_iterator<char>());
     std::string error;
     auto reader = AudioStreamReader::Open(std::move(bytes), extension, error);
     if (!reader) return cannot("it " + error);
@@ -928,7 +929,7 @@ std::shared_ptr<AudioStreamSource> AudioEngine::openStream(const std::string& pa
     AudioLength length{reader->HeaderLength(), reader->SampleRate(), reader->Channels(), 0, 0};
     if (length.frames == 0) {
         AssetStat stamp;
-        const bool stamped = StatAssetFile(path, stamp);
+        const bool stamped = AssetIO::Stamp(path, stamp);
         const auto known = m_streamLengths.find(path);
         if (known != m_streamLengths.end() && stamped && known->second.first == stamp) {
             length = known->second.second;

@@ -1,4 +1,5 @@
 #include "renderer/SurfaceShaders.hpp"
+#include "core/AssetIO.hpp"
 
 #include "core/Log.hpp"
 
@@ -87,13 +88,13 @@ void SurfaceShaders::report(Shader& shader, const std::string& why) const {
 }
 
 void SurfaceShaders::build(Shader& shader, size_t index) {
-    std::ifstream file(shader.path, std::ios::binary);
+    const std::unique_ptr<std::istream> file = AssetIO::Open(shader.path, std::ios::binary);
     if (!file) {
         shader.failed[index] = true;
         report(shader, "cannot be read");
         return;
     }
-    const std::vector<char> code((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const std::vector<char> code((std::istreambuf_iterator<char>(*file)), std::istreambuf_iterator<char>());
     if (const std::string refusal = SurfaceShaderRefusal(code); !refusal.empty()) {
         shader.failed[index] = true;
         report(shader, refusal);

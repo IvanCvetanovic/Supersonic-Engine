@@ -1,4 +1,5 @@
 #include "core/ClipEvents.hpp"
+#include "core/AssetIO.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -83,10 +84,10 @@ void Load(const std::string& modelPath, std::vector<AnimationClip>& clips) {
     for (AnimationClip& clip : clips) clip.events.clear();
 
     const std::string path = SidecarPath(modelPath);
-    std::ifstream in(path, std::ios::binary);
+    const std::unique_ptr<std::istream> in = AssetIO::Open(path, std::ios::binary);
     if (!in) return;
     std::ostringstream text;
-    text << in.rdbuf();
+    text << in->rdbuf();
 
     const ApplyResult result = Apply(text.str(), clips);
     for (const std::string& warning : result.warnings) {
