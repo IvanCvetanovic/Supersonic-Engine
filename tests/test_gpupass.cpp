@@ -45,6 +45,7 @@
 #include "core/Components.hpp"
 #include "core/Beam.hpp"
 #include "core/Decals.hpp"
+#include "core/Highlight.hpp"
 #include "core/EffectsWorld.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UISystem.hpp"
@@ -3530,6 +3531,84 @@ void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     fs::remove(tilted, ec);
 }
 
+// HS20: a highlight on a 2D sprite. shadeSprite2D clamps a sprite's own colour (texel x albedoColor, the glow inside it) to 1, so a highlight can darken it or raise it to
+// white and never past it: no bloom from the highlight, and a white texel is not brightened at all. The same highlight on a plain unlit quad beside it goes far above 1,
+// which is what shows that it reaches the draw and that the clamp is the sprite path's. Read in the HDR scene target, where nothing later clamps a value.
+void testAHighlightOnASpriteStopsAtWhite(FrameHarness& h) {
+    h.ResetScene();
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+
+    LitSprite white;
+    white.mask = 0;    // no 2D light reaches it: the base alone
+    LitSprite grey = white;
+    grey.tint = glm::vec3(0.5f);
+    const glm::vec2 size(0.8f, 0.8f);
+    const entt::entity plain = addQuad(registry, glm::vec2(-1.5f, 0.5f), size, spriteMaterial(white, {}));
+    const entt::entity bright = addQuad(registry, glm::vec2(-0.5f, 0.5f), size, spriteMaterial(white, {}));
+    const entt::entity darker = addQuad(registry, glm::vec2(0.5f, 0.5f), size, spriteMaterial(white, {}));
+    const entt::entity flat = addQuad(registry, glm::vec2(1.5f, 0.5f), size, flatColor(glm::vec3(1.0f)));
+    const entt::entity greyBright = addQuad(registry, glm::vec2(-1.5f, -0.5f), size, spriteMaterial(grey, {}));
+    const entt::entity greyRaised = addQuad(registry, glm::vec2(-0.5f, -0.5f), size, spriteMaterial(grey, {}));
+
+    HighlightStyle strong;
+    strong.tint = glm::vec3(3.0f);
+    strong.glow = glm::vec3(4.0f);
+    HighlightStyle green;
+    green.tint = glm::vec3(0.6f, 1.0f, 0.6f);
+    HighlightStyle half;
+    half.tint = glm::vec3(1.5f);
+    const std::array<entt::entity, 3> strongly{bright, flat, greyBright};
+    const std::array<entt::entity, 1> greened{darker};
+    const std::array<entt::entity, 1> raised{greyRaised};
+    const std::array<HighlightGroup, 3> groups{HighlightGroup{strongly, strong}, HighlightGroup{greened, green}, HighlightGroup{raised, half}};
+    Highlights::Apply(registry, groups, 0.0);
+    CHECK_EQ(registry.view<HighlightComponent>().size(), 5u);
+    CHECK(!registry.all_of<HighlightComponent>(plain));
+
+    h.Render(sceneCamera());
+    const ImageF scene = h.SceneHdr();
+    const auto reads = [&](uint32_t x, uint32_t y, const glm::vec3& expected, const char* what) {
+        for (uint32_t c = 0; c < 3; ++c) {
+            CHECK_MSG(std::fabs(scene.At(x, y, c) - expected[static_cast<int>(c)]) <= 0.01f,
+                      std::string(what) + ": channel " + std::to_string(c) + " of the scene target reads " + std::to_string(scene.At(x, y, c)));
+        }
+    };
+    // Pixel centres of the quads at x = -1.5, -0.5, 0.5, 1.5 and y = 0.5, -0.5 (sixteen pixels to a unit, row 0 on top).
+    reads(8, 24, glm::vec3(1.0f), "a white sprite with no highlight");
+    reads(24, 24, glm::vec3(1.0f), "a white sprite with tint 3 and glow 4 is the white it was");
+    reads(40, 24, glm::vec3(0.6f, 1.0f, 0.6f), "a tint below 1 in some channel is what shows on a white sprite");
+    reads(56, 24, glm::vec3(7.0f), "control: the same highlight on a plain unlit quad is 1 x 3 + 4");
+    reads(8, 40, glm::vec3(1.0f), "a grey sprite is raised to white and no further");
+    reads(24, 40, glm::vec3(0.75f), "a grey sprite under tint 1.5 is brighter below white");
+
+    // Under a 2D light the tint multiplies that light's add too (RenderSystem::ApplyHighlight): each add is clamped to 1, their sum with the base is not, so there
+    // the highlight can raise a sprite that the lamp already took above white.
+    Light2DComponent lamp;
+    lamp.intensity = 0.5f;
+    lamp.range = 3.0f;
+    lamp.height = 0.8f;
+    float seen[2] = {0.0f, 0.0f};
+    for (int highlighted = 0; highlighted < 2; ++highlighted) {
+        h.ResetScene();
+        linearScene(registry);
+        LitSprite lit = white;
+        lit.mask = 1;
+        const entt::entity sprite = addQuad(registry, glm::vec2(0.0f), glm::vec2(2.0f, 2.0f), spriteMaterial(lit, {}));
+        addLight(registry, glm::vec2(0.0f), lamp);
+        const std::array<entt::entity, 1> one{sprite};
+        HighlightStyle tinted;
+        tinted.tint = glm::vec3(3.0f);
+        const std::array<HighlightGroup, 1> group{HighlightGroup{one, tinted}};
+        if (highlighted != 0) Highlights::Apply(registry, group, 0.0);
+        h.Render(sceneCamera());
+        seen[highlighted] = h.SceneHdr().At(32, 32, 0);
+    }
+    std::printf("  highlight on a lit sprite: %g without, %g with tint 3\n", seen[0], seen[1]);
+    CHECK_MSG(seen[0] > 1.2f && seen[0] < 1.8f, "the lamp takes the plain sprite above white, by less than a whole add: " + std::to_string(seen[0]));
+    CHECK_MSG(std::fabs(seen[1] - 2.0f) <= 0.01f, "with tint 3 the base is still 1 and the add is clamped at 1: " + std::to_string(seen[1]));
+}
+
 void testLight2dShadowStripsAgreeWithShadowKeep(FrameHarness& h) {
     // The coverage a scene file cannot author: Light2DShadowsComponent and Light2DShadowMask are runtime-only, so
     // a code-built registry gives a light one strip and the frame a mask. The pixel inside the strip is the
@@ -5029,6 +5108,7 @@ int main() {
             guarded("not drawn", [&] { testAFrameThatIsNotDrawnDropsTheShapesEmittedForIt(f, h); });
             guarded("present mode", [&] { testAPresentRequestRebuildsTheSwapchainOnceAndTheShapePipelinesSurviveIt(h); });
             guarded("cursor shape", [&] { testTheEngineOwnedShapeStopsImGuiWritingTheCursorMode(f, h); });
+            guarded("highlight on a sprite", [&] { testAHighlightOnASpriteStopsAtWhite(h); });
         }
         guarded("ui image on the pass", [&] { testAPathImageIsSampledAsItsMetaAsksOnTheRealPass(f); });
         guarded("ui image update", [&] { testAUIImageUpdateWaitsOnNothingAndReachesTheScreen(f); });

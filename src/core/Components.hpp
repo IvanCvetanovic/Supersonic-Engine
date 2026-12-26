@@ -659,6 +659,14 @@ struct SurfaceOverridesComponent {
     }
 };
 
+// What a highlight puts on a draw (card HS20, core/Highlight.hpp): a selected or hovered unit, tinted and glowing. RUNTIME ONLY, on purpose: it is in no scene, prefab,
+// undo or save, the state hash does not read it (presentation writes it, the simulation never reads it), and a Stop or a load takes it with the entity. It is laid over
+// the finished record in RenderSystem::BuildRecord, so what the game authored (material, surface overrides, sprite) is never written and comes back as it is.
+struct HighlightComponent {
+    glm::vec3 tint{1.0f, 1.0f, 1.0f};   // multiplies the drawn colour
+    glm::vec3 glow{0.0f, 0.0f, 0.0f};   // light added, linear (above 1 blooms; a 2D sprite's colour is clamped to 1, core/Highlight.hpp)
+};
+
 // The two ticks a drawn frame sits between.
 //
 // Add it to anything whose motion comes from the simulation and should look

@@ -8,6 +8,7 @@
 #include <glm/glm.hpp>
 
 #include "core/Components.hpp"
+#include "core/ScreenOverlay.hpp"
 #include "core/UICanvas.hpp"
 #include "core/WorldShapes.hpp"
 
@@ -45,6 +46,15 @@ struct MarqueeStyle {
     float thickness{2.0f};   // screen pixels, whatever the HUD scale
 };
 
+// A health bar over a unit (card HS20). Sizes are in authored units, at the HUD's reference height, like a UI element's.
+struct HealthBarStyle {
+    glm::vec2 size{64.0f, 7.0f};
+    glm::vec2 offset{0.0f, 0.0f};   // from the point of the screen where the world point is seen; +y down
+    glm::vec4 fillColor{0.25f, 0.9f, 0.3f, 1.0f};
+    glm::vec4 trackColor{0.0f, 0.0f, 0.0f, 0.65f};
+    float border{1.0f};             // track left around the fill
+};
+
 namespace SelectionDraw {
 
 // A ring under each of `entities` (the dead, the switched off and those with no transform are skipped), of `radiusOf(entity)` or
@@ -60,6 +70,14 @@ void OrderLine(WorldShapes& shapes, std::span<const glm::vec3> path, const Order
 // camera, so it shows over everything without a HUD.
 void Marquee(WorldShapes& shapes, const CameraComponent& camera, const UIRect& view, const glm::vec2& cornerA, const glm::vec2& cornerB,
              const glm::vec4& color);
+
+// A health bar centred on the point of the screen where `worldPoint` is seen (the HUD's own projection and scale), `fraction` (0 to 1) of it filled from the left: a
+// track quad and, over it, the fill, appended to the HUD overlay (core/ScreenOverlay.hpp). Immediate, so a game calls it every frame from a layer's OnUpdate, with its
+// own anchor (a point above the unit) and `overlay` from the registry's context (absent in a headless run: then there is nothing to draw on). No entity is made, so
+// nothing of it is hashed or saved. False, and nothing added, for a point behind the camera or outside its depth range, a view with no size, a point that is not finite
+// or a hidden HUD (UIHudSettings).
+bool HealthBar(ScreenOverlay& overlay, const entt::registry& registry, const CameraComponent& camera, const UIRect& view, const glm::vec3& worldPoint,
+               float fraction, const HealthBarStyle& style = HealthBarStyle{});
 
 // The same rectangle as four HUD lines, placed so that they land on those pixels at the HUD's scale, also under a right-to-left HUD.
 std::array<UIShapeComponent, 4> MarqueeShapes(const entt::registry& registry, const UIRect& view, const glm::vec2& cornerA,
