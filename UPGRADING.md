@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A captions file names the face its lines are drawn in (HU10, S13)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive) and Data (a new optional key in a captions file). Behaviour only for a file that states it.
+Changed:    Captions were always drawn in the default font, which has no kana and no Arabic, while a HUD label names a face of the font table. A captions file may now say `"Font": "<face>"` beside `"Captions"` (`CaptionTracks::Font`), and the lines are drawn and laid out in it; a face that is not there is the default font, as for a label. A `"Font"` that is not a string now refuses the file.
+Affects:    A game whose captions are in a script the default font lacks: name the face its labels use.
+To do:      Nothing otherwise.
+Fallout:    none: with no `"Font"` the captions are drawn as before.
+Migrator:   none.
+Switch:     no `"Font"` in the file.
+Verified:   `test_accessibility`. No game suite run.
+
 ### Captions keep above the safe area without on-screen controls (HU10, HU14)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (captions only).
 Changed:    The captions read the safe area from the on-screen controls' state, which was written only in a scene with a stick or button, so on a phone without them the captions ignored the bottom inset, and an earlier scene's inset could stay. The state is written every frame now.

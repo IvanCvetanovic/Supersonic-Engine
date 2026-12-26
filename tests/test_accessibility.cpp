@@ -29,6 +29,7 @@
 #include "core/StrategyCameraSystem.hpp"
 #include "core/TouchControls.hpp"
 #include "core/UICanvas.hpp"
+#include "core/UIFonts.hpp"
 #include "core/UIInput.hpp"
 #include "core/UISystem.hpp"
 
@@ -775,7 +776,7 @@ void testCaptionTracksAreReadOrRefusedWhole() {
         "nonsense", "[1]", "{}", R"({"Captions": []})", R"({"Captions": {"a.wav": {}}})", R"({"Captions": {"a.wav": [1]}})",
         R"({"Captions": {"a.wav": [{}]}})", R"({"Captions": {"a.wav": [{"Key": ""}]}})", R"({"Captions": {"a.wav": [{"Key": 3}]}})",
         R"({"Captions": {"a.wav": [{"Key": "k", "At": -1}]}})", R"({"Captions": {"a.wav": [{"Key": "k", "For": "2"}]}})",
-        R"({"Captions": {"a.wav": [{"Key": "k", "For": -0.5}]}})", R"({"Captions": {"": [{"Key": "k"}]}})",
+        R"({"Captions": {"a.wav": [{"Key": "k", "For": -0.5}]}})", R"({"Captions": {"": [{"Key": "k"}]}})", R"({"Font": 3, "Captions": {}})",
     };
     for (const char* text : bad) {
         error.clear();
@@ -964,6 +965,35 @@ void testTheHudDrawsTheCaptionsAtTheBottomInTheMiddle() {
     AccessibilitySettings off;
     registry.ctx().insert_or_assign(off);
     CHECK(draw(registry).widthOf(kWhite) == 0.0f);   // CONTROL: off draws nothing
+}
+
+// The captions file names the face the lines are drawn in (HU10 with S13's faces): without one a Japanese or Arabic game's captions are the default font's, which has no kana.
+void testCaptionsAreDrawnInTheFaceTheFileNames() {
+    HeadlessImGui gui;
+    UIFonts::Reset();
+    CHECK(UIFonts::LoadTable("tests/fixtures/ui/fonts.json").ok);
+    UIFonts::FlushPending();
+    const std::string kana = "\xE3\x81\x82\xE3\x81\x82\xE3\x81\x82";   // three kana: the fixture's Japanese face has them, the default font does not
+
+    entt::registry registry;
+    CaptionTracks& tracks = registry.ctx().emplace<CaptionTracks>();
+    std::string error;
+    CHECK(tracks.Parse(R"({"Font": "japanese", "Captions": {}})", error));
+    showCaptions(registry, {kana});
+    const float drawn = draw(registry).widthOf(kWhite);
+    ImGui::NewFrame();
+    const std::optional<glm::vec2> inFace = UISystem::MeasureText(registry, kana, "japanese", 28.0f);
+    const std::optional<glm::vec2> inDefault = UISystem::MeasureText(registry, kana, "", 28.0f);
+    ImGui::Render();
+    CHECK(inFace && inDefault && std::fabs(inFace->x - inDefault->x) > 12.0f);   // the two can be told apart
+    CHECK_MSG(inFace && std::fabs(drawn - inFace->x) < 6.0f, std::to_string(drawn) + " drawn, " + std::to_string(inFace ? inFace->x : 0.0f) + " in the face");
+
+    // CONTROL: a file that names none is drawn in the default font (the name does not outlive its file), and so is one that names a face nobody defined.
+    CHECK(tracks.Parse(R"({"Captions": {}})", error));
+    CHECK(inDefault && std::fabs(draw(registry).widthOf(kWhite) - inDefault->x) < 6.0f);
+    CHECK(tracks.Parse(R"({"Font": "no-such-face", "Captions": {}})", error));
+    CHECK(inDefault && std::fabs(draw(registry).widthOf(kWhite) - inDefault->x) < 6.0f);
+    UIFonts::Reset();
 }
 
 // The safe area reaches the captions whether or not the scene has an on-screen control, and an earlier scene's is not kept.
@@ -1218,6 +1248,7 @@ void runTests() {
     testTheHudDrawsTheCaptionsAtTheBottomInTheMiddle();
     testCaptionsShowWithTheHudHiddenAndTheBackingIsSet();
     testCaptionsKeepAboveTheSafeAreaWithoutWidgets();
+    testCaptionsAreDrawnInTheFaceTheFileNames();
     testTheSettingsFileKeepsThePlayersChoices();
     testABadFieldCostsOnlyItself();
     testWhatThisBuildDoesNotKnowIsKept();

@@ -25,21 +25,28 @@ struct CaptionVoice {
 };
 
 // The captions of a game's clips, held in the registry context. The file is
-//     {"Captions": {"<clip path or file name>": [ {"At": 0, "For": 2.5, "Key": "caption.hello"} ]}}
-// with `At` and `For` in seconds of the clip (both optional, 0).
+//     {"Font": "body", "Captions": {"<clip path or file name>": [ {"At": 0, "For": 2.5, "Key": "caption.hello"} ]}}
+// with `At` and `For` in seconds of the clip (both optional, 0). `Font` is optional: the face of the UI font table (core/UIFonts.hpp) the lines are drawn in, as a
+// label's `font` names one. A game whose language the default font has no glyphs for needs it.
 class CaptionTracks {
 public:
     // Replaces the tracks. False, with nothing changed and `error` saying where, for text that is not such a file: the whole file is refused.
     bool Parse(const std::string& text, std::string& error);
     bool Load(const std::string& path, std::string& error);
-    void Clear() { m_byClip.clear(); }
+    void Clear() {
+        m_byClip.clear();
+        m_font.clear();
+    }
     std::size_t Size() const { return m_byClip.size(); }
+    // The face the lines are drawn in; empty, and any face that is not built, is the default font.
+    const std::string& Font() const { return m_font; }
 
     // The track of a clip: the one keyed by exactly this path, else the one keyed by its file name; null for a clip with none.
     const std::vector<CaptionEntry>* Find(const std::string& clipPath) const;
 
 private:
     std::map<std::string, std::vector<CaptionEntry>> m_byClip;
+    std::string m_font;
 };
 
 namespace Captions {

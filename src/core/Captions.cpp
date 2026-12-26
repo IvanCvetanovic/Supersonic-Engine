@@ -31,6 +31,10 @@ bool CaptionTracks::Parse(const std::string& text, std::string& error) {
         error = "a captions file is an object with a \"Captions\" object";
         return false;
     }
+    if (root.Has("Font") && !root["Font"].IsString()) {
+        error = "\"Font\" is the name of a face of the font table";
+        return false;
+    }
     std::map<std::string, std::vector<CaptionEntry>> read;
     for (const auto& [clip, list] : root["Captions"].AsObject()) {
         if (clip.empty() || !list.IsArray()) {
@@ -55,6 +59,7 @@ bool CaptionTracks::Parse(const std::string& text, std::string& error) {
         }
     }
     m_byClip = std::move(read);
+    m_font = root.Has("Font") ? root["Font"].AsString() : std::string();
     return true;
 }
 

@@ -823,6 +823,9 @@ static void drawCaptions(entt::registry& registry, const UIRect& gameRect) {
     if (draw == nullptr) return;
     const float scale = UICanvas::ScaleOf(registry, gameRect);
     const Localisation* const strings = registry.ctx().find<Localisation>();
+    // In the face the captions file names (CaptionTracks::Font), as a label is in its own: the default font has no kana and no Arabic.
+    const CaptionTracks* const tracks = registry.ctx().find<CaptionTracks>();
+    ImFont* const face = faceOr(tracks != nullptr ? tracks->Font() : std::string(), ImGui::GetFont());
     UIText::Style style = captionStyle(settings.captionSize * scale * settings.textScale, UICanvas::FlowOf(registry));
     style.wrapWidth = std::min(1400.0f * scale, gameRect.size().x * 0.9f);
     const auto* touch = registry.ctx().find<TouchControls::TouchState>();
@@ -834,11 +837,11 @@ static void drawCaptions(entt::registry& registry, const UIRect& gameRect) {
     draw->PushClipRect(toVec(gameRect.min), toVec(gameRect.max), true);
     for (auto key = shown->keys.rbegin(); key != shown->keys.rend(); ++key) {   // the newest line lowest
         const std::string text = strings != nullptr ? strings->Text(*key, {}) : *key;
-        const FittedText fitted = fitText(ImGui::GetFont(), text, style, true);
+        const FittedText fitted = fitText(face, text, style, true);
         const glm::vec2 size = fitted.size + pad * 2.0f;
         const glm::vec2 at(centre - size.x * 0.5f, bottom - size.y);
         if (backing >> IM_COL32_A_SHIFT) draw->AddRectFilled(toVec(at), toVec(at + size), backing, 6.0f * scale);
-        drawFitted(draw, ImGui::GetFont(), fitted, text, at + pad, IM_COL32_WHITE);
+        drawFitted(draw, face, fitted, text, at + pad, IM_COL32_WHITE);
         bottom = at.y - 6.0f * scale;
     }
     draw->PopClipRect();
