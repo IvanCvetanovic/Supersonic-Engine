@@ -109,4 +109,17 @@ CursorImage ScaleCursor(const CursorImage& image, float factor);
 // An image with no opaque pixel at all has one pixel given alpha 1 first: Windows takes a fully transparent cursor as an opaque one.
 CursorImage PrepareCursorForSystem(CursorImage image);
 
+// ---- The command cursors ----
+
+// Placeholder art for the four commands a strategy game points at, drawn by code: 32 x 32, outlined so that it shows on any ground, the hotspot in the middle. A game
+// with art of its own defines it under the same names, and DefineCommandCursors leaves what is there alone.
+enum class CommandCursor { Move, Attack, Build, Blocked };
+
+// "move", "attack", "build", "blocked".
+const char* CommandCursorName(CommandCursor kind);
+CursorImage CommandCursorImage(CommandCursor kind);
+
+// Defines each of the four that the table has none of. Nothing is shown until Use.
+void DefineCommandCursors(MouseCursors& cursors);
+
 } // namespace Supersonic

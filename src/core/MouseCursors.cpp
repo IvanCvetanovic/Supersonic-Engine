@@ -1,7 +1,9 @@
 #include "core/MouseCursors.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdlib>
 
 #include "core/Log.hpp"
 
@@ -169,6 +171,103 @@ CursorImage PrepareCursorForSystem(CursorImage image) {
     }
     if (image.rgba.size() >= 4) image.rgba[3] = 1;
     return image;
+}
+
+// ---- The command cursors ----
+
+namespace {
+
+constexpr uint32_t kArtSide = 32;
+constexpr int kArtMiddle = 16;
+
+// Whether the pixel dx, dy from the middle is part of a command's drawing.
+bool covered(CommandCursor kind, int dx, int dy) {
+    const int ax = std::abs(dx);
+    const int ay = std::abs(dy);
+    const double distance = std::sqrt(static_cast<double>(dx * dx + dy * dy));
+    switch (kind) {
+    case CommandCursor::Move: {
+        const bool shaft = (ax <= 1 && ay <= 10) || (ay <= 1 && ax <= 10);
+        // A head at each end: a row wider each step back from its tip, 13 out.
+        const bool head = (ay >= 8 && ay <= 13 && ax <= 13 - ay) || (ax >= 8 && ax <= 13 && ay <= 13 - ax);
+        return shaft || head;
+    }
+    case CommandCursor::Attack: {
+        const bool ring = distance >= 8.5 && distance <= 10.5;
+        const bool ticks = (ax <= 1 && ay >= 11 && ay <= 13) || (ay <= 1 && ax >= 11 && ax <= 13);
+        return ring || ticks || distance <= 2.0;
+    }
+    case CommandCursor::Build: {
+        const bool frame = std::max(ax, ay) >= 9 && std::max(ax, ay) <= 10;
+        const bool plus = (ax <= 1 && ay <= 5) || (ay <= 1 && ax <= 5);
+        return frame || plus;
+    }
+    case CommandCursor::Blocked: {
+        const bool ring = distance >= 9.0 && distance <= 12.0;
+        const bool slash = distance < 10.0 && std::abs(dx - dy) <= 1;   // from the top left to the bottom right
+        return ring || slash;
+    }
+    }
+    return false;
+}
+
+std::array<uint8_t, 3> colourOf(CommandCursor kind) {
+    switch (kind) {
+    case CommandCursor::Move: return {60, 220, 90};
+    case CommandCursor::Attack: return {240, 70, 50};
+    case CommandCursor::Build: return {250, 200, 40};
+    case CommandCursor::Blocked: break;
+    }
+    return {220, 40, 40};
+}
+
+} // namespace
+
+const char* CommandCursorName(CommandCursor kind) {
+    switch (kind) {
+    case CommandCursor::Move: return "move";
+    case CommandCursor::Attack: return "attack";
+    case CommandCursor::Build: return "build";
+    case CommandCursor::Blocked: break;
+    }
+    return "blocked";
+}
+
+CursorImage CommandCursorImage(CommandCursor kind) {
+    CursorImage image;
+    image.width = kArtSide;
+    image.height = kArtSide;
+    image.hotX = kArtMiddle;
+    image.hotY = kArtMiddle;
+    image.rgba.assign(size_t{kArtSide} * kArtSide * 4, 0);
+
+    const auto inside = [kind](int x, int y) {
+        return x >= 0 && y >= 0 && x < static_cast<int>(kArtSide) && y < static_cast<int>(kArtSide) && covered(kind, x - kArtMiddle, y - kArtMiddle);
+    };
+    const std::array<uint8_t, 3> colour = colourOf(kind);
+    for (int y = 0; y < static_cast<int>(kArtSide); ++y) {
+        for (int x = 0; x < static_cast<int>(kArtSide); ++x) {
+            uint8_t* pixel = image.rgba.data() + (static_cast<size_t>(y) * kArtSide + static_cast<size_t>(x)) * 4;
+            if (inside(x, y)) {
+                std::copy(colour.begin(), colour.end(), pixel);
+                pixel[3] = 255;
+                continue;
+            }
+            // The dark edge: a clear pixel beside the drawing, so that it shows on a light ground.
+            bool beside = false;
+            for (int oy = -1; oy <= 1; ++oy) {
+                for (int ox = -1; ox <= 1; ++ox) beside = beside || inside(x + ox, y + oy);
+            }
+            if (beside) pixel[3] = 255;
+        }
+    }
+    return image;
+}
+
+void DefineCommandCursors(MouseCursors& cursors) {
+    for (const CommandCursor kind : {CommandCursor::Move, CommandCursor::Attack, CommandCursor::Build, CommandCursor::Blocked}) {
+        if (!cursors.Has(CommandCursorName(kind))) cursors.Define(CommandCursorName(kind), CommandCursorImage(kind));
+    }
 }
 
 } // namespace Supersonic

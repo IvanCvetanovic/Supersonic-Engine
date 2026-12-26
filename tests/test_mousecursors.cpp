@@ -272,6 +272,74 @@ void testAFullyTransparentImageIsGivenOneFaintPixel() {
     CHECK_MSG(PrepareCursorForSystem(visible) == visible, "one faint pixel is enough: nothing is touched");
 }
 
+// --- The command cursors ----------------------------------------------------
+
+const CommandCursor kCommands[] = {CommandCursor::Move, CommandCursor::Attack, CommandCursor::Build, CommandCursor::Blocked};
+
+void testTheFourCommandCursorsAreVisibleAndDifferent() {
+    CHECK(std::string(CommandCursorName(CommandCursor::Move)) == "move");
+    CHECK(std::string(CommandCursorName(CommandCursor::Attack)) == "attack");
+    CHECK(std::string(CommandCursorName(CommandCursor::Build)) == "build");
+    CHECK(std::string(CommandCursorName(CommandCursor::Blocked)) == "blocked");
+    std::vector<CursorImage> images;
+    for (const CommandCursor kind : kCommands) {
+        const CursorImage image = CommandCursorImage(kind);
+        const std::string name = CommandCursorName(kind);
+        CHECK_MSG(image.Problem() == nullptr, name + " is a cursor");
+        CHECK_MSG(image.width == 32 && image.height == 32, name + " is 32 x 32");
+        CHECK_MSG(image.hotX == 16 && image.hotY == 16, name + " points with its middle");
+        if (image.Problem() != nullptr) continue;
+        CHECK_MSG(at(image, image.hotX, image.hotY)[3] == 255, name + ": the hotspot is on the drawing");
+        CHECK_MSG(at(image, 0, 0)[3] == 0 && at(image, 31, 31)[3] == 0, name + ": the corners are clear");
+        int filled = 0;
+        int coloured = 0;
+        int bare = 0;   // a coloured pixel that touches the clear ground without a dark edge
+        for (uint32_t y = 0; y < image.height; ++y) {
+            for (uint32_t x = 0; x < image.width; ++x) {
+                const Pixel p = at(image, x, y);
+                if (p[3] == 0) continue;
+                ++filled;
+                const bool dark = p[0] == 0 && p[1] == 0 && p[2] == 0;
+                if (dark) continue;
+                ++coloured;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int nx = static_cast<int>(x) + dx;
+                        const int ny = static_cast<int>(y) + dy;
+                        if (nx < 0 || ny < 0 || nx >= 32 || ny >= 32 || at(image, static_cast<uint32_t>(nx), static_cast<uint32_t>(ny))[3] == 0) ++bare;
+                    }
+                }
+            }
+        }
+        CHECK_MSG(coloured > 40, name + " has a colour to see");
+        CHECK_MSG(filled < 700, name + " leaves most of the ground showing");
+        CHECK_MSG(bare == 0, name + " is outlined everywhere");
+        images.push_back(image);
+    }
+    CHECK(images.size() == 4);
+    for (size_t a = 0; a < images.size(); ++a) {
+        for (size_t b = a + 1; b < images.size(); ++b) CHECK_MSG(images[a].rgba != images[b].rgba, "no two commands look the same");
+    }
+}
+
+void testDefiningTheCommandCursorsLeavesAGamesArtAlone() {
+    MouseCursors cursors;
+    const CursorImage mine = solid(8, 8, kBlue);
+    CHECK(cursors.Define("attack", mine));
+    CHECK(cursors.Use("attack"));
+    const uint64_t serial = cursors.CurrentSerial();
+
+    DefineCommandCursors(cursors);
+    CHECK(cursors.Count() == 4);
+    CHECK(cursors.Has("move") && cursors.Has("build") && cursors.Has("blocked"));
+    CHECK_MSG(cursors.CurrentSerial() == serial && shown(cursors, mine), "the game's attack is its own");
+    CHECK(cursors.Use("move"));
+    CHECK(shown(cursors, CommandCursorImage(CommandCursor::Move)));
+    const uint64_t move = cursors.CurrentSerial();
+    DefineCommandCursors(cursors);
+    CHECK_MSG(cursors.CurrentSerial() == move && cursors.Count() == 4, "doing it twice changes nothing");
+}
+
 } // namespace
 
 static void runTests() {
@@ -288,6 +356,8 @@ static void runTests() {
     testAWholeFactorRepeatsEveryPixel();
     testAFractionalFactorDoesNotBleedATransparentNeighbour();
     testAFullyTransparentImageIsGivenOneFaintPixel();
+    testTheFourCommandCursorsAreVisibleAndDifferent();
+    testDefiningTheCommandCursorsLeavesAGamesArtAlone();
 }
 
 TEST_MAIN("test_mousecursors", 0)
