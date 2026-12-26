@@ -9,6 +9,8 @@
 //
 // Header only, glm only, and no shader named as a file to load, so that a test, and whatever later wants to know what the composite would write, can use it
 // without a device. Nothing in the engine includes it.
+//
+// The finishing arithmetic below the composite (the exact sRGB transfer, vignette, aberration, grain, dither, grade, colour matrix) is no shader's yet.
 
 #include <algorithm>
 #include <array>
@@ -60,6 +62,87 @@ inline glm::vec3 Composite(const glm::vec3& scene, const glm::vec3& bloom, const
         color = glm::floor(glm::floor(color * levels + 0.5f) * 255.0f / levels + 0.5f) / 255.0f;
     }
     return color;
+}
+
+// ---- The finishing arithmetic ---------------------------------------------------
+//
+// The pieces a finishing composite is built from, each on its own. No shader reads them yet; tests/test_screenoverlay.cpp holds their properties, and a
+// shader that does is held to them the way the composite is held to Composite above.
+
+// The exact sRGB transfer of IEC 61966-2-1, one channel. Composite above applies pow(1/2.2), which is not this.
+inline float SrgbEncode(float linear) {
+    return linear <= 0.0031308f ? 12.92f * linear : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
+}
+
+inline float SrgbDecode(float encoded) {
+    return encoded <= 0.04045f ? encoded / 12.92f : std::pow((encoded + 0.055f) / 1.055f, 2.4f);
+}
+
+// What the vignette multiplies a pixel at `uv` by (0 to 1 across the picture): 1 - strength * smoothstep(1 - softness, 1, r), where r is the distance
+// from the middle in units of the distance to a corner, so that it is 1 at every corner whatever the picture's shape. A softness below 0.0001 is taken as
+// that: smoothstep with equal edges is undefined in GLSL, so the shader clamps it the same way.
+inline float Vignette(const glm::vec2& uv, float strength, float softness) {
+    const float radius = glm::length(uv - glm::vec2(0.5f)) / glm::length(glm::vec2(0.5f));
+    const float width = std::max(softness, 0.0001f);
+    const float t = std::clamp((radius - (1.0f - width)) / width, 0.0f, 1.0f);
+    return 1.0f - strength * (t * t * (3.0f - 2.0f * t));
+}
+
+// Chromatic aberration's offset, in uv units, at `uv` of a picture of `size` pixels: away from the middle, growing with the distance, `pixels` pixels long
+// at a corner. Red is sampled at uv + offset, green at uv and blue at uv - offset.
+inline glm::vec2 AberrationOffset(const glm::vec2& uv, const glm::vec2& size, float pixels) {
+    return (uv - glm::vec2(0.5f)) * (2.0f * pixels / glm::length(size));
+}
+
+// Film grain's noise for the pixel (x, y) and an integer seed: unsigned integer arithmetic only, so that a shader doing the same on a uint gets the same
+// bits on every machine.
+inline std::uint32_t GrainHash(std::uint32_t x, std::uint32_t y, std::uint32_t seed) {
+    std::uint32_t h = (x * 0x8DA6B343u) ^ (y * 0xD8163841u) ^ (seed * 0xCB1AB31Fu) ^ 0x27D4EB2Fu;
+    h ^= h >> 16;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16;
+    return h;
+}
+
+// What the grain adds to each of red, green and blue of that pixel, in display units: in [-strength, strength). The top 24 bits of the hash, which a
+// float holds exactly.
+inline float Grain(std::uint32_t x, std::uint32_t y, std::uint32_t seed, float strength) {
+    return strength * (static_cast<float>(GrainHash(x, y, seed) >> 8) / 8388608.0f - 1.0f);
+}
+
+// The 4x4 Bayer matrix, row by row, and what it adds to a pixel before the 8-bit store: a step centred on zero, under half of 1/255 either way.
+inline constexpr std::array<std::uint8_t, 16> kBayer4{0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+
+inline float DitherOffset(std::uint32_t x, std::uint32_t y) {
+    const float level = static_cast<float>(kBayer4[(y % 4u) * 4u + (x % 4u)]);
+    return ((level + 0.5f) / 16.0f - 0.5f) / 255.0f;
+}
+
+// A parametric grade of a display value: c = pow(max(gain * (c + lift * (1 - c)), 0), 1 / gamma) per channel, then mix(luma, c, saturation) with
+// Rec. 709 luma, held to [0, 1]. Lift raises black and keeps white; gain scales white and keeps black. The defaults change nothing.
+struct Grade {
+    glm::vec3 lift{0.0f};
+    glm::vec3 gamma{1.0f};
+    glm::vec3 gain{1.0f};
+    float saturation = 1.0f;
+};
+
+inline glm::vec3 ApplyGrade(const glm::vec3& color, const Grade& grade) {
+    glm::vec3 c = glm::max(grade.gain * (color + grade.lift * (glm::vec3(1.0f) - color)), glm::vec3(0.0f));
+    c = glm::pow(c, glm::vec3(1.0f) / glm::max(grade.gamma, glm::vec3(1e-3f)));
+    const float luma = glm::dot(c, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+    c = glm::mix(glm::vec3(luma), c, grade.saturation);
+    return glm::clamp(c, glm::vec3(0.0f), glm::vec3(1.0f));
+}
+
+// A 3x3 colour matrix (core/Accessibility.hpp's filters) applied to a display value: decode to light with the exact sRGB transfer, multiply, clamp, and
+// encode again.
+inline glm::vec3 ApplyColourMatrix(const glm::vec3& encoded, const glm::mat3& matrix) {
+    const glm::vec3 light(SrgbDecode(encoded.x), SrgbDecode(encoded.y), SrgbDecode(encoded.z));
+    const glm::vec3 out = glm::clamp(matrix * light, glm::vec3(0.0f), glm::vec3(1.0f));
+    return glm::vec3(SrgbEncode(out.x), SrgbEncode(out.y), SrgbEncode(out.z));
 }
 
 // The byte a UNORM8 store of `value` reads back as, rounded to nearest. A driver may round either way (bloom_composite.frag records one that rounded down), so

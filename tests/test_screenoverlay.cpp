@@ -15,6 +15,7 @@
 // that test_gpupass can hold what BloomPass draws to it.
 
 #include "TestHarness.hpp"
+#include "core/Accessibility.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/ScreenOverlay.hpp"
 #include "renderer/BloomPass.hpp"
@@ -23,6 +24,7 @@
 #include "renderer/VulkanPipeline.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -411,6 +413,201 @@ void testTheCompositeTwinCopiesTheShadersConstants() {
               "bloom_blur.frag's five weights are the twin's");
 }
 
+// ---- The finishing arithmetic (renderer/CompositeMath.hpp) ----------------------
+//
+// The pieces the finishing composite will use, on their own: the exact sRGB transfer, the vignette, the aberration's offset, the grain, the dither, the
+// parametric grade and a colour matrix on a display value. No shader reads them yet; they are the statement the shader will be held to.
+
+void testTheExactSrgbTransferIsTheStandards() {
+    // IEC 61966-2-1: the linear segment up to 0.0031308, then 1.055 x^(1/2.4) - 0.055, and the inverse with its own threshold 0.04045.
+    CHECK_MSG(CompositeMath::SrgbEncode(0.0f) == 0.0f, "black stays black");
+    CHECK_MSG(std::fabs(CompositeMath::SrgbEncode(1.0f) - 1.0f) <= 1e-6f, "white stays white");
+    CHECK_MSG(std::fabs(CompositeMath::SrgbEncode(0.001f) - 0.01292f) <= 1e-7f, "below the threshold the line 12.92 x");
+    CHECK_MSG(std::fabs(CompositeMath::SrgbEncode(0.18f) - 0.461356f) <= 2e-6f, "18% grey is 0.461356");
+    CHECK_MSG(std::fabs(CompositeMath::SrgbEncode(0.5f) - 0.735357f) <= 2e-6f, "one half is 0.735357");
+    CHECK_MSG(CompositeMath::ToUnorm8(CompositeMath::SrgbEncode(0.5f)) == 188, "188, where pow(1/2.2) says 186");
+    CHECK_MSG(std::fabs(CompositeMath::SrgbDecode(0.5f) - 0.214041f) <= 2e-6f, "and 0.5 of the display is 0.214041 of light");
+    CHECK_MSG(std::fabs(CompositeMath::SrgbDecode(0.02f) - 0.02f / 12.92f) <= 1e-8f, "below 0.04045 the line");
+    CHECK_MSG(std::fabs(CompositeMath::SrgbEncode(0.0031308f) - CompositeMath::SrgbEncode(std::nextafter(0.0031308f, 1.0f))) <= 1e-4f,
+              "the two pieces meet at the threshold");
+    int moved = 0;
+    for (int k = 0; k <= 255; ++k) {
+        if (CompositeMath::ToUnorm8(CompositeMath::SrgbEncode(CompositeMath::SrgbDecode(static_cast<float>(k) / 255.0f))) != k) ++moved;
+    }
+    CHECK_EQ(moved, 0);
+}
+
+void testTheVignetteFallsOffTowardsTheCorners() {
+    // 1 - strength * smoothstep(1 - softness, 1, r), r the distance from the middle of the picture in halves of it: 1 at each corner.
+    for (const glm::vec2& uv : {glm::vec2(0.0f), glm::vec2(1.0f, 0.0f), glm::vec2(0.0f, 1.0f), glm::vec2(1.0f)}) {
+        CHECK_MSG(std::fabs(CompositeMath::Vignette(uv, 0.4f, 0.5f) - 0.6f) <= 1e-6f, "a corner loses the whole strength");
+    }
+    CHECK_MSG(CompositeMath::Vignette(glm::vec2(0.5f), 1.0f, 0.5f) == 1.0f, "the middle loses nothing");
+    CHECK_MSG(CompositeMath::Vignette(glm::vec2(0.0f), 0.0f, 0.5f) == 1.0f, "nor does anything at strength 0");
+    // Softness 0.5: the inner edge is at r 0.5, the half-way point of the fall at r 0.75.
+    const auto atRadius = [](float r) { return glm::vec2(0.5f) + glm::vec2(0.5f) * r; };
+    CHECK_MSG(CompositeMath::Vignette(atRadius(0.49f), 0.8f, 0.5f) == 1.0f, "inside the inner edge nothing is lost");
+    CHECK_MSG(std::fabs(CompositeMath::Vignette(atRadius(0.75f), 0.8f, 0.5f) - 0.6f) <= 1e-6f, "half-way out, half of the strength");
+    CHECK_MSG(std::fabs(CompositeMath::Vignette(glm::vec2(0.9f, 0.7f), 0.8f, 0.5f) - CompositeMath::Vignette(glm::vec2(0.1f, 0.3f), 0.8f, 0.5f)) <= 1e-6f,
+              "the same on both sides");
+    // Softness 0 is a hard edge, not a division by nothing (GLSL's smoothstep is undefined with equal edges, so both clamp it).
+    CHECK_MSG(CompositeMath::Vignette(atRadius(0.9f), 0.8f, 0.0f) == 1.0f, "a hard edge keeps everything inside the corners");
+    CHECK_MSG(std::fabs(CompositeMath::Vignette(glm::vec2(0.0f), 0.8f, 0.0f) - 0.2f) <= 1e-6f, "and takes the strength at the corner itself");
+}
+
+void testTheAberrationOffsetIsItsPixelsAtACorner() {
+    const glm::vec2 size(200.0f, 100.0f);
+    CHECK_MSG(CompositeMath::AberrationOffset(glm::vec2(0.5f), size, 4.0f) == glm::vec2(0.0f), "nothing moves in the middle");
+    CHECK_MSG(CompositeMath::AberrationOffset(glm::vec2(1.0f), size, 0.0f) == glm::vec2(0.0f), "nor anywhere with no pixels");
+    const glm::vec2 corner = CompositeMath::AberrationOffset(glm::vec2(1.0f), size, 4.0f) * size;
+    CHECK_MSG(std::fabs(glm::length(corner) - 4.0f) <= 1e-4f, "four pixels long at a corner of a 200x100 picture: " + std::to_string(glm::length(corner)));
+    CHECK_MSG(corner.x > 0.0f && corner.y > 0.0f && std::fabs(corner.x - 2.0f * corner.y) <= 1e-4f, "pointing away from the middle, in pixels");
+    const glm::vec2 opposite = CompositeMath::AberrationOffset(glm::vec2(0.0f), size, 4.0f) * size;
+    CHECK_MSG(std::fabs(opposite.x + corner.x) <= 1e-5f && std::fabs(opposite.y + corner.y) <= 1e-5f, "and the other way at the opposite corner");
+    const glm::vec2 half = CompositeMath::AberrationOffset(glm::vec2(0.75f), size, 4.0f) * size;
+    CHECK_MSG(std::fabs(half.x - 0.5f * corner.x) <= 1e-5f && std::fabs(half.y - 0.5f * corner.y) <= 1e-5f, "it grows in proportion to the distance");
+}
+
+void testTheGrainIsAnIntegerHashOfThePixelAndTheSeed() {
+    // Pinned values, worked out apart from the header (python, the same integer arithmetic), so that a change to the hash is a change to this file
+    // too: the shader has to say the same integers.
+    CHECK_EQ(CompositeMath::GrainHash(0u, 0u, 0u), 3348245848u);
+    CHECK_EQ(CompositeMath::GrainHash(1u, 0u, 0u), 834131454u);
+    CHECK_EQ(CompositeMath::GrainHash(0u, 1u, 0u), 75255982u);
+    CHECK_EQ(CompositeMath::GrainHash(0u, 0u, 1u), 793345275u);
+    CHECK_EQ(CompositeMath::GrainHash(640u, 360u, 123456u), 338660913u);
+    int changed = 0, nonZero = 0;
+    float lowest = 1.0f, highest = -1.0f, sum = 0.0f;
+    for (std::uint32_t y = 0; y < 64; ++y) {
+        for (std::uint32_t x = 0; x < 64; ++x) {
+            const float one = CompositeMath::Grain(x, y, 7u, 1.0f);
+            const float other = CompositeMath::Grain(x, y, 8u, 1.0f);
+            changed += one != other ? 1 : 0;
+            nonZero += CompositeMath::Grain(x, y, 7u, 0.0f) != 0.0f ? 1 : 0;
+            lowest = std::min(lowest, one);
+            highest = std::max(highest, one);
+            sum += one;
+        }
+    }
+    CHECK_EQ(nonZero, 0);
+    CHECK_MSG(changed > 4000, "another seed is another picture: " + std::to_string(changed) + " of 4096 pixels changed");
+    CHECK_MSG(lowest >= -1.0f && highest < 1.0f && lowest < -0.99f && highest > 0.99f,
+              "the noise spans [-1, 1): " + std::to_string(lowest) + " to " + std::to_string(highest));
+    CHECK_MSG(std::fabs(sum / 4096.0f) < 0.05f, "with no lean: the mean is " + std::to_string(sum / 4096.0f));
+    CHECK_MSG(std::fabs(CompositeMath::Grain(3u, 5u, 7u, 0.5f) - 0.5f * CompositeMath::Grain(3u, 5u, 7u, 1.0f)) <= 1e-7f,
+              "and the strength scales it");
+}
+
+void testTheDitherIsTheFourByFourBayerMatrix() {
+    std::array<int, 16> seen{};
+    for (const std::uint8_t level : CompositeMath::kBayer4) {
+        if (level < 16) seen[level] += 1;
+    }
+    CHECK_MSG(std::all_of(seen.begin(), seen.end(), [](int n) { return n == 1; }), "sixteen levels, each once");
+    // The recursive Bayer form: M4[y][x] = 4 * M2[y % 2][x % 2] + M2[y / 2][x / 2], with M2 = {{0, 2}, {3, 1}}.
+    const int two[2][2] = {{0, 2}, {3, 1}};
+    int wrong = 0;
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) wrong += CompositeMath::kBayer4[static_cast<std::size_t>(y * 4 + x)] != 4 * two[y % 2][x % 2] + two[y / 2][x / 2] ? 1 : 0;
+    }
+    CHECK_EQ(wrong, 0);
+    float sum = 0.0f, widest = 0.0f;
+    for (std::uint32_t y = 0; y < 4; ++y) {
+        for (std::uint32_t x = 0; x < 4; ++x) {
+            const float offset = CompositeMath::DitherOffset(x, y);
+            sum += offset;
+            widest = std::max(widest, std::fabs(offset));
+            CHECK_MSG(offset == CompositeMath::DitherOffset(x + 4u, y + 8u), "the pattern repeats every four pixels");
+        }
+    }
+    CHECK_MSG(std::fabs(sum) <= 1e-7f, "no lean: the sixteen offsets sum to nothing");
+    CHECK_MSG(std::fabs(widest - 15.0f / 32.0f / 255.0f) <= 1e-9f, "and reach 15/32 of one 8-bit step, under half of it");
+}
+
+// The properties a grade keeps. A function, so that a grade with two of its parameters swapped can be shown to break them.
+template <typename Fn>
+int gradeProblems(Fn&& grade) {
+    int problems = 0;
+    const auto near3 = [](const glm::vec3& a, const glm::vec3& b) { return glm::all(glm::lessThanEqual(glm::abs(a - b), glm::vec3(1e-5f))); };
+    const CompositeMath::Grade identity;
+    for (int k = 0; k <= 255; ++k) {
+        const glm::vec3 level(static_cast<float>(k) / 255.0f);
+        if (CompositeMath::ToUnorm8(grade(level, identity).x) != k) ++problems;
+    }
+    // Lift raises black and keeps white.
+    CompositeMath::Grade lifted;
+    lifted.lift = glm::vec3(0.2f);
+    if (!near3(grade(glm::vec3(0.0f), lifted), glm::vec3(0.2f))) ++problems;
+    if (!near3(grade(glm::vec3(1.0f), lifted), glm::vec3(1.0f))) ++problems;
+    // Gain scales white and keeps black.
+    CompositeMath::Grade gained;
+    gained.gain = glm::vec3(0.5f);
+    if (!near3(grade(glm::vec3(1.0f), gained), glm::vec3(0.5f))) ++problems;
+    if (!near3(grade(glm::vec3(0.0f), gained), glm::vec3(0.0f))) ++problems;
+    if (!near3(grade(glm::vec3(0.5f), gained), glm::vec3(0.25f))) ++problems;
+    // Gamma is a power of 1/gamma: 2 takes a quarter to a half, and keeps black and white.
+    CompositeMath::Grade curved;
+    curved.gamma = glm::vec3(2.0f);
+    if (!near3(grade(glm::vec3(0.25f), curved), glm::vec3(0.5f))) ++problems;
+    if (!near3(grade(glm::vec3(1.0f), curved), glm::vec3(1.0f))) ++problems;
+    // Saturation 0 is grey of the colour's own luma (Rec. 709 weights).
+    CompositeMath::Grade grey;
+    grey.saturation = 0.0f;
+    if (!near3(grade(glm::vec3(1.0f, 0.0f, 0.0f), grey), glm::vec3(0.2126f))) ++problems;
+    if (!near3(grade(glm::vec3(0.2f, 0.6f, 0.4f), grey), glm::vec3(0.2126f * 0.2f + 0.7152f * 0.6f + 0.0722f * 0.4f))) ++problems;
+    // Each channel has its own three numbers, and the result is held to [0, 1].
+    CompositeMath::Grade red;
+    red.gain = glm::vec3(3.0f, 1.0f, 1.0f);
+    red.lift = glm::vec3(0.0f, -0.5f, 0.0f);
+    if (!near3(grade(glm::vec3(0.5f), red), glm::vec3(1.0f, 0.25f, 0.5f))) ++problems;
+    if (!near3(grade(glm::vec3(0.0f), red), glm::vec3(0.0f))) ++problems;
+    return problems;
+}
+
+void testTheParametricGradeKeepsItsProperties() {
+    const auto real = [](const glm::vec3& color, const CompositeMath::Grade& grade) { return CompositeMath::ApplyGrade(color, grade); };
+    CHECK_EQ(gradeProblems(real), 0);
+    // Control: gamma and gain swapped must break them, or the properties say nothing about which is which.
+    const auto swapped = [](const glm::vec3& color, CompositeMath::Grade grade) {
+        std::swap(grade.gamma, grade.gain);
+        return CompositeMath::ApplyGrade(color, grade);
+    };
+    CHECK_MSG(gradeProblems(swapped) > 0, "a grade with gamma and gain swapped breaks them");
+}
+
+// How many of the checks below a matrix application fails: white stays white for every filter, and protanopia's published rows show in what red becomes.
+template <typename Fn>
+int colourMatrixProblems(Fn&& apply) {
+    int problems = 0;
+    for (const auto mode : {ColourVision::None, ColourVision::Protanopia, ColourVision::Deuteranopia,
+                            ColourVision::Tritanopia}) {
+        for (const bool daltonise : {false, true}) {
+            const glm::vec3 white = apply(glm::vec3(1.0f), Accessibility::ColourFilterMatrix(mode, daltonise));
+            if (CompositeMath::ToUnorm8(white.x) != 255 || CompositeMath::ToUnorm8(white.y) != 255 || CompositeMath::ToUnorm8(white.z) != 255) ++problems;
+        }
+    }
+    const glm::vec3 seen = apply(glm::vec3(1.0f, 0.0f, 0.0f), Accessibility::ColourFilterMatrix(ColourVision::Protanopia, false));
+    const glm::vec3 light(CompositeMath::SrgbDecode(seen.x), CompositeMath::SrgbDecode(seen.y), CompositeMath::SrgbDecode(seen.z));
+    if (std::fabs(light.x - 0.152286f) > 1e-5f || std::fabs(light.y - 0.114503f) > 1e-5f || light.z > 1e-6f) ++problems;
+    return problems;
+}
+
+void testAColourMatrixIsAppliedToTheLight() {
+    int moved = 0;
+    for (int k = 0; k <= 255; ++k) {
+        const glm::vec3 level(static_cast<float>(k) / 255.0f);
+        if (CompositeMath::ToUnorm8(CompositeMath::ApplyColourMatrix(level, glm::mat3(1.0f)).y) != k) ++moved;
+    }
+    CHECK_EQ(moved, 0);
+    const auto real = [](const glm::vec3& encoded, const glm::mat3& matrix) { return CompositeMath::ApplyColourMatrix(encoded, matrix); };
+    CHECK_EQ(colourMatrixProblems(real), 0);
+    // Control: the transposed matrix is another filter.
+    const auto transposed = [](const glm::vec3& encoded, const glm::mat3& matrix) {
+        return CompositeMath::ApplyColourMatrix(encoded, glm::transpose(matrix));
+    };
+    CHECK_MSG(colourMatrixProblems(transposed) > 0, "a transposed matrix fails");
+}
+
 // ---- Which passes the chain records (renderer/PostPlan.hpp) ----------------------
 
 std::vector<PostStage> plannedFor(const BloomPass::Settings& settings) {
@@ -648,6 +845,13 @@ static void runTests() {
     testTheCompositeTwinWritesTheBytesTheShaderWrites();
     testTheCompositeTwinsBrightPassAndBlurSum();
     testTheCompositeTwinCopiesTheShadersConstants();
+    testTheExactSrgbTransferIsTheStandards();
+    testTheVignetteFallsOffTowardsTheCorners();
+    testTheAberrationOffsetIsItsPixelsAtACorner();
+    testTheGrainIsAnIntegerHashOfThePixelAndTheSeed();
+    testTheDitherIsTheFourByFourBayerMatrix();
+    testTheParametricGradeKeepsItsProperties();
+    testAColourMatrixIsAppliedToTheLight();
     testThePlanRunsTheBloomPassesOnlyWhereTheyAddSomething();
     testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero();
 
@@ -656,4 +860,4 @@ static void runTests() {
     testTheWindowPipelineBlendsAsImGuiDoes();
 }
 
-TEST_MAIN("test_screenoverlay", 135)
+TEST_MAIN("test_screenoverlay", 197)
