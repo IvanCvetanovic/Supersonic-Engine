@@ -1007,6 +1007,43 @@ void testAHistoryIsSeenWithoutTheSwitches() {
     CHECK(firstDifference(run(agentScenario(), History::Natural, {}), run(agentScenario(true), History::Natural, {})).tick != 0);
 }
 
+// ---- slots --------------------------------------------------------------------------------------------------------------------------------------
+namespace sg = Supersonic::SaveGame;
+
+void writeSlot(entt::registry& registry, const std::filesystem::path& folder, sg::SnapshotMode mode) {
+    sg::WriteOptions options;
+    options.mode = mode;
+    options.slot.name = "s";
+    options.slot.savedAt = 1798000000.0;
+    const sg::WriteResult written = sg::Write(folder, "s", registry, options);
+    CHECK_MSG(written.ok, written.error);
+}
+
+// `scenario` read from the slot in a fresh host and run: the frame that applies the load, then the scenario's ticks.
+Trail runFromSlot(const Scenario& scenario, const std::filesystem::path& folder, sg::SnapshotMode mode, int ticks) {
+    restProcess();
+    Trail trail;
+    {
+        SimulationHost host(headless());
+        entt::registry& registry = host.Registry();
+        if (scenario.setup) scenario.setup(registry);
+        host.PushLayer(std::make_unique<Watch>(scenario, trail));
+        sg::RestoreOptions options;
+        options.mode = mode;
+        options.recover = false;
+        const sg::RestoreResult restored = sg::Restore(registry, folder, "s", options);
+        CHECK_MSG(restored.queued, restored.error);
+        host.RunFrames(1);
+        trail.seen.clear();   // what the empty world saw in the frame that loads
+        for (int i = 0; i < ticks; ++i) {
+            host.RunFrames(1);
+            trail.hashes[clockOf(registry)] = host.Hash();
+        }
+    }
+    restProcess();
+    return trail;
+}
+
 // ---- each pass, one by one ------------------------------------------------------------------------------------------------------------------------
 // The histories above say that something differs, not which pass. These cases put entities of one kind where their order shows, and read it: ids come
 // out ascending with the switch on, in every history, whatever way the view holds them. A pass that walks its view again reverses the natural history.
@@ -1207,6 +1244,85 @@ void testTheWakingPassWalksByStableId() {
     CHECK(!farSleeperWoke(History::Natural, false));   // the control: the newest joint is looked at first, before its partner woke
 }
 
+// The Exits of a tick: the ball leaves five statics at once, or two of them are destroyed under it.
+struct ExitScenario {
+    Scenario scenario;
+    std::shared_ptr<std::vector<uint64_t>> exits{std::make_shared<std::vector<uint64_t>>()};
+};
+
+ExitScenario exitScenario(bool destroyTwo) {
+    ExitScenario made;
+    Scenario& scenario = made.scenario;
+    scenario.name = "exits";
+    scenario.ticks = 4;
+    for (int i = 0; i < kStatics; ++i) scenario.world.add(staticOf(Kind::Box));
+    const EntityIds::Id ballId = scenario.world.add({place({0.0f, 0.9f, 0.0f}), body(1.0f), ball(0.5f)});
+    auto ids = std::make_shared<std::map<entt::entity, uint64_t>>();
+    scenario.drive = [ids, exits = made.exits, ballId, destroyTwo](entt::registry& registry, uint64_t tick, std::string&) {
+        const entt::entity probe = EntityIds::Find(registry, ballId);
+        for (const auto [entity, component] : registry.view<const IdComponent>().each()) ids->emplace(entity, component.value);
+        if (auto* const* tracker = registry.ctx().find<ContactTracker*>(); tracker != nullptr) {
+            if (const auto* events = (*tracker)->For(probe)) {
+                for (const ContactTracker::Event& event : *events) {
+                    if (event.phase == ContactTracker::Phase::Exit) exits->push_back(ids->at(event.other));
+                }
+            }
+        }
+        if (tick != 2) return;
+        if (destroyTwo) {
+            registry.destroy(EntityIds::Find(registry, 2));
+            registry.destroy(EntityIds::Find(registry, 4));
+        } else {
+            registry.get<TransformComponent>(probe).position = {0.0f, 20.0f, 0.0f};
+        }
+    };
+    return made;
+}
+
+std::vector<uint64_t> exitsOf(History history, const Configure& configure, bool destroyTwo) {
+    const ExitScenario made = exitScenario(destroyTwo);
+    run(made.scenario, history, configure);
+    return *made.exits;
+}
+
+void testContactExitsComeByStableId() {
+    const Configure sorted = [](PhysicsSettings& settings) {
+        settings.canonicalOrder = true;
+        settings.sortedContactExits = true;   // canonicalOrder wins: handle order is history too
+    };
+    for (const History history : {History::Natural, History::Shuffled, History::Churned}) {
+        for (const Configure& configure : {kQueriesOnly, sorted}) {
+            const std::vector<uint64_t> moved = exitsOf(history, configure, false);
+            CHECK_MSG(moved == idsUpTo(kStatics), "exits came as " + listed(moved));
+            const std::vector<uint64_t> destroyed = exitsOf(history, configure, true);
+            CHECK_MSG((destroyed == std::vector<uint64_t>{2, 4}), "exits of the destroyed came as " + listed(destroyed));
+        }
+    }
+    // The control: by handle, a world made in another order reports its exits in another.
+    CHECK(exitsOf(History::Shuffled, [](PhysicsSettings& settings) { settings.sortedContactExits = true; }, false) != idsUpTo(kStatics));
+}
+
+// A checkpoint taken between a pair's last touch and its Exit carries the order the Exit comes in.
+void testARestoredTrackerReportsItsExitsById() {
+    const std::filesystem::path folder = scratch("exits");
+    {
+        const ExitScenario original = exitScenario(false);
+        restProcess();
+        Trail trail;
+        SimulationHost host(headless());
+        entt::registry& registry = host.Registry();
+        build(registry, original.scenario.world, History::Churned);
+        kQueriesOnly(settingsOf(registry));
+        host.PushLayer(std::make_unique<Watch>(original.scenario, trail));
+        host.RunFrames(2);   // the ball is moved away at the end of tick 2; the tracker still holds that tick's pairs
+        writeSlot(registry, folder, sg::SnapshotMode::Runtime);
+    }
+    restProcess();
+    const ExitScenario resumed = exitScenario(false);
+    runFromSlot(resumed.scenario, folder, sg::SnapshotMode::Runtime, 1);
+    CHECK_MSG(*resumed.exits == idsUpTo(kStatics), "restored exits came as " + listed(*resumed.exits));
+}
+
 } // namespace
 
 static void runTests() {
@@ -1217,6 +1333,8 @@ static void runTests() {
     testEachQueryWalkIsByStableId();
     testJointsOfOneSolveOrderSolveByStableId();
     testTheWakingPassWalksByStableId();
+    testContactExitsComeByStableId();
+    testARestoredTrackerReportsItsExitsById();
 }
 
 TEST_MAIN("test_orderindependence", 250)
