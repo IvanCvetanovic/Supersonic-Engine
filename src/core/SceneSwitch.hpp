@@ -78,7 +78,8 @@ void WarnAboutCopies(const entt::registry& registry, const Plan& plan, const std
 // no frame draws a slide between the scene that was left and the one that opened.
 void CutKept(entt::registry& registry, const Plan& plan);
 
-// The pairs PhysicsSystem::IgnoreCollision holds among a ragdoll's own bodies and between them and its character (HP8), read BEFORE a Switch. Every load empties
+// The pairs PhysicsSystem::IgnoreCollision holds among a ragdoll's own bodies and between them and its character (HP8; a partial one: with all of
+// RagdollSystem::OwnColliders), read BEFORE a Switch. Every load empties
 // the exception list (PhysicsSettings.hpp: a game's pair is never inherited), and a ragdoll's pairs are the engine's own: a kept one whose limbs lost them would
 // collide with each other and with the collider of the character they hang in. RestoreExclusions puts back, after the load, the pairs whose two entities are both
 // still alive (the kept ones; what the Switch destroyed is not). Nothing else in the list is put back.

@@ -134,6 +134,8 @@ What it does not do: it does not act on a wall, a dynamic body, or the world gro
 
 Two of the pieces above ("blend-to-ragdoll" and "partial ragdolls") are built. `RagdollActivation::from` makes a partial ragdoll (bodies at and below one joint, kinematic anchors for what they hang from, driven each tick by `RagdollSystem::Drive`), and `RagdollActivation::blendSeconds` turns the pose read from the animation into the bodies' over that long while a simulated animator plays on. ARCHITECTURE 8x says how both behave. Both are off by default; an activation without them is what it was.
 
+A partial ragdoll's limbs pass through the colliders its living character hangs in (`RagdollSystem::OwnColliders`: its own, its parents' up to the first rigid body or controller, root motion's `body`), and a kept one has them back after a Switch. A whole one passes the character's own entity alone: with the capsule on a parent its bones collide with that capsule, as before, until the game switches it off or calls `IgnoreCollision`.
+
 Choices a game might want changed: a partial ragdoll needs a simulated animator (or none) rather than overlaying a frame-clock pose the tick cannot read; the blend mixes poses and does not drive the bodies toward the animation; a partial one is never frozen and the game ends it; its anchors count toward `maxBodies`. Not built: blending back out (getting up), motors, a script call, and joint overrides or IK on the animated part while the ragdoll is up.
 
 `test_ragdoll` then: 1193 checks (floor 720).

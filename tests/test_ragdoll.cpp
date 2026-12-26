@@ -13,6 +13,7 @@
 #include "core/AnimationSystem.hpp"
 #include "core/CameraRig3D.hpp"
 #include "core/CameraRig3DSystem.hpp"
+#include "core/CharacterController.hpp"
 #include "core/Decals.hpp"
 #include "core/Ragdoll.hpp"
 #include "core/RagdollSystem.hpp"
@@ -2564,6 +2565,114 @@ void testAWalkingCorpseIsNotWalkedOnByItsRootMotion() {
     CHECK(town.registry.get<TransformComponent>(character).position.z > at + 0.5f);
 }
 
+// The body a character hangs in: a kinematic capsule and controller on a parent of the mesh entity (HP6's usual layout), or with `capsule` off the same parent
+// with nothing on it.
+struct Walker {
+    entt::entity body{entt::null};
+    entt::entity model{entt::null};
+};
+
+Walker walker(Town& town, const glm::vec3& at, bool capsule = true) {
+    Walker out;
+    out.body = town.registry.create();
+    town.registry.emplace<TransformComponent>(out.body, at + glm::vec3(0.0f, 0.9f, 0.0f));
+    town.registry.emplace<TagComponent>(out.body).tag = "body";
+    if (capsule) {
+        town.registry.emplace<RigidBodyComponent>(out.body).isKinematic = true;
+        auto& shape = town.registry.emplace<CapsuleColliderComponent>(out.body);
+        shape.radius = 0.35f;
+        shape.height = 1.8f;
+        town.registry.emplace<CharacterControllerComponent>(out.body);
+    }
+    out.model = soldier(town, at, "Droop");
+    CHECK(TransformSystem::SetParent(town.registry, out.model, out.body));
+    return out;
+}
+
+// The simulated bodies of a partial ragdoll of `owner` (the anchors have no collider) the solver is told to let pass `other`, of how many.
+std::pair<std::size_t, std::size_t> limbsPassing(const Town& town, entt::entity owner, entt::entity other) {
+    std::size_t passing = 0;
+    std::size_t limbs = 0;
+    for (const auto [body, bone] : town.registry.view<const RagdollBoneComponent>().each()) {
+        if (bone.owner != owner || town.registry.get<RigidBodyComponent>(body).isKinematic) continue;
+        ++limbs;
+        passing += PhysicsSystem::IsCollisionIgnored(town.registry, body, other) ? 1 : 0;
+    }
+    return {passing, limbs};
+}
+
+void testAPartialRagdollPassesThroughTheBodyItsCharacterHangsIn() {
+    Town town;
+    found(town);
+    Town bare;  // the same figure, its parent with nothing on it
+    found(bare);
+    const Walker walking = walker(town, glm::vec3(0.0f, 0.02f, 0.0f));
+    const Walker plain = walker(bare, glm::vec3(0.0f, 0.02f, 0.0f), false);
+    RagdollActivation upper;
+    upper.from = "chest";
+    CHECK(RagdollSystem::Activate(town.registry, walking.model, upper));
+    CHECK(RagdollSystem::Activate(bare.registry, plain.model, upper));
+    const auto passing = limbsPassing(town, walking.model, walking.body);
+    CHECK_MSG(passing.second > 3 && passing.first == passing.second,
+              "every limb passes the capsule: " + std::to_string(passing.first) + " of " + std::to_string(passing.second));
+
+    tickAll(town, 180);
+    tickAll(bare, 180);
+    const float held = jointAt(jointsOf(town, walking.model), 4).y;
+    const float hung = jointAt(jointsOf(bare, plain.model), 4).y;
+    CHECK_MSG(std::fabs(held - hung) < 0.02f, "the head hangs as with no capsule about it: " + std::to_string(held) + " against " + std::to_string(hung));
+
+    const float from = town.registry.get<TransformComponent>(walking.body).position.x;
+    for (int i = 0; i < 60; ++i) {
+        CharacterController::Move(town.registry, walking.body, glm::vec3(-1.0f, -0.1f, 0.0f), kStep);
+        tickAll(town, 1);
+    }
+    const float walked = town.registry.get<TransformComponent>(walking.body).position.x - from;
+    CHECK_MSG(walked < -0.95f, "and its controller walks past its own limbs: " + std::to_string(walked));
+
+    // Root motion's body, named and not a parent, is the character's too. What the body itself is carried on is not.
+    Town ship;
+    found(ship);
+    const entt::entity deck = ship.registry.create();
+    ship.registry.emplace<TransformComponent>(deck, glm::vec3(20.0f, -0.5f, 0.0f));
+    ship.registry.emplace<BoxColliderComponent>(deck).size = glm::vec3(4.0f, 1.0f, 4.0f);
+    const Walker aboard = walker(ship, glm::vec3(20.0f, 0.02f, 0.0f));
+    CHECK(TransformSystem::SetParent(ship.registry, aboard.body, deck));
+    const entt::entity named = ship.registry.create();
+    ship.registry.emplace<TransformComponent>(named, glm::vec3(30.0f, 1.0f, 0.0f));
+    ship.registry.emplace<SphereColliderComponent>(named);
+    ship.registry.emplace<RootMotionComponent>(aboard.model).body = EntityRef{EntityIds::Assign(ship.registry, named)};
+    CHECK(RagdollSystem::Activate(ship.registry, aboard.model, upper));
+    const auto body = limbsPassing(ship, aboard.model, aboard.body);
+    const auto other = limbsPassing(ship, aboard.model, named);
+    const auto under = limbsPassing(ship, aboard.model, deck);
+    CHECK_EQ(body.first, body.second);
+    CHECK_MSG(other.first == other.second, "the body root motion moves: " + std::to_string(other.first));
+    CHECK_MSG(under.first == 0, "CONTROL: the deck its body stands on is still the world: " + std::to_string(under.first));
+
+    // A whole ragdoll is as it was: it passes its own entity's collider alone.
+    const Walker dead = walker(ship, glm::vec3(40.0f, 0.02f, 0.0f));
+    CHECK(RagdollSystem::Activate(ship.registry, dead.model));
+    CHECK_EQ(limbsPassing(ship, dead.model, dead.body).first, 0u);
+
+    // A Switch empties the exceptions; a kept partial ragdoll has these back too.
+    const fs::path folder = scratch("parent_switch");
+    const std::string next = (folder / "next.scene").string();
+    {
+        entt::registry empty;
+        const entt::entity ground = empty.create();
+        empty.emplace<TransformComponent>(ground, glm::vec3(0.0f, -0.5f, 0.0f));
+        empty.emplace<BoxColliderComponent>(ground).size = glm::vec3(60.0f, 1.0f, 60.0f);
+        CHECK(SceneSerializer::Serialize(empty, next).ok);
+    }
+    town.registry.emplace<PersistOnLoadComponent>(walking.body);
+    const auto before = limbsPassing(town, walking.model, walking.body);
+    const SerializationResult result = SceneSerializer::Deserialize(town.registry, next, LoadMode::Switch);
+    CHECK_MSG(result.ok, result.message);
+    CHECK(town.registry.valid(walking.body) && town.registry.valid(walking.model));
+    CHECK_MSG(limbsPassing(town, walking.model, walking.body) == before, "kept: " + std::to_string(limbsPassing(town, walking.model, walking.body).first));
+}
+
 void testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll() {
     const fs::path folder = scratch("partial_slot");
     fs::path scene = folder / "partial.scene";
@@ -2723,6 +2832,7 @@ static void runTests() {
     testAZonedPartialRagdollIsPushedWhereItWasHit();
     testABlendGoesFromTheAnimationIntoTheBodies();
     testAWalkingCorpseIsNotWalkedOnByItsRootMotion();
+    testAPartialRagdollPassesThroughTheBodyItsCharacterHangsIn();
     testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll();
     testADeadCharactersColliderStaysUntilTheGameSwitchesItOff();
 }

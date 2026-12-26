@@ -156,6 +156,11 @@ public:
     static bool IsRagdoll(const entt::registry& registry, entt::entity entity);
     static bool IsPartial(const entt::registry& registry, entt::entity entity);
 
+    // What the limbs of a PARTIAL ragdoll of `character` pass through, itself first: its own collider and those of its parents up to the first that has a
+    // rigid body or a character controller (a capsule over a model, the usual shape), and the body its root motion moves (RootMotionComponent::body).
+    // What that body is parented to (a lift, a ship) is the world to them. A whole ragdoll passes the character's own collider alone.
+    static std::vector<entt::entity> OwnColliders(const entt::registry& registry, entt::entity character);
+
     // The bodies that all ragdolls hold, anchors included.
     static std::size_t BodyCount(const entt::registry& registry);
 

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A partial ragdoll passes through the body its character hangs in    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (partial ragdolls only, new in this batch) and Compile (only additions)
+Changed:    A partial ragdoll's limbs no longer collide with a capsule or controller on a PARENT of the mesh entity: they pass `RagdollSystem::OwnColliders` (new: the character's own entity, the colliders of its parents up to the first with a rigid body or a character controller, and the body `RootMotionComponent::body` names), and a Switch gives a kept one those pairs back. Before, the capsule held the limbs up and the controller was stopped by them.
+Affects:    No game that has no partial ragdoll. A whole ragdoll is as before: it passes its own entity's collider alone, so with the capsule on a parent a game switches that capsule off (or calls `PhysicsSystem::IgnoreCollision`).
+To do:      Nothing. A game that added those `IgnoreCollision` calls for a partial ragdoll itself may drop them.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game (no game sources here); `test_ragdoll`'s case of a capsule on a parent (seen to fail first).
+
 ### An animation graph file is an asset, and a sample script drives one    the commit that carries this entry, 26 December 2026
 Level:      Data and Compile (only additions)
 Changed:    `.animgraph` is an asset (`AssetDatabase::IsAssetPath`), as a material or a surface table is: an import gives it an identity (a `.animgraph.meta` beside it), a scene or prefab written after that carries `"AssetGuid"` beside `"Asset"`, and a renamed graph is found by it. The content browser drags it (`SUPERSONIC_ANIMGRAPH`) onto the Animation Graph section's Graph box and onto a data asset's file field. New sample script `GraphCharacterScript` in `GameScripts` (the stick's length as `speed`, Jump as the trigger `jump`).

@@ -240,9 +240,12 @@ std::vector<std::pair<entt::entity, entt::entity>> RagdollExclusions(const entt:
         if (PhysicsSystem::IsCollisionIgnored(registry, a, b)) pairs.emplace_back(a, b);
     };
     for (const auto& [owner, bodies] : ragdolls) {   // the order of the walk reaches nothing: IgnoreCollision keeps the list sorted
+        const std::vector<entt::entity> own = registry.valid(owner) && RagdollSystem::IsPartial(registry, owner)
+                                                  ? RagdollSystem::OwnColliders(registry, owner)
+                                                  : std::vector<entt::entity>{owner};
         for (std::size_t i = 0; i < bodies.size(); ++i) {
             for (std::size_t j = i + 1; j < bodies.size(); ++j) hold(bodies[i], bodies[j]);
-            hold(bodies[i], owner);
+            for (const entt::entity part : own) hold(bodies[i], part);
         }
     }
     return pairs;

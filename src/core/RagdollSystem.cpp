@@ -7,6 +7,7 @@
 #include "core/Joints.hpp"
 #include "core/Log.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/Skeleton.hpp"
 #include "core/SocketSystem.hpp"
@@ -210,6 +211,11 @@ void endBlend(entt::registry& registry, entt::entity character, RagdollStateComp
     }
     state.blendSeconds = 0.0f;
     state.blendFor = 0.0f;
+}
+
+bool hasCollider(const entt::registry& registry, entt::entity entity) {
+    return registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
+                           HeightfieldColliderComponent, TilemapColliderComponent, MeshColliderComponent, CompoundColliderComponent>(entity);
 }
 
 std::uint64_t fnv1a(const std::string& text) {
@@ -547,7 +553,9 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
         registry.emplace<JointComponent>(bodies[i], joint);
     }
 
-    // Limbs do not collide with each other, nor any with the character.
+    // Limbs do not collide with each other, nor any with the character. A partial one's character is still a living body: its limbs pass the capsule it hangs
+    // in as well (OwnColliders).
+    const std::vector<entt::entity> own = partial ? OwnColliders(registry, character) : std::vector<entt::entity>{character};
     for (std::size_t i = 0; i < boneCount; ++i) {
         if (made[i] != kSimulated) continue;
         if (!authored.selfCollide) {
@@ -555,7 +563,7 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
                 if (made[j] == kSimulated) PhysicsSystem::IgnoreCollision(registry, bodies[i], bodies[j]);
             }
         }
-        PhysicsSystem::IgnoreCollision(registry, bodies[i], character);
+        for (const entt::entity part : own) PhysicsSystem::IgnoreCollision(registry, bodies[i], part);
     }
 
     // The first simulated bone, parents first: what an impulse with no point pushes.
@@ -708,6 +716,25 @@ void RagdollSystem::Drive(entt::registry& registry, float tickSeconds) {
                 tickSeconds > 0.0f ? glm::vec3(step.x, step.y, step.z) * (2.0f / tickSeconds) : glm::vec3(0.0f);
         }
     }
+}
+
+std::vector<entt::entity> RagdollSystem::OwnColliders(const entt::registry& registry, entt::entity character) {
+    std::vector<entt::entity> own{character};
+    const auto add = [&](entt::entity entity) {
+        if (hasCollider(registry, entity) && std::find(own.begin(), own.end(), entity) == own.end()) own.push_back(entity);
+    };
+    // Up to the first that has a body of its own: what that is carried on (a lift, a ship) is the world to the limbs.
+    entt::entity at = character;
+    for (int guard = 0; guard < 4096 && !registry.any_of<RigidBodyComponent, CharacterControllerComponent>(at); ++guard) {
+        const auto* hierarchy = registry.try_get<HierarchyComponent>(at);
+        if (hierarchy == nullptr || hierarchy->parent == entt::null || !registry.valid(hierarchy->parent)) break;
+        at = hierarchy->parent;
+        add(at);
+    }
+    if (const auto* motion = registry.try_get<RootMotionComponent>(character); motion != nullptr && motion->body.id != EntityIds::kNone) {
+        if (const entt::entity moved = motion->body.Resolve(registry); moved != entt::null) add(moved);
+    }
+    return own;
 }
 
 std::size_t RagdollSystem::BodyCount(const entt::registry& registry) {
