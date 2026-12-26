@@ -9,6 +9,8 @@ namespace Supersonic {
 namespace {
 
 constexpr float kEpsilon = 1.0e-6f;
+// RaycastExact: how far past an edge of a triangle or of the grid still counts, in cells. Far above the rounding of a double at any grid size, far below anything seen.
+constexpr double kEdgeSlack = 1.0e-9;
 
 // How close two contacts have to be to be the same one. A hundredth of a
 // millimetre in a world whose cells are one unit across: far below anything a
@@ -55,7 +57,8 @@ bool rayHitsTriangle(const glm::vec3& origin, const glm::vec3& direction,
     return outDistance >= 0.0f;
 }
 
-// RaycastExact's test: the same, in doubles, so that rounding cannot reject a hit on a shared edge from both of its triangles.
+// RaycastExact's test: the same, in doubles and with kEdgeSlack at the edges, so that rounding cannot reject a hit on a shared edge or vertex from all of the triangles
+// that meet there.
 bool rayHitsTrianglePrecisely(const glm::vec3& origin, const glm::vec3& direction,
                               const glm::vec3 triangle[3], float& outDistance) {
     const glm::dvec3 corner(triangle[0]);
@@ -69,10 +72,10 @@ bool rayHitsTrianglePrecisely(const glm::vec3& origin, const glm::vec3& directio
     const double inverseDeterminant = 1.0 / determinant;
     const glm::dvec3 toOrigin = glm::dvec3(origin) - corner;
     const double u = glm::dot(toOrigin, across) * inverseDeterminant;
-    if (u < 0.0 || u > 1.0) return false;
+    if (u < -kEdgeSlack || u > 1.0 + kEdgeSlack) return false;
     const glm::dvec3 alongEdge = glm::cross(toOrigin, edge1);
     const double v = glm::dot(ray, alongEdge) * inverseDeterminant;
-    if (v < 0.0 || u + v > 1.0) return false;
+    if (v < -kEdgeSlack || u + v > 1.0 + kEdgeSlack) return false;
     const double distance = glm::dot(edge2, alongEdge) * inverseDeterminant;
     outDistance = static_cast<float>(distance);
     return distance >= 0.0;
@@ -664,16 +667,6 @@ Heightfield::Manifold Heightfield::CollideHull(const CollisionHull::Instance& hu
 
 bool Heightfield::Raycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
                           float& outDistance, glm::vec3& outNormal) const {
-    return March(origin, direction, maxDistance, false, outDistance, outNormal);
-}
-
-bool Heightfield::RaycastExact(const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
-                               float& outDistance, glm::vec3& outNormal) const {
-    return March(origin, direction, maxDistance, true, outDistance, outNormal);
-}
-
-bool Heightfield::March(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, bool exact,
-                        float& outDistance, glm::vec3& outNormal) const {
     if (!valid() || maxDistance <= 0.0f) return false;
 
     const glm::vec2 gridOrigin = ToGrid(origin.x, origin.z);
@@ -723,14 +716,8 @@ bool Heightfield::March(const glm::vec3& origin, const glm::vec3& direction, flo
     const auto toBoundary = [](float position, int step) {
         return step > 0 ? (std::floor(position) + 1.0f - position) : (position - std::floor(position));
     };
-    // RaycastExact measures from the cell the march starts in, which is the entry point's own cell except where the entry was clamped into the grid.
-    const float fromX = exact ? std::clamp(entry.x, static_cast<float>(cellX), static_cast<float>(cellX + 1)) : entry.x;
-    const float fromZ = exact ? std::clamp(entry.y, static_cast<float>(cellZ), static_cast<float>(cellZ + 1)) : entry.y;
-    const auto toCellBoundary = [](float position, int step, int cell) {
-        return step > 0 ? (static_cast<float>(cell + 1) - position) : (position - static_cast<float>(cell));
-    };
-    float nextX = stepX != 0 ? enter + (exact ? toCellBoundary(fromX, stepX, cellX) : toBoundary(entry.x, stepX)) / std::fabs(gridDirection.x) : huge;
-    float nextZ = stepZ != 0 ? enter + (exact ? toCellBoundary(fromZ, stepZ, cellZ) : toBoundary(entry.y, stepZ)) / std::fabs(gridDirection.y) : huge;
+    float nextX = stepX != 0 ? enter + toBoundary(entry.x, stepX) / std::fabs(gridDirection.x) : huge;
+    float nextZ = stepZ != 0 ? enter + toBoundary(entry.y, stepZ) / std::fabs(gridDirection.y) : huge;
 
     for (;;) {
         glm::vec3 triangles[2][3];
@@ -740,7 +727,7 @@ bool Heightfield::March(const glm::vec3& origin, const glm::vec3& direction, flo
         glm::vec3 nearestNormal(0.0f, 1.0f, 0.0f);
         for (int which = 0; which < 2; ++which) {
             float distance = 0.0f;
-            if (!(exact ? rayHitsTrianglePrecisely(origin, direction, triangles[which], distance) : rayHitsTriangle(origin, direction, triangles[which], distance))) continue;
+            if (!rayHitsTriangle(origin, direction, triangles[which], distance)) continue;
             if (distance > maxDistance) continue;
             if (nearest < 0.0f || distance < nearest) {
                 nearest = distance;
@@ -768,6 +755,81 @@ bool Heightfield::March(const glm::vec3& origin, const glm::vec3& direction, flo
 
         if (cellX < 0 || cellX > static_cast<int>(m_width) - 2) break;
         if (cellZ < 0 || cellZ > static_cast<int>(m_depth) - 2) break;
+    }
+
+    return false;
+}
+
+// The march of RaycastExact (HS19). Every step is in doubles and the next grid line's distance is computed from the line itself, not accumulated: a float grid coordinate
+// (local x plus half the width) can round a point short of a grid line onto it, which names the cell beside the one the ray is in, and a ray that does not leave that cell
+// (straight down) then finds nothing. Raycast above keeps its march, which the queries and the recordings made with it hold.
+bool Heightfield::RaycastExact(const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
+                               float& outDistance, glm::vec3& outNormal) const {
+    if (!valid() || !(maxDistance > 0.0f)) return false;
+
+    const double from[2] = {static_cast<double>(origin.x) + static_cast<double>(m_width) * 0.5,
+                            static_cast<double>(origin.z) + static_cast<double>(m_depth) * 0.5};
+    const double along[2] = {static_cast<double>(direction.x), static_cast<double>(direction.z)};
+    const int cellCount[2] = {static_cast<int>(m_width) - 1, static_cast<int>(m_depth) - 1};
+    if (!(std::isfinite(from[0]) && std::isfinite(from[1]) && std::isfinite(along[0]) && std::isfinite(along[1]))) return false;
+
+    // The span of the ray that is over the grid at all.
+    double enter = 0.0;
+    double exit = maxDistance;
+    for (int axis = 0; axis < 2; ++axis) {
+        const double low = -kEdgeSlack;
+        const double high = static_cast<double>(cellCount[axis]) + kEdgeSlack;
+        if (along[axis] == 0.0) {
+            if (from[axis] < low || from[axis] > high) return false;
+            continue;
+        }
+        double first = (low - from[axis]) / along[axis];
+        double last = (high - from[axis]) / along[axis];
+        if (first > last) std::swap(first, last);
+        enter = std::max(enter, first);
+        exit = std::min(exit, last);
+    }
+    if (enter > exit) return false;
+
+    int cell[2] = {0, 0};
+    int step[2] = {0, 0};
+    double next[2] = {0.0, 0.0};
+    const auto nextLine = [&](int axis) {
+        if (step[axis] == 0) return std::numeric_limits<double>::infinity();
+        return (static_cast<double>(cell[axis] + (step[axis] > 0 ? 1 : 0)) - from[axis]) / along[axis];
+    };
+    for (int axis = 0; axis < 2; ++axis) {
+        cell[axis] = static_cast<int>(std::clamp(std::floor(from[axis] + along[axis] * enter), 0.0, static_cast<double>(cellCount[axis] - 1)));
+        step[axis] = along[axis] > 0.0 ? 1 : (along[axis] < 0.0 ? -1 : 0);
+        next[axis] = nextLine(axis);
+    }
+
+    for (;;) {
+        glm::vec3 triangles[2][3];
+        CellTriangles(static_cast<uint32_t>(cell[0]), static_cast<uint32_t>(cell[1]), triangles);
+
+        float nearest = -1.0f;
+        glm::vec3 nearestNormal(0.0f, 1.0f, 0.0f);
+        for (int which = 0; which < 2; ++which) {
+            float distance = 0.0f;
+            if (!rayHitsTrianglePrecisely(origin, direction, triangles[which], distance)) continue;
+            if (distance > maxDistance) continue;
+            if (nearest < 0.0f || distance < nearest) {
+                nearest = distance;
+                nearestNormal = faceNormal(triangles[which]);
+            }
+        }
+        if (nearest >= 0.0f) {
+            outDistance = nearest;
+            outNormal = nearestNormal;
+            return true;
+        }
+
+        const int axis = next[0] <= next[1] ? 0 : 1;
+        if (next[axis] > exit) break;
+        cell[axis] += step[axis];
+        if (cell[axis] < 0 || cell[axis] >= cellCount[axis]) break;
+        next[axis] = nextLine(axis);
     }
 
     return false;

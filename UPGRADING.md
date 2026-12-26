@@ -304,13 +304,13 @@ Verified:   `test_strategycamera` (the arithmetic against hand values and the gr
 
 ### A terrain pick that walks only the heightfields (HS19)    the commit that carries this entry, 25 December 2026
 Level:      Additive: new class, new `Heightfield` method
-Changed:    `TerrainPick` (`core/TerrainPick.hpp`) answers where a ray meets the ground without walking every collider: `Raycast`, `GroundPoint` (with a plane fallback) and `HeightUnder`, filtered by a `QueryFilter`. `Heightfield::RaycastExact` is the march it uses: `Raycast` with the first step measured from the starting cell and the triangles tested in doubles. `CameraRig3D::GroundPan` is the RTS rig's pan axes made public, the same expression.
+Changed:    `TerrainPick` (`core/TerrainPick.hpp`) answers where a ray meets the ground without walking every collider: `Raycast`, `GroundPoint` (with a plane fallback) and `HeightUnder`, filtered by a `QueryFilter`. `Heightfield::RaycastExact` is the march it uses: the same surface in a march of its own, wholly in doubles, so that neither a far edge, a float grid coordinate a rounding short of a line nor a ray through a shared edge or vertex loses a hit. `CameraRig3D::GroundPan` is the RTS rig's pan axes made public, the same expression.
 Affects:    Nothing that does not call them. `Heightfield::Raycast` and `PhysicsSystem::Raycast` answer as before, bit for bit.
-To do:      Nothing. Known, and left as it is: the queries' march can miss a cell, or answer farther, for a ray that reaches a terrain at its far (+x or +z) edge; `TerrainPick` does not (queue, HS19).
+To do:      Nothing. Known, and left as it is: the queries' march can miss a cell, or answer farther, for a ray that reaches a terrain at its far (+x or +z) edge, and finds no ground straight down a float rounding short of a grid line; `TerrainPick` does neither (queue, HS19).
 Fallout:    none. No pinned value moves.
 Migrator:   none.
 Switch:     none needed.
-Verified:   `test_strategycamera` (hand-worked hits, a brute force over every triangle, the queries, the far-edge ray). No game suite run.
+Verified:   `test_strategycamera` (hand-worked hits, a brute force over every triangle, the queries, the far-edge ray, rays a rounding short of grid lines and rays aimed at the grid's vertices). No game suite run.
 
 ### The weapon samples leave bullet holes (HP4)    the commit that carries this entry, 25 December 2026
 Level:      Additive: assets

@@ -159,10 +159,11 @@ public:
     bool Raycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
                  float& outDistance, glm::vec3& outNormal) const;
 
-    // The same march made exact, for a picker (HS19, TerrainPick). Two things differ. Its first step is measured from the cell it starts in: Raycast measures it from where
-    // the entry point rounds to, so a ray that comes in at a FAR edge (+x or +z), or a rounding past a near one, leaves its first cell at once, falls a step behind along
-    // that axis and can miss a cell it crosses. And its triangles are tested in doubles, so a ray through the edge two of them share is not rounded out of both. Raycast
-    // keeps its answer, because the queries and the recordings made with it hold it.
+    // The same surface and the same answer made exact, for a picker (HS19, TerrainPick), in a march of its own that is in doubles throughout. Raycast's float march can
+    // miss: it measures its first step from where the entry point rounds to, so a ray that comes in at a FAR edge (+x or +z) leaves its first cell at once, falls a step
+    // behind and can pass a cell it crosses; its grid coordinate (local x plus half the width) can round a point short of a grid line onto it, naming the cell beside the
+    // one the ray is in, so a vertical ray there finds no ground; and a ray through an edge two float triangles share can be rounded out of both. Raycast keeps its
+    // answers, because the queries and the recordings made with it hold them.
     bool RaycastExact(const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
                       float& outDistance, glm::vec3& outNormal) const;
 
@@ -212,9 +213,6 @@ public:
     }
 
 private:
-    bool March(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, bool exact,
-               float& outDistance, glm::vec3& outNormal) const;
-
     // Grid coordinates of a local point: local x plus half the width, so
     // (0, 0) is the corner vertex rather than the centre.
     glm::vec2 ToGrid(float x, float z) const;

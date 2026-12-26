@@ -363,6 +363,112 @@ void testHeightUnder() {
     CHECK_MSG(doubled && std::fabs(*doubled - (-3.0f + 2.5f)) < 1e-4f, "one scale, the largest, on every axis");
 }
 
+// A grid coordinate is the local x plus half the width: in floats an x a rounding short of a grid line lands ON the line, which names the next cell, where the ray is not.
+// Straight down, and leaning along one axis only, so that nothing walks out of that wrong cell.
+void testARoundingShortOfAGridLine() {
+    for (const uint32_t width : {33u, 64u, 65u, 1025u}) {
+        Heightfield alongX, alongZ;
+        CHECK(alongX.Build(width, 4, 4.0f, std::vector<float>(static_cast<size_t>(width) * 4u, 2.0f)));
+        CHECK(alongZ.Build(4, width, 4.0f, std::vector<float>(static_cast<size_t>(width) * 4u, 2.0f)));
+        int rays = 0, missed = 0;
+        const auto hits = [&](const Heightfield& field, const glm::vec3& origin, const glm::vec3& direction, float expected) {
+            float distance = 0.0f;
+            glm::vec3 normal(0.0f);
+            ++rays;
+            if (!field.RaycastExact(origin, direction, 100.0f, distance, normal) || std::fabs(distance - expected) > 1e-4f) ++missed;
+        };
+        const glm::vec3 lean = glm::normalize(glm::vec3(0.0f, -1.0f, 1.0f));
+        const glm::vec3 leanX(lean.z, lean.y, lean.x);
+        for (uint32_t k = 1; k + 1 < width; ++k) {
+            const float line = static_cast<float>(k) - static_cast<float>(width) * 0.5f;
+            for (const float at : {std::nextafter(line, -1e9f), line, std::nextafter(line, 1e9f)}) {
+                hits(alongX, {at, 10.0f, -0.5f}, {0.0f, -1.0f, 0.0f}, 8.0f);
+                hits(alongZ, {-0.5f, 10.0f, at}, {0.0f, -1.0f, 0.0f}, 8.0f);
+            }
+        }
+        // Falling from 2.5 up at 45 degrees along the other axis: down to the ground within the four-vertex side.
+        const float below = std::nextafter(static_cast<float>(width / 2) - static_cast<float>(width) * 0.5f, -1e9f);
+        hits(alongX, {below, 2.5f, -1.5f}, lean, 0.5f * std::sqrt(2.0f));
+        hits(alongZ, {-1.5f, 2.5f, below}, leanX, 0.5f * std::sqrt(2.0f));
+        CHECK_MSG(missed == 0, "width " + std::to_string(width) + ": " + std::to_string(missed) + " of " + std::to_string(rays) + " rays beside a grid line miss flat ground");
+    }
+
+    // The same through the picker, at the figures a camera or a minimap would hand it: cos 90 degrees, and one float below a line.
+    const Grid flat65 = makeGrid("flat65.r16", 65, 65, [](uint32_t, uint32_t) { return 2u; });
+    const Grid flat64 = makeGrid("flat64.r16", 64, 64, [](uint32_t, uint32_t) { return 2u; });
+    entt::registry odd, even;
+    addTerrain(odd, flat65);
+    addTerrain(even, flat64);
+    for (const float x : {-0.50000006f, -10.500001f}) {
+        const auto height = TerrainPick::HeightUnder(odd, x, 0.25f);
+        CHECK_MSG(height && std::fabs(*height - 2.0f) < 1e-4f, "65 wide: no ground under x = " + std::to_string(x));
+    }
+    for (const float x : {-4.37e-8f, -1e-7f, -1e-9f, -5e-7f, 7.9999995f}) {
+        const auto height = TerrainPick::HeightUnder(even, x, 0.25f);
+        CHECK_MSG(height && std::fabs(*height - 2.0f) < 1e-4f, "64 wide: no ground under x = " + std::to_string(x));
+    }
+}
+
+// Rays aimed at the grid's vertices, where six triangles meet and the cells are chosen by a rounding: the march against every triangle tested in doubles, with no tolerance
+// (what the ray certainly meets: the march must not miss it or answer farther) and with a tolerance of 1e-6 (what it could be said to meet: the march may not answer nearer).
+void testRaysAimedAtVertices() {
+    std::mt19937 random(2024u);
+    const Grid grid = makeGrid("bumpy.r16", 17, 17, [&](uint32_t, uint32_t) { return random() % 9u; });
+    Heightfield field;
+    std::vector<float> heights;
+    for (const uint16_t sample : grid.samples) heights.push_back(static_cast<float>(sample));
+    CHECK(field.Build(grid.width, grid.depth, 4.0f, std::move(heights)));
+
+    const auto nearest = [&](const glm::dvec3& origin, const glm::dvec3& direction, double slack) {
+        double best = -1.0;
+        const auto test = [&](const glm::dvec3& a, const glm::dvec3& b, const glm::dvec3& c) {
+            const glm::dvec3 e1 = b - a, e2 = c - a, p = glm::cross(direction, e2);
+            const double det = glm::dot(e1, p);
+            if (std::fabs(det) < 1e-12) return;
+            const glm::dvec3 s = origin - a;
+            const double u = glm::dot(s, p) / det;
+            const glm::dvec3 q = glm::cross(s, e1);
+            const double v = glm::dot(direction, q) / det;
+            if (u < -slack || v < -slack || u + v > 1.0 + slack) return;
+            const double t = glm::dot(e2, q) / det;
+            if (t >= 0.0 && (best < 0.0 || t < best)) best = t;
+        };
+        for (uint32_t z = 0; z + 1 < grid.depth; ++z) {
+            for (uint32_t x = 0; x + 1 < grid.width; ++x) {
+                const glm::dvec3 tl(grid.vertex(x, z)), tr(grid.vertex(x + 1, z)), bl(grid.vertex(x, z + 1)), br(grid.vertex(x + 1, z + 1));
+                test(tl, bl, tr);
+                test(tr, bl, br);
+            }
+        }
+        return best;
+    };
+
+    const auto between = [&](float low, float high) { return low + (high - low) * static_cast<float>(random() % 100000u) / 100000.0f; };
+    int rays = 0, hits = 0, farther = 0, nearer = 0;
+    for (uint32_t z = 0; z < grid.depth; ++z) {
+        for (uint32_t x = 0; x < grid.width; ++x) {
+            for (int i = 0; i < 24; ++i) {
+                const glm::vec3 origin(between(-12.0f, 12.0f), between(9.0f, 24.0f), between(-12.0f, 12.0f));
+                // Every third one is aimed at the vertex from straight above or along one axis: the rays with the fewest cells to walk.
+                const glm::vec3 from = i % 3 == 0 ? glm::vec3(grid.vertex(x, z).x, origin.y, i % 2 == 0 ? grid.vertex(x, z).z : origin.z) : origin;
+                const glm::vec3 direction = glm::normalize(grid.vertex(x, z) - from);
+                float distance = 0.0f;
+                glm::vec3 normal(0.0f);
+                const bool hit = field.RaycastExact(from, direction, 200.0f, distance, normal);
+                const double certain = nearest(glm::dvec3(from), glm::dvec3(direction), 0.0);
+                const double possible = nearest(glm::dvec3(from), glm::dvec3(direction), 1e-6);
+                ++rays;
+                if (hit) ++hits;
+                if (certain >= 0.0 && (!hit || distance > certain + 1e-3)) ++farther;
+                if (hit && (possible < 0.0 || distance < possible - 1e-3)) ++nearer;
+            }
+        }
+    }
+    CHECK_MSG(farther == 0, "missed or answered farther on " + std::to_string(farther) + " of " + std::to_string(rays) + " rays aimed at vertices");
+    CHECK_MSG(nearer == 0, "answered nearer than the surface on " + std::to_string(nearer) + " of " + std::to_string(rays) + " rays");
+    CHECK_MSG(hits > rays * 9 / 10, "CONTROL: the rays do meet the ground (" + std::to_string(hits) + " of " + std::to_string(rays) + ")");
+}
+
 // ---- the shared ground axes -------------------------------------------------------------------------------------------------------------------------------------
 
 void testGroundPanFollowsTheYaw() {
@@ -983,6 +1089,8 @@ void runTests() {
     testWhatThePickSkips();
     testGroundPoint();
     testHeightUnder();
+    testARoundingShortOfAGridLine();
+    testRaysAimedAtVertices();
     testGroundPanFollowsTheYaw();
     testTheCameraLooksAtItsFocus();
     testPanFollowsTheViewAndTheZoom();
