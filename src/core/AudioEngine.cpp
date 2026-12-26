@@ -1092,6 +1092,17 @@ bool AudioEngine::IsVoicePlaying(VoiceId voice) const {
     return m_mixer->IsPlaying(voice);
 }
 
+std::vector<AudioEngine::PlayingVoice> AudioEngine::PlayingVoices() const {
+    std::vector<PlayingVoice> voices;
+    if (!m_available) return voices;
+    for (const auto& [voice, record] : m_voicePaths) {
+        if (!m_mixer->IsPlaying(voice) || m_mixer->IsWaiting(voice)) continue;
+        voices.push_back(PlayingVoice{voice, record.path, std::max(0.0, m_mixer->PositionSecondsOf(voice))});
+    }
+    std::sort(voices.begin(), voices.end(), [](const PlayingVoice& a, const PlayingVoice& b) { return a.voice < b.voice; });
+    return voices;
+}
+
 // ---- THE TRANSPORT (S11) ----
 // The mixer ignores an id it does not hold (stopped, reaped, finished and reaped, taken by the cap), so these are straight calls.
 void AudioEngine::PauseVoice(VoiceId voice) {

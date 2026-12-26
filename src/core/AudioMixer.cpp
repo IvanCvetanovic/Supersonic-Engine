@@ -572,6 +572,12 @@ bool AudioMixer::IsPlaying(VoiceId voice) const {
     return v && !v->finished;
 }
 
+bool AudioMixer::IsWaiting(VoiceId voice) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const Voice* v = find(voice);
+    return v && !v->finished && v->delayLeft > 0;
+}
+
 double AudioMixer::PositionOf(VoiceId voice) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     const Voice* v = find(voice);

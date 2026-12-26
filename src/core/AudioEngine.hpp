@@ -259,6 +259,15 @@ public:
     void SetVoiceMode(VoiceId voice, bool loop, uint8_t group, uint8_t priority);
     bool IsVoicePlaying(VoiceId voice) const;
 
+    // Every voice that is being heard or held (not finished, not still waiting out its start delay), oldest first: what captions are read from (HU10, core/Captions.hpp).
+    // `position` is VoicePositionSeconds and `path` what PathOf says.
+    struct PlayingVoice {
+        VoiceId voice{kInvalidVoice};
+        std::string path;
+        double position{0.0};
+    };
+    std::vector<PlayingVoice> PlayingVoices() const;
+
     // THE TRANSPORT OF A VOICE (S11): what a game does to a sound after it has started. Each is AudioMixer's call of the same
     // name (see "TRANSPORT" there for what every one means to the sample), and each is nothing for a voice the engine does not
     // hold (stopped, reaped, finished, taken by the cap) and for an engine with no device.

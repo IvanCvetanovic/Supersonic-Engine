@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Captions for sounds (HU10)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Data (a captions file, a game's own). Behaviour only when a player turns captions on.
+Changed:    A game gives its clips lines in a JSON file, `{"Captions": {"<clip path or file name>": [{"At": 0, "For": 2.5, "Key": "caption.hello"}]}}` (`At` and `For` in seconds of the clip, `For` absent or 0 to the end), loaded into `CaptionTracks` in the registry context. With `AccessibilitySettings::captions` on, `AudioSystem::Update` writes `ShownCaptions` from the voices that are being heard (`AudioEngine::PlayingVoices`, new), oldest first, each key once, the newest four at most; `UISystem::Render` draws them bottom middle on a box (`captionSize` units times the text scale, `captionBacking` opacity) through `Localisation`, over the HUD and also while the HUD is hidden. A voice waiting out a start delay is not listed (`AudioMixer::IsWaiting`, new). `PlayMode`'s Stop takes them down.
+Affects:    Nothing unless the player turns captions on and the game gives a file. Voices of any volume or distance caption. Sound played outside the engine's voices does not.
+To do:      A game that wants captions loads its file in `OnAttach` (`registry.ctx().emplace<CaptionTracks>().Load(path, error)`) and adds the keys to its string tables.
+Fallout:    none: presentation only, in no scene, hash, recording or tick.
+Migrator:   none.
+Switch:     `captions` false (the default).
+Verified:   `test_accessibility`; the audio, UI and localisation suites. No game suite run; how the lines read on a real screen is an eyes check (local testing queue).
+
 ### Hold-to-toggle (HU10)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour only when a game or a player sets it. Compile (additive). Data (a replay header line, version 3).
 Changed:    `Input::SetToggleActions({"Sprint", ...})` (`ToggleActions`, `ResetToggles`) makes an action a switch: each press of the joined key, button or touch level turns the level a script reads over, and the edges follow that level. It is applied where the levels are joined, before the edges are latched, so ticks and recordings see the switched action, not the key. A switch is off at Play and Stop (`PlayMode`) and stays as it is through a level load or lost focus; a frame whose input is discarded (pause, edit, rewind) turns nothing. The navigation actions are refused. A recording of a run with switches has one `toggle <name>` line each and is version 3; a run with none writes the file it wrote before, byte for byte. A replay logs the names and applies nothing.

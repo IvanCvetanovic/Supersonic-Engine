@@ -2,6 +2,7 @@
 #include "core/UISystem.hpp"
 
 #include "core/Accessibility.hpp"
+#include "core/Captions.hpp"
 #include "core/UIFonts.hpp"
 
 #include "core/Components.hpp"
@@ -812,6 +813,37 @@ bool ResolvePointerOwner(entt::registry& registry, ImFont* font, const glm::vec2
     return laidOut;
 }
 
+// HU10: the captions of the sounds that are being heard, at the bottom middle of the game rectangle (above its safe area), each on a box, over everything else of the
+// HUD and whether or not the HUD is shown. What to say is AudioSystem's (ShownCaptions); the player's size and backing are AccessibilitySettings.
+static void drawCaptions(entt::registry& registry, const UIRect& gameRect) {
+    const ShownCaptions* shown = registry.ctx().find<ShownCaptions>();
+    if (shown == nullptr || shown->keys.empty()) return;
+    const AccessibilitySettings settings = Accessibility::Of(registry);
+    ImDrawList* draw = settings.captions && gameRect.size().x >= 1.0f && gameRect.size().y >= 1.0f ? ImGui::GetWindowDrawList() : nullptr;
+    if (draw == nullptr) return;
+    const float scale = UICanvas::ScaleOf(registry, gameRect);
+    const Localisation* const strings = registry.ctx().find<Localisation>();
+    UIText::Style style = captionStyle(settings.captionSize * scale * settings.textScale, UICanvas::FlowOf(registry));
+    style.wrapWidth = std::min(1400.0f * scale, gameRect.size().x * 0.9f);
+    const auto* touch = registry.ctx().find<TouchControls::TouchState>();
+    const glm::vec2 pad = glm::vec2(12.0f, 6.0f) * scale;
+    const ImU32 backing = IM_COL32(0, 0, 0, static_cast<int>(settings.captionBacking * 255.0f + 0.5f));
+    const float centre = (gameRect.min.x + gameRect.max.x) * 0.5f;
+    float bottom = gameRect.max.y - (touch != nullptr ? touch->safeInsets.w : 0.0f) - 60.0f * scale;
+
+    draw->PushClipRect(toVec(gameRect.min), toVec(gameRect.max), true);
+    for (auto key = shown->keys.rbegin(); key != shown->keys.rend(); ++key) {   // the newest line lowest
+        const std::string text = strings != nullptr ? strings->Text(*key, {}) : *key;
+        const FittedText fitted = fitText(ImGui::GetFont(), text, style, true);
+        const glm::vec2 size = fitted.size + pad * 2.0f;
+        const glm::vec2 at(centre - size.x * 0.5f, bottom - size.y);
+        if (backing >> IM_COL32_A_SHIFT) draw->AddRectFilled(toVec(at), toVec(at + size), backing, 6.0f * scale);
+        drawFitted(draw, ImGui::GetFont(), fitted, text, at + pad, IM_COL32_WHITE);
+        bottom = at.y - 6.0f * scale;
+    }
+    draw->PopClipRect();
+}
+
 void Render(entt::registry& registry, const UIRect& gameRect,
             const UICanvas::UIPointer& given,
             const UICanvas::UIKeyboard& keyboard,
@@ -827,6 +859,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     // shown HUD left behind, so nothing stays held until the day it is shown again.
     if (!UICanvas::HudVisible(registry)) {
         UIInput::Update(registry, gameRect, pointer, keyboard, UICanvas::StackedLayout{});
+        drawCaptions(registry, gameRect);   // captions are what a sound says, not part of the HUD: a hidden one keeps them
         return;
     }
 
@@ -1383,6 +1416,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     }  // layer
 
     draw->PopClipRect();
+    drawCaptions(registry, gameRect);
     registry.ctx().insert_or_assign(UIDrawCounts{visits});
 }
 

@@ -143,6 +143,8 @@ public:
     // False once a non-looping voice has rendered its last frame, and for an id that is not in the mixer.
     // What AudioSystem uses to notice a one-shot has finished (it was XAudio2's BuffersQueued check on the old Windows path).
     bool IsPlaying(VoiceId voice) const;
+    // A voice that has not been heard yet: it is waiting out its start delay (AudioPlayParams::startDelaySeconds). False for an id that is not in the mixer.
+    bool IsWaiting(VoiceId voice) const;
 
     // Where a voice's cursor is, in SOURCE frames (fractional: pitch and rate conversion are one operation),
     // or -1 for an id that is not in the mixer. A finished voice stays where it stopped, at or past the clip's end. A LOOP

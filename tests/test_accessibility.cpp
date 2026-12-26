@@ -5,9 +5,12 @@
 
 #include "core/Accessibility.hpp"
 #include "core/Application.hpp"
+#include "core/AudioEngine.hpp"
+#include "core/AudioSystem.hpp"
 #include "core/CameraFeel.hpp"
 #include "core/CameraPresentation.hpp"
 #include "core/CameraRig3D.hpp"
+#include "core/Captions.hpp"
 #include "core/Components.hpp"
 #include "core/EffectsWorld.hpp"
 #include "core/EngineLayer.hpp"
@@ -16,6 +19,7 @@
 #include "core/InputMap.hpp"
 #include "core/InputRecording.hpp"
 #include "core/LaunchOptions.hpp"
+#include "core/Localisation.hpp"
 #include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SimulationClock.hpp"
@@ -529,8 +533,10 @@ void testPlayAndStopStartWithEverySwitchOff() {
     play.Pause();
     CHECK(play.Play(registry).ok);   // a resume, which starts nothing over
     CHECK(Input::IsDown("Sprint"));   // CONTROL
+    registry.ctx().insert_or_assign(ShownCaptions{{"caption.hello"}});
     CHECK(play.Stop(registry).ok);
     CHECK(!Input::IsDown("Sprint"));
+    CHECK(registry.ctx().find<ShownCaptions>() == nullptr);   // and takes the run's captions down
     restInput();
 }
 
@@ -662,6 +668,235 @@ void testARunThatRecordsNamesItsSwitches() {
     Application::ClearQuitRequest();
 }
 
+
+// ============================================ Captions ==================================================================================
+
+constexpr const char* kTracks = R"({"Captions": {
+    "speech.wav": [ {"At": 1, "For": 2, "Key": "caption.hello"}, {"At": 3, "Key": "caption.bye"} ],
+    "assets/audio/door.wav": [ {"Key": "caption.door"} ],
+    "door.wav": [ {"Key": "caption.otherdoor"} ] }})";
+
+std::vector<std::string> keysAt(const CaptionTracks& tracks, double position, const std::string& path = "speech.wav") {
+    return Captions::Lines(tracks, {CaptionVoice{1, path, position}});
+}
+
+void testCaptionTracksAreReadOrRefusedWhole() {
+    CaptionTracks tracks;
+    std::string error;
+    CHECK_MSG(tracks.Parse(kTracks, error), error);
+    CHECK_EQ(tracks.Size(), std::size_t{3});
+    const char* bad[] = {
+        "nonsense", "[1]", "{}", R"({"Captions": []})", R"({"Captions": {"a.wav": {}}})", R"({"Captions": {"a.wav": [1]}})",
+        R"({"Captions": {"a.wav": [{}]}})", R"({"Captions": {"a.wav": [{"Key": ""}]}})", R"({"Captions": {"a.wav": [{"Key": 3}]}})",
+        R"({"Captions": {"a.wav": [{"Key": "k", "At": -1}]}})", R"({"Captions": {"a.wav": [{"Key": "k", "For": "2"}]}})",
+        R"({"Captions": {"a.wav": [{"Key": "k", "For": -0.5}]}})", R"({"Captions": {"": [{"Key": "k"}]}})",
+    };
+    for (const char* text : bad) {
+        error.clear();
+        CHECK_MSG(!tracks.Parse(text, error) && !error.empty(), std::string(text) + " was taken");
+        CHECK_EQ(tracks.Size(), std::size_t{3});   // nothing changed
+    }
+    tracks.Clear();
+    CHECK_EQ(tracks.Size(), std::size_t{0});
+}
+
+void testTheClipSaysWhichTrack() {
+    CaptionTracks tracks;
+    std::string error;
+    CHECK(tracks.Parse(kTracks, error));
+    CHECK((keysAt(tracks, 0.0, "assets/audio/door.wav") == std::vector<std::string>{"caption.door"}));   // the exact path wins over the file name
+    CHECK((keysAt(tracks, 0.0, "elsewhere/door.wav") == std::vector<std::string>{"caption.otherdoor"}));
+    CHECK((keysAt(tracks, 1.5, "assets/audio/speech.wav") == std::vector<std::string>{"caption.hello"}));   // by file name
+    CHECK(keysAt(tracks, 1.5, "assets/audio/speech.ogg").empty());   // CONTROL
+}
+
+void testALineShowsFromItsStartToItsEnd() {
+    CaptionTracks tracks;
+    std::string error;
+    CHECK(tracks.Parse(kTracks, error));
+    CHECK(keysAt(tracks, 0.999).empty());
+    CHECK((keysAt(tracks, 1.0) == std::vector<std::string>{"caption.hello"}));
+    CHECK((keysAt(tracks, 2.999) == std::vector<std::string>{"caption.hello"}));
+    CHECK((keysAt(tracks, 3.0) == std::vector<std::string>{"caption.bye"}));
+    CHECK((keysAt(tracks, 500.0) == std::vector<std::string>{"caption.bye"}));   // no length: to the end of the voice
+    CHECK((keysAt(tracks, 1.0) == std::vector<std::string>{"caption.hello"}));   // a loop comes round to it again
+}
+
+void testVoicesShareTheScreen() {
+    CaptionTracks tracks;
+    std::string error;
+    CHECK(tracks.Parse(kTracks, error));
+    const CaptionVoice late{9, "speech.wav", 1.5};
+    const CaptionVoice early{2, "assets/audio/door.wav", 0.0};
+    CHECK((Captions::Lines(tracks, {late, early}) == std::vector<std::string>{"caption.door", "caption.hello"}));   // by voice, oldest first
+    CHECK((Captions::Lines(tracks, {late, CaptionVoice{3, "speech.wav", 2.0}}) == std::vector<std::string>{"caption.hello"}));   // one of each key
+    std::string many = R"({"Captions": {)";
+    std::vector<CaptionVoice> voices;
+    for (int i = 0; i < 6; ++i) {
+        const std::string name = "v" + std::to_string(i) + ".wav";
+        many += (i != 0 ? "," : "") + std::string("\"") + name + "\": [{\"Key\": \"k" + std::to_string(i) + "\"}]";
+        voices.push_back(CaptionVoice{static_cast<uint32_t>(i + 1), name, 0.0});
+    }
+    many += "}}";
+    CHECK_MSG(tracks.Parse(many, error), error);
+    CHECK((Captions::Lines(tracks, voices) == std::vector<std::string>{"k2", "k3", "k4", "k5"}));   // the newest four
+    CHECK((Captions::Lines(tracks, voices, 2) == std::vector<std::string>{"k4", "k5"}));
+    CHECK(Captions::Lines(tracks, voices, 0).empty());
+}
+
+// A mono 16-bit WAV of `frames` samples at 48000 Hz.
+bool writeClip(const std::filesystem::path& path, std::size_t frames) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    const auto put32 = [&](uint32_t v) { out.write(reinterpret_cast<const char*>(&v), 4); };
+    const auto put16 = [&](uint16_t v) { out.write(reinterpret_cast<const char*>(&v), 2); };
+    const uint32_t bytes = static_cast<uint32_t>(frames * 2);
+    out.write("RIFF", 4);
+    put32(36 + bytes);
+    out.write("WAVEfmt ", 8);
+    put32(16);
+    put16(1);
+    put16(1);
+    put32(48000);
+    put32(96000);
+    put16(2);
+    put16(16);
+    out.write("data", 4);
+    put32(bytes);
+    for (std::size_t i = 0; i < frames; ++i) put16(static_cast<uint16_t>(i % 97));
+    return static_cast<bool>(out);
+}
+
+AudioEngineOptions silent() {
+    AudioEngineOptions options;
+    options.headless = true;
+    options.sampleRate = 48000;
+    options.autoPump = false;
+    return options;
+}
+
+std::string clipFolder() {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "supersonic_test_accessibility";
+    std::filesystem::create_directories(folder);
+    return folder.generic_string();
+}
+
+void testTheEngineListsTheVoicesThatSound() {
+    const std::string speech = clipFolder() + "/speech.wav";
+    const std::string door = clipFolder() + "/door.wav";
+    CHECK(writeClip(speech, 48000 * 4) && writeClip(door, 4800));
+    AudioEngine audio(silent());
+    CHECK(audio.PlayingVoices().empty());
+    const AudioEngine::VoiceId first = audio.Play(speech, false, 1.0f, 1.0f);
+    AudioPlayParams later;
+    later.startDelaySeconds = 0.05f;
+    const AudioEngine::VoiceId second = audio.Play(door, later);
+    CHECK(first != AudioEngine::kInvalidVoice && second != AudioEngine::kInvalidVoice);
+    std::vector<AudioEngine::PlayingVoice> voices = audio.PlayingVoices();
+    CHECK_EQ(voices.size(), std::size_t{1});   // a voice still waiting to start is not heard, so not listed
+    CHECK(voices.size() == 1 && voices[0].voice == first && voices[0].path == speech && voices[0].position == 0.0);
+    audio.PumpHeadless(4800);   // a tenth of a second
+    voices = audio.PlayingVoices();
+    CHECK_EQ(voices.size(), std::size_t{2});
+    CHECK(voices.size() == 2 && voices[0].voice == first && voices[1].voice == second);
+    CHECK(voices.size() == 2 && std::fabs(voices[0].position - 0.1) < 1e-3 && voices[1].path == door);
+    audio.Stop(first);
+    voices = audio.PlayingVoices();
+    CHECK(voices.size() == 1 && voices[0].voice == second);
+    audio.PumpHeadless(48000);   // the short clip ends
+    CHECK(audio.PlayingVoices().empty());
+}
+
+void testTheAudioSystemWritesWhatShouldShow() {
+    const std::string speech = clipFolder() + "/speech.wav";
+    CHECK(writeClip(speech, 48000 * 8));
+    AudioEngine audio(silent());
+    entt::registry registry;
+    CaptionTracks& tracks = registry.ctx().emplace<CaptionTracks>();
+    std::string error;
+    CHECK(tracks.Parse(kTracks, error));
+    const entt::entity source = registry.create();
+    registry.emplace<TransformComponent>(source);
+    auto& component = registry.emplace<AudioSourceComponent>(source);
+    component.soundFile = speech;
+    component.isPlaying = true;
+    component.loop = false;
+    AudioSystem::Update(registry, audio, 1.0f / 60.0f);
+    CHECK(component.voice != AudioEngine::kInvalidVoice);
+    CHECK(registry.ctx().find<ShownCaptions>() == nullptr);   // CONTROL: captions are off, so nothing is written
+
+    AccessibilitySettings settings;
+    settings.captions = true;
+    registry.ctx().insert_or_assign(settings);
+    audio.PumpHeadless(48000 * 3 / 2);
+    AudioSystem::Update(registry, audio, 1.0f / 60.0f);
+    const ShownCaptions* shown = registry.ctx().find<ShownCaptions>();
+    CHECK(shown != nullptr && (shown->keys == std::vector<std::string>{"caption.hello"}));
+    audio.PumpHeadless(48000 * 2);
+    AudioSystem::Update(registry, audio, 1.0f / 60.0f);
+    CHECK(shown != nullptr && (registry.ctx().get<ShownCaptions>().keys == std::vector<std::string>{"caption.bye"}));
+    settings.captions = false;
+    registry.ctx().insert_or_assign(settings);
+    AudioSystem::Update(registry, audio, 1.0f / 60.0f);
+    CHECK(registry.ctx().find<ShownCaptions>() != nullptr && registry.ctx().find<ShownCaptions>()->keys.empty());   // turned off: cleared, not left on the screen
+}
+
+constexpr ImU32 kWhite = IM_COL32_WHITE;
+
+void showCaptions(entt::registry& registry, std::vector<std::string> keys, float textScale = 1.0f) {
+    AccessibilitySettings settings;
+    settings.captions = true;
+    settings.textScale = textScale;
+    registry.ctx().insert_or_assign(settings);
+    registry.ctx().insert_or_assign(ShownCaptions{std::move(keys)});
+}
+
+void testTheHudDrawsTheCaptionsAtTheBottomInTheMiddle() {
+    HeadlessImGui gui;
+    entt::registry registry;
+    Localisation& localisation = registry.ctx().emplace<Localisation>();
+    std::string error;
+    CHECK(localisation.Table().Add(R"({"language": "en", "strings": {"caption.hello": "Hello there, traveller"}})", error));
+    showCaptions(registry, {"caption.hello"});
+    Drawn drawn = draw(registry);
+    CHECK(drawn.widthOf(kWhite) > 0.0f);
+    const auto box = drawn.boundsOf(kWhite);
+    CHECK(box.has_value() && std::fabs((box->min.x + box->max.x) * 0.5f - kScreen.size().x * 0.5f) < 30.0f);
+    CHECK(box.has_value() && box->min.y > kScreen.size().y * 0.75f && box->max.y < kScreen.size().y);
+    const float line = drawn.heightOf(kWhite);
+    ImGui::NewFrame();
+    const std::optional<glm::vec2> measured = UISystem::MeasureText(registry, "Hello there, traveller", "", 28.0f);
+    ImGui::Render();
+    CHECK(measured.has_value() && std::fabs(drawn.widthOf(kWhite) - measured->x) < 6.0f);   // the string of the key, not the key
+
+    showCaptions(registry, {"caption.hello"}, 2.0f);
+    CHECK(draw(registry).heightOf(kWhite) > line * 1.7f);   // the player's text scale
+
+    showCaptions(registry, {"caption.hello", "caption.hello"});
+    registry.ctx().insert_or_assign(ShownCaptions{{"caption.hello", "a.second.line"}});
+    CHECK(draw(registry).heightOf(kWhite) > line * 2.0f);   // two lines, one above the other; an unknown key shows as itself
+
+    AccessibilitySettings off;
+    registry.ctx().insert_or_assign(off);
+    CHECK(draw(registry).widthOf(kWhite) == 0.0f);   // CONTROL: off draws nothing
+}
+
+void testCaptionsShowWithTheHudHiddenAndTheBackingIsSet() {
+    HeadlessImGui gui;
+    entt::registry registry;
+    showCaptions(registry, {"Hello"});
+    UICanvas::UIHudSettings hud;
+    hud.visible = false;
+    registry.ctx().insert_or_assign(hud);
+    CHECK(draw(registry).widthOf(kWhite) > 0.0f);
+    const ImU32 backing = IM_COL32(0, 0, 0, static_cast<int>(0.6f * 255.0f + 0.5f));
+    const Drawn drawn = draw(registry);
+    CHECK(drawn.widthOf(backing) > drawn.widthOf(kWhite));   // a box behind the words
+    AccessibilitySettings none = Accessibility::Of(registry);
+    none.captionBacking = 0.0f;
+    registry.ctx().insert_or_assign(none);
+    CHECK(draw(registry).widthOf(backing) == 0.0f);   // and none when the player asks for none
+}
+
 void runTests() {
     testTheSettingsDefaultToTodayAndAreHeld();
     testTextScaleGrowsWhatTheHudDraws();
@@ -678,6 +913,14 @@ void runTests() {
     testARunThatRecordsNamesItsSwitches();
     testPlayAndStopStartWithEverySwitchOff();
     testAnActionTakenOutOfTheMapLosesWhereItsSwitchStood();
+    testCaptionTracksAreReadOrRefusedWhole();
+    testTheClipSaysWhichTrack();
+    testALineShowsFromItsStartToItsEnd();
+    testVoicesShareTheScreen();
+    testTheEngineListsTheVoicesThatSound();
+    testTheAudioSystemWritesWhatShouldShow();
+    testTheHudDrawsTheCaptionsAtTheBottomInTheMiddle();
+    testCaptionsShowWithTheHudHiddenAndTheBackingIsSet();
 }
 
 } // namespace

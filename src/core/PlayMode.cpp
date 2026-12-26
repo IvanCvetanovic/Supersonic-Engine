@@ -1,5 +1,6 @@
 #include "core/PlayMode.hpp"
 #include "core/AudioLedger.hpp"
+#include "core/Captions.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Input.hpp"
 #include "core/Components.hpp"
@@ -109,6 +110,7 @@ SerializationResult PlayMode::Stop(entt::registry& registry) {
     m_singleStepRequested = false;
     Input::StopRumble(-1);                      // as Pause does: the play that asked for it is over (S12)
     Input::ResetToggles();                      // and so is what it switched on (HU10)
+    registry.ctx().erase<ShownCaptions>();      // and what its sounds were saying
     forgetTheLastLoad(registry);                // and so is the load it failed (SceneManager::ForgetLastLoad)
 
     if (m_snapshot.empty()) {
