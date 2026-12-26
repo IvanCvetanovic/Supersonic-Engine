@@ -3,12 +3,15 @@
 
 #include "TestHarness.hpp"
 
+#include "core/CursorDriver.hpp"
 #include "core/MouseCursors.hpp"
 
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -340,6 +343,331 @@ void testDefiningTheCommandCursorsLeavesAGamesArtAlone() {
     CHECK_MSG(cursors.CurrentSerial() == move && cursors.Count() == 4, "doing it twice changes nothing");
 }
 
+// --- The plan ---------------------------------------------------------------
+
+CursorSituation everything() {
+    CursorSituation s;
+    s.wanted = true;
+    s.vetoed = false;
+    s.overGame = true;
+    s.effective = CursorMode::Normal;
+    s.hardware = true;
+    s.softwareAsked = false;
+    return s;
+}
+
+bool is(const CursorPlan& plan, CursorPath path, bool hide, bool blank) {
+    return plan.path == path && plan.hidePointer == hide && plan.blankPointer == blank && plan.OwnsShape() == (path != CursorPath::Off);
+}
+
+void testEveryInputOfThePlanMatters() {
+    CHECK(is(PlanCursor(everything()), CursorPath::Hardware, false, false));
+    CursorSituation s = everything();
+    s.wanted = false;
+    CHECK_MSG(is(PlanCursor(s), CursorPath::Off, false, false), "no custom cursor");
+    s = everything();
+    s.vetoed = true;
+    CHECK_MSG(is(PlanCursor(s), CursorPath::Off, false, false), "the host holds the pointer, or the window has no focus");
+    s = everything();
+    s.overGame = false;
+    CHECK_MSG(is(PlanCursor(s), CursorPath::Off, false, false), "the pointer is on a panel or outside");
+    s = everything();
+    s.effective = CursorMode::Hidden;
+    CHECK_MSG(is(PlanCursor(s), CursorPath::Off, false, false), "a game that asks for no pointer gets none");
+    s.effective = CursorMode::Locked;
+    CHECK_MSG(is(PlanCursor(s), CursorPath::Off, false, false), "and a locked one has no place");
+    s.effective = CursorMode::Confined;
+    CHECK_MSG(is(PlanCursor(s), CursorPath::Hardware, false, false), "a fenced pointer is visible");
+    s = everything();
+    s.hardware = false;
+    CHECK_MSG(is(PlanCursor(s), CursorPath::Software, true, false), "no hardware: drawn, the system's one hidden");
+    s = everything();
+    s.softwareAsked = true;
+    CHECK_MSG(is(PlanCursor(s), CursorPath::Software, true, false), "asked for");
+    s.effective = CursorMode::Confined;
+    CHECK_MSG(is(PlanCursor(s), CursorPath::Software, false, true), "a fenced pointer cannot be hidden: a blank image");
+    s.overGame = false;
+    CHECK_MSG(is(PlanCursor(s), CursorPath::Off, false, false), "software or not, nothing off the view");
+}
+
+// --- The driver against a fake platform -------------------------------------
+
+class FakeDevice : public CursorDevice {
+public:
+    bool hardware{true};
+    bool refuseHardware{false};
+    bool refuseTexture{false};
+    bool reuseIds{false};   // a new handle takes the number of the last one destroyed, as an allocator may
+    float content{1.0f};
+    float framebuffer{1.0f};
+
+    std::map<uint64_t, CursorImage> cursors;    // alive
+    std::map<uint64_t, CursorImage> textures;   // alive
+    std::vector<uint64_t> shows;
+    int hardwareAsked{0};
+    int textureAsked{0};
+    uint64_t next{1};
+    uint64_t freed{0};
+
+    bool HasHardwareCursors() const override { return hardware; }
+    float ContentScale() const override { return content; }
+    float FramebufferScale() const override { return framebuffer; }
+    uint64_t CreateHardware(const CursorImage& image) override {
+        ++hardwareAsked;
+        if (refuseHardware) return 0;
+        const uint64_t id = take();
+        cursors[id] = image;
+        return id;
+    }
+    void DestroyHardware(uint64_t cursor) override {
+        CHECK_MSG(cursors.count(cursor) == 1, "only what is alive is destroyed");
+        cursors.erase(cursor);
+        freed = cursor;
+    }
+    void ShowHardware(uint64_t cursor) override {
+        CHECK_MSG(cursor == 0 || cursors.count(cursor) == 1, "only what is alive is shown");
+        shows.push_back(cursor);
+    }
+    uint64_t CreateTexture(const CursorImage& image) override {
+        ++textureAsked;
+        if (refuseTexture) return 0;
+        const uint64_t id = take();
+        textures[id] = image;
+        return id;
+    }
+    void DestroyTexture(uint64_t texture) override {
+        CHECK_MSG(textures.count(texture) == 1, "only what is alive is destroyed");
+        textures.erase(texture);
+        freed = texture;
+    }
+    uint64_t lastShown() const { return shows.empty() ? ~uint64_t{0} : shows.back(); }
+    // The one picture alive, or an empty one: a wrong count is a failed check and not a crash.
+    static CursorImage first(const std::map<uint64_t, CursorImage>& alive) { return alive.empty() ? CursorImage{} : alive.begin()->second; }
+    static uint64_t firstId(const std::map<uint64_t, CursorImage>& alive) { return alive.empty() ? 0 : alive.begin()->first; }
+
+private:
+    uint64_t take() {
+        if (reuseIds && freed != 0) {
+            const uint64_t id = freed;
+            freed = 0;
+            return id;
+        }
+        return next++;
+    }
+};
+
+MouseCursors twoCursors() {
+    MouseCursors cursors;
+    cursors.Define("a", solid(32, 32, kRed, 16, 16));
+    cursors.Define("b", solid(16, 16, kGreen, 1, 2));
+    cursors.Use("a");
+    return cursors;
+}
+
+const CursorPlan& over(CursorDriver& driver, const MouseCursors& cursors, FakeDevice& device, bool overGame = true,
+                       CursorMode mode = CursorMode::Normal, bool vetoed = false) {
+    return driver.Update(cursors, vetoed, overGame, mode, device);
+}
+
+void testACursorIsMadeOnceAndShownOnce() {
+    FakeDevice device;
+    MouseCursors cursors = twoCursors();
+    CursorDriver driver;
+    for (int frame = 0; frame < 5; ++frame) CHECK(over(driver, cursors, device).path == CursorPath::Hardware);
+    CHECK_MSG(device.hardwareAsked == 1 && device.shows.size() == 1, "once, not once a frame");
+    CHECK(device.cursors.size() == 1 && device.lastShown() == FakeDevice::firstId(device.cursors));
+    CHECK_MSG(device.textures.empty(), "a hardware cursor needs no texture");
+    CHECK(!driver.Quad({10.0f, 10.0f}).has_value());
+
+    // Toggling between two makes each once.
+    for (int i = 0; i < 3; ++i) {
+        cursors.Use("b");
+        over(driver, cursors, device);
+        cursors.Use("a");
+        over(driver, cursors, device);
+    }
+    CHECK_MSG(device.hardwareAsked == 2 && device.cursors.size() == 2, "both made once");
+    CHECK(device.shows.size() == 7);
+    const uint64_t a = device.lastShown();
+    CHECK(device.cursors.count(a) == 1 && device.cursors[a].width == 32);
+
+    // A redefined one is made again, the old destroyed, the new one given to the window.
+    cursors.Define("a", solid(32, 32, kBlue, 0, 0));
+    over(driver, cursors, device);
+    CHECK(device.hardwareAsked == 3 && device.cursors.size() == 2 && device.cursors.count(a) == 0);
+    CHECK(device.cursors.count(device.lastShown()) == 1 && device.cursors[device.lastShown()].hotX == 0);
+}
+
+void testARemadeCursorIsShownEvenWithTheSameNumber() {
+    // A destroyed cursor leaves the window with the arrow, and a new one may be given the same address: it must be shown again.
+    FakeDevice device;
+    device.reuseIds = true;
+    MouseCursors cursors = twoCursors();
+    CursorDriver driver;
+    over(driver, cursors, device);
+    cursors.Define("a", solid(32, 32, kBlue));
+    over(driver, cursors, device);
+    CHECK_MSG(device.shows.size() == 2, "shown again after the old one went");
+    CHECK(device.cursors.size() == 1);
+}
+
+void testLeavingTheViewGivesTheArrowBackOnce() {
+    FakeDevice device;
+    MouseCursors cursors = twoCursors();
+    CursorDriver driver;
+    over(driver, cursors, device);
+    for (int frame = 0; frame < 3; ++frame) CHECK(over(driver, cursors, device, false).path == CursorPath::Off);
+    CHECK_MSG(device.shows.size() == 2 && device.lastShown() == 0, "the arrow, once");
+    over(driver, cursors, device);
+    CHECK_MSG(device.hardwareAsked == 1 && device.lastShown() != 0, "back on the view, the same cursor, not made again");
+    CHECK(device.shows.size() == 3);
+    over(driver, cursors, device, true, CursorMode::Normal, true);
+    CHECK(device.lastShown() == 0);
+    over(driver, cursors, device, true, CursorMode::Hidden);
+    CHECK_MSG(device.shows.size() == 4, "already the arrow: nothing more to say");
+    cursors.Use("");
+    over(driver, cursors, device);
+    CHECK_MSG(device.shows.size() == 4, "no custom cursor: the window is not touched");
+}
+
+void testNothingIsMadeForAGameThatAsksForNothing() {
+    FakeDevice device;
+    MouseCursors cursors;
+    CursorDriver driver;
+    for (int frame = 0; frame < 3; ++frame) CHECK(over(driver, cursors, device).path == CursorPath::Off);
+    CHECK(device.shows.empty() && device.hardwareAsked == 0 && device.textureAsked == 0);
+    driver.Release(device);
+    CHECK_MSG(device.shows.empty(), "and releasing nothing does nothing");
+}
+
+void testARefusedHardwareCursorIsDrawnInstead() {
+    FakeDevice device;
+    device.refuseHardware = true;
+    MouseCursors cursors = twoCursors();
+    CursorDriver driver;
+    for (int frame = 0; frame < 4; ++frame) {
+        const CursorPlan& plan = over(driver, cursors, device);
+        CHECK(plan.path == CursorPath::Software && plan.hidePointer && !plan.blankPointer);
+    }
+    CHECK_MSG(device.hardwareAsked == 1, "the refusal is remembered, not asked again every frame");
+    CHECK(device.textureAsked == 1 && device.textures.size() == 1);
+    CHECK(driver.Quad({100.0f, 100.0f}).has_value());
+    // A new image is asked for again.
+    cursors.Define("a", solid(8, 8, kBlue));
+    over(driver, cursors, device);
+    CHECK(device.hardwareAsked == 2 && device.textureAsked == 2 && device.textures.size() == 1);
+    // A platform with no hardware cursor at all asks nothing of it.
+    FakeDevice phone;
+    phone.hardware = false;
+    CursorDriver second;
+    CHECK(over(second, cursors, phone).path == CursorPath::Software);
+    CHECK(phone.hardwareAsked == 0 && phone.textureAsked == 1);
+}
+
+void testAFailureWithNothingToDrawLeavesTheSystemPointer() {
+    FakeDevice device;
+    device.refuseHardware = true;
+    device.refuseTexture = true;
+    MouseCursors cursors = twoCursors();
+    CursorDriver driver;
+    for (int frame = 0; frame < 3; ++frame) {
+        const CursorPlan& plan = over(driver, cursors, device);
+        CHECK_MSG(plan.path == CursorPath::Off && !plan.hidePointer && !plan.OwnsShape(), "never a hidden pointer with nothing drawn");
+    }
+    CHECK(device.textureAsked == 1 && device.hardwareAsked == 1);
+    CHECK(!driver.Quad({0.0f, 0.0f}).has_value());
+}
+
+void testAFencedDrawnCursorBlanksTheSystemOne() {
+    FakeDevice device;
+    MouseCursors cursors = twoCursors();
+    cursors.SetSoftware(true);
+    CursorDriver driver;
+    for (int frame = 0; frame < 3; ++frame) CHECK(over(driver, cursors, device, true, CursorMode::Confined).blankPointer);
+    CHECK_MSG(device.hardwareAsked == 1 && device.cursors.size() == 1, "one blank image, made once");
+    const CursorImage blank = FakeDevice::first(device.cursors);
+    int alpha = 0;
+    for (size_t i = 3; i < blank.rgba.size(); i += 4) alpha += blank.rgba[i];
+    CHECK_MSG(alpha == 1, "clear but for one faint pixel (Windows takes a clear one as opaque)");
+    CHECK(device.lastShown() == FakeDevice::firstId(device.cursors));
+    over(driver, cursors, device);
+    CHECK_MSG(device.lastShown() == 0, "not fenced: the pointer is hidden instead, and the image is the arrow");
+}
+
+void testTheScreensScaleSizesBothKinds() {
+    FakeDevice windows;
+    windows.content = 1.5f;
+    MouseCursors cursors = twoCursors();
+    CursorDriver driver;
+    over(driver, cursors, windows);
+    CHECK(windows.cursors.size() == 1 && FakeDevice::first(windows.cursors).width == 48 && FakeDevice::first(windows.cursors).hotX == 24);
+    // A move to another screen remakes it.
+    windows.content = 1.0f;
+    over(driver, cursors, windows);
+    CHECK(windows.cursors.size() == 1 && FakeDevice::first(windows.cursors).width == 32);
+    CHECK(windows.hardwareAsked == 2);
+
+    FakeDevice mac;
+    mac.content = 2.0f;
+    mac.framebuffer = 2.0f;
+    CursorDriver second;
+    over(second, cursors, mac);
+    CHECK_MSG(FakeDevice::first(mac.cursors).width == 32, "the system scales its own cursor");
+    cursors.SetSoftware(true);
+    over(second, cursors, mac);
+    CHECK_MSG(mac.textures.size() == 1 && FakeDevice::first(mac.textures).width == 64, "a drawn one is made in framebuffer pixels");
+    const auto quad = second.Quad({200.0f, 100.0f});
+    CHECK(quad.has_value());
+    if (quad) {
+        CHECK_NEAR(quad->max.x - quad->min.x, 32.0f);
+        CHECK_NEAR(quad->min.x, 200.0f - 16.0f);
+        CHECK_NEAR(quad->min.y, 100.0f - 16.0f);
+    }
+}
+
+void testTheDrawnCursorSitsItsHotspotOnThePointer() {
+    FakeDevice device;
+    device.hardware = false;
+    MouseCursors cursors;
+    cursors.Define("a", solid(10, 8, kRed, 3, 2));
+    cursors.Use("a");
+    CursorDriver driver;
+    over(driver, cursors, device);
+    const auto quad = driver.Quad({100.3f, 50.6f});
+    CHECK(quad.has_value());
+    if (quad) {
+        CHECK(quad->texture == FakeDevice::firstId(device.textures));
+        CHECK_NEAR(quad->min.x, 97.0f);    // 97.3, to a whole unit
+        CHECK_NEAR(quad->min.y, 49.0f);    // 48.6
+        CHECK_NEAR(quad->max.x, 107.0f);
+        CHECK_NEAR(quad->max.y, 57.0f);
+    }
+}
+
+void testForgettingAndReleasingLeaveNothingAlive() {
+    FakeDevice device;
+    MouseCursors cursors = twoCursors();
+    CursorDriver driver;
+    over(driver, cursors, device);
+    cursors.Use("b");
+    over(driver, cursors, device);
+    cursors.SetSoftware(true);
+    over(driver, cursors, device);
+    CHECK(device.cursors.size() == 2 && device.textures.size() == 1);
+    cursors.SetSoftware(false);
+    cursors.Forget("a");
+    over(driver, cursors, device);
+    CHECK_MSG(device.cursors.size() == 1, "a forgotten name's cursor is destroyed");
+    driver.Release(device);
+    CHECK(device.cursors.empty() && device.textures.empty());
+    CHECK(device.lastShown() == 0);
+    CHECK(driver.Plan().path == CursorPath::Off);
+    // And it works again afterwards.
+    CHECK(over(driver, cursors, device).path == CursorPath::Hardware);
+    CHECK(device.cursors.size() == 1);
+    driver.Release(device);
+}
+
 } // namespace
 
 static void runTests() {
@@ -358,6 +686,17 @@ static void runTests() {
     testAFullyTransparentImageIsGivenOneFaintPixel();
     testTheFourCommandCursorsAreVisibleAndDifferent();
     testDefiningTheCommandCursorsLeavesAGamesArtAlone();
+    testEveryInputOfThePlanMatters();
+    testACursorIsMadeOnceAndShownOnce();
+    testARemadeCursorIsShownEvenWithTheSameNumber();
+    testLeavingTheViewGivesTheArrowBackOnce();
+    testNothingIsMadeForAGameThatAsksForNothing();
+    testARefusedHardwareCursorIsDrawnInstead();
+    testAFailureWithNothingToDrawLeavesTheSystemPointer();
+    testAFencedDrawnCursorBlanksTheSystemOne();
+    testTheScreensScaleSizesBothKinds();
+    testTheDrawnCursorSitsItsHotspotOnThePointer();
+    testForgettingAndReleasingLeaveNothingAlive();
 }
 
 TEST_MAIN("test_mousecursors", 0)
