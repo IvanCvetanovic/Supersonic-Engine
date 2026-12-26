@@ -963,3 +963,6 @@ add_engine_test(test_cameraviews)
 add_engine_test(test_rendertexture)
 
 add_engine_test(test_orderindependence)
+
+# HS2: the grid over collider bounds and the query index on it, against the walk over every collider.
+add_engine_test(test_queryindex)

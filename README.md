@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-145%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-146%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -667,7 +667,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-145 suites, each a plain executable with no test framework behind it —
+146 suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -879,6 +879,7 @@ verified by a screenshot of geometry it never touched.
 | `test_cameraviews` | A second camera view (HP2, `core/CameraViews.hpp`): which camera is the main one (priority, disabled cameras, the old view order among equals), which are drawn over it and in what order, the view an overlay makes from the main camera's pose and its own lens, the layer test, the codec keys (written only when not the default) and undo, the editor's camera list |
 | `test_rendertexture` | Render-to-texture (HP3, `core/RenderTextures.hpp`): what a render texture's name is, that a camera with a target is neither the main one nor an overlay, which cameras get a picture and at what size (the budget, names shared by several cameras), when one is drawn (the interval), the view it draws and whether anything would show it, the codec keys (written only when not the default) and the asset table, which takes no picture for a file |
 | `test_orderindependence` | Order independence of the simulation (HS18): one world built in other orders, with half its entities destroyed and made again under their ids, must compute the same ticks. With `"CanonicalOrder"` and `"CanonicalScriptOrder"` on every history agrees, also from a Gameplay slot and across a Runtime checkpoint, and each walk the switches order has a case that names the id that comes first. With no switch the histories diverge (the control that the harness can see; the game services, which walk by id, do not, and are held by a one-step nudge instead), and the natural history holds the digests the engine computed before the switches existed (every tick's state hash, the queries, the contact events) |
+| `test_queryindex` | The query index (HS2): the grid over collider bounds against a brute force over its boxes on 900 random worlds (huge, flat, far, NaN and infinite boxes, grazing and near-parallel rays), and every `PhysicsQueryIndex` query against `PhysicsSystem`'s on many random worlds, element for element, floats by their bytes |
 
 Every suite is a regression test for a bug that actually happened. The header
 comment on each one says which.
