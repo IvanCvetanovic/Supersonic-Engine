@@ -15,7 +15,11 @@ namespace Supersonic {
 // What a player is shown of the vision store (core/VisionSystem.hpp): units hidden, a fog picture, and a mesh to lay it over the ground. Presentation: nothing here is
 // hashed, and nothing changes what the simulation knows. A game calls these from its own frame, for the team its player looks as.
 
-// Hides what a team does not see by writing RenderableComponent::isVisible, the one flag the renderer and picking already read.
+// Whether `entity` or an ancestor of it is a unit the last FogHider::Apply hid, for what draws or picks beside RenderableComponent::isVisible: decals on it and
+// SelectionPick. False with no hider, and after its Restore.
+bool FogHides(const entt::registry& registry, entt::entity entity);
+
+// Hides what a team does not see by writing RenderableComponent::isVisible, the one flag the renderer and ray picking already read; FogHides answers the rest.
 class FogHider {
 public:
     // Every entity with a VisionComponent is shown when its team is `viewTeam` or `viewTeam` sees it, and hidden otherwise: the hider owns these entities' visibility, so a

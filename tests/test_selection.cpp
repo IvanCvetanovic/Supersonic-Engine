@@ -19,6 +19,8 @@
 #include "core/StateHash.hpp"
 #include "core/UISystem.hpp"
 #include "core/ViewportInfo.hpp"
+#include "core/VisionPresentation.hpp"
+#include "core/VisionSystem.hpp"
 #include "core/WorldShapes.hpp"
 
 #include <entt/entt.hpp>
@@ -437,6 +439,35 @@ entt::entity ownClick(const CameraComponent& camera, const entt::registry& regis
     }
     if (distanceOut) *distanceOut = bestDistance;
     return best;
+}
+
+// A unit the fog hides (HS12) cannot be picked: a click or a box would otherwise find the enemy that is not shown.
+void testAHiddenUnitIsNotPicked() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    VisionConfig config;
+    config.bounds.origin = glm::vec3(-32.0f, 0.0f, -32.0f);
+    config.width = 64;
+    config.height = 64;
+    config.period = 1;
+    CHECK(VisionSystem::Configure(registry, config));
+    const entt::entity enemy = unit(registry, {0.0f, 0.0f, 0.0f});
+    registry.emplace<VisionComponent>(enemy, VisionComponent{1, 2.0f, 1.7f});
+    const entt::entity crate = unit(registry, {0.0f, 0.0f, -5.0f});   // no unit of the fog's: always there to pick
+    const std::vector<entt::entity> units{enemy, crate};
+    const SpatialIndex index = indexOf(registry, units, 0.5f);
+    const CameraComponent camera = cameraAt({0.0f, 0.0f, 10.0f}, -90.0f, 0.0f);
+    const glm::vec2 middle = (kView.min + kView.max) * 0.5f;
+    VisionSystem::Update(registry);
+    FogHider hider;
+    hider.Apply(registry, 0);
+    const auto hit = SelectionPick::ClickPickAt(index, registry, camera, kView, middle);
+    CHECK_MSG(hit && hit->entity == crate, "the click goes past the hidden unit");
+    CHECK(box(index, registry, camera, kView.min, kView.max) == std::vector<entt::entity>{crate});
+    hider.Apply(registry, 1);   // its own team sees it
+    const auto own = SelectionPick::ClickPickAt(index, registry, camera, kView, middle);
+    CHECK(own && own->entity == enemy);
+    CHECK_EQ(box(index, registry, camera, kView.min, kView.max).size(), size_t{2});
 }
 
 void testAClickByHand() {
@@ -1288,6 +1319,7 @@ void runTests() {
     testControlGroups();
     testByIdAndGroupsAfterASceneReplaced();
     testAClickByHand();
+    testAHiddenUnitIsNotPicked();
     testFeetAndPoints();
     testMaskAndAccept();
     testAgainstTheOracle();

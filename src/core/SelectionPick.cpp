@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "core/Activation.hpp"
+#include "core/VisionPresentation.hpp"
 
 namespace Supersonic {
 
@@ -23,6 +24,7 @@ entt::entity accepted(const SpatialGrid::Entry& entry, const entt::registry& reg
     const entt::entity entity = entityOf(entry);
     if (!registry.valid(entity)) return entt::null;
     if (anyOff && !Activation::IsActive(registry, entity)) return entt::null;
+    if (FogHides(registry, entity)) return entt::null;
     if (filter.accept && !filter.accept(entity)) return entt::null;
     return entity;
 }

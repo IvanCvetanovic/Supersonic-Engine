@@ -15,6 +15,8 @@
 #include "core/SimulationClock.hpp"
 #include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/VisionPresentation.hpp"
+#include "core/VisionSystem.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -286,6 +288,55 @@ void testADecalRidesWhatItIsOn() {
     TransformSystem::UpdateWorldTransforms(registry);
     draws = gather(registry);
     CHECK(draws.size() == 2 && nearVec(apply(draws[1].model, glm::vec3(0.0f)), {7.0f, pool.settings.offset, 0.0f}));
+}
+
+// A mark on a unit the fog hides (HS12) would show where it is: it is not drawn while the unit is hidden, and is again when it is seen. A unit's collider may be a root
+// with nothing drawn and its mesh a child: the mark on the root is hidden with it.
+void testNoDecalIsDrawnOnWhatTheFogHides() {
+    for (const bool rootDrawn : {true, false}) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        VisionConfig config;
+        config.bounds.origin = glm::vec3(-32.0f, 0.0f, -32.0f);
+        config.width = 64;
+        config.height = 64;
+        config.period = 1;
+        CHECK(VisionSystem::Configure(registry, config));
+        const entt::entity tank = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+        registry.emplace<VisionComponent>(tank, VisionComponent{1, 4.0f, 1.7f});
+        EntityIds::Assign(registry, tank);
+        entt::entity mesh = tank;
+        if (!rootDrawn) {
+            mesh = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+            registry.emplace<HierarchyComponent>(mesh, HierarchyComponent{tank});
+        }
+        registry.emplace<RenderableComponent>(mesh);
+        DecalPool& pool = DecalPool::For(registry);
+        DecalSpawn spawn = plain({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
+        spawn.on = tank;
+        CHECK(pool.Spawn(registry, spawn));
+        CHECK(gather(registry).size() == 1);
+
+        VisionSystem::Update(registry);
+        FogHider hider;
+        hider.Apply(registry, 0);
+        CHECK_MSG(gather(registry).empty(), rootDrawn ? "drawn root" : "root with nothing drawn");
+        CHECK(pool.Live() == 1);
+
+        const entt::entity scout = makeEntity(registry, {3.0f, 0.0f, 0.0f});
+        registry.emplace<VisionComponent>(scout, VisionComponent{0, 10.0f, 1.7f});
+        EntityIds::Assign(registry, scout);
+        VisionSystem::Update(registry);
+        hider.Apply(registry, 0);
+        CHECK_MSG(gather(registry).size() == 1, "seen, the mark is back");
+
+        registry.destroy(scout);
+        VisionSystem::Update(registry);
+        hider.Apply(registry, 0);
+        CHECK(gather(registry).empty());
+        hider.Restore(registry);
+        CHECK_MSG(gather(registry).size() == 1, "with the hider put back, the mark is drawn");
+    }
 }
 
 void testADecalGoesWithItsSurface() {
@@ -606,6 +657,7 @@ static void runTests() {
     testAHitStopHoldsADecalAndAClockTurnedBackDropsIt();
     testADecalRidesWhatItIsOn();
     testADecalGoesWithItsSurface();
+    testNoDecalIsDrawnOnWhatTheFogHides();
     testNoDecalOnASkinOrAGoneEntity();
     testAReplacedSceneEmptiesThePoolAndKeepsItsSettings();
     testADecalShowsItsMaterial();

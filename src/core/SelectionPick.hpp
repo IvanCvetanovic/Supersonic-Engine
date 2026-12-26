@@ -25,7 +25,8 @@ namespace Supersonic {
 // picked at all.
 //
 // ELIGIBILITY is what the game puts in the index: its Rebuild leaves the unselectable out, gives each entry a mask of its
-// team or kind, and a radius. So there is no SelectableComponent.
+// team or kind, and a radius. So there is no SelectableComponent. A unit the fog hides (core/VisionPresentation.hpp,
+// FogHides) is never picked, whatever the index holds.
 
 // The view a game draws: ViewportInfo::rect, in the coordinates the pointer is reported in. The camera is used as it stands,
 // which is how the renderer draws it (the engine gives it the view's aspect).

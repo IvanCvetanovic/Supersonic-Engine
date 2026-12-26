@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A unit the fog hides shows no decal and cannot be picked (HS12 with HP4 and HS11)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour
+Changed:    `DecalPool` leaves out the decals on a unit (and its children) that the last `FogHider::Apply` hid, and `SelectionPick` (click, box, same type) never picks one. A new `FogHides(registry, entity)` (`core/VisionPresentation.hpp`) answers it. Before, a bullet hole on a hidden enemy was drawn and followed it, and a click or a box found it.
+Affects:    A game with fog of war that uses `FogHider` with decals or `SelectionPick`. A save or a restore does not carry what was hidden: the next `Apply` sets it.
+To do:      Nothing. Hide a unit's particles, lights or health bar from the fog with `FogHides`.
+Fallout:    none in hashes.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_decals` (a mark on a hidden unit, with its root drawn or only a child, not drawn until seen or put back), `test_selection` (a click and a box pass a hidden unit; its own team picks it), `test_vision`.
+
 ### A crowd's level of detail counts every view the frame draws (HS14 with HP2 and HP3)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    A unit that an overlay camera or a shown render texture's camera sees, on a layer that camera draws, is posed as often as that view would pose it (seen, and slowed by the distance tier from that view). Before, only the main camera counted, so a unit seen only on a security monitor or a picture-in-picture stood frozen or stuttered. `AnimationView` has a new member `also` (view-projection, position and layer mask of each other view); `{viewProjection, position}` still builds one.

@@ -12,7 +12,25 @@ namespace {
 // How far a parent chain is walked for an ancestor the fog hides: a bound, so that a chain that loops ends.
 constexpr int kMaxDepth = 64;
 
+// The units the last Apply hid, ascending by handle, in the registry's context. Presentation: in no hash and no file.
+struct HiddenUnits {
+    std::vector<entt::entity> units;
+};
+
+bool handleBefore(entt::entity a, entt::entity b) { return entt::to_integral(a) < entt::to_integral(b); }
+
 } // namespace
+
+bool FogHides(const entt::registry& registry, entt::entity entity) {
+    const HiddenUnits* hidden = registry.ctx().find<const HiddenUnits>();
+    if (hidden == nullptr || hidden->units.empty()) return false;
+    for (int depth = 0; depth <= kMaxDepth && entity != entt::null && registry.valid(entity); ++depth) {
+        if (std::binary_search(hidden->units.begin(), hidden->units.end(), entity, handleBefore)) return true;
+        const auto* link = registry.try_get<HierarchyComponent>(entity);
+        entity = link != nullptr ? link->parent : entt::null;
+    }
+    return false;
+}
 
 void FogHider::Apply(entt::registry& registry, uint32_t viewTeam) {
     const VisionState* state = VisionSystem::Find(registry);
@@ -47,8 +65,15 @@ void FogHider::Apply(entt::registry& registry, uint32_t viewTeam) {
             renderable.isVisible = true;
         }
     }
-    std::sort(hidden.begin(), hidden.end(), [](const Hidden& a, const Hidden& b) { return entt::to_integral(a.entity) < entt::to_integral(b.entity); });
+    std::sort(hidden.begin(), hidden.end(), [](const Hidden& a, const Hidden& b) { return handleBefore(a.entity, b.entity); });
     m_hidden = std::move(hidden);
+
+    HiddenUnits units;
+    for (const entt::entity entity : registry.view<VisionComponent>()) {
+        if (unseen(entity)) units.units.push_back(entity);
+    }
+    std::sort(units.units.begin(), units.units.end(), handleBefore);
+    registry.ctx().insert_or_assign<HiddenUnits>(std::move(units));
 }
 
 void FogHider::Restore(entt::registry& registry) {
@@ -57,6 +82,7 @@ void FogHider::Restore(entt::registry& registry) {
         if (auto* renderable = registry.try_get<RenderableComponent>(one.entity)) renderable->isVisible = true;
     }
     m_hidden.clear();
+    registry.ctx().erase<HiddenUnits>();
 }
 
 bool ComposeFog(const VisionState& state, uint32_t team, const FogColours& colours, bool smooth, FogImage& out) {

@@ -11,6 +11,7 @@
 #include "core/SimulationClock.hpp"
 #include "core/SurfaceTable.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/VisionPresentation.hpp"
 
 namespace Supersonic {
 
@@ -178,7 +179,7 @@ void DecalPool::Gather(const entt::registry& simulation, std::vector<DecalDraw>&
     for (const Record& r : m_decals) {
         if (now < r.born) continue;
         const std::optional<float> alpha = Decals::Fade(now - r.born, r.lifetime, r.fade);
-        if (!alpha || surfaceOf(simulation, r.on, r.onId) != Surface::Here) continue;
+        if (!alpha || surfaceOf(simulation, r.on, r.onId) != Surface::Here || FogHides(simulation, r.on)) continue;
         DecalDraw draw;
         if (r.on == entt::null) {
             draw.model = r.local;
