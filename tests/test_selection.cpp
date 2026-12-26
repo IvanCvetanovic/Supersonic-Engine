@@ -1270,6 +1270,14 @@ void testTheHudMarqueeLandsOnItsPixels() {
     for (const auto& shape : SelectionDraw::MarqueeShapes(registry, view, {std::numeric_limits<float>::quiet_NaN(), 0.0f}, b, style)) {
         CHECK(!shape.visible);
     }
+
+    // Why the four entities are made with the scene or in OnAttach and not at the first drag: what is written into them is in no hash, and their being there is.
+    put();
+    const uint64_t drawn = StateHash::Compute(registry);
+    for (size_t i = 0; i < lines.size(); ++i) registry.emplace_or_replace<UIShapeComponent>(lines[i], clipped[i]);
+    CHECK_MSG(StateHash::Compute(registry) == drawn, "another rectangle in the same four lines");
+    registry.emplace<UIShapeComponent>(registry.create());
+    CHECK_MSG(StateHash::Compute(registry) != drawn, "CONTROL: a fifth entity is told apart");
 }
 
 void runTests() {

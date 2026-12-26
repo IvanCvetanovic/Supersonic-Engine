@@ -18,7 +18,9 @@ namespace Supersonic {
 //
 // The world ones are WorldShapes lines: immediate, emitted every frame from a layer's OnUpdate, where a unit's matrix is the pose
 // the frame draws. The HUD marquee is four UIShapeComponent lines the game puts on four entities of its own: nothing here creates
-// an entity.
+// an entity. Make those four at the same point on every peer and every replay (authored in the scene, or in OnAttach), never at the
+// first drag: every entity is in the state hash, so one a peer makes later, or never (a headless one), is a hash of its own. Writing
+// the shapes into them changes no hash.
 
 struct SelectionRingStyle {
     glm::vec4 color{0.2f, 1.0f, 0.3f, 1.0f};

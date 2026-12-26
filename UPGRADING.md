@@ -146,7 +146,7 @@ Verified:   `test_mousecursors`. No game suite run.
 Level:      Additive: new functions
 Changed:    `MinimapScene` (`core/MinimapScene.hpp`): `UnitDots` from a spatial index (a team's unseen units left out), `FogLayer`, `CameraOnGround` and `CameraOnTerrain` (the view's outline), `ImageRect` (where the HUD draws the minimap, not for one in a stack or under a clipping panel) and `PickPoint` (a click to a world point with the terrain's height).
 Affects:    Nothing that does not call it. Nothing is saved or hashed.
-To do:      A game that wants a minimap: bake the terrain once, compose a few times a second, `UIImageStore::Create` once and `Update` after, put the handle in a `UIImageComponent`, and pass a click through `PickPoint` to `StrategyCamera::Focus` (or quantise it for an order).
+To do:      A game that wants a minimap: bake the terrain once, compose a few times a second, `UIImageStore::Create` once and `Update` after, put the handle in a `UIImageComponent`, and pass a click through `PickPoint` to `StrategyCamera::Focus` (or quantise it for an order). Make the entity of that component with the scene or in `OnAttach`, on every peer and replay, never on first use: every entity is in the state hash (writing the handle into it is not).
 Fallout:    none.
 Migrator:   none.
 Switch:     none needed.
@@ -186,7 +186,7 @@ Verified:   `test_minimap` (corners and round trips, XZ and XY, letterbox, clamp
 Level:      Additive: new types and functions
 Changed:    `core/VisionPresentation.hpp`: `FogHider` writes `RenderableComponent::isVisible` of vision units (and their children) for one team; `ComposeFog` makes a team's fog an RGBA8 picture; `BuildFogOverlayMesh` makes a mesh over the grid that follows the ground.
 Affects:    Nothing that does not call them. A game that uses `FogHider` should not also write the visibility of an entity with a `VisionComponent`, and calls `Restore` before it writes a save.
-To do:      Nothing.
+To do:      Nothing. The entity a game draws the fog overlay on is in the state hash like any other: make it with the scene or in `OnAttach`, on every peer and replay.
 Fallout:    none.
 Migrator:   none.
 Switch:     none needed.
@@ -246,7 +246,7 @@ Verified:   `test_vision` (the line of sight against `NavGrid::LineOfSight` on w
 Level:      Additive: new functions
 Changed:    `core/SelectionDraw.hpp`: `Rings` (under each unit) and `OrderLine` (through a path of points, a ring at the last) emit `WorldShapes` lines; `Marquee` draws a screen rectangle as overlay lines in the world; `MarqueeShapes` returns four `UIShapeComponent` lines that land on the rectangle's pixels at the HUD's scale, also under a right-to-left HUD (the game puts them on four entities of its own).
 Affects:    Nothing that does not call them.
-To do:      Nothing.
+To do:      Nothing. A game that uses `MarqueeShapes` makes its four entities with the scene or in `OnAttach`, on every peer and replay, never at the first drag: every entity is in the state hash (the shapes written into them are not).
 Fallout:    none. No pinned value moves.
 Migrator:   none.
 Switch:     none needed.

@@ -7,6 +7,8 @@
 //   SUPERSONIC_MINIMAP_HOST_PERIOD=6    frames between compositions (6 is 10 Hz at 60 frames a second)
 //   SUPERSONIC_MINIMAP_HOST_UNITS=300   how many units wander, half on each team
 //
+// Every entity it makes, the HUD's included, is made in OnAttach and never on first use: every entity is in the state hash, so a layer a game copies from here must make them
+// at the same point on every peer and every replay.
 // Run it as a packaged game (a copy beside a game.manifest saying "Game": true) to see the minimap in the game's own window: the editor draws the HUD in its viewport panel.
 // It prints one `[MinimapHost]` line at the end: the median and worst time of a composition (the vision update, the index, the dots, the fog, the outline and the picture) and of
 // an upload. It asserts nothing and is not in ctest.
@@ -52,12 +54,22 @@ public:
     MinimapLayerHost(uint32_t side, long period, long units) : m_side(side), m_period(period), m_units(units) {}
     const char* Name() const override { return "Minimap"; }
 
+    void OnAttach(entt::registry& registry) override {
+        build(registry);
+        // The HUD's entity, with no picture until the store makes one (a UIImageComponent with neither draws nothing).
+        Supersonic::UIImageComponent image;
+        image.anchor = Supersonic::UIAnchor::BottomRight;
+        image.offset = {24.0f, 24.0f};
+        image.size = {static_cast<float>(m_side), static_cast<float>(m_side)};
+        m_entity = registry.create();
+        registry.emplace<Supersonic::UIImageComponent>(m_entity, image);
+    }
+
     void OnUpdate(entt::registry& registry, float) override {
         using namespace Supersonic;
         const auto* found = registry.ctx().find<UIImageStore*>();
         if (found == nullptr || *found == nullptr) return;
         UIImageStore& store = **found;
-        if (!m_built) build(registry);
         wander(registry);
         click(registry);
         if (m_frame++ % m_period != 0) return;
@@ -84,13 +96,7 @@ public:
         if (m_handle == 0) {
             m_handle = store.Create(picture.rgba.data(), picture.width, picture.height);
             if (m_handle == 0) return;
-            UIImageComponent image;
-            image.anchor = UIAnchor::BottomRight;
-            image.offset = {24.0f, 24.0f};
-            image.size = {static_cast<float>(m_side), static_cast<float>(m_side)};
-            image.texture = m_handle;
-            m_entity = registry.create();
-            registry.emplace<UIImageComponent>(m_entity, image);
+            if (auto* image = registry.try_get<UIImageComponent>(m_entity)) image->texture = m_handle;
         } else {
             store.Update(m_handle, picture.rgba.data(), picture.width, picture.height);
         }
@@ -116,7 +122,6 @@ private:
     // A procedural terrain 128 across about the origin, the vision grid over it and the units.
     void build(entt::registry& registry) {
         using namespace Supersonic;
-        m_built = true;
         EntityIds::Attach(registry);
         const entt::entity ground = registry.create();
         registry.emplace<TransformComponent>(ground);
@@ -197,7 +202,6 @@ private:
     uint32_t m_side;
     long m_period;
     long m_units;
-    bool m_built{false};
     bool m_down{false};
     long m_frame{0};
     uint64_t m_handle{0};
