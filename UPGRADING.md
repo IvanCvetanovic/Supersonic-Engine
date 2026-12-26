@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A crowd may share poses (HS14)    the commits that carry this entry, 26 December 2026
+Level:      Additive: opt-in
+Changed:    `core/AnimationBudget.hpp` adds `AnimationBudget`, a settings object a game puts in the registry's context (`AnimationBudget::Get(registry).sharePoses = true`). With `sharePoses`, animated units whose pose is the same function of (rig, clip, time) are sampled once and take ONE slice of the joint palette; `SkinnedMeshComponent` gained `poseGroup` (derived, not saved). A unit that is blending, on the tick, driven by a graph, turned by a joint override or solved by IK is never shared, and a unit whose matrices are written over after the pose pass keeps a slot of its own. A registry without the object is posed and gathered as before.
+Affects:    Nothing unless asked. A game with skinned scenes that turns it on draws the same picture and uses fewer "Skinned matrices"; a layer that reads `SkinnedMeshComponent::paletteBase` sees one number for several units.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     off by default; `sharePoses = false`.
+Verified:   `test_animbudget` (each shared unit against the same unit posed alone). No game suite run.
+
 ### A clip is looked up by name once per rig (HS14)    the commit that carries this entry, 26 December 2026
 Level:      Additive: a function and three derived fields
 Changed:    `AnimationSystem::ResolveClip(library, skin, name)` answers as `AnimationLibrary::FindClip` does and keeps the answer in the skin (`SkinnedMeshComponent::clipSlot`, `clipSlotSkeleton`, `clipSlotGeneration`, derived and not saved), so that `Advance` and `EvaluatePoses` no longer search a rig's clips by name every frame for every unit.

@@ -2257,6 +2257,10 @@ struct SkinnedMeshComponent {
     uint32_t clipSlotSkeleton{0xFFFFFFFFu};
     uint32_t clipSlotGeneration{0};
 
+    // The pose group of the last pose pass (HS14, AnimationBudget::sharePoses): units with one number have one pose and GatherPalettes gives them one slot; 0 is a unit
+    // on its own, which is every unit of a registry without a budget.
+    uint32_t poseGroup{0};
+
     bool valid() const { return skeletonID != 0xFFFFFFFFu && !jointMatrices.empty(); }
 };
 

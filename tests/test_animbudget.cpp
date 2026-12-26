@@ -4,12 +4,18 @@
 
 #include "TestHarness.hpp"
 
+#include "core/AnimationBudget.hpp"
+#include "core/AnimationGraphSystem.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/Components.hpp"
+#include "core/InverseKinematics.hpp"
+#include "renderer/Frustum.hpp"
 
 #include <cstdint>
 #include <cstring>
+#include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -63,6 +69,73 @@ uint32_t addRig(AnimationLibrary& library, const std::string& key = "chain", std
     return library.Insert(key, chainRig(), std::move(clips));
 }
 
+
+// One animated unit as a test asks for it: what it plays, when, and what else is on it.
+struct UnitSpec {
+    std::string clip{"Wave"};
+    float time{0.5f};
+    float x{0.0f};
+    std::function<void(entt::registry&, entt::entity)> extra;
+};
+
+// A registry of units of one rig, built in the order of `specs`, each with a drawn box from -0.5 to 0.5.
+struct Crowd {
+    AnimationLibrary library;
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    uint32_t rig{0};
+
+    explicit Crowd(const std::vector<UnitSpec>& specs) {
+        rig = addRig(library);
+        for (const UnitSpec& spec : specs) {
+            const entt::entity unit = registry.create();
+            auto& animator = registry.emplace<AnimatorComponent>(unit);
+            animator.clipName = spec.clip;
+            animator.activeClip = spec.clip;
+            animator.time = spec.time;
+            registry.emplace<SkinnedMeshComponent>(unit).skeletonID = rig;
+            auto& renderable = registry.emplace<RenderableComponent>(unit);
+            renderable.localBoundsMin = glm::vec3(-0.5f);
+            renderable.localBoundsMax = glm::vec3(0.5f);
+            registry.emplace<WorldTransformComponent>(unit).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(spec.x, 0.0f, 0.0f));
+            if (spec.extra) spec.extra(registry, unit);
+            units.push_back(unit);
+        }
+    }
+
+    void pose() { AnimationSystem::EvaluatePoses(registry, library); }
+
+    const std::vector<glm::mat4>& matrices(size_t i) { return registry.get<SkinnedMeshComponent>(units[i]).jointMatrices; }
+    int32_t base(size_t i) { return registry.get<SkinnedMeshComponent>(units[i]).paletteBase; }
+};
+
+bool sameBytes(const std::vector<glm::mat4>& a, const std::vector<glm::mat4>& b) {
+    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(glm::mat4)) == 0);
+}
+
+// Each unit's slice of the gathered palette is its own matrices, byte for byte.
+bool sliceIsOwn(const std::vector<glm::mat4>& palette, int32_t base, const std::vector<glm::mat4>& own) {
+    if (base < 0 || static_cast<size_t>(base) + own.size() > palette.size()) return false;
+    return std::memcmp(palette.data() + base, own.data(), own.size() * sizeof(glm::mat4)) == 0;
+}
+
+uint32_t gather(entt::registry& registry, std::vector<glm::mat4>& palette, uint32_t capacity = 4096, uint32_t* dropped = nullptr) {
+    return AnimationSystem::GatherPalettes(registry, palette, capacity, dropped, nullptr);
+}
+
+// Three states of four units each: the unit i plays state i / 4.
+std::vector<UnitSpec> threeStates() {
+    std::vector<UnitSpec> specs;
+    for (int i = 0; i < 12; ++i) {
+        UnitSpec spec;
+        spec.clip = i / 4 == 2 ? "Twist" : "Wave";
+        spec.time = i / 4 == 1 ? 1.25f : 0.5f;
+        spec.x = static_cast<float>(i);
+        specs.push_back(spec);
+    }
+    return specs;
+}
+
 } // namespace
 
 // ResolveClip answers as FindClip does, however it got there.
@@ -110,9 +183,192 @@ static void testAResolvedSlotIsNotSearchedAgain() {
     CHECK_MSG(AnimationSystem::ResolveClip(library, none, "A") == nullptr, "no rig, no clip");
 }
 
+// The same units, the same states: with sharing three slices serve twelve units, and each slice is bit for bit what its unit is without sharing.
+static void testSharedPosesMatchTheUnsharedOnes() {
+    Crowd plain(threeStates());
+    plain.pose();
+    std::vector<glm::mat4> plainPalette;
+    CHECK_EQ(gather(plain.registry, plainPalette), 12u * kJoints);
+
+    Crowd shared(threeStates());
+    AnimationBudget::Get(shared.registry).sharePoses = true;
+    shared.pose();
+    const AnimationBudgetStats stats = AnimationBudget::Get(shared.registry).stats;
+    CHECK_EQ(stats.evaluated, 3u);
+    CHECK_EQ(stats.shared, 9u);
+
+    std::vector<glm::mat4> palette;
+    CHECK_EQ(gather(shared.registry, palette), 3u * kJoints);
+    CHECK_EQ(palette.size(), static_cast<size_t>(3u * kJoints));
+    std::set<int32_t> bases;
+    for (size_t i = 0; i < 12; ++i) {
+        bases.insert(shared.base(i));
+        CHECK_MSG(sliceIsOwn(palette, shared.base(i), plain.matrices(i)), "unit " + std::to_string(i) + " reads the pose it has alone");
+        CHECK_MSG(sameBytes(shared.matrices(i), plain.matrices(i)), "and holds it");
+        CHECK_EQ(shared.base(i), shared.base(i / 4 * 4));
+    }
+    CHECK_EQ(bases.size(), static_cast<size_t>(3));
+    // The control of this oracle: different states really are different poses.
+    CHECK(!sameBytes(plain.matrices(0), plain.matrices(4)));
+    CHECK(!sameBytes(plain.matrices(0), plain.matrices(8)));
+    // The posed bounds of a follower are the ones it has alone.
+    for (size_t i = 0; i < 12; ++i) {
+        const auto& a = plain.registry.get<RenderableComponent>(plain.units[i]);
+        const auto& b = shared.registry.get<RenderableComponent>(shared.units[i]);
+        CHECK_MSG(a.localBoundsMin == b.localBoundsMin && a.localBoundsMax == b.localBoundsMax, "bounds of unit " + std::to_string(i));
+    }
+
+    // And a registry with a default budget, or none, is served as before.
+    Crowd untouched(threeStates());
+    AnimationBudget::Get(untouched.registry);
+    untouched.pose();
+    std::vector<glm::mat4> again;
+    CHECK_EQ(gather(untouched.registry, again), 12u * kJoints);
+    CHECK(sameBytes(again, plainPalette));
+    for (size_t i = 0; i < 12; ++i) CHECK_EQ(untouched.base(i), plain.base(i));
+}
+
+// What makes a unit its own: a time a millisecond off, a cross-fade, an override, IK, a graph, the tick. An override that turns nothing does not.
+static void testWhatIsNotTheSameIsNotShared() {
+    const auto blending = [](entt::registry& registry, entt::entity unit) {
+        auto& animator = registry.get<AnimatorComponent>(unit);
+        animator.blendFromClip = "Twist";
+        animator.blendFromTime = 0.5f;
+        animator.blendTotal = 0.5f;
+        animator.blendRemaining = 0.25f;
+    };
+    const auto turned = [](entt::registry& registry, entt::entity unit) {
+        auto& override = registry.emplace<JointOverrideComponent>(unit);
+        override.count = 1;
+        override.overrides[0].joint = "joint1";
+        override.overrides[0].rotation = glm::angleAxis(0.7f, glm::vec3(1.0f, 0.0f, 0.0f));
+    };
+    const auto noOverride = [](entt::registry& registry, entt::entity unit) { registry.emplace<JointOverrideComponent>(unit); };
+    const auto ik = [](entt::registry& registry, entt::entity unit) { registry.emplace<IKComponent>(unit); };
+    const auto footIk = [](entt::registry& registry, entt::entity unit) { registry.emplace<FootIKComponent>(unit); };
+    const auto graph = [](entt::registry& registry, entt::entity unit) { registry.emplace<AnimationGraphComponent>(unit).graphPath = "no/such.graph"; };
+    const auto ticked = [](entt::registry& registry, entt::entity unit) { registry.get<AnimatorComponent>(unit).simulated = true; };
+    const auto emptyGraph = [](entt::registry& registry, entt::entity unit) { registry.emplace<AnimationGraphComponent>(unit); };
+
+    // Units 0 and 1 are a pair in the plain state; each of the others differs from them by one thing.
+    std::vector<UnitSpec> specs(11);
+    specs[2].time = 0.501f;
+    specs[3].extra = blending;
+    specs[4].extra = turned;
+    specs[5].extra = noOverride;
+    specs[6].extra = ik;
+    specs[7].extra = footIk;
+    specs[8].extra = graph;
+    specs[9].extra = ticked;
+    specs[10].extra = emptyGraph;
+
+    Crowd plain(specs);
+    plain.pose();
+    Crowd shared(specs);
+    AnimationBudget::Get(shared.registry).sharePoses = true;
+    shared.pose();
+    std::vector<glm::mat4> palette;
+    gather(shared.registry, palette);
+
+    for (size_t i = 0; i < specs.size(); ++i) {
+        CHECK_MSG(sliceIsOwn(palette, shared.base(i), plain.matrices(i)), "unit " + std::to_string(i) + " reads its own pose");
+    }
+    // The pair and the two that change nothing (an override of count 0, a graph with no path) are one slot; each of the rest is its own.
+    CHECK_EQ(shared.base(1), shared.base(0));
+    CHECK_EQ(shared.base(5), shared.base(0));
+    CHECK_EQ(shared.base(10), shared.base(0));
+    std::set<int32_t> own;
+    for (const size_t i : {size_t{2}, size_t{3}, size_t{4}, size_t{6}, size_t{7}, size_t{8}, size_t{9}}) {
+        CHECK_MSG(shared.base(i) != shared.base(0), "unit " + std::to_string(i) + " has its own slot");
+        own.insert(shared.base(i));
+    }
+    CHECK_EQ(own.size(), static_cast<size_t>(7));
+}
+
+// A shared palette fits where twelve slices did not; a group that does not fit drops each of its members, and a group is counted once when choosing.
+static void testASharedCrowdAndTheCapacity() {
+    Crowd plain(threeStates());
+    plain.pose();
+    std::vector<glm::mat4> palette;
+    uint32_t dropped = 99;
+    CHECK_EQ(gather(plain.registry, palette, 3u * kJoints, &dropped), 3u * kJoints);
+    CHECK_EQ(dropped, 9u);
+
+    Crowd shared(threeStates());
+    AnimationBudget::Get(shared.registry).sharePoses = true;
+    shared.pose();
+    CHECK_EQ(gather(shared.registry, palette, 3u * kJoints, &dropped), 3u * kJoints);
+    CHECK_EQ(dropped, 0u);
+    CHECK_EQ(gather(shared.registry, palette, 2u * kJoints, &dropped), 2u * kJoints);
+    CHECK_EQ(dropped, 4u);
+    uint32_t unserved = 0;
+    for (size_t i = 0; i < 12; ++i) unserved += shared.base(i) < 0 ? 1u : 0u;
+    CHECK_EQ(unserved, 4u);
+
+    // A view that sees only some of them does not change who is served when every group fits: demand is the groups', not the units'.
+    std::vector<UnitSpec> specs = threeStates();
+    for (size_t i = 8; i < 12; ++i) specs[i].x = 1000.0f;   // state C is behind the camera's edge
+    Crowd far(specs);
+    AnimationBudget::Get(far.registry).sharePoses = true;
+    far.pose();
+    const Frustum view = Frustum::FromMatrix(glm::ortho(-20.0f, 20.0f, -20.0f, 20.0f, -20.0f, 20.0f));
+    std::vector<glm::mat4> unseen;
+    gather(far.registry, unseen, 3u * kJoints);
+    std::vector<int32_t> without;
+    for (size_t i = 0; i < 12; ++i) without.push_back(far.base(i));
+    AnimationSystem::GatherPalettes(far.registry, unseen, 3u * kJoints, &dropped, &view);
+    CHECK_EQ(dropped, 0u);
+    for (size_t i = 0; i < 12; ++i) CHECK_EQ(far.base(i), without[i]);
+    // The control: when the groups do not fit, the view does decide.
+    AnimationSystem::GatherPalettes(far.registry, unseen, 2u * kJoints, &dropped, &view);
+    CHECK_EQ(far.base(8), -1);
+    CHECK(far.base(0) >= 0 && far.base(4) >= 0);
+}
+
+// Groups are the pass's: one that is not shared any more is not, and matrices written over after the pass are drawn as written.
+static void testGroupsDoNotOutliveThePass() {
+    Crowd crowd(threeStates());
+    AnimationBudget& budget = AnimationBudget::Get(crowd.registry);
+    budget.sharePoses = true;
+    crowd.pose();
+    std::vector<glm::mat4> palette;
+    CHECK_EQ(gather(crowd.registry, palette), 3u * kJoints);
+
+    // A layer writes over one unit's matrices after the pass: it keeps a slot of its own, with what was written.
+    auto& written = crowd.registry.get<SkinnedMeshComponent>(crowd.units[1]).jointMatrices;
+    written[0][3][0] += 1.0f;
+    const std::vector<glm::mat4> copy = written;
+    CHECK_EQ(gather(crowd.registry, palette), 4u * kJoints);
+    CHECK(sliceIsOwn(palette, crowd.base(1), copy));
+    CHECK(crowd.base(1) != crowd.base(0));
+
+    budget.sharePoses = false;
+    crowd.pose();
+    CHECK_EQ(gather(crowd.registry, palette), 12u * kJoints);
+    CHECK_EQ(budget.stats.shared, 0u);
+
+    // A unit that stops being shareable leaves its group: here the one the gather meets first (the last made) starts to blend, and the other two still share.
+    Crowd three(std::vector<UnitSpec>(3));
+    AnimationBudget& small = AnimationBudget::Get(three.registry);
+    small.sharePoses = true;
+    three.pose();
+    CHECK_EQ(gather(three.registry, palette), kJoints);
+    auto& animator = three.registry.get<AnimatorComponent>(three.units[2]);
+    animator.blendFromClip = "Twist";
+    animator.blendTotal = 0.5f;
+    animator.blendRemaining = 0.25f;
+    three.pose();
+    CHECK_EQ(gather(three.registry, palette), 2u * kJoints);
+    CHECK_EQ(three.base(0), three.base(1));
+}
+
 void runTests() {
     testAClipSlotAnswersAsTheSearchDoes();
     testAResolvedSlotIsNotSearchedAgain();
+    testSharedPosesMatchTheUnsharedOnes();
+    testWhatIsNotTheSameIsNotShared();
+    testASharedCrowdAndTheCapacity();
+    testGroupsDoNotOutliveThePass();
 }
 
 TEST_MAIN("test_animbudget", 1)

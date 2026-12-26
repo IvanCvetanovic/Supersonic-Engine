@@ -1,4 +1,5 @@
 #include "core/Activation.hpp"
+#include "core/AnimationBudget.hpp"
 #include "core/AnimationEvents.hpp"
 #include "core/AnimationGraphSystem.hpp"
 #include "core/AnimationSystem.hpp"
@@ -13,7 +14,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -558,29 +561,14 @@ bool poseByGraph(entt::registry& registry, const AnimationLibrary& library, Anim
     return true;
 }
 
-// What follows sampling, for a clip's pose and a graph's: the overrides, the palette and the bounds that hold the posed mesh.
-void finishPose(entt::registry& registry, const AnimationLibrary& library, entt::entity entity, const Skeleton& skeleton, SkinnedMeshComponent& skin,
-                std::vector<JointPose>& pose, std::vector<glm::mat4>& locals, SimCounts* sim) {
-    // A layer's joint rotations (HK2), over the clip and its cross-fade and before anything reads the pose: the palette, the sockets
-    // and the bounds below follow. An entity with none takes the path it always did (one try_get).
-    if (const auto* turned = registry.try_get<JointOverrideComponent>(entity)) {
-        applyOverrides(registry, entity, *turned, skeleton, skin.skeletonID, library.GenerationOf(skin.skeletonID), pose);
-    }
-
-    // Inverse kinematics (HP6), over the clip and the overrides: a hand on a rail, feet on a step. The picture's alone.
-    if (registry.any_of<IKComponent, FootIKComponent>(entity)) InverseKinematics::Apply(registry, entity, skeleton, pose, &library);
-
-    AnimationSystem::PoseToLocals(pose, locals);
-    AnimationSystem::ComposePose(skeleton, locals, skin.jointMatrices);
-    if (sim) ++sim->posesEvaluated;
-
-    // Widen the render bounds to the posed extent.
-    //
-    // Culling reads RenderableComponent's local bounds, which SyncResources
-    // refreshes from the STATIC mesh - the bind pose. An arm raised above
-    // that box makes the whole character disappear the moment the bind-pose
-    // AABB leaves the frustum, which is the exact failure the frustum tests
-    // exist to prevent, arriving through a different door.
+// Widen the render bounds to the posed extent.
+//
+// Culling reads RenderableComponent's local bounds, which SyncResources
+// refreshes from the STATIC mesh - the bind pose. An arm raised above
+// that box makes the whole character disappear the moment the bind-pose
+// AABB leaves the frustum, which is the exact failure the frustum tests
+// exist to prevent, arriving through a different door.
+void widenPosedBounds(entt::registry& registry, entt::entity entity, SkinnedMeshComponent& skin) {
     if (auto* renderable = registry.try_get<RenderableComponent>(entity)) {
         // Captured once, and every union goes against the captured value
         // rather than the widened one - so calling this twice in a frame, or
@@ -622,6 +610,48 @@ void finishPose(entt::registry& registry, const AnimationLibrary& library, entt:
             renderable->localBoundsMax = glm::max(bindMax, posedMax);
         }
     }
+}
+
+// What makes two units' poses one (HS14): the clip (which names the rig) and the exact time it is sampled at.
+struct PoseKey {
+    const AnimationClip* clip{nullptr};
+    uint32_t time{0};
+    bool operator==(const PoseKey& other) const = default;
+};
+struct PoseKeyHash {
+    size_t operator()(const PoseKey& key) const {
+        return std::hash<const void*>{}(key.clip) ^ (static_cast<size_t>(key.time) * 0x9E3779B97F4A7C15ull);
+    }
+};
+// The first unit of a key, which the rest copy, and the group they are all in (1 and up; 0 is a unit on its own).
+struct SharedPose {
+    entt::entity source{entt::null};
+    uint32_t group{0};
+};
+
+// Whether something on the entity makes its pose its own, whatever its clip and time are.
+bool posedByItself(entt::registry& registry, entt::entity entity) {
+    if (const auto* turned = registry.try_get<JointOverrideComponent>(entity); turned && turned->count > 0) return true;
+    return registry.any_of<IKComponent, FootIKComponent>(entity);
+}
+
+// What follows sampling, for a clip's pose and a graph's: the overrides, the palette and the bounds that hold the posed mesh.
+void finishPose(entt::registry& registry, const AnimationLibrary& library, entt::entity entity, const Skeleton& skeleton, SkinnedMeshComponent& skin,
+                std::vector<JointPose>& pose, std::vector<glm::mat4>& locals, SimCounts* sim) {
+    // A layer's joint rotations (HK2), over the clip and its cross-fade and before anything reads the pose: the palette, the sockets
+    // and the bounds below follow. An entity with none takes the path it always did (one try_get).
+    if (const auto* turned = registry.try_get<JointOverrideComponent>(entity)) {
+        applyOverrides(registry, entity, *turned, skeleton, skin.skeletonID, library.GenerationOf(skin.skeletonID), pose);
+    }
+
+    // Inverse kinematics (HP6), over the clip and the overrides: a hand on a rail, feet on a step. The picture's alone.
+    if (registry.any_of<IKComponent, FootIKComponent>(entity)) InverseKinematics::Apply(registry, entity, skeleton, pose, &library);
+
+    AnimationSystem::PoseToLocals(pose, locals);
+    AnimationSystem::ComposePose(skeleton, locals, skin.jointMatrices);
+    if (sim) ++sim->posesEvaluated;
+
+    widenPosedBounds(registry, entity, skin);
 }
 
 } // namespace
@@ -785,6 +815,17 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         });
     }
 
+    // The crowd's budget (HS14). The groups are this pass's: whatever the last one left is taken off first.
+    AnimationBudget* const budget = registry.ctx().find<AnimationBudget>();
+    if (budget != nullptr) {
+        budget->stats = {};
+        for (auto [entity, skin] : registry.view<SkinnedMeshComponent>().each()) {
+            if (skin.poseGroup != 0) skin.poseGroup = 0;
+        }
+    }
+    const bool share = budget != nullptr && budget->sharePoses;
+    std::unordered_map<PoseKey, SharedPose, PoseKeyHash> groups;
+
     for (auto entity : registry.view<AnimatorComponent, SkinnedMeshComponent>()) {
         // Nothing is drawn from a switched-off model, so no pose is built for it.
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
@@ -797,6 +838,7 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         if (AnimationGraphComponent* driven = drivenByGraph(registry, entity)) {
             if (poseByGraph(registry, library, *driven, skin.skeletonID, *skeleton, animator.simulated, alpha, pose)) {
                 finishPose(registry, library, entity, *skeleton, skin, pose, locals, sim);
+                if (budget != nullptr) ++budget->stats.evaluated;
             } else {
                 skin.jointMatrices.assign(skeleton->joints.size(), glm::mat4(1.0f));
             }
@@ -837,6 +879,20 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
             at = SimAnimationSystem::RenderAt(animator, tickState, clip->duration, fading != nullptr ? fading->duration : 0.0f, alpha);
         }
 
+        // Another unit that samples this clip at this very time has the same pose: copy it and stop.
+        if (share && !onTick && !(at.remaining > 0.0f && animator.blendTotal > 0.0f) && !posedByItself(registry, entity)) {
+            const auto [found, first] = groups.try_emplace(PoseKey{clip, std::bit_cast<uint32_t>(at.time)}, SharedPose{entity, 0});
+            if (!first) {
+                skin.jointMatrices = registry.get<SkinnedMeshComponent>(found->second.source).jointMatrices;
+                widenPosedBounds(registry, entity, skin);
+                skin.poseGroup = found->second.group;
+                ++budget->stats.shared;
+                continue;
+            }
+            found->second.group = static_cast<uint32_t>(groups.size());
+            skin.poseGroup = found->second.group;
+        }
+
         if (onTick) SamplePoseDet(*skeleton, *clip, at.time, pose);
         else SamplePose(*skeleton, *clip, at.time, pose);
         // A clip whose root moves its body (HP6) is drawn in place: the body has been moved by it.
@@ -860,6 +916,7 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         }
 
         finishPose(registry, library, entity, *skeleton, skin, pose, locals, sim);
+        if (budget != nullptr) ++budget->stats.evaluated;
     }
 }
 
@@ -883,6 +940,11 @@ uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
         return state != nullptr && state->Current() != nullptr && state->Current()->unskinned;
     };
 
+    // Units of one pose group (HS14) read one slice: the first of a group that is served is the one the rest copy the base of.
+    const AnimationBudget* const budget = registry.ctx().find<AnimationBudget>();
+    const bool share = budget != nullptr && budget->sharePoses;
+    std::vector<entt::entity> groupSource;
+
     const auto serve = [&](entt::entity entity) {
         auto& skin = view.get<SkinnedMeshComponent>(entity);
         const auto count = static_cast<uint32_t>(skin.jointMatrices.size());
@@ -892,6 +954,23 @@ uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
         if ((anyInactive && !Activation::IsActive(registry, entity)) || rigid(entity)) {
             skin.paletteBase = -1;
             return;
+        }
+
+        const uint32_t group = share ? skin.poseGroup : 0u;
+        if (group != 0) {
+            if (group >= groupSource.size()) groupSource.resize(group + 1, entt::null);
+            if (groupSource[group] == entt::null) {
+                groupSource[group] = entity;
+            } else {
+                const auto& source = view.get<SkinnedMeshComponent>(groupSource[group]);
+                // Byte for byte, so that a unit written over after the pose pass (a layer) is drawn as it was written, in a slot of its own.
+                if (source.jointMatrices.size() == count &&
+                    std::memcmp(source.jointMatrices.data(), skin.jointMatrices.data(), count * sizeof(glm::mat4)) == 0) {
+                    skin.paletteBase = source.paletteBase;
+                    if (skin.paletteBase < 0 && count != 0) ++leftOut;
+                    return;
+                }
+            }
         }
 
         if (count == 0 || written + count > capacity) {
@@ -913,9 +992,17 @@ uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
     bool choose = false;
     if (priority != nullptr) {
         uint64_t demand = 0;
+        std::vector<bool> counted;
         for (auto entity : view) {
             if ((anyInactive && !Activation::IsActive(registry, entity)) || rigid(entity)) continue;
-            demand += view.get<SkinnedMeshComponent>(entity).jointMatrices.size();
+            const auto& skin = view.get<SkinnedMeshComponent>(entity);
+            // A pose group takes one slice, so it is asked for once.
+            if (share && skin.poseGroup != 0) {
+                if (skin.poseGroup >= counted.size()) counted.resize(skin.poseGroup + 1, false);
+                if (counted[skin.poseGroup]) continue;
+                counted[skin.poseGroup] = true;
+            }
+            demand += skin.jointMatrices.size();
         }
         choose = demand > capacity;
     }
