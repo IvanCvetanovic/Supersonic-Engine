@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-133%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-134%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -666,7 +666,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-133 suites, each a plain executable with no test framework behind it —
+134 suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -866,6 +866,7 @@ verified by a screenshot of geometry it never touched.
 | `test_turnsession` | The lockstep session layer (HS16). The agreed drop of a player in `Net::LockstepSession` over a network the test cuts: a silent player taken out for every peer at one tick with the ticks some lacked relayed to them (with the host as the one that lacked them), who may ask, a dropped player told, one that never spoke, two silent at once, and the sync packet's drop section with its one encoding; the session's own commands (pause, speed, seed, drop) and what they do to the registry; the turn packet cut into ticks; two to four hosts in lockstep by turns over bad links with the same hash at every turn and commands carried out two turns after they were said, a withheld packet stalling the others at a turn and naming who holds it, what a peer may not say, a turn that is too full; pause, resume, speed and the input delay taking effect at the same tick on every peer, the host's seed reaching all, and a lone host playing a match back from its command log; the state hashes exchanged, peers that agree left alone, and a changed state stopping every peer at one turn with dumps that name the field, or (with no exchange) stopping nothing; a player that goes silent dropped by its time or by the host, at one turn on every peer, its units removed or played by the game as the policy says, the drop in the command log; the session's terms as one number that the handshake turns a differing joiner away by, and a scene file hashed by its content |
 | `test_formations` | Formations (HS7, `core/Formations.hpp`): the slot tables of the line, column, box, wedge, circle and custom shapes against numbers worked out by hand; groups and members by stable id, nearest-first slots for a small group and rank by rank for a large one with no crossing, kept until the heading turns past a threshold; the leader that goes at the slowest member's pace down a flow field or a path, members arriving in their slots, a blocked slot moved to the nearest open cell, a gap in a wall; breaking, reforming and a member another order takes out of the group; a game's own command; two formations passing each other with a crowd; the state in the hash and a runtime checkpoint bit for bit; a 10,000-tick run twice and with the entities made backwards |
 | `test_ai` | Unit AI (HS8, `core/AiBrain.hpp`): the brain files (a behaviour tree or a state machine with a typed blackboard) read with every refusal naming its line, and the fingerprint that changes with anything a run depends on; the game's leaf registry; agents by stable id, the think schedule (phase, cap, longest waiting first, nobody starved at 5,000) and the typed blackboards; every tree node and the state machine against hand-written traces, the running nodes staying a path; what a leaf may touch (the spatial index, its own random stream, commands to `OrderSystem`), a leaf removed and registered again, a brain loaded again; the state as canonical bytes (every truncation and byte change refused or carried exactly) and in the state hash; a runtime checkpoint and a recorded run through `SimulationHost`; a pinned 50,000-tick run of 32 units |
+| `test_aidebug` | AI debugging (HS9, `core/AiTrace.hpp`, `core/AiDebug.hpp`): the history of the watched agents, think by think (tree nodes, reactive aborts, state transitions and hooks, blackboard changes from both sides, commands), the ring, its forgetting on a reload or restore |
 
 Every suite is a regression test for a bug that actually happened. The header
 comment on each one says which.

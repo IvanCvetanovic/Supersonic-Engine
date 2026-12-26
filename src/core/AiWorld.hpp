@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/AiBrain.hpp"
+#include "core/AiTrace.hpp"
 #include "core/Commands.hpp"
 #include "core/EntityIds.hpp"
 
@@ -12,6 +13,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // UNIT AI, THE RUNNING HALF (card HS8): the agents, their blackboards and what their brains (core/AiBrain.hpp) have got to, and who thinks on which tick.
@@ -40,6 +42,23 @@ struct AiSettings {
 struct AiInputs {
     const SpatialIndex* spatial{nullptr};
     std::vector<Command>* commands{nullptr};   // appended to; hand them to OrderSystem::Update with the tick's other commands
+};
+
+// One agent as it stands, for a debugger (core/AiDebug.hpp): a copy, except `data` and `brainName`, which hold until the next LoadBrain.
+struct AiAgentView {
+    uint64_t id{0};
+    uint16_t brain{0};
+    std::string_view brainName;
+    const AiBrain* data{nullptr};
+    bool resolved{true};        // false: the brain names a leaf the registry has not, and its agents are not run
+    uint32_t period{1};
+    bool waiting{false};        // due and held back by the cap
+    AiStatus status{AiStatus::Idle};
+    bool entered{false};        // a state machine has entered its initial state
+    uint16_t state{0};
+    uint64_t enteredAt{0};
+    std::vector<AiStatus> nodes;   // a tree's, by node
+    std::vector<AiCell> values;    // the blackboard, by the brain's key (AiBrain::keys)
 };
 
 struct AiReport {
@@ -109,6 +128,7 @@ private:
     entt::entity m_entity{};
     const AiInputs* m_inputs{nullptr};
     const AiLeafRef* m_leaf{nullptr};
+    AiTraceThink* m_record{nullptr};   // set when the agent's history is kept
     bool m_entering{false};
     uint64_t m_stateTicks{0};
 };
@@ -142,6 +162,20 @@ public:
     AiStatus Status(uint64_t id) const;
     AiStatus NodeStatus(uint64_t id, size_t node) const;          // Idle for a state machine or past the end
     std::string_view StateName(uint64_t id) const;                // "" for a tree, or before the first think
+
+    // ---- debugging (card HS9) ----------------------------------------------------------------------------------------------------------------
+
+    // The history of the watched agents. Debug only: the world fills it at a think and nothing reads it back; it is in no checkpoint and no hash.
+    // Clear and a successful Decode empty the histories and keep the watches; loading a brain again empties its agents' histories.
+    AiTrace& Trace() { return m_trace; }
+    const AiTrace& Trace() const { return m_trace; }
+
+    bool Inspect(uint64_t id, AiAgentView& out) const;              // false for no such agent
+    const AiBrain* BrainData(uint16_t index) const;                 // null past the end
+    std::string_view BrainName(uint16_t index) const;               // "" past the end
+
+    // Every world published in the registry (Publish), by name.
+    static std::vector<std::pair<std::string, AiWorld*>> Published(const entt::registry& registry);
 
     // ---- blackboards ----------------------------------------------------------------------------------------------------------------------
 
@@ -243,6 +277,9 @@ private:
     std::map<std::string, AiKey, std::less<>> m_keys;
     std::vector<Agent> m_agents;             // ascending id
     std::vector<size_t> m_scratch;           // Update's, kept for its capacity
+    AiTrace m_trace;                         // debug only: never state
+    AiTraceThink m_recording;                // the think being recorded, and the agent's values before it
+    std::vector<AiCell> m_before;
     uint64_t m_tick{0};
     uint32_t m_sequence{0};                   // the next command's
     bool m_updating{false};

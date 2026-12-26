@@ -859,3 +859,5 @@ set_tests_properties(test_formations PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_
 # WORKING_DIRECTORY: it loads tests/fixtures/ai/guard.aibrain, and its replay and checkpoint cases the built-in input bindings from the repository.
 add_engine_test(test_ai)
 set_tests_properties(test_ai PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# AI debugging (HS9): the think history, its text, the overlay, the panel and the proof that none of it moves the simulation. CPU only.
+add_engine_test(test_aidebug)

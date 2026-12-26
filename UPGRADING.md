@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Seeing what an AI agent is thinking: trace, overlay and editor panel (HS9)    the commits that carry this entry, 26 December 2026
+Level:      Additive: debug tooling; a menu entry and a `--debug-draw` word
+Changed:    `core/AiTrace.hpp` and `AiWorld::Trace()` keep a history of watched agents; `AiWorld` gained `Inspect`, `BrainData`, `BrainName` and `Published`. `core/AiDebug.hpp` writes an agent or every history as text, draws an overlay and makes labels. `--debug-draw` takes `ai` (and `all` includes it), a `--frames` run with it prints an "AI lines" row in its `[DebugDraw]` block, and the editor has View > Debug Draw > AI agents and Window > AI Debugger. `DebugDrawSettings` (`ai`), `DebugDrawStats` (`aiLines`, in `TotalLines`), `DebugDrawPalette` (seven colours) and `LaunchOptions` (`debugDrawAi`) gained members at their ends; `CrowdStore` gained `Key(slot)` and `Preferred(slot)`.
+Affects:    Nothing unless asked: no component, no file format, no tick step, no plugin ABI, and none of it is hashed or saved. A script that reads the `[DebugDraw]` block of an `--debug-draw all` run sees one more row, whose value is 0 without a published AI world.
+To do:      Nothing. To see agents, a game publishes its `AiWorld` (`AiWorld::Publish`) as the hash already asks.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     `--debug-draw ai`, the two menu entries; off by default.
+Verified:   `test_aidebug`, `test_launchoptions`, `test_debugdraw`. No game suite run.
+
 ### Unit AI: brain files, a leaf registry and a think schedule (HS8)    the commits that carry this entry, 26 December 2026
 Level:      Additive: two new headers and an asset type
 Changed:    `core/AiBrain.hpp` reads a `.aibrain` JSON file (a behaviour tree or a state machine with a typed blackboard and a think period) and refuses a bad one naming its line; `AiLeafRegistry` holds a game's leaves, plain C++ functions, by name. `core/AiWorld.hpp` is the running half a game owns: `Add` makes an entity an agent of a brain, and `Update`, once a tick, lets every agent that is due think, on its own phase, up to a cap with a carry-over queue, with a typed blackboard each. A tree has `Sequence`, `Selector` (each with `Reactive`), `Parallel`, `Inverter`, `Repeater`, `Cooldown`, `Wait`, `Condition` and `Action`; a state machine enters, updates and exits with at most one transition a think. A leaf is handed an `AiContext`: its own position and another's, who is near (from the `SpatialIndex` the game passes to `Update`), its own random stream (S8) and `Issue`, which appends a `Command` for itself to the vector the game passes on to `OrderSystem::Update`. A game that wants the agents in the state hash and in Runtime saves calls `AiWorld::RegisterContributor(name)` once and `AiWorld::Publish(registry, name, &world)`, and `Clear`s the world when it replaces its scene; a checkpoint is refused when a brain it names has changed.
