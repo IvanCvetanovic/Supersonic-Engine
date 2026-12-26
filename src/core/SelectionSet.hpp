@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <optional>
 #include <span>
 #include <vector>
 
@@ -25,8 +24,8 @@ namespace Supersonic {
 // state hash from presentation code. A game whose units come from the engine's own creation paths has ids already.
 //
 // AN ID IS PER LOAD. A replace or switch load, a Stop, an undo and a restore bump SceneGeneration and may give the same
-// number to another unit, so a set remembers the generation its ids were taken in and drops them when a call with the
-// registry sees another one (units a Switch carried over included). An additive load keeps every id and the set with it.
+// number to another unit, so a set remembers the generation each of its ids was taken in and drops those of another one when a
+// call with the registry sees it (units a Switch carried over included). An additive load keeps every id and the set with it.
 
 // What Prune takes out besides the destroyed (namespace scope: a default argument of the class's own member cannot use a
 // nested struct with member initializers on GCC and Clang).
@@ -49,8 +48,10 @@ public:
 
     void Clear();
 
-    // By id, for a caller that has them (a command log, a network message). The ids are the caller's own statement about the
-    // current scene: Replace forgets the generation, so the next call with a registry adopts the one it sees.
+    // By id, for a caller that has them (a command log, a network message). An id given here is the caller's own statement about the
+    // current scene: it has no generation until the next call with a registry, which adopts it into the scene it sees, also when the
+    // set still holds ids of a scene since replaced (which go) and when the id is one of those (which stays). Remove and Toggle cannot
+    // tell an old id from a new one of the same number: call Prune after a load before toggling by id.
     void Replace(std::span<const Id> ids);
     bool Add(Id id);      // false, unchanged, when it is already in or is kNone
     void Add(std::span<const Id> ids);
@@ -63,7 +64,7 @@ public:
     // True when the entity is selected afterwards; a refused one changes nothing.
     bool ToggleEntity(const entt::registry& registry, entt::entity entity);
 
-    // Appends the live entities of the ids, in id order. Nothing when the ids are from another scene.
+    // Appends the live entities of the ids, in id order. Ids of another scene give nothing.
     void Entities(const entt::registry& registry, std::vector<entt::entity>& out) const;
 
     // Drops what is destroyed, what the rules refuse, and everything when the scene was replaced. Returns how many ids went.
@@ -72,12 +73,16 @@ public:
 private:
     friend class ControlGroups;
 
-    // Adopts the registry's scene generation, emptying a set whose ids belong to another.
+    // The stamp of an id given by id since the last call with a registry: no scene yet.
+    static constexpr std::uint64_t kUnstamped = ~std::uint64_t{0};
+
+    // Drops the ids of a scene that was replaced and stamps the rest with the registry's scene generation.
     void sync(const entt::registry& registry);
-    bool stale(const entt::registry& registry) const;
+    // Adds `id` (not kNone) with `scene`, or gives an id already in that scene. True when it was not in.
+    bool insert(Id id, std::uint64_t scene);
 
     std::vector<Id> m_ids;
-    std::optional<std::uint64_t> m_generation;
+    std::vector<std::uint64_t> m_scenes;   // for each of m_ids
 };
 
 // Ten numbered groups (the number keys of an RTS). Which key does what (assign, append, recall, recall-and-add) is the game's.
@@ -91,8 +96,9 @@ public:
     // The group itself; an empty set for a slot out of range.
     const SelectionSet& Get(int slot) const;
 
-    // Makes `into` the group and returns true. A slot that is out of range or empty returns false and leaves `into` alone.
-    bool Recall(int slot, SelectionSet& into) const;
+    // Makes `into` the group, without the ids of a scene since replaced, and returns true. A slot that is out of range, empty or
+    // holds nothing of the scene there is returns false and leaves `into` alone. Destroyed units are Prune's business.
+    bool Recall(int slot, const entt::registry& registry, SelectionSet& into) const;
 
     // Prunes every group; returns how many ids went in all.
     std::size_t Prune(const entt::registry& registry, const SelectionPruneRules& rules = SelectionPruneRules{});

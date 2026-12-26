@@ -274,13 +274,13 @@ Verified:   `test_selection` (hand cases; a brute force with its own projection 
 
 ### A selection set and control groups (HS11)    the commit that carries this entry, 25 December 2026
 Level:      Additive: new classes
-Changed:    `SelectionSet` (`core/SelectionSet.hpp`) holds the selected units as sorted stable ids and `ControlGroups` ten of them. Ids are read and never made. `Prune` drops what is destroyed or switched off and empties a set whose scene was replaced. Local presentation state: not a component, not saved, not hashed, not read by the simulation.
+Changed:    `SelectionSet` (`core/SelectionSet.hpp`) holds the selected units as sorted stable ids and `ControlGroups` ten of them. Ids are read and never made. `Prune` drops what is destroyed or switched off and empties a set whose scene was replaced; an id given by id after the load stays. `ControlGroups::Recall` takes the registry and recalls nothing from a scene that is gone. Local presentation state: not a component, not saved, not hashed, not read by the simulation.
 Affects:    Nothing that does not use it.
 To do:      Nothing.
 Fallout:    none. No pinned value moves.
 Migrator:   none.
 Switch:     none needed.
-Verified:   `test_selection` (the sorted set, no id minted and the state hash unchanged, pruning, the scene replaced and added to, the ten groups). No game suite run.
+Verified:   `test_selection` (the sorted set, no id minted and the state hash unchanged, pruning, the scene replaced and added to, ids given by id after a load, the ten groups). No game suite run.
 
 ### A strategy camera driven once a frame (HS19)    the commit that carries this entry, 25 December 2026
 Level:      Additive: new class

@@ -212,6 +212,81 @@ void testASceneReplacedEmptiesTheSelection() {
     checkIds(set, {idA}, "nor a toggle");
 }
 
+// By id (a command log, a network message) after a replacing load: the id given is a statement about the scene there is now, so it is not to be dropped with the old scene's ids
+// that the set still holds, and a control group gives nothing back from a scene that is gone.
+void testByIdAndGroupsAfterASceneReplaced() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const Id idA = EntityIds::Of(registry, unit(registry));
+    const Id idB = EntityIds::Of(registry, unit(registry));
+    const std::string scene = SceneSerializer::SerializeToString(registry);
+    const auto find = [&](Id id) { return EntityIds::Find(registry, id); };
+    const auto entitiesOf = [&](const SelectionSet& set) {
+        std::vector<entt::entity> out;
+        set.Entities(registry, out);
+        return out;
+    };
+    const auto reload = [&] { CHECK(SceneSerializer::DeserializeFromString(registry, scene).ok); };
+
+    // Added by id to a set that still holds the old scene's ids.
+    SelectionSet set;
+    set.ReplaceEntities(registry, std::vector<entt::entity>{find(idA)});
+    reload();
+    CHECK(set.Add(idB));
+    CHECK(entitiesOf(set) == std::vector<entt::entity>{find(idB)});
+    CHECK_EQ(set.Prune(registry), size_t{1});
+    checkIds(set, {idB}, "the id added after the load stays, the old scene's goes");
+
+    // The same through Toggle, and for a number the old ids already held: the caller's word is for the scene there is now.
+    reload();
+    CHECK(set.Toggle(idA));
+    CHECK_EQ(set.Prune(registry), size_t{1});
+    checkIds(set, {idA}, "toggled in after a load");
+    reload();
+    CHECK(!set.Add(idA));
+    CHECK_EQ(set.Prune(registry), size_t{0});
+    checkIds(set, {idA}, "given again after a load");
+
+    // Emptied by hand, then filled by id: nothing of the old scene is left to remember.
+    reload();
+    CHECK(set.Remove(idA));
+    CHECK(set.Add(idA));
+    CHECK_EQ(entitiesOf(set).size(), size_t{1});
+    CHECK_EQ(set.Prune(registry), size_t{0});
+    CHECK_EQ(set.Size(), size_t{1});
+
+    // A group taken before the load is not recalled over a selection made after it.
+    ControlGroups groups;
+    set.ReplaceEntities(registry, std::vector<entt::entity>{find(idA)});
+    groups.Assign(1, set);
+    reload();
+    SelectionSet current;
+    current.ReplaceEntities(registry, std::vector<entt::entity>{find(idB)});
+    CHECK_MSG(!groups.Recall(1, registry, current), "a group from the scene before is nothing to recall");
+    checkIds(current, {idB}, "and the selection is left alone");
+    CHECK_EQ(entitiesOf(current).size(), size_t{1});
+
+    // An id-built selection appended to it brings its ids and not the old ones.
+    SelectionSet byId;
+    byId.Replace(std::vector<Id>{idB});
+    groups.Append(1, byId);
+    CHECK(groups.Recall(1, registry, current));
+    checkIds(current, {idB}, "the appended id, not the group's old one");
+    CHECK_EQ(groups.Prune(registry), size_t{1});
+    checkIds(groups.Get(1), {idB}, "the group as pruned");
+
+    // A group of ids never seen by a registry takes the scene of the first selection of entities appended to it, and goes with that scene.
+    groups.Clear();
+    byId.Replace(std::vector<Id>{idA});
+    groups.Assign(2, byId);
+    set.ReplaceEntities(registry, std::vector<entt::entity>{find(idB)});
+    groups.Append(2, set);
+    checkIds(groups.Get(2), {idA, idB}, "ids and entities together");
+    reload();
+    CHECK(!groups.Recall(2, registry, current));
+    CHECK_EQ(groups.Prune(registry), size_t{2});
+}
+
 void testControlGroups() {
     entt::registry registry;
     EntityIds::Attach(registry);
@@ -236,17 +311,17 @@ void testControlGroups() {
     checkIds(groups.Get(2), {idC}, "append to an empty group");
 
     SelectionSet recalled;
-    CHECK(groups.Recall(1, recalled));
+    CHECK(groups.Recall(1, registry, recalled));
     checkIds(recalled, {idA, idB, idC}, "recall");
-    CHECK(!groups.Recall(3, recalled));
+    CHECK(!groups.Recall(3, registry, recalled));
     CHECK_EQ(recalled.Size(), size_t{3});   // an empty group leaves the selection alone
 
     groups.Assign(-1, selection);
     groups.Assign(ControlGroups::kSlots, selection);
     groups.Append(-1, selection);
     groups.Append(10, selection);
-    CHECK(!groups.Recall(-1, recalled));
-    CHECK(!groups.Recall(10, recalled));
+    CHECK(!groups.Recall(-1, registry, recalled));
+    CHECK(!groups.Recall(10, registry, recalled));
     CHECK(groups.Get(-1).Empty() && groups.Get(10).Empty() && groups.Get(9).Empty());
     groups.Assign(9, selection);
     checkIds(groups.Get(9), {idC}, "the last slot");
@@ -1203,6 +1278,7 @@ void runTests() {
     testPruneDropsTheDead();
     testASceneReplacedEmptiesTheSelection();
     testControlGroups();
+    testByIdAndGroupsAfterASceneReplaced();
     testAClickByHand();
     testFeetAndPoints();
     testMaskAndAccept();
