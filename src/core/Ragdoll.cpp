@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <system_error>
+#include <string_view>
+#include <unordered_map>
 #include <fstream>
 #include <filesystem>
 #include <cmath>
@@ -85,6 +87,18 @@ std::vector<glm::mat4> RestMatrices(const Skeleton& skeleton) {
     return globals;
 }
 
+std::vector<std::string> JointKeys(const Skeleton& skeleton) {
+    std::unordered_map<std::string_view, std::size_t> uses;
+    for (const Joint& joint : skeleton.joints) ++uses[joint.name];
+    std::vector<std::string> keys;
+    keys.reserve(skeleton.joints.size());
+    for (std::size_t i = 0; i < skeleton.joints.size(); ++i) {
+        const std::string& name = skeleton.joints[i].name;
+        keys.push_back(!name.empty() && uses[name] == 1 ? name : name + "#" + std::to_string(i));
+    }
+    return keys;
+}
+
 RagdollDefinition Generate(const Skeleton& skeleton, const RagdollGenerateOptions& options) {
     RagdollDefinition definition;
     const std::size_t count = skeleton.joints.size();
@@ -134,14 +148,15 @@ RagdollDefinition Generate(const Skeleton& skeleton, const RagdollGenerateOption
         chosen = std::move(rest_of);
     }
 
+    const std::vector<std::string> keys = JointKeys(skeleton);
     std::vector<int> boneOfJoint(count, -1);
     for (const std::size_t i : chosen) {
         RagdollBone bone;
-        bone.joint = skeleton.joints[i].name;
+        bone.joint = keys[i];
         // The nearest joint above with a body; a chosen joint with none above it hangs from the first.
         for (int up = skeleton.joints[i].parent; up >= 0; up = skeleton.joints[static_cast<std::size_t>(up)].parent) {
             if (boneOfJoint[static_cast<std::size_t>(up)] >= 0) {
-                bone.parent = skeleton.joints[static_cast<std::size_t>(up)].name;
+                bone.parent = keys[static_cast<std::size_t>(up)];
                 break;
             }
         }

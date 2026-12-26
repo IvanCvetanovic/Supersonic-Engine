@@ -35,6 +35,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1492,6 +1493,42 @@ void testASwitchKeepsAKeptRagdollsExclusions() {
     }
 }
 
+// Two joints of one name, and joints with none, have keys of their own: every bone of the generated definition is a joint of its own, the file it writes reads back,
+// and the rig can be ragdolled.
+void testARigOfSharedAndMissingNamesCanBeRagdolled() {
+    Skeleton twins = humanoid();
+    for (Joint& joint : twins.joints) {
+        if (joint.name == "foot.R") joint.name = "foot.L";  // two of one name, both with a body
+        if (joint.name == "forearm.L" || joint.name == "shin.R") joint.name.clear();
+    }
+    const RagdollDefinition definition = Ragdoll::Generate(twins);
+    CHECK_EQ(definition.bones.size(), Ragdoll::Generate(humanoid()).bones.size());
+    std::set<std::string> names;
+    for (const RagdollBone& bone : definition.bones) names.insert(bone.joint);
+    CHECK_EQ(names.size(), definition.bones.size());
+    CHECK(names.count("") == 0 && names.count("foot.L") == 0);
+    RagdollDefinition back;
+    std::string error;
+    CHECK_MSG(Ragdoll::Parse(Ragdoll::ToJson(definition), back, error), error);
+
+    Town town;
+    found(town);
+    town.library.Insert("test://twins", twins, {});
+    const entt::entity character = town.registry.create();
+    town.registry.emplace<TransformComponent>(character, glm::vec3(0.0f, 0.01f, 0.0f));
+    town.registry.emplace<MeshComponent>(character).filePath = "test://twins";
+    CHECK(RagdollSystem::Activate(town.registry, character));
+    std::set<std::uint32_t> joints;
+    for (const auto [body, bone] : town.registry.view<const RagdollBoneComponent>().each()) joints.insert(bone.joint);
+    CHECK_EQ(bodiesOf(town, character), definition.bones.size());
+    CHECK_EQ(joints.size(), definition.bones.size());
+
+    // A file written by hand may still say a shared name, and means the first of them.
+    CHECK(Ragdoll::JointKeys(humanoid())[18] == "foot.L");
+    CHECK(Ragdoll::JointKeys(twins)[18] == "foot.L#18");
+    CHECK(Ragdoll::JointKeys(twins)[8] == "#8");
+}
+
 // ---- the editor ------------------------------------------------------------------------------------------------------------------
 
 void testAGeneratedDefinitionCanBeWrittenOnce() {
@@ -1612,6 +1649,7 @@ static void runTests() {
     testTheCodecCarriesARagdollComponent();
     testASwitchKeepsAPersistedRagdollsBodies();
     testASwitchKeepsAKeptRagdollsExclusions();
+    testARigOfSharedAndMissingNamesCanBeRagdolled();
     testAGeneratedDefinitionCanBeWrittenOnce();
     testTheInspectorShowsARagdollAndAFrameChangesNothing();
 }

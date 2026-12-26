@@ -185,9 +185,12 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
 
     std::vector<std::uint32_t> joints(boneCount, 0);
     std::vector<int> parents(boneCount, -1);
+    const std::vector<std::string> keys = Ragdoll::JointKeys(*skeleton);
     for (std::size_t i = 0; i < boneCount; ++i) {
         const RagdollBone& bone = definition->bones[i];
-        const int joint = SocketSystem::FindJoint(*skeleton, bone.joint);
+        // By the key the definition was written with (Ragdoll::JointKeys), else by a plain name shared by several joints, which means the first.
+        const auto keyed = std::find(keys.begin(), keys.end(), bone.joint);
+        const int joint = keyed != keys.end() ? static_cast<int>(keyed - keys.begin()) : SocketSystem::FindJoint(*skeleton, bone.joint);
         if (joint < 0) {
             SUPERSONIC_LOG_WARN("Ragdoll") << "No ragdoll for " << mesh->filePath << ": it has no joint '" << bone.joint << "'.";
             return false;

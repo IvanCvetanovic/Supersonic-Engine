@@ -13,7 +13,8 @@
 //
 // Bones are listed parents first: a bone's "Parent" is the "Joint" of an earlier one, empty for the first alone. Sizes are in model
 // units, offsets and rotations are in the JOINT's frame (its rotation in the rest pose, without its scale), and a capsule runs along its
-// frame's +Y. "Rotation" is a quaternion, x y z w.
+// frame's +Y. "Rotation" is a quaternion, x y z w. "Joint" is the joint's name; where the rig has two joints of that name, or one with none, it is
+// "<name>#<joint index>" (Ragdoll::JointKeys), and a plain shared name means the first of them.
 
 #include <cstddef>
 #include <cstdint>
@@ -73,6 +74,11 @@ std::vector<glm::mat4> RestMatrices(const Skeleton& skeleton);
 // segment; several: a box round the joint and its children), masses by volume. A motion root (a parentless joint whose one child branches
 // and is nearer its own children than the root) gets none. Empty for a rig with nothing long enough. +, -, *, /
 // and sqrt alone, so one rig is one definition on every machine.
+// What a definition calls each joint of a rig, in joint order: its name where no other joint has it and it has one, else "<name>#<index>" ("#8" for a joint with no
+// name). Every joint has a key of its own, so a rig with two "foot" joints or unnamed ones can be generated, written and ragdolled. A definition written by hand that
+// names a shared joint means the first of that name.
+std::vector<std::string> JointKeys(const Skeleton& skeleton);
+
 RagdollDefinition Generate(const Skeleton& skeleton, const RagdollGenerateOptions& options = {});
 
 std::string ToJson(const RagdollDefinition& definition);
