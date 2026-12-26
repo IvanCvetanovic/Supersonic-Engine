@@ -686,6 +686,44 @@ static void testAnUnseenUnitHoldsItsPose() {
     CHECK(showsTime(fresh, 1, 0.5f));
 }
 
+// An overlay camera or a picture something shows is a view too (HP2, HP3 with HS14): a unit it sees is posed as often as that view would pose it.
+static void testAUnitAnotherViewSeesIsPosedForIt() {
+    Crowd crowd(oneSeenTwoNot());
+    AnimationBudget& budget = AnimationBudget::Get(crowd.registry);
+    budget.offscreenInterval = 0;
+    for (const entt::entity unit : crowd.units) crowd.registry.get<RenderableComponent>(unit).renderLayers = 0x2u;
+    setTime(crowd, 0.5f);
+    crowd.pose();
+
+    // The other view is where units 1 and 2 are, and draws layer 2.
+    const auto look = [&](uint32_t layerMask) {
+        seeFromOrigin(crowd.registry);
+        AnimationView& view = crowd.registry.ctx().get<AnimationView>();
+        view.also.push_back({glm::ortho(980.0f, 1020.0f, -20.0f, 20.0f, -20.0f, 20.0f), glm::vec3(1000.0f, 0.0f, 0.0f), layerMask});
+    };
+    setTime(crowd, 0.75f);
+    look(0x2u);
+    crowd.pose();
+    CHECK_EQ(budget.stats.held, 0u);
+    CHECK(showsTime(crowd, 1, 0.75f));
+    CHECK(showsTime(crowd, 2, 0.75f));
+
+    // CONTROL: a view that does not draw their layer is no view of them.
+    setTime(crowd, 1.0f);
+    look(0x4u);
+    crowd.pose();
+    CHECK_EQ(budget.stats.held, 2u);
+    CHECK(showsTime(crowd, 1, 0.75f));
+
+    // A distance tier is measured from the view that sees: far from the main camera and near the other one is near.
+    budget.tiers = {{50.0f, 0}};
+    setTime(crowd, 1.25f);
+    look(0x2u);
+    crowd.pose();
+    CHECK_EQ(budget.stats.held, 0u);
+    CHECK(showsTime(crowd, 1, 1.25f));
+}
+
 static void testIntervalsTakeTurns() {
     Crowd crowd(oneSeenTwoNot());
     AnimationBudget& budget = AnimationBudget::Get(crowd.registry);
@@ -1060,6 +1098,7 @@ void runTests() {
     testSpreadPhases();
     testASpreadUnitKeepsItsPlaceInEveryState();
     testAnUnseenUnitHoldsItsPose();
+    testAUnitAnotherViewSeesIsPosedForIt();
     testIntervalsTakeTurns();
     testDistanceTiers();
     testWhatForcesAPose();

@@ -2150,7 +2150,8 @@ bool DrawsTexture(const ImDrawData* data, ImTextureID handle) {
 std::vector<VulkanRenderer::RenderTextureView> VulkanRenderer::planRenderTextures(entt::registry& registry, const VulkanOffscreen& offscreen,
                                                                                   const CameraComponent& presented,
                                                                                   std::span<const CameraComponent> overlays,
-                                                                                  const UniformBufferObject& scene, const ImDrawData* drawData) {
+                                                                                  const UniformBufferObject& scene, const ImDrawData* drawData,
+                                                                                  std::vector<CameraComponent>& shown) {
     std::vector<RenderTextureView> views;
     if (!m_renderTextures) return views;
     std::vector<RenderTextures::Refused> refused;
@@ -2196,11 +2197,16 @@ std::vector<VulkanRenderer::RenderTextureView> VulkanRenderer::planRenderTexture
     for (std::size_t i = 0; i < wanted.size(); ++i) {
         const RenderTextures::Target& target = wanted[i];
         const RenderTextureTargets::Picture& picture = *m_renderTextures->Find(target.name);
-        if (target.camera == entt::null || (!sampled[i] && !onScreen(picture)) || !RenderTextures::Due(picture.everDrawn, m_absoluteFrame, picture.lastDrawn, target.interval)) {
+        if (target.camera == entt::null || (!sampled[i] && !onScreen(picture))) {
             ++m_renderStats.renderTextureSkipped;
             continue;
         }
-        RenderTextureView view{target.name, RenderTextures::View(registry.get<CameraComponent>(target.camera), target, presented), {}};
+        shown.push_back(RenderTextures::View(registry.get<CameraComponent>(target.camera), target, presented));
+        if (!RenderTextures::Due(picture.everDrawn, m_absoluteFrame, picture.lastDrawn, target.interval)) {
+            ++m_renderStats.renderTextureSkipped;
+            continue;
+        }
+        RenderTextureView view{target.name, shown.back(), {}};
         view.set = prepareOverlayView(CameraViews::kMaxOverlayViews + views.size(), scene, view.camera, picture.width, picture.height);
         views.push_back(std::move(view));
     }
@@ -2530,11 +2536,6 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // gathers, which read it.
     Lod::Update(registry, glm::vec3(ubo.cameraPosition));
 
-    // What this frame saw, for the next frame's pose pass (HS14): published only when a crowd's budget has a level of detail to judge by it.
-    if (const AnimationBudget* budget = registry.ctx().find<AnimationBudget>(); budget != nullptr && budget->LevelsOfDetail()) {
-        registry.ctx().insert_or_assign<AnimationView>(AnimationView{projMatrix * viewMatrix, glm::vec3(ubo.cameraPosition)});
-    }
-
     // Joint palettes for this frame. Must happen before recording, because the
     // per-draw push constant carries the offset this writes.
     uint32_t skinnedDropped = 0;
@@ -2670,7 +2671,19 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     // HP3: the render textures this frame draws, made and bound before anything asks for a material set, each with view resources of its own as an overlay has.
     const std::size_t overlayCountAsked = std::min(overlays.size(), CameraViews::kMaxOverlayViews);
-    const std::vector<RenderTextureView> renderViews = planRenderTextures(registry, offscreen, camera, overlays.first(overlayCountAsked), ubo, drawData);
+    std::vector<CameraComponent> shownCameras;
+    const std::vector<RenderTextureView> renderViews = planRenderTextures(registry, offscreen, camera, overlays.first(overlayCountAsked), ubo, drawData, shownCameras);
+
+    // What this frame sees, for the next frame's pose pass (HS14): published only when a crowd's budget has a level of detail to judge by it.
+    if (const AnimationBudget* budget = registry.ctx().find<AnimationBudget>(); budget != nullptr && budget->LevelsOfDetail()) {
+        AnimationView view{projMatrix * viewMatrix, glm::vec3(ubo.cameraPosition)};
+        const auto also = [&view](const CameraComponent& other) {
+            view.also.push_back({other.getProjectionMatrix() * other.getViewMatrix(), other.position, other.renderLayerMask});
+        };
+        std::for_each(overlays.begin(), overlays.begin() + static_cast<std::ptrdiff_t>(overlayCountAsked), also);
+        std::for_each(shownCameras.begin(), shownCameras.end(), also);
+        registry.ctx().insert_or_assign<AnimationView>(std::move(view));
+    }
 
     // HP2: each view drawn over this one, its own UBO, froxels and set, made before anything binds them.
     const std::size_t overlayCount = overlayCountAsked;

@@ -684,9 +684,15 @@ uint32_t slowerInterval(uint32_t a, uint32_t b) {
     return a == 0 || b == 0 ? 0u : std::max(a, b);
 }
 
-// How often the budget poses this unit (core/AnimationBudget.hpp): 1 without a camera to judge by, or without anything to draw it by.
-uint32_t poseInterval(const AnimationBudget& budget, const AnimationView* view, const Frustum& frustum, entt::registry& registry, entt::entity entity,
-                      const SkinnedMeshComponent& skin) {
+// Of two intervals, the one that poses more often: 0 is never.
+uint32_t fasterInterval(uint32_t a, uint32_t b) {
+    return a == 0 || b == 0 ? std::max(a, b) : std::min(a, b);
+}
+
+// How often the budget poses this unit (core/AnimationBudget.hpp): 1 without a camera to judge by, or without anything to draw it by. `others` are the frustums of
+// the view's other cameras, in its order.
+uint32_t poseInterval(const AnimationBudget& budget, const AnimationView* view, const Frustum& frustum, const std::vector<Frustum>& others, entt::registry& registry,
+                      entt::entity entity, const SkinnedMeshComponent& skin) {
     if (view == nullptr) return 1;
     const auto* renderable = registry.try_get<RenderableComponent>(entity);
     const auto* world = registry.try_get<WorldTransformComponent>(entity);
@@ -701,13 +707,20 @@ uint32_t poseInterval(const AnimationBudget& budget, const AnimationView* view, 
     glm::vec3 worldMin, worldMax;
     Frustum::TransformAABB(world->matrix, low, high, worldMin, worldMax);
 
-    uint32_t interval = renderable->isVisible && frustum.IntersectsAABB(worldMin, worldMax) ? 1u : budget.offscreenInterval;
-    const float distance = glm::length(view->position - glm::clamp(view->position, worldMin, worldMax));
-    const AnimationTier* beyond = nullptr;
-    for (const AnimationTier& tier : budget.tiers) {
-        if (distance > tier.distance && (beyond == nullptr || tier.distance > beyond->distance)) beyond = &tier;
+    const auto byDistanceFrom = [&](const glm::vec3& eye, uint32_t interval) {
+        const float distance = glm::length(eye - glm::clamp(eye, worldMin, worldMax));
+        const AnimationTier* beyond = nullptr;
+        for (const AnimationTier& tier : budget.tiers) {
+            if (distance > tier.distance && (beyond == nullptr || tier.distance > beyond->distance)) beyond = &tier;
+        }
+        return beyond != nullptr ? slowerInterval(interval, beyond->interval) : interval;
+    };
+    uint32_t interval = byDistanceFrom(view->position, renderable->isVisible && frustum.IntersectsAABB(worldMin, worldMax) ? 1u : budget.offscreenInterval);
+    for (std::size_t i = 0; renderable->isVisible && i < others.size(); ++i) {
+        const AnimationView::Also& other = view->also[i];
+        if ((renderable->renderLayers & other.layerMask) == 0u || !others[i].IntersectsAABB(worldMin, worldMax)) continue;
+        interval = fasterInterval(interval, byDistanceFrom(other.position, 1u));
     }
-    if (beyond != nullptr) interval = slowerInterval(interval, beyond->interval);
     return interval;
 }
 
@@ -977,6 +990,10 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
     const uint32_t frame = detail ? budget->frame++ : 0u;
     const AnimationView* const view = detail ? registry.ctx().find<AnimationView>() : nullptr;
     const Frustum frustum = view != nullptr ? Frustum::FromMatrix(view->viewProjection) : Frustum{};
+    std::vector<Frustum> otherFrustums;
+    if (view != nullptr) {
+        for (const AnimationView::Also& other : view->also) otherFrustums.push_back(Frustum::FromMatrix(other.viewProjection));
+    }
 
     // Puts a unit into its pose's group; `posed` when its matrices are this pass's. Returns the unit to copy them from instead, or null.
     const auto joinGroup = [&](entt::entity entity, SkinnedMeshComponent& skin, const PoseKey& key, bool posed) -> entt::entity {
@@ -1005,7 +1022,7 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
             return false;
         }
         if (clip >= 0 && !animator.loop && animator.finished && stamp.timeBits != std::bit_cast<uint32_t>(time)) return false;
-        const uint32_t interval = poseInterval(*budget, view, frustum, registry, entity, skin);
+        const uint32_t interval = poseInterval(*budget, view, frustum, otherFrustums, registry, entity, skin);
         return interval != 1 && (interval == 0 || (frame + entt::to_entity(entity)) % interval != 0);
     };
     const auto keep = [&](entt::entity entity, SkinnedMeshComponent& skin) {

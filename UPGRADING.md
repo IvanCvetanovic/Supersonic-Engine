@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A crowd's level of detail counts every view the frame draws (HS14 with HP2 and HP3)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour
+Changed:    A unit that an overlay camera or a shown render texture's camera sees, on a layer that camera draws, is posed as often as that view would pose it (seen, and slowed by the distance tier from that view). Before, only the main camera counted, so a unit seen only on a security monitor or a picture-in-picture stood frozen or stuttered. `AnimationView` has a new member `also` (view-projection, position and layer mask of each other view); `{viewProjection, position}` still builds one.
+Affects:    A game with an `AnimationBudget` level of detail and overlay cameras or render textures. Posing costs more for what those views see.
+To do:      Nothing.
+Fallout:    none in hashes (the frame's poses are not simulation state).
+Migrator:   none.
+Switch:     none.
+Verified:   `test_animbudget` (another view sees a unit the main one does not; a view of another layer does not count; a tier measured from the seeing view), `test_gpupass` (a shown picture's camera is in the published view, one nothing shows is not).
+
 ### An id handed to another entity is not the same agent or formation member (HS9 and HS7 with X4)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    `AiWorld::Update` and `FormationStore::Update` drop an agent or member whose id now names another entity although no scene was replaced, which happens when an additive scene is unloaded and one loaded at the same boundary (the new file's numbers are free again). Before, the new entity took over the old agent's brain memory, or the old member's slot. A scene replaced or restored keeps them by id, as before. `AiWorld`'s private record and `FormationMember` hold the entity last seen (`held`, `heldIn`), in no hash and no checkpoint.

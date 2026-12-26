@@ -34,6 +34,7 @@
 #include "TestHarness.hpp"
 #include "DeviceFixture.hpp"
 #include "FrameHarness.hpp"
+#include "core/AnimationBudget.hpp"
 #include "core/ShadowQualityControl.hpp"
 #include "core/Activation.hpp"
 #include "core/SceneDepthControl.hpp"
@@ -4585,6 +4586,24 @@ void testAMonitorShowsWhatItsCameraSees(DeviceFixture& f) {
     checkHdr(h.SceneHdr(), 32, 32, kRed, "and a new camera makes it again");
 }
 
+// What the next pose pass judges a crowd by (HS14) holds every view the frame draws: a picture something shows is one, a picture nothing shows is not.
+void testAShownPictureIsAViewForTheAnimationBudget(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize);
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    AnimationBudget::Get(registry).offscreenInterval = 0;
+    addTargetCamera(registry, kWatcher, "t");
+    h.Render(sceneCamera());
+    const AnimationView* view = registry.ctx().find<AnimationView>();
+    CHECK(view != nullptr);
+    if (view == nullptr) return;
+    CHECK_EQ(view->also.size(), 0u);
+    addQuad(registry, glm::vec2(0.0f), glm::vec2(2.0f), wearing("rt:t"));
+    h.Render(sceneCamera(), 2);
+    view = registry.ctx().find<AnimationView>();
+    CHECK(view != nullptr && view->also.size() == 1u && view->also[0].position == kWatcher);
+}
+
 void testATargetNothingShowsIsNotDrawn(DeviceFixture& f) {
     FrameHarness h(f, kSize, kSize);
     entt::registry& registry = h.Registry();
@@ -4985,6 +5004,7 @@ int main() {
         guarded("overlay view lighting", [&] { testAnOverlayViewIsLitAndShadowedAsTheMainViewWouldBe(f); });
         guarded("render texture", [&] { testAMonitorShowsWhatItsCameraSees(f); });
         guarded("render texture skip", [&] { testATargetNothingShowsIsNotDrawn(f); });
+        guarded("render texture as a view", [&] { testAShownPictureIsAViewForTheAnimationBudget(f); });
         guarded("render texture interval", [&] { testTheIntervalKeepsTheOldPicture(f); });
         guarded("render texture feedback and resize", [&] { testATargetSeesNoTargetAndSurvivesAResize(f); });
         guarded("render texture scope", [&] { testAScopeFollowsTheMainView(f); });

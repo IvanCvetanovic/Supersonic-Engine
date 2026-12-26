@@ -778,10 +778,11 @@ private:
     };
     std::unique_ptr<RenderTextureTargets> m_renderTextures;
     std::string m_renderTextureRefusals;
-    // Makes and sizes the pictures, and picks the ones this frame draws: those something shows whose interval has come.
+    // Makes and sizes the pictures, and picks the ones this frame draws: those something shows whose interval has come. The cameras of those shown, drawn this frame
+    // or not, are added to `shown`.
     std::vector<RenderTextureView> planRenderTextures(entt::registry& registry, const VulkanOffscreen& offscreen, const CameraComponent& presented,
                                                       std::span<const CameraComponent> overlays, const UniformBufferObject& scene,
-                                                      const ImDrawData* drawData);
+                                                      const ImDrawData* drawData, std::vector<CameraComponent>& shown);
     // Clears every picture made since the last recorded frame to black, so that no sampler ever meets an undefined image. Recorded before the shadow passes, which
     // sample a cut-out surface's albedo, and before the pictures are drawn.
     void clearFreshRenderTextures(vk::CommandBuffer cmd, VulkanOffscreen& main);

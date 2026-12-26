@@ -14,11 +14,18 @@ struct AnimationTier {
     uint32_t interval{1};
 };
 
-// The camera the last frame was drawn with, published by the renderer into the registry's context while a budget with a level of detail is there. Without it (a
+// The cameras the last frame was drawn with, published by the renderer into the registry's context while a budget with a level of detail is there. Without it (a
 // run with no window) every unit is posed every frame.
 struct AnimationView {
-    glm::mat4 viewProjection{1.0f};
+    // Another view of the frame: an overlay camera (HP2), or a camera drawing into a picture that something showed (HP3).
+    struct Also {
+        glm::mat4 viewProjection{1.0f};
+        glm::vec3 position{0.0f};
+        uint32_t layerMask{0xFFFFFFFFu};
+    };
+    glm::mat4 viewProjection{1.0f};   // the main camera's
     glm::vec3 position{0.0f};
+    std::vector<Also> also{};         // a unit one of these sees is posed as often as that view would pose it
 };
 
 // What the last pose pass did, for a panel or a test. Written by AnimationSystem::EvaluatePoses whenever the budget below is in the registry.
