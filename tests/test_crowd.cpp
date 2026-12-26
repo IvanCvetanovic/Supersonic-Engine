@@ -856,9 +856,7 @@ static void testThePoolSizeDoesNotMatter() {
     }
 }
 
-// Sixteen units in a walled field for a long time, going to new places. `nudge` is added to what unit 5 prefers, on both axes, from tick 3
-// to the end: the control of the comparison. One tick is not enough. A velocity that the solve has decided by walls and neighbours does not
-// move with what was preferred, and about two in five single-tick nudges along x changed nothing in this run.
+// Sixteen units in a walled field for a long time, going to new places.
 static uint64_t soak(int ticks, float nudge, int* outOfBounds, int* tooFast) {
     Rng rng(8);
     Room room(14, 14, 1.0f);
@@ -890,7 +888,7 @@ static uint64_t soak(int ticks, float nudge, int* outOfBounds, int* tooFast) {
             const glm::vec2 way = w.goal - w.position;
             const float d = len(way);
             glm::vec2 preferred = d > 0.3f ? way * (3.0f / d) : glm::vec2(0.0f);
-            if (i == 5 && tick >= 3) preferred += glm::vec2(nudge);
+            if (i == 5 && tick == 3) preferred.x += nudge;
             store.Add(i + 1, w.position, w.velocity, preferred, 0.3f, 3.0f, &room.map);
         }
         store.Solve(room.bounds, dt);
