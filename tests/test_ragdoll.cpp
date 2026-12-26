@@ -1637,6 +1637,14 @@ void testTheHashSeesTheRagdoll() {
     bone.joint -= 1;
     CHECK_EQ(StateHash::Compute(town.registry), prepared);
 
+    // The switch that keeps a limb out of the floor changes what the solver computes: on it is another run, off (settings present) it is the same one.
+    auto& settings = town.registry.ctx().emplace<RagdollSettings>();
+    CHECK_EQ(StateHash::Compute(town.registry), prepared);
+    settings.keepLimbsOutOfLevel = true;
+    CHECK_MSG(StateHash::Compute(town.registry) != prepared, "the limb switch");
+    settings.keepLimbsOutOfLevel = false;
+    CHECK_EQ(StateHash::Compute(town.registry), prepared);
+
     // A definition file is part of what the run is: other content, another hash.
     const fs::path folder = scratch("digest");
     const fs::path path = folder / "a.ragdoll";

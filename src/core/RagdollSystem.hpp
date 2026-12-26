@@ -75,7 +75,8 @@ struct RagdollSettings {
     // Keep a limb that is past its swing cone from being pulled back into the floor by its own joint, where the spring can otherwise leave it lying inside
     // (PhysicsSystem.cpp). Off: a ragdoll simulates as it always has. A game sets it before its first tick, as it sets maxBodies; a recording made with it
     // on replays with it on. It acts on a floor of static colliders or kinematic bodies (a surface facing up against gravity), not on walls or on the world
-    // ground plane.
+    // ground plane. The state hash folds it when on, so a peer or a replay that differs is told at its first checkpoint; no save or recording carries it, so
+    // the game sets it in each run, as it sets maxBodies.
     bool keepLimbsOutOfLevel{false};
 };
 

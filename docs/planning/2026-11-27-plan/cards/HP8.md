@@ -116,6 +116,8 @@ Tried and not kept: turning contacts' position correction into a rotation; a pus
 
 So in a narrow place a joint can still open a few centimetres wider than without the switch, and the floor gain is large. The same holds on a kinematic lift, where a review measured the worst transient gap going from 24 to 32 cm with no difference at the end. Handing the share on only while the joint is nearly closed was tried and changed little.
 
+The state hash folds it only when on; no save and no recording carries it, so a game sets it in every run, as it sets `maxBodies`.
+
 What it does not do: it does not act on a wall, a dynamic body, or the world ground plane. **On the ground plane capsules rest about 47 cm high** (a probe: the plane takes every collider but a box and a sphere for a unit box), which predates HP8's switch and is not fixed here.
 
 **Seen to fail first**: `testAHardPushDoesNotLeaveALimbInTheFloor` gave 14 pushes over 2 cm, 9.3 cm and 26 degrees before the rule, and `testABoneInTheLevelIsNotPulledBackIntoIt` failed on the static and the kinematic floor. Both keep the switched-off run as a control.

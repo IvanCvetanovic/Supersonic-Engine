@@ -1206,6 +1206,13 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         }
     }
 
+    // The ragdoll switch that keeps a limb out of the floor (RagdollSettings::keepLimbsOutOfLevel, HP8) is the other setting that changes what a tick computes, and a
+    // game's rather than the scene's. ONLY when on, so a game without it hashes as it did. Listed with the physics settings.
+    if (const auto* ragdoll = registry.ctx().find<const RagdollSettings>(); ragdoll != nullptr && ragdoll->keepLimbsOutOfLevel) {
+        watch.term("physics");
+        chain.u8("physics.ragdollKeepsLimbsOut", 1u);
+    }
+
     // THE PER-PAIR COLLISION EXCEPTIONS (PhysicsSystem::IgnoreCollision, core/PhysicsSettings.hpp): which pairs of entities the solver was told to let pass through each
     // other. State: a tick writes one and a later tick's solve reads it, so two runs that differ in one are two simulations and must disagree at the next checkpoint.
     // Folded ONLY while at least one pair has both its handles valid in THIS registry (the hash takes a const registry and cannot prune, and the context outlives
