@@ -546,6 +546,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         const std::filesystem::path cache = UserDataFile(m_manifest.isGame ? m_manifest.title : "Supersonic Engine", "cache/ibl", &why);
         if (cache.empty()) SUPERSONIC_LOG_WARN("SupersonicApp") << "Baked environments are not kept: " << why << std::endl;
         m_renderer->SetEnvironmentLoading(VulkanRenderer::EnvironmentLoading::Background, cache);
+        AssetPrefetch::Get().SetEnvironmentCacheFolder(cache);   // a bake SceneManager::Prepare asks for reads it too
     }
 
     // The editor's offscreen target registers a texture with the ImGui Vulkan

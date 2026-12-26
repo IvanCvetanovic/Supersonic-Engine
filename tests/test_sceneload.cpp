@@ -15,6 +15,8 @@
 #include "core/EntityIds.hpp"
 #include "core/EntityListCodec.hpp"
 #include "core/EntityLookup.hpp"
+#include "core/EnvironmentBake.hpp"
+#include "core/EnvironmentSettings.hpp"
 #include "core/EventQueue.hpp"
 #include "core/GlobalState.hpp"
 #include "core/InterpolationSystem.hpp"
@@ -1413,6 +1415,102 @@ static void testAnAdditiveLoadOfAPreparedSceneWaitsForItsBatchToo() {
     AssetPrefetch::Get().ResetForTest();
 }
 
+// A level with a sky, two reflection probes that name files, one that names none and one that is switched off.
+void writeSkyLevel(const std::string& path, const std::string& tag) {
+    entt::registry source;
+    EntityIds::Attach(source);
+    source.ctx().insert_or_assign<EnvironmentSettings>(EnvironmentSettings{"x4/" + tag + "/sky.hdr", 2.0f});
+    const auto probe = [&source, &tag](const char* name, const std::string& file, float intensity) {
+        const entt::entity entity = make(source, (tag + name).c_str());
+        ReflectionProbeComponent& component = source.emplace<ReflectionProbeComponent>(entity);
+        component.hdriPath = file;
+        component.intensity = intensity;
+        return entity;
+    };
+    probe("_room_a", "x4/" + tag + "/room_a.hdr", 0.5f);
+    probe("_room_b", "x4/" + tag + "/room_b.hdr", 0.25f);
+    probe("_no_file", "", 1.0f);
+    Activation::SetActive(source, probe("_off", "x4/" + tag + "/off.hdr", 1.0f), false);
+    const entt::entity wall = make(source, (tag + "_wall").c_str());
+    source.emplace<MaterialComponent>(wall).albedoTexturePath = "x4/" + tag + "/wall.png";
+    CHECK_MSG(SceneSerializer::Serialize(source, path).ok, "the level " + path + " is written");
+}
+
+// The probe the renderer would give its one slot: the first of the view that is on and names a file (VulkanRenderer::claimProbeSlots).
+std::pair<std::string, float> firstProbeOf(const std::string& level) {
+    entt::registry loaded;
+    CHECK(SceneSerializer::Deserialize(loaded, level).ok);
+    for (const entt::entity entity : loaded.view<ReflectionProbeComponent, TransformComponent>()) {
+        const ReflectionProbeComponent& probe = loaded.get<ReflectionProbeComponent>(entity);
+        if (!probe.hdriPath.empty() && Activation::IsActive(loaded, entity)) return {probe.hdriPath, probe.intensity};
+    }
+    return {"", 0.0f};
+}
+
+static void testPrepareBakesTheScenesSkyAndItsProbeAndTheSwapDoesNotWaitForThem() {
+    JobSystem::Initialize(3);
+    freshCache();
+    DecodeLog log;
+    useFakeDecoders(log);
+    Door door;
+    PrefetchDecoders decoders;
+    decoders.environment = [&log, &door](const std::string& path, float intensity, const EnvironmentBake::Sizes& sizes, const std::atomic<bool>&,
+                                         const std::filesystem::path&, EnvironmentBake::Baked& out) {
+        log.note("environment " + path + " " + std::to_string(intensity) + " " + std::to_string(sizes.prefiltered));
+        door.enter();
+        out.ok = true;
+        out.path = path;
+        return true;
+    };
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    cache.SetDecoders(decoders);
+    const std::string level = "test_sceneload_sky_tmp.scene";
+    writeSkyLevel(level, "s");
+    const auto [probePath, probeIntensity] = firstProbeOf(level);
+    CHECK_MSG(probePath == "x4/s/room_a.hdr" || probePath == "x4/s/room_b.hdr", "a probe that is on and names a file: " + probePath);
+
+    entt::registry registry;
+    primaryWorld(registry);
+    SceneManager scenes;
+    CHECK(scenes.Prepare(level).ok);
+    const std::string skyKey = AssetPrefetch::EnvironmentKey("x4/s/sky.hdr", 2.0f, EnvironmentBake::kProbeSizes);
+    const std::string roomKey = AssetPrefetch::EnvironmentKey(probePath, probeIntensity, EnvironmentBake::kProbeSizes);
+    CHECK_MSG(cache.StateOf(PrefetchKind::Environment, skyKey) == PrefetchState::Pending && cache.StateOf(PrefetchKind::Environment, roomKey) == PrefetchState::Pending,
+              "the sky at its intensity and the probe at its own, at the renderer's sizes");
+    CHECK(door.waitEntered());
+    CHECK_EQ(cache.Entries(PrefetchKind::Environment).size(), size_t{2});   // one probe slot: the other probe, the one with no file and the one switched off are not baked
+    const SceneManager::PrepareProgress progress = scenes.Progress(level);
+    CHECK_MSG(progress.total == 3 && !scenes.IsPrepared(level), "a picture and two bakes: not prepared while they run");
+
+    // The swap happens while the bakes are held: a sky is the picture's, and the renderer keeps the cubes it has until it is ready.
+    scenes.RequestLoad(level);
+    std::thread opener([&door] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        door.open();
+    });
+    SerializationResult applied;
+    const bool ran = scenes.ApplyPending(registry, applied);
+    const bool openedBeforeItReturned = door.isOpen();
+    opener.join();
+    CHECK_MSG(ran && applied.ok && !openedBeforeItReturned, "the load was applied without waiting for a bake");
+    JobSystem::Wait();
+    CHECK_MSG(cache.StateOf(PrefetchKind::Environment, skyKey) == PrefetchState::Ready && cache.StateOf(PrefetchKind::Environment, roomKey) == PrefetchState::Ready,
+              "and the bakes are kept for the renderer to take");
+
+    // Unprepare releases them.
+    const std::string second = "test_sceneload_sky_second_tmp.scene";
+    writeSkyLevel(second, "t");
+    CHECK(scenes.Prepare(second).ok);
+    JobSystem::Wait();
+    CHECK(cache.StateOf(PrefetchKind::Environment, AssetPrefetch::EnvironmentKey("x4/t/sky.hdr", 2.0f, EnvironmentBake::kProbeSizes)) == PrefetchState::Ready);
+    scenes.Unprepare(second);
+    CHECK(cache.StateOf(PrefetchKind::Environment, AssetPrefetch::EnvironmentKey("x4/t/sky.hdr", 2.0f, EnvironmentBake::kProbeSizes)) == PrefetchState::None);
+    JobSystem::Shutdown();
+    std::remove(level.c_str());
+    std::remove(second.c_str());
+    cache.ResetForTest();
+}
+
 static void testWithTheCacheOffAPrepareIsADryRunOfTheLoad() {
     JobSystem::Shutdown();
     AssetPrefetch::Get().ResetForTest();   // off
@@ -1739,6 +1837,7 @@ static void runTests() {
     testProgressIsRefusedInsideATickAndSaysSoOnce();
     testAnAdditiveLoadOfAPreparedSceneWaitsForItsBatchToo();
     testWithTheCacheOffAPrepareIsADryRunOfTheLoad();
+    testPrepareBakesTheScenesSkyAndItsProbeAndTheSwapDoesNotWaitForThem();
     testABatchHoldsEachAssetOnceAndReadsTheBulkTierAndACuesClips();
     testAFailedDecodeIsFinishedForTheLoadingBarAndCountedAsFailed();
     testARefusedAdditiveLoadKeepsTheBatchForTheRetry();
@@ -1756,5 +1855,5 @@ static void runTests() {
 }
 
 // The floor is the count, 416 checks (381 before the merge cases of S20 and X4: 396 with the restore case, and the world-size case of the integration review makes 401) (GCC 13.3, Release; 190 after step 1, the cases of steps 3 to 5 make 305, the review pass's first cases 347 and the cases its mutants and sweeps asked
-// for the rest; the watch sweep after an additive load and unload, and a primary load alone, makes 15 more, 416): nothing here depends on a device, a plugin or the machine, so every configuration reaches it (measured on GCC 13.3, Release).
-TEST_MAIN("test_sceneload", 416)
+// for the rest; the watch sweep after an additive load and unload, and a primary load alone, makes 15 more, 416): nothing here depends on a device, a plugin or the machine, so every configuration reaches it (measured on GCC 13.3, Release). The case of the sky and probe prepared ahead makes 19 more, 435.
+TEST_MAIN("test_sceneload", 435)

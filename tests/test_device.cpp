@@ -1980,6 +1980,116 @@ static void testAnEnvironmentLoadedInTheBackgroundArrivesLaterAsTheSynchronousOn
     fs::remove_all(folder, ec);
 }
 
+// S21 and X4: the bake a SceneManager::Prepare asked for is the one the renderer adopts, in both loading modes, and it is not made twice.
+static void testAnEnvironmentBakedAheadIsAdoptedAndNotBakedAgain(DeviceFixture& f) {
+    using Loading = VulkanRenderer::EnvironmentLoading;
+    const fs::path folder = scratchRoot() / "ahead";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    const unsigned char red[4] = {200, 20, 20, 130};
+    const std::string redPath = (folder / "red.hdr").generic_string();
+    const std::string absentPath = (folder / "absent.hdr").generic_string();
+    const fs::path baked = folder / "ibl";
+    writeFlatRadiance(redPath, red);
+
+    CameraComponent camera;
+    camera.aspect = 1.0f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 100.0f;
+    camera.position = glm::vec3(0.0f, 0.0f, 10.0f);
+    camera.front = glm::vec3(0.0f, 0.0f, -1.0f);
+    camera.up = glm::vec3(0.0f, 1.0f, 0.0f);
+    camera.right = glm::vec3(1.0f, 0.0f, 0.0f);
+
+    const EnvironmentBake::Sizes smallSizes{/*source*/ 64, /*irradiance*/ 4, /*prefiltered*/ 32, /*levels*/ 5};
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    cache.ResetForTest();
+    JobSystem::Initialize(2);
+
+    Supersonic::test::Image8 plain;
+    {
+        Supersonic::test::FrameHarness harness(f, 32, 32);
+        harness.Renderer().SetEnvironmentBakeSizes(smallSizes);
+        harness.Registry().ctx().insert_or_assign<EnvironmentSettings>(EnvironmentSettings{redPath, 1.0f});
+        harness.Render(camera, 2);
+        plain = harness.Composited();
+    }
+
+    for (const Loading mode : {Loading::Synchronous, Loading::Background}) {
+        const bool background = mode == Loading::Background;
+        cache.ResetForTest();
+        cache.SetEnabled(true);
+        if (background) cache.SetEnvironmentCacheFolder(baked);
+        // The real bake, behind a gate, so that the renderer is met with a worker still on it.
+        const auto gate = std::make_shared<EnvironmentGate>();
+        PrefetchDecoders decoders;
+        decoders.environment = [gate](const std::string& path, float intensity, const EnvironmentBake::Sizes& sizes, const std::atomic<bool>& cancel,
+                                      const fs::path& cacheFolder, EnvironmentBake::Baked& out) {
+            holdAt(gate)(cancel);
+            out = EnvironmentBake::Bake(path, intensity, sizes, true, &cancel, cacheFolder);
+            return out.ok;
+        };
+        cache.SetDecoders(decoders);
+        CHECK(cache.RequestEnvironment(redPath, 1.0f, smallSizes));
+        CHECK(waitUntil([&] { return gate->entered == 1; }));
+
+        const auto own = std::make_shared<EnvironmentGate>();   // the renderer's own bakes
+        own->open = true;
+        Supersonic::test::FrameHarness harness(f, 32, 32);
+        harness.Renderer().SetEnvironmentBakeSizes(smallSizes);
+        harness.Renderer().SetEnvironmentLoading(mode, background ? baked : fs::path{});
+        harness.Renderer().SetEnvironmentBakeHook(holdAt(own));
+        harness.Registry().ctx().insert_or_assign<EnvironmentSettings>(EnvironmentSettings{redPath, 1.0f});
+        const auto& slots = harness.Renderer().GetEnvironmentSlots();
+        Log::Clear();
+        if (background) {
+            harness.Render(camera, 2);
+            CHECK_MSG(harness.Renderer().EnvironmentLoadPending() && !slots.HasMap(0) && own->entered == 0, "while the bake ahead runs, the slot waits for it and starts none of its own");
+            gate->open = true;
+            CHECK(renderUntilLoaded(harness, camera));
+        } else {
+            std::thread opener([gate] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                gate->open = true;
+            });
+            harness.Render(camera, 2);
+            opener.join();
+        }
+        CHECK_MSG(slots.HasMap(0) && slots.Path(0) == redPath && logged("Loaded " + redPath) == 1u, "the slot holds it, adopted once");
+        CHECK_MSG(cache.StateOf(PrefetchKind::Environment, AssetPrefetch::EnvironmentKey(redPath, 1.0f, smallSizes)) == PrefetchState::Installed && cache.GetCounts().hits == 1u,
+                  "taken from the decode cache");
+        CHECK_MSG(own->entered == 0, "and the renderer baked nothing");
+        CHECK_MSG(harness.Composited().data == plain.data, "and the picture is the one a renderer that bakes its own draws");
+        if (background) CHECK_MSG(waitUntil([&] { return cacheFiles(baked) == 1u; }), "what was adopted is kept on disk, as a bake of the renderer's own is");
+    }
+
+    // A bake ahead that failed is not waited for and not believed: the renderer loads for itself and says why.
+    {
+        cache.ResetForTest();
+        cache.SetEnabled(true);
+        CHECK(cache.RequestEnvironment(absentPath, 1.0f, smallSizes));
+        JobSystem::Wait();
+        const auto own = std::make_shared<EnvironmentGate>();
+        own->open = true;
+        Supersonic::test::FrameHarness harness(f, 32, 32);
+        harness.Renderer().SetEnvironmentBakeSizes(smallSizes);
+        harness.Renderer().SetEnvironmentLoading(Loading::Background, {});
+        harness.Renderer().SetEnvironmentBakeHook(holdAt(own));
+        harness.Registry().ctx().insert_or_assign<EnvironmentSettings>(EnvironmentSettings{absentPath, 1.0f});
+        Log::Clear();
+        harness.Render(camera, 1);
+        CHECK(renderUntilLoaded(harness, camera));
+        CHECK_MSG(own->entered == 1 && !harness.Renderer().GetEnvironmentSlots().HasMap(0) && loggedErrorsOfTheProbe() == 1u, "its own load, and its own error");
+    }
+
+    cache.ResetForTest();
+    JobSystem::Shutdown();
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    fs::remove_all(folder, ec);
+}
+
 // X4, step 3 and 4: what a worker decoded ahead of the request is installed by the registries as what they read on the main thread is, and a failure is the registry's own.
 static void testAPrefetchedPictureAndModelAreInstalledAsThoseReadOnTheMainThreadAre(DeviceFixture& f) {
     const fs::path folder = scratchRoot() / "prefetch";
@@ -2685,6 +2795,7 @@ int main() {
     testDebugUtilsIsRequestedOnlyWhenAskedAndOffered(*fixture);
     testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(*fixture);
     testAnEnvironmentLoadedInTheBackgroundArrivesLaterAsTheSynchronousOneWould(*fixture);
+    testAnEnvironmentBakedAheadIsAdoptedAndNotBakedAgain(*fixture);
     testAPrefetchedPictureAndModelAreInstalledAsThoseReadOnTheMainThreadAre(*fixture);
     testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(*fixture);
     testALevelOfDetailIsResolvedAndBothGathersDrawTheMeshForTheDistance(*fixture);

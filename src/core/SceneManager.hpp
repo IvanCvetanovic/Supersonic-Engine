@@ -128,7 +128,8 @@ public:
     // READING A LEVEL BEFORE IT IS ASKED FOR (card X4, step 5; the decode cache is core/AssetPrefetch.hpp). C++ only: there is no script call for any of this.
     //
     // Prepare(path) parses the scene file into a STAGING registry with the real loader (so it is refused for the reasons a load is, with the loader's own sentence), lists every
-    // picture, glTF model and clip the scene names (AssetRefs::Collect, the Bulk tier and the derived cue clips included), asks the decode cache to read them on workers, and keeps the batch under
+    // picture, glTF model and clip the scene names (AssetRefs::Collect, the Bulk tier and the derived cue clips included) and the environments it will light from (the scene's
+    // HDRI and the first reflection probe that is on and names one: EnvironmentBake::kProbeSlots), asks the decode cache to read or bake them on workers, and keeps the batch under
     // `path`. It costs one parse on the calling thread and touches nothing else: not the open scene, not LastLoadFailed (a Prepare that fails returns its reason and prepares nothing), not a
     // hash, a recording or a tick. A scene prepared twice is prepared once (the second call says so and does nothing) while every decode it asked for is still in the cache; a batch that lost some (two other loads went by,
     // or a file changed) is asked for again, and what is left of it is found and not decoded twice. A path is one batch however it is spelled ("a/../b.scene" and "b.scene").
@@ -140,7 +141,7 @@ public:
     // --headless run) the scene is still parsed, so a Prepare is a dry run of the load, and its batch holds nothing to wait for.
     //
     // THE SWAP DOES NOT DEPEND ON THE WORKERS. RequestLoad (or RequestAdditive) of a scene whose batch has finished swaps at the next apply point, as ever; one whose batch has NOT finished
-    // makes ApplyPending wait for it, on the thread that applies loads, and never defers the swap to a later frame: the tick a load is applied at is a function of the request alone, so
+    // (but for an environment's bake, which is the picture's alone and is not waited for: the renderer keeps the cubes it has until the bake is ready) makes ApplyPending wait for it, on the thread that applies loads, and never defers the swap to a later frame: the tick a load is applied at is a function of the request alone, so
     // a recording made with decoders that took a second and one made with none hold the same line (`load <tick> ...`) and the same hashes. A load of a scene that was never prepared
     // is the load it always was. What a prepared batch makes faster is the asset reads after the swap, never the swap's tick.
     SerializationResult Prepare(const std::string& path);

@@ -1,9 +1,13 @@
 #include "core/SceneManager.hpp"
 
+#include "core/Activation.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/AssetPrefetch.hpp"
 #include "core/AssetRefs.hpp"
+#include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EnvironmentBake.hpp"
+#include "core/EnvironmentSettings.hpp"
 #include "core/Log.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/RuntimeState.hpp"
@@ -154,8 +158,24 @@ SerializationResult SceneManager::Prepare(const std::string& path) {
                 note(PrefetchKind::Clip, AssetPrefetch::ClipKey(ref.path), cache.RequestClip(ref.path));
                 break;
             default:
-                break;   // hulls, heightmaps, UI pictures, materials, cues and environments are not decoded ahead (core/AssetPrefetch.hpp)
+                break;   // hulls, heightmaps, UI pictures, materials and cues are not decoded ahead (core/AssetPrefetch.hpp); environments are asked for below
         }
+    }
+    // The environments, after everything else: a bake is seconds of work and the pictures and models are what a swap stalls on. The scene's sky, and the probes
+    // the renderer will give a slot, chosen as VulkanRenderer::claimProbeSlots chooses them (the first that are on and name a file).
+    const auto bake = [&](const std::string& file, float intensity) {
+        note(PrefetchKind::Environment, AssetPrefetch::EnvironmentKey(file, intensity, EnvironmentBake::kProbeSizes),
+             cache.RequestEnvironment(file, intensity, EnvironmentBake::kProbeSizes));
+    };
+    if (const EnvironmentSettings* environment = staging.ctx().find<EnvironmentSettings>(); environment != nullptr && !environment->hdriPath.empty()) {
+        bake(environment->hdriPath, environment->intensity);
+    }
+    uint32_t probes = 0;
+    for (const entt::entity entity : staging.view<ReflectionProbeComponent, TransformComponent>()) {
+        const ReflectionProbeComponent& probe = staging.get<ReflectionProbeComponent>(entity);
+        if (probes >= EnvironmentBake::kProbeSlots || probe.hdriPath.empty() || !Activation::IsActive(staging, entity)) continue;
+        ++probes;
+        bake(probe.hdriPath, probe.intensity);
     }
     const size_t asked = batch.entries.size();
     m_prepared[key] = std::move(batch);
@@ -166,7 +186,11 @@ void SceneManager::waitForBatch(const std::string& path) const {
     const auto found = m_prepared.find(batchKey(path));
     if (found == m_prepared.end()) return;
     AssetPrefetch& cache = AssetPrefetch::Get();
-    for (const PreparedEntry& entry : found->second.entries) cache.WaitFor(static_cast<PrefetchKind>(entry.kind), entry.key);
+    for (const PreparedEntry& entry : found->second.entries) {
+        // A bake is the picture's alone and takes seconds: the swap goes ahead, and the renderer keeps the cubes it has until the bake is ready.
+        if (static_cast<PrefetchKind>(entry.kind) == PrefetchKind::Environment) continue;
+        cache.WaitFor(PrefetchKind(entry.kind), entry.key);
+    }
 }
 
 void SceneManager::forgetBatch(const std::string& path) {

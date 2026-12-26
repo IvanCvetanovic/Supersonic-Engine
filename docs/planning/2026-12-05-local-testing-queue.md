@@ -4175,6 +4175,15 @@ Card: [HS12.md](2026-11-27-plan/cards/HS12.md). A vision store a game configures
 | [ ] | both laptops | agent | BK.HS12.04: with the frame profiler on, update a 256 x 256 grid with 300 watchers of range 12 and compose and upload its picture at 10 Hz | Record the milliseconds of the update and of the upload per machine, never gated; an upload that stalls a frame is a finding to report (no asynchronous path was built) |
 | [ ] | both laptops | person | BK.HS12.05: in a game layer with a store, set every `FogHider::extras` and let an enemy shoot from inside the fog, windowed | No muzzle flash (its light and its particles), no name plate, no health bar and no ring from the hidden shooter; a bar, ring and flash of a seen one are there. Report anything of a hidden unit that still shows (the renderer's effects-light line is run by no suite) |
 
+#### S21 and X4, environments prepared ahead
+
+Card: [X4.md](2026-11-27-plan/cards/X4.md), "Built after the card". `SceneManager::Prepare` now bakes the next level's sky and probe on workers and the renderer adopts them.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.S21.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_assetprefetch`, `test_sceneload`, and `test_device` on the real driver with `SUPERSONIC_REQUIRE_DEVICE=1` | No warning, 0 failures |
+| [ ] | both laptops | person | BK.S21.02: two levels, each with its own HDRI (the second also a probe), a game layer that calls `Prepare` of the second at a door and `RequestLoad` a few seconds later, windowed; once more with no `Prepare` | With `Prepare` the new sky is there from the first frame of the level, with no freeze; without it the old or analytic sky shows until the bake ends. Report any stall on the swap frame |
+
 #### HS13, the minimap (branch `cloud/bk-view`)
 
 Card: [HS13.md](2026-11-27-plan/cards/HS13.md). A CPU-composed picture (terrain, fog, unit dots, the camera's outline) a game uploads to the HUD, and a click turned into a world point. `tests/minimap_host.cpp` (built with the suites) is the real app with one on the HUD; run it as a packaged game (a copy beside a `game.manifest` saying `"Game": true`, from the repository root).
