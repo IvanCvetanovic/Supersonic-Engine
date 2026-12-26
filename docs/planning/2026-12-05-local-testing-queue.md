@@ -1576,6 +1576,7 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS20: is a draw with a game's surface shader highlighted? | As built: no, its numbers are the game's (the ring and the bar still mark the unit). Other way: a documented parameter the surface shader reads. | [HS20](2026-11-27-plan/cards/HS20.md) |
 | HS20: what is the health bar made of? | As built: two HUD quads a frame, no entity; hidden with the HUD. Other way: UI entities the game owns, which are in the state hash and every save. | [HS20](2026-11-27-plan/cards/HS20.md) |
 | HS20: who owns the highlighted set? | As built: one caller states the whole set each time (`Highlights::Apply`). Other way: add and remove per system, with a count for each. | [HS20](2026-11-27-plan/cards/HS20.md) |
+| HS20: does an emissive map mask a highlight's glow? | As built: yes, from shader batch W6-1 (the glow is emission like the rest; the tint still shows). Other way: put the glow in the albedo of such a unit, which is then lit and not self-emitting. | [HS20](2026-11-27-plan/cards/HS20.md) |
 
 ## 6. What the cloud already ran
 
@@ -4361,5 +4362,5 @@ Card: [HS20.md](2026-11-27-plan/cards/HS20.md). A tint and glow over selected an
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HS20.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_highlight`, `test_selection`, `test_checkpoint` | No warning, 0 failures; `test_highlight` 155 checks |
+| [ ] | PC | agent | BK.HS20.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_highlight`, `test_selection`, `test_checkpoint` | No warning, 0 failures; `test_highlight` 160 checks |
 | [ ] | both laptops | person | BK.HS20.02: `highlight_host` as a packaged game (a copy beside a `game.manifest` saying `"Game": true`), `--scene assets/scenes/MainScene.scene --frames 1800 --window 1280x720`; once more with `SUPERSONIC_HIGHLIGHT_HOST_OFF=1` | Of the four boxes in front, two have a steady green glow, a ring and a bar, one pulses yellow with a ring and a bar, the fourth and the rest of the scene look as they do with the variable set. Say whether the three read at a glance under the real exposure and bloom |

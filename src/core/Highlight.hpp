@@ -20,6 +20,9 @@ namespace Supersonic {
 // does not bloom, and a white texel is not brightened at all. Mark sprites with a tint below 1 in some channel (0.6, 1, 0.6 for a green selection). Only a 2D light's add
 // takes the tint past that: each add is clamped to 1, their sum is not.
 //
+// ON A LIT UNIT WITH AN EMISSIVE MAP the glow is part of the emission, which shader batch W6-1 (HK12) multiplies by the map: from that batch on the glow shows where the map
+// is bright only. The tint is in the albedo, which the map does not touch; mark such units with a tint and not a glow alone.
+//
 // The ring under a unit is SelectionDraw::Rings and the bar over it SelectionDraw::HealthBar; the units come from SelectionSet and SelectionPick.
 
 // The look of one highlight. Neutral by default: the colours are the game's.

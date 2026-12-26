@@ -225,6 +225,30 @@ static void testASpriteIsTintedInItsBaseAndUnderItsLights() {
     CHECK_EQ(lit.flags, plain.flags);
 }
 
+// A lit unit with an emissive map (HK12). The record keeps the map's switch, the glow is added to the emission and the tint to the albedo. From shader batch W6-1 the
+// shader multiplies the whole of that emission, the glow included, by the map, so on such a unit the glow shows where the map is bright; the tint is in the albedo, which
+// the map does not touch, and is what marks the unit everywhere. This holds where each of the two goes.
+static void testAnEmissiveMappedUnitTakesTheGlowInItsEmissionAndTheTintInItsAlbedo() {
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "lamp");
+    registry.get<MaterialComponent>(unit).emissiveTexturePath = "textures/lamp_glow.png";
+    registry.emplace<RenderableComponent>(unit).emissiveMapped = true;    // what SyncResources says once the map is in the overlay slot
+    const PushConstantData plain = record(registry, unit);
+    CHECK((plain.flags & PushConstantData::kEmissiveMap) != 0);
+    const entt::entity one[] = {unit};
+
+    apply(registry, {{one, red()}});
+    const PushConstantData lit = record(registry, unit);
+    CHECK_MSG(lit.flags == plain.flags, "the switch stays: without it the unit's own emission would cover the whole surface");
+    CHECK(near(lit.albedoColor, glm::vec4(0.5f * 2.0f, 0.6f * 1.0f, 0.7f * 0.5f, 0.8f)));
+    CHECK_MSG(near(glm::vec3(lit.emissive), glm::vec3(plain.emissive) + glm::vec3(0.25f, 0.5f, 0.75f)), "the glow is emission, which the map multiplies");
+
+    HighlightStyle glowOnly;
+    glowOnly.glow = glm::vec3(0.0f, 0.5f, 0.0f);
+    apply(registry, {{one, glowOnly}});
+    CHECK_MSG(record(registry, unit).albedoColor == plain.albedoColor, "a glow alone leaves nothing outside the map: such a unit wants a tint too");
+}
+
 // A draw with a game's surface shader carries the game's twelve numbers; a highlight has nothing there it may claim.
 static void testASurfaceShadersDrawIsLeftAlone() {
     entt::registry registry;
@@ -715,6 +739,7 @@ static void runTests() {
     testALitDrawIsTintedAndGlows();
     testAnUnlitDrawTakesTheGlowInItsColour();
     testASpriteIsTintedInItsBaseAndUnderItsLights();
+    testAnEmissiveMappedUnitTakesTheGlowInItsEmissionAndTheTintInItsAlbedo();
     testASurfaceShadersDrawIsLeftAlone();
     testAuthoredOverridesAreReadAndNeverWritten();
     testApplyStatesTheWholeSet();
