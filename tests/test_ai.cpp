@@ -1214,6 +1214,32 @@ void testBytesThatAreNotOursChangeNothing() {
         CHECK_MSG(!two.world->Decode(bytes.substr(0, length)) && two.world->Encode() == own, "truncated to " + std::to_string(length));
     }
     CHECK(!two.world->Decode(bytes + '\0') && two.world->Encode() == own);
+    // What an agent that has not entered a state, or a tree's agent, can never have is refused.
+    {
+        entt::registry other;
+        Busy lone(other);
+        const entt::entity tree = makeUnit(other, 0.0f, 0.0f);
+        CHECK(lone.world->Add(other, tree, "t"));
+        lone.world->Update(other);
+        lone.world->Update(other);
+        std::string odd = lone.world->Encode();
+        // (version, tick, sequence, the one brain's name and print, the agent count, then id, brain, period, due, status, entered, state, enteredAt)
+        constexpr size_t kEntered = 34 + 25, kState = kEntered + 1, kEnteredAt = kState + 4;
+        const auto refusedWith = [&](size_t at, char value) {
+            std::string changed = odd;
+            CHECK(at < changed.size());
+            changed[at] = value;
+            CHECK_MSG(!lone.world->Decode(changed) && lone.world->Encode() == odd, "byte " + std::to_string(at) + " was accepted");
+        };
+        CHECK(odd.size() > kEnteredAt + 8 && odd[kEntered] == 0 && odd[kEnteredAt] == 0);
+        refusedWith(kEntered, 1);    // a tree enters no state
+        refusedWith(kEnteredAt, 1);
+        CHECK(lone.world->Add(other, tree, "s"));
+        odd = lone.world->Encode();
+        CHECK(odd[kEntered] == 0 && odd[kState] == 0);
+        refusedWith(kState, 1);      // nor does a machine before its first think
+        refusedWith(kEnteredAt, 1);
+    }
     // A byte changed is refused, or read and carried exactly.
     size_t refused = 0;
     for (size_t at = 0; at < bytes.size(); ++at) {
@@ -1285,7 +1311,8 @@ void testTheStateHashHoldsTheAgents() {
         CHECK_MSG(StateHash::Compute(registry) != whole, "byte " + std::to_string(at) + " is not in the hash");
         CHECK(world.Decode(bytes));
     }
-    CHECK(carried > bytes.size() / 2);
+    // (about half of the bytes are the spare words of 3-word cells and fields whose values are checked: 432 of 865 when this was written)
+    CHECK_MSG(carried > 400, std::to_string(carried) + " of " + std::to_string(bytes.size()));
     CHECK(StateHash::Compute(registry) == whole);
     AiWorld::Publish(registry, "game.ai", nullptr);
     CHECK(StateHash::Compute(registry) == unpublished);

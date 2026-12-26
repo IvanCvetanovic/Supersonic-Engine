@@ -696,7 +696,8 @@ bool AiWorld::Decode(const std::string& bytes) {
         const Brain& brain = m_brains[agent.brain];
         const bool tree = brain.data.IsTree();
         if (!r.require(agent.period >= 1 && agent.period <= kMaxBrainPeriod && (agent.due == 0 || agent.due - 1 <= tick) && agent.status <= 3 &&
-                       entered <= (tree ? 0 : 1) && state < std::max<size_t>(1, brain.data.states.size()) && agent.enteredAt <= tick)) {
+                       entered <= (tree ? 0 : 1) && state < std::max<size_t>(1, brain.data.states.size()) && agent.enteredAt <= tick &&
+                       (entered != 0 || (state == 0 && agent.enteredAt == 0)))) {   // nothing has been entered
             break;
         }
         agent.entered = entered != 0;
