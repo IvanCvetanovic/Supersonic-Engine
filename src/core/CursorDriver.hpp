@@ -19,13 +19,6 @@
 
 namespace Supersonic {
 
-// How the pointer is shown.
-enum class CursorPath {
-    Off,        // the system's own: nothing custom (and ImGui, not the engine, owns its shape, unless the cursor mode says otherwise)
-    Hardware,   // the window system draws the game's image
-    Software,   // the engine draws it over the picture
-};
-
 // What a frame knows.
 struct CursorSituation {
     bool wanted{false};                        // a custom cursor is the one shown

@@ -20,6 +20,13 @@
 
 namespace Supersonic {
 
+// How the pointer is shown (core/CursorDriver.hpp decides it).
+enum class CursorPath {
+    Off,        // the system's own: nothing custom (and ImGui, not the engine, owns its shape, unless the cursor mode says otherwise)
+    Hardware,   // the window system draws the game's image
+    Software,   // the engine draws it over the picture
+};
+
 // A cursor as a game authors it, at 1x.
 struct CursorImage {
     static constexpr uint32_t kMaxSide = 128;        // of an image a game gives

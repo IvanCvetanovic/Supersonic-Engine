@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### WindowControl carries the game's cursors (HS21)    the commit that carries this entry, 26 December 2026
+Level:      Additive: new non-virtual members of `WindowControl`
+Changed:    `DefineCursor`, `UseCursor`, `SetCursorImage(rgba, width, height, hotX, hotY)`, `SetSoftwareCursor`, `Cursors()`, `CursorPathInForce()` and the app's `ReportCursorPath`; `CursorPath` moved into `core/MouseCursors.hpp`. No new virtual: a suite's stand-in that overrides the four old pure virtuals compiles as before.
+Affects:    Nothing that does not call them. The members are read by the app in the next commit of this card.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_mousecursors` (a stand-in window with the four overrides only). No game suite run.
+
 ### The cursor plan and driver (HS21)    the commit that carries this entry, 26 December 2026
 Level:      Additive: new types and functions
 Changed:    `core/CursorDriver.hpp`: `PlanCursor` (the system's pointer, a hardware cursor or one drawn over the picture) and `CursorDriver`, which makes and shows cursors through a `CursorDevice` a platform implements.

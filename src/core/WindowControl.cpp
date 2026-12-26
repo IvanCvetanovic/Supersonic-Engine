@@ -98,6 +98,19 @@ void WindowControl::SetCursorVisible(bool visible) {
     }
 }
 
+bool WindowControl::SetCursorImage(const uint8_t* rgba, uint32_t width, uint32_t height, uint32_t hotX, uint32_t hotY) {
+    // The size is held before the bytes are copied, so that a garbled one does not ask for gigabytes.
+    CursorImage image;
+    image.width = width;
+    image.height = height;
+    image.hotX = hotX;
+    image.hotY = hotY;
+    if (rgba != nullptr && width >= 1 && height >= 1 && width <= CursorImage::kMaxSide && height <= CursorImage::kMaxSide) {
+        image.rgba.assign(rgba, rgba + size_t{width} * height * 4);
+    }
+    return m_cursors.SetImage(image);
+}
+
 void WindowControl::SetPresentPreference(PresentPreference preference) {
     m_pendingPresent.setPreference = true;
     m_pendingPresent.preference = preference;

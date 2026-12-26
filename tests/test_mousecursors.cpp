@@ -5,6 +5,7 @@
 
 #include "core/CursorDriver.hpp"
 #include "core/MouseCursors.hpp"
+#include "core/WindowControl.hpp"
 
 #include <array>
 #include <cmath>
@@ -668,6 +669,56 @@ void testForgettingAndReleasingLeaveNothingAlive() {
     driver.Release(device);
 }
 
+// --- What a game asks the window for ----------------------------------------
+
+// Overrides exactly the four pure virtuals, as both games' stand-ins do: a new one would not compile here.
+class StandInWindow final : public WindowControl {
+public:
+    bool IsFullscreen() const override { return false; }
+    glm::uvec2 WindowSize() const override { return {640u, 360u}; }
+    std::vector<DisplayMode> DisplayModes() const override { return {}; }
+    DisplayMode DesktopMode() const override { return {}; }
+};
+
+void testAWindowCarriesTheCursorsAGameAsksFor() {
+    StandInWindow window;
+    CHECK(window.Cursors().Count() == 0 && window.Cursors().Current().empty());
+    CHECK(window.CursorPathInForce() == CursorPath::Off);
+
+    CHECK(window.DefineCursor("attack", solid(8, 8, kRed)));
+    CHECK(window.UseCursor("attack"));
+    CHECK(window.Cursors().Current() == "attack");
+    CHECK(!window.UseCursor("nothing"));
+    CHECK(window.UseCursor(""));
+    CHECK(window.Cursors().CurrentImage() == nullptr);
+
+    const std::vector<uint8_t> rgba(4 * 2 * 4, 200);
+    CHECK(window.SetCursorImage(rgba.data(), 4, 2, 3, 1));
+    CHECK(window.Cursors().Current() == MouseCursors::kImageName);
+    CHECK(window.Cursors().CurrentImage() != nullptr && window.Cursors().CurrentImage()->width == 4 && window.Cursors().CurrentImage()->hotY == 1);
+    CHECK_MSG(window.Cursors().CurrentImage() != nullptr && window.Cursors().CurrentImage()->rgba == rgba, "the bytes are copied");
+    const uint64_t serial = window.Cursors().CurrentSerial();
+
+    CHECK_MSG(!window.SetCursorImage(nullptr, 4, 2, 0, 0), "no bytes");
+    CHECK_MSG(!window.SetCursorImage(rgba.data(), 0, 2, 0, 0), "no width");
+    CHECK_MSG(!window.SetCursorImage(rgba.data(), 0xFFFFFFFFu, 0xFFFFFFFFu, 0, 0), "a size that would not fit in memory is refused before any copy");
+    CHECK_MSG(!window.SetCursorImage(rgba.data(), 129, 1, 0, 0), "too wide");
+    CHECK_MSG(!window.SetCursorImage(rgba.data(), 4, 2, 4, 0), "hotspot outside");
+    CHECK_MSG(window.Cursors().CurrentSerial() == serial, "a refused image leaves the one shown");
+
+    CHECK(!window.Cursors().Software());
+    window.SetSoftwareCursor(true);
+    CHECK(window.Cursors().Software());
+    window.ReportCursorPath(CursorPath::Software);
+    CHECK(window.CursorPathInForce() == CursorPath::Software);
+
+    // None of it is a window request: nothing is applied or taken by the frame's two latches.
+    CHECK(!window.Pending().Any() && !window.PendingPresent().Any());
+
+    DefineCommandCursors(window.Cursors());
+    CHECK(window.Cursors().Has("move") && window.Cursors().Has("blocked"));
+}
+
 } // namespace
 
 static void runTests() {
@@ -697,6 +748,7 @@ static void runTests() {
     testTheScreensScaleSizesBothKinds();
     testTheDrawnCursorSitsItsHotspotOnThePointer();
     testForgettingAndReleasingLeaveNothingAlive();
+    testAWindowCarriesTheCursorsAGameAsksFor();
 }
 
 TEST_MAIN("test_mousecursors", 0)
