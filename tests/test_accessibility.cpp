@@ -21,6 +21,7 @@
 #include "core/LaunchOptions.hpp"
 #include "core/Localisation.hpp"
 #include "core/PlayMode.hpp"
+#include "core/PlayerSettings.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
@@ -897,6 +898,193 @@ void testCaptionsShowWithTheHudHiddenAndTheBackingIsSet() {
     CHECK(draw(registry).widthOf(backing) == 0.0f);   // and none when the player asks for none
 }
 
+
+// ============================================ Persistence ================================================================================
+
+PlayerSettings statedAccessibility() {
+    PlayerSettings settings;
+    settings.textScale = 1.25f;
+    settings.reduceMotion = true;
+    settings.flashLimit = 0.5f;
+    settings.highContrast = true;
+    settings.colourVision = ColourVision::Deuteranopia;
+    settings.captions = true;
+    settings.captionSize = 32.0f;
+    settings.captionBacking = 0.8f;
+    settings.holdToToggle = std::vector<std::string>{"Aim", "Sprint"};
+    return settings;
+}
+
+std::string written(const PlayerSettings& settings) {
+    std::string text, error;
+    std::vector<std::string> skipped;
+    CHECK_MSG(settings.Serialize(text, &error, &skipped), error);
+    CHECK(skipped.empty());
+    return text;
+}
+
+PlayerSettings read(const std::string& text, LoadReport& report) {
+    PlayerSettings settings;
+    settings.Parse(text, report);
+    return settings;
+}
+
+void testTheSettingsFileKeepsThePlayersChoices() {
+    LoadReport report;
+    const PlayerSettings back = read(written(statedAccessibility()), report);
+    CHECK(report.ok && report.warnings.empty());
+    CHECK(back.textScale == 1.25f && back.reduceMotion == true && back.flashLimit == 0.5f && back.highContrast == true);
+    CHECK(back.colourVision == ColourVision::Deuteranopia && back.captions == true && back.captionSize == 32.0f && back.captionBacking == 0.8f);
+    CHECK(back.holdToToggle && *back.holdToToggle == (std::vector<std::string>{"Aim", "Sprint"}));
+    CHECK(written(back) == written(statedAccessibility()));
+    for (const char* word : {"none", "protanopia", "deuteranopia", "tritanopia"}) {
+        LoadReport one;
+        const PlayerSettings chosen = read(std::string(R"({"Accessibility": {"ColourVision": ")") + word + "\"}}", one);
+        CHECK(chosen.colourVision.has_value() && one.warnings.empty());
+        CHECK_MSG(written(chosen).find(std::string("\"ColourVision\": \"") + word + "\"") != std::string::npos, word);
+    }
+
+    PlayerSettings none;
+    CHECK(written(none).find("Accessibility") == std::string::npos);   // nothing chosen, nothing said
+    PlayerSettings cleared;
+    cleared.holdToToggle = std::vector<std::string>{};
+    LoadReport empty;
+    const PlayerSettings again = read(written(cleared), empty);
+    CHECK(again.holdToToggle && again.holdToToggle->empty());   // "no switches" is a choice
+}
+
+void testABadFieldCostsOnlyItself() {
+    const char* bad[][2] = {
+        {"TextScale", "4"}, {"TextScale", "\"big\""}, {"ReduceMotion", "1"}, {"FlashLimit", "-0.1"}, {"HighContrast", "\"yes\""},
+        {"ColourVision", "\"rose\""}, {"Captions", "0"}, {"CaptionSize", "11"}, {"CaptionBacking", "1.5"}, {"HoldToToggle", "\"Sprint\""},
+    };
+    for (const auto& [key, value] : bad) {
+        std::string text = written(statedAccessibility());
+        const std::size_t at = text.find("\"" + std::string(key) + "\": ");
+        CHECK(at != std::string::npos);
+        if (at == std::string::npos) continue;
+        const std::size_t from = at + std::string(key).size() + 4;
+        std::size_t to = from;
+        if (text[from] == '[') to = text.find(']', from) + 1;
+        else while (text[to] != ',' && text[to] != '\n') ++to;
+        text.replace(from, to - from, value);
+        LoadReport report;
+        const PlayerSettings got = read(text, report);
+        CHECK_MSG(report.ok && report.warnings.size() == 1 && report.warnings[0].find(std::string("Accessibility.") + key) != std::string::npos,
+                  std::string(key) + " = " + value + ": " + (report.warnings.empty() ? std::string("no warning") : report.warnings[0]));
+        const int stated = got.textScale.has_value() + got.reduceMotion.has_value() + got.flashLimit.has_value() + got.highContrast.has_value() +
+                           got.colourVision.has_value() + got.captions.has_value() + got.captionSize.has_value() + got.captionBacking.has_value() +
+                           got.holdToToggle.has_value();
+        CHECK_EQ(stated, 8);
+    }
+    LoadReport report;
+    const PlayerSettings got = read(R"({"Accessibility": {"HoldToToggle": ["Sprint", 7, "", "Sprint", "Aim"]}})", report);
+    CHECK(got.holdToToggle && *got.holdToToggle == (std::vector<std::string>{"Sprint", "Aim"}));
+    CHECK_EQ(report.warnings.size(), std::size_t{2});   // the number and the empty name; a name said twice is said once
+    LoadReport whole;
+    CHECK(!read(R"({"Accessibility": 3})", whole).textScale && whole.warnings.size() == 1);
+}
+
+void testWhatThisBuildDoesNotKnowIsKept() {
+    LoadReport report;
+    PlayerSettings settings = read(R"({"Accessibility": {"ScreenShake": 0.25, "TextScale": 2}})", report);
+    CHECK(report.ok && report.warnings.empty() && settings.textScale == 2.0f);
+    const std::string text = written(settings);
+    CHECK(text.find("\"ScreenShake\": 0.25") != std::string::npos);
+    CHECK(PlayerSettings::IsReservedName("Accessibility"));
+    std::string why;
+    CHECK(!settings.SetExtra("Accessibility", Json::Value(1.0), &why) && !why.empty());
+    CHECK(settings.SetExtra("MyAccessibility", Json::Value(1.0)));   // CONTROL
+}
+
+void testApplyingThePlayersChoices() {
+    restInput();
+    AccessibilitySettings live;
+    live.captionSize = 40.0f;   // a game's own default, not stated by the player
+    PlayerSettings partial;
+    partial.textScale = 2.0f;
+    partial.captions = true;
+    PlayerSettings::Targets targets;
+    targets.accessibility = &live;
+    const ApplyReport report = partial.Apply(targets);
+    CHECK(report.Requested("Accessibility.TextScale") && report.Requested("Accessibility.Captions"));
+    CHECK_EQ(report.items.size(), std::size_t{2});
+    CHECK(live.textScale == 2.0f && live.captions && live.captionSize == 40.0f);   // what was not stated is left
+
+    entt::registry registry;
+    PlayerSettings nothing;
+    nothing.Apply(registry);
+    CHECK(registry.ctx().find<AccessibilitySettings>() == nullptr);   // nothing chosen: no settings made
+    PlayerSettings switches;
+    switches.holdToToggle = std::vector<std::string>{"Sprint"};
+    CHECK(switches.Apply(registry).Requested("Accessibility.HoldToToggle"));
+    CHECK((Input::ToggleActions() == std::vector<std::string>{"Sprint"}));
+    CHECK(registry.ctx().find<AccessibilitySettings>() == nullptr);   // the switches are Input's
+    statedAccessibility().Apply(registry);
+    statedAccessibility().Apply(registry);
+    const AccessibilitySettings applied = Accessibility::Of(registry);
+    CHECK(applied.textScale == 1.25f && applied.reduceMotion && applied.flashLimit == 0.5f && applied.highContrast && applied.captions);
+    CHECK(applied.colourVision == ColourVision::Deuteranopia && applied.captionSize == 32.0f && applied.captionBacking == 0.8f);
+    CHECK((Input::ToggleActions() == std::vector<std::string>{"Aim", "Sprint"}));
+
+    PlayerSettings::Targets noControls;
+    noControls.applyControls = false;
+    switches.Apply(noControls);
+    CHECK_EQ(Input::ToggleActions().size(), std::size_t{2});   // the controls are not asked for: the switches are left
+    PlayerSettings cleared;
+    cleared.holdToToggle = std::vector<std::string>{};
+    cleared.Apply(registry);
+    CHECK(Input::ToggleActions().empty());
+    Input::SetToggleActions({});
+    restInput();
+}
+
+void testStopPutsTheAccessibilityBack() {
+    restInput();
+    entt::registry registry;
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    statedAccessibility().Apply(registry);   // a game's script or layer during Play
+    CHECK(play.Stop(registry).ok);
+    CHECK(registry.ctx().find<AccessibilitySettings>() == nullptr);
+    AccessibilitySettings editors;
+    editors.textScale = 1.5f;
+    registry.ctx().insert_or_assign(editors);
+    CHECK(play.Play(registry).ok);
+    statedAccessibility().Apply(registry);
+    CHECK(Accessibility::TextScale(registry) == 1.25f);   // CONTROL
+    CHECK(play.Stop(registry).ok);
+    CHECK(Accessibility::TextScale(registry) == 1.5f && !Accessibility::Of(registry).captions);
+    Input::SetToggleActions({});
+    restInput();
+}
+
+// ============================================ The colour filter's matrices ===============================================================
+
+void checkVec(const glm::vec3& got, const glm::vec3& want) {
+    CHECK_NEAR(got.x, want.x);
+    CHECK_NEAR(got.y, want.y);
+    CHECK_NEAR(got.z, want.z);
+}
+
+void testTheColourMatrices() {
+    const glm::vec3 white(1.0f), red(1.0f, 0.0f, 0.0f), green(0.0f, 1.0f, 0.0f);
+    CHECK(Accessibility::ColourFilterMatrix(ColourVision::None, false) == glm::mat3(1.0f));
+    CHECK(Accessibility::ColourFilterMatrix(ColourVision::None, true) == glm::mat3(1.0f));
+    for (const ColourVision mode : {ColourVision::Protanopia, ColourVision::Deuteranopia, ColourVision::Tritanopia}) {
+        for (const bool daltonise : {false, true}) checkVec(Accessibility::ColourFilterMatrix(mode, daltonise) * white, white);   // white stays white
+        CHECK(Accessibility::ColourFilterMatrix(mode, false) != Accessibility::ColourFilterMatrix(mode, true));
+    }
+    // Machado et al. 2009, severity 1: the first column is what pure red becomes.
+    checkVec(Accessibility::ColourFilterMatrix(ColourVision::Protanopia, false) * red, {0.152286f, 0.114503f, -0.003882f});
+    checkVec(Accessibility::ColourFilterMatrix(ColourVision::Deuteranopia, false) * red, {0.367322f, 0.280085f, -0.011820f});
+    checkVec(Accessibility::ColourFilterMatrix(ColourVision::Tritanopia, false) * green, {-0.076749f, 0.930809f, 0.691367f});
+    // Daltonised: the lost part of red moves into green and blue.
+    checkVec(Accessibility::ColourFilterMatrix(ColourVision::Protanopia, true) * red, {1.0f, 0.478897f, 0.597282f});
+    checkVec(Accessibility::ColourFilterMatrix(ColourVision::Tritanopia, true) * green,
+             {0.0f + 1.0f * 0.076749f + 0.7f * -0.691367f, 1.0f + 0.7f * -0.691367f + (1.0f - 0.930809f), 0.0f});
+}
+
 void runTests() {
     testTheSettingsDefaultToTodayAndAreHeld();
     testTextScaleGrowsWhatTheHudDraws();
@@ -921,6 +1109,12 @@ void runTests() {
     testTheAudioSystemWritesWhatShouldShow();
     testTheHudDrawsTheCaptionsAtTheBottomInTheMiddle();
     testCaptionsShowWithTheHudHiddenAndTheBackingIsSet();
+    testTheSettingsFileKeepsThePlayersChoices();
+    testABadFieldCostsOnlyItself();
+    testWhatThisBuildDoesNotKnowIsKept();
+    testApplyingThePlayersChoices();
+    testStopPutsTheAccessibilityBack();
+    testTheColourMatrices();
 }
 
 } // namespace

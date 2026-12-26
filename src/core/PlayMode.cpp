@@ -76,6 +76,8 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
     m_directionBefore = direction != nullptr ? std::optional<UICanvas::UIDirectionSettings>(*direction) : std::nullopt;
     const auto* hud = registry.ctx().find<UICanvas::UIHudSettings>();
     m_hudBefore = hud != nullptr ? std::optional<UICanvas::UIHudSettings>(*hud) : std::nullopt;
+    const auto* accessibility = registry.ctx().find<AccessibilitySettings>();
+    m_accessibilityBefore = accessibility != nullptr ? std::optional<AccessibilitySettings>(*accessibility) : std::nullopt;
 
     // The answer of the last load belongs to the run it was made in (see forgetTheLastLoad): this one starts with none.
     forgetTheLastLoad(registry);
@@ -132,6 +134,9 @@ SerializationResult PlayMode::Stop(entt::registry& registry) {
     else registry.ctx().erase<UICanvas::UIDirectionSettings>();
     if (m_hudBefore) registry.ctx().insert_or_assign(*m_hudBefore);
     else registry.ctx().erase<UICanvas::UIHudSettings>();
+    if (m_accessibilityBefore) registry.ctx().insert_or_assign(*m_accessibilityBefore);
+    else registry.ctx().erase<AccessibilitySettings>();
+    m_accessibilityBefore.reset();
     m_navigationBefore.reset();
     m_scaleBefore.reset();
     m_directionBefore.reset();

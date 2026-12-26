@@ -10,6 +10,7 @@
 #include <cstdint>
 
 #include <entt/entt.hpp>
+#include <glm/glm.hpp>
 
 namespace Supersonic {
 
@@ -39,6 +40,11 @@ AccessibilitySettings Of(const entt::registry& registry);
 float TextScale(const entt::registry& registry);
 bool ReduceMotion(const entt::registry& registry);
 float FlashLimit(const entt::registry& registry);
+
+// THE COLOUR FILTER'S MATRIX, in linear RGB, for a composite shader that is not written yet: with `daltonise` false, what a viewer with `mode` would see (Machado,
+// Oliveira and Fernandes 2009, severity 1); with true, the picture shifted so that what that viewer would lose moves into the channels they keep (the usual error
+// redistribution: rgb + shift * (rgb - seen)). None is the identity, and every matrix keeps white white.
+glm::mat3 ColourFilterMatrix(ColourVision mode, bool daltonise);
 
 } // namespace Accessibility
 

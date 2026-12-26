@@ -4,6 +4,7 @@
 #include "core/AudioEngine.hpp"
 #include "core/FramePacer.hpp"
 #include "core/GameRuntime.hpp"
+#include "core/Input.hpp"
 #include "core/JsonWriter.hpp"
 #include "core/ShadowQualityControl.hpp"
 #include "core/ShadowSettings.hpp"
@@ -35,6 +36,28 @@ std::string shadowSizeWords() { return "a whole number of texels from " + std::t
 bool validFrameLimit(std::uint32_t hz) { return FramePacer::IsValidLimit(hz); }
 bool validUiScale(float scale) { return std::isfinite(scale) && scale >= PlayerSettings::kMinUiScale && scale <= PlayerSettings::kMaxUiScale; }
 bool validGain(float gain) { return std::isfinite(gain) && gain >= 0.0f && gain <= 1.0f; }
+bool inRange(float value, float low, float high) { return std::isfinite(value) && value >= low && value <= high; }
+std::string rangeWords(float low, float high) { return "a number from " + Json::FloatText(low) + " to " + Json::FloatText(high); }
+
+const char* visionWord(ColourVision vision) {
+    switch (vision) {
+        case ColourVision::None: return "none";
+        case ColourVision::Protanopia: return "protanopia";
+        case ColourVision::Deuteranopia: return "deuteranopia";
+        case ColourVision::Tritanopia: return "tritanopia";
+    }
+    return "none";
+}
+
+bool parseVisionWord(const std::string& text, ColourVision& out) {
+    for (const ColourVision vision : {ColourVision::None, ColourVision::Protanopia, ColourVision::Deuteranopia, ColourVision::Tritanopia}) {
+        if (text == visionWord(vision)) {
+            out = vision;
+            return true;
+        }
+    }
+    return false;
+}
 
 bool validRenderScale(const RenderScaleRequest& request) {
     switch (request.mode) {
@@ -155,7 +178,7 @@ std::size_t ApplyReport::SkippedCount() const {
 // ---- Extras ----------------------------------------------------------------------------------------------------------------------
 
 bool PlayerSettings::IsReservedName(const std::string& name) {
-    return name == "Version" || name == "Video" || name == "Audio" || name == "Language" || name == "Controls";
+    return name == "Version" || name == "Video" || name == "Audio" || name == "Language" || name == "Controls" || name == "Accessibility";
 }
 
 bool PlayerSettings::SetExtra(const std::string& name, Json::Value value, std::string* why) {
@@ -415,6 +438,61 @@ bool PlayerSettings::Parse(const std::string& text, LoadReport& report) {
         }
     }
 
+    // Accessibility (HU10): each field on its own, as Video's.
+    if (root.Has("Accessibility")) {
+        const Json::Value& section = root["Accessibility"];
+        if (!section.IsObject()) {
+            warnings.add("Accessibility", "must be an object");
+        } else {
+            const auto flag = [&](const char* key, std::optional<bool>& out) {
+                if (!section.Has(key)) return;
+                if (section[key].IsBool()) out = section[key].AsBool();
+                else warnings.add(std::string("Accessibility.") + key, "must be true or false");
+            };
+            const auto number = [&](const char* key, float low, float high, std::optional<float>& out) {
+                if (!section.Has(key)) return;
+                const Json::Value& value = section[key];
+                if (value.IsNumber() && std::isfinite(value.AsNumber()) && value.AsNumber() >= static_cast<double>(low) && value.AsNumber() <= static_cast<double>(high)) out = value.AsFloat();
+                else warnings.add(std::string("Accessibility.") + key, "must be " + rangeWords(low, high));
+            };
+            number("TextScale", Accessibility::kMinTextScale, Accessibility::kMaxTextScale, next.textScale);
+            flag("ReduceMotion", next.reduceMotion);
+            number("FlashLimit", 0.0f, 1.0f, next.flashLimit);
+            flag("HighContrast", next.highContrast);
+            if (section.Has("ColourVision")) {
+                ColourVision vision = ColourVision::None;
+                if (section["ColourVision"].IsString() && parseVisionWord(section["ColourVision"].AsString(), vision)) next.colourVision = vision;
+                else warnings.add("Accessibility.ColourVision", "must be \"none\", \"protanopia\", \"deuteranopia\" or \"tritanopia\"");
+            }
+            flag("Captions", next.captions);
+            number("CaptionSize", Accessibility::kMinCaptionSize, Accessibility::kMaxCaptionSize, next.captionSize);
+            number("CaptionBacking", 0.0f, 1.0f, next.captionBacking);
+            if (section.Has("HoldToToggle")) {
+                if (!section["HoldToToggle"].IsArray()) {
+                    warnings.add("Accessibility.HoldToToggle", "must be an array of action names");
+                } else {
+                    std::vector<std::string> names;
+                    const Json::Array& list = section["HoldToToggle"].AsArray();
+                    for (std::size_t i = 0; i < list.size(); ++i) {
+                        const std::string at = "Accessibility.HoldToToggle[" + std::to_string(i) + "]";
+                        if (!list[i].IsString() || !validName(list[i].AsString())) warnings.add(at, "is not an action's name");
+                        else if (std::find(names.begin(), names.end(), list[i].AsString()) != names.end()) continue;
+                        else if (names.size() >= kMaxToggles) warnings.add(at, "more than " + std::to_string(kMaxToggles) + " actions; left out");
+                        else names.push_back(list[i].AsString());
+                    }
+                    next.holdToToggle = std::move(names);
+                }
+            }
+            static const char* const known[] = {"TextScale", "ReduceMotion", "FlashLimit", "HighContrast", "ColourVision",
+                                                "Captions", "CaptionSize", "CaptionBacking", "HoldToToggle"};
+            bool overflowed = false;
+            for (const std::string& key : section.OrderedKeys()) {
+                if (std::find(std::begin(known), std::end(known), key) == std::end(known)) keepOrNote(next.m_keptAccessibility, key, section[key], overflowed);
+            }
+            if (overflowed) warnings.add("Accessibility", keptLimitWords());
+        }
+    }
+
     // Everything else is a game's own.
     bool anyMember = false;
     bool overflowed = false;
@@ -581,6 +659,45 @@ bool PlayerSettings::write(bool pretty, std::string& text, std::string* error, s
             return false;
         }
         writer.Key("Controls").Tree(tree);
+    }
+
+    // Accessibility (HU10).
+    const auto usable = [&](const char* key, const std::optional<float>& value, float low, float high) {
+        if (!value) return false;
+        if (inRange(*value, low, high)) return true;
+        leave(std::string("Accessibility.") + key, "not " + rangeWords(low, high));
+        return false;
+    };
+    const bool textOk = usable("TextScale", textScale, Accessibility::kMinTextScale, Accessibility::kMaxTextScale);
+    const bool flashOk = usable("FlashLimit", flashLimit, 0.0f, 1.0f);
+    const bool sizeOk = usable("CaptionSize", captionSize, Accessibility::kMinCaptionSize, Accessibility::kMaxCaptionSize);
+    const bool backingOk = usable("CaptionBacking", captionBacking, 0.0f, 1.0f);
+    if (textOk || reduceMotion || flashOk || highContrast || colourVision || captions || sizeOk || backingOk || holdToToggle || !m_keptAccessibility.empty()) {
+        writer.Key("Accessibility").BeginObject();
+        if (textOk) writer.Key("TextScale").Float(*textScale);
+        if (reduceMotion) writer.Key("ReduceMotion").Bool(*reduceMotion);
+        if (flashOk) writer.Key("FlashLimit").Float(*flashLimit);
+        if (highContrast) writer.Key("HighContrast").Bool(*highContrast);
+        if (colourVision) writer.Key("ColourVision").String(visionWord(*colourVision));
+        if (captions) writer.Key("Captions").Bool(*captions);
+        if (sizeOk) writer.Key("CaptionSize").Float(*captionSize);
+        if (backingOk) writer.Key("CaptionBacking").Float(*captionBacking);
+        if (holdToToggle) {
+            writer.Key("HoldToToggle").BeginArray();
+            std::vector<std::string> said;
+            for (const std::string& name : *holdToToggle) {
+                if (!validName(name)) leave("Accessibility.HoldToToggle", "\"" + shortName(name) + "\" is not an action's name");
+                else if (std::find(said.begin(), said.end(), name) != said.end()) continue;
+                else if (said.size() >= kMaxToggles) leave("Accessibility.HoldToToggle", "more than " + std::to_string(kMaxToggles) + " actions");
+                else {
+                    said.push_back(name);
+                    writer.String(name);
+                }
+            }
+            writer.EndArray();
+        }
+        for (const auto& entry : m_keptAccessibility) writer.Key(entry.first).Tree(entry.second);
+        writer.EndObject();
     }
 
     for (const auto& entry : m_extras) {
@@ -797,6 +914,36 @@ ApplyReport PlayerSettings::Apply(const Targets& targets) const {
         if (ImportPlayerControls(*controls, why)) requested("Controls", "the player's changes over the authored map");
         else skippedItem("Controls", why);
     }
+
+    // Accessibility (HU10): what is stated, and nothing else.
+    const auto choose = [&](const char* key, bool stated, bool valid, const std::string& detail, auto&& assign) {
+        if (!stated) return;
+        const std::string what = std::string("Accessibility.") + key;
+        if (targets.accessibility == nullptr) skippedItem(what, "there is no AccessibilitySettings to set");
+        else if (!valid) skippedItem(what, "out of range");
+        else {
+            assign(*targets.accessibility);
+            requested(what, detail);
+        }
+    };
+    const auto onOff = [](const std::optional<bool>& value) { return std::string(value.value_or(false) ? "on" : "off"); };
+    choose("TextScale", textScale.has_value(), inRange(textScale.value_or(1.0f), Accessibility::kMinTextScale, Accessibility::kMaxTextScale),
+           Json::FloatText(textScale.value_or(1.0f)), [&](AccessibilitySettings& s) { s.textScale = *textScale; });
+    choose("ReduceMotion", reduceMotion.has_value(), true, onOff(reduceMotion), [&](AccessibilitySettings& s) { s.reduceMotion = *reduceMotion; });
+    choose("FlashLimit", flashLimit.has_value(), inRange(flashLimit.value_or(1.0f), 0.0f, 1.0f), Json::FloatText(flashLimit.value_or(1.0f)),
+           [&](AccessibilitySettings& s) { s.flashLimit = *flashLimit; });
+    choose("HighContrast", highContrast.has_value(), true, onOff(highContrast), [&](AccessibilitySettings& s) { s.highContrast = *highContrast; });
+    choose("ColourVision", colourVision.has_value(), true, visionWord(colourVision.value_or(ColourVision::None)),
+           [&](AccessibilitySettings& s) { s.colourVision = *colourVision; });
+    choose("Captions", captions.has_value(), true, onOff(captions), [&](AccessibilitySettings& s) { s.captions = *captions; });
+    choose("CaptionSize", captionSize.has_value(), inRange(captionSize.value_or(28.0f), Accessibility::kMinCaptionSize, Accessibility::kMaxCaptionSize),
+           Json::FloatText(captionSize.value_or(28.0f)), [&](AccessibilitySettings& s) { s.captionSize = *captionSize; });
+    choose("CaptionBacking", captionBacking.has_value(), inRange(captionBacking.value_or(0.0f), 0.0f, 1.0f), Json::FloatText(captionBacking.value_or(0.0f)),
+           [&](AccessibilitySettings& s) { s.captionBacking = *captionBacking; });
+    if (holdToToggle && targets.applyControls) {
+        Input::SetToggleActions(*holdToToggle);
+        requested("Accessibility.HoldToToggle", std::to_string(Input::ToggleActions().size()) + " action(s) are switches");
+    }
     return report;
 }
 
@@ -807,6 +954,11 @@ ApplyReport PlayerSettings::Apply(entt::registry& registry) const {
     if (auto* const* engine = registry.ctx().find<AudioEngine*>()) targets.audio = *engine;   // through the interface: no symbol of AudioEngine.cpp (AudioLedger.cpp)
     if (auto* const* shadows = registry.ctx().find<ShadowQualityControl*>()) targets.shadowQuality = *shadows;
     targets.localisation = registry.ctx().find<Localisation>();
+    if (textScale || reduceMotion || flashLimit || highContrast || colourVision || captions || captionSize || captionBacking) {
+        auto* settings = registry.ctx().find<AccessibilitySettings>();
+        if (settings == nullptr) settings = &registry.ctx().emplace<AccessibilitySettings>();
+        targets.accessibility = settings;
+    }
     if (uiScale) {
         auto* settings = registry.ctx().find<UICanvas::UIScaleSettings>();
         if (settings == nullptr) settings = &registry.ctx().emplace<UICanvas::UIScaleSettings>();

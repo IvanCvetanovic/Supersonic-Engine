@@ -92,6 +92,15 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The player's settings file holds the accessibility options (HU10)    the commit that carries this entry, 26 December 2026
+
+- **What.** `PlayerSettings` has new optional fields `textScale`, `reduceMotion`, `flashLimit`, `highContrast`, `colourVision`, `captions`, `captionSize`, `captionBacking` and `holdToToggle`, written in a new `"Accessibility"` section and read per field like `Video`'s. `Apply` sets only what is stated (the `AccessibilitySettings` in the context is made only then), and with `applyControls` the switches go to `Input::SetToggleActions`. `PlayMode` Stop puts the context's `AccessibilitySettings` back as it was. `Accessibility::ColourFilterMatrix(mode, daltonise)` gives the 3x3 linear-RGB matrix a later composite shader will use; nothing draws with it yet.
+- **Level.** Data and API.
+- **You notice if.** A settings file is unchanged until the game states one of these fields. `"Accessibility"` is now a reserved name: a game that kept its own top-level key of that name with `SetExtra` is refused (`SetExtra` returns false), and a file that already holds one is read as this section.
+- **What to do.** Nothing, unless the game used `"Accessibility"` as its own key: rename it.
+- **Seen in.** Penumbra: no change unless it used that key. Magic Portals: the same.
+
+
 ### Captions for sounds (HU10)    the commit that carries this entry, 26 December 2026
 Level:      Compile (additive). Data (a captions file, a game's own). Behaviour only when a player turns captions on.
 Changed:    A game gives its clips lines in a JSON file, `{"Captions": {"<clip path or file name>": [{"At": 0, "For": 2.5, "Key": "caption.hello"}]}}` (`At` and `For` in seconds of the clip, `For` absent or 0 to the end), loaded into `CaptionTracks` in the registry context. With `AccessibilitySettings::captions` on, `AudioSystem::Update` writes `ShownCaptions` from the voices that are being heard (`AudioEngine::PlayingVoices`, new), oldest first, each key once, the newest four at most; `UISystem::Render` draws them bottom middle on a box (`captionSize` units times the text scale, `captionBacking` opacity) through `Localisation`, over the HUD and also while the HUD is hidden. A voice waiting out a start delay is not listed (`AudioMixer::IsWaiting`, new). `PlayMode`'s Stop takes them down.
