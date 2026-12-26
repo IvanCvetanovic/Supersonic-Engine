@@ -14,8 +14,9 @@ unsigned int g_pendingCharacters[Text::kMaxCharacters]{};
 int g_pendingCharacterCount = 0;
 } // namespace
 
-void InputPolling::ApplyCursorMode(Window& window) {
+void InputPolling::ApplyCursorMode(Window& window, bool hidePointer) {
     (void)window;
+    (void)hidePointer;   // no pointer of its own to hide (HS21: a game's cursor is drawn at the last touch)
     // The focus flag the desktop reports, for the same readers: a game that
     // pauses when its window loses focus pauses when Control Centre comes down,
     // a call arrives or the app goes to the background. Once a frame, which is

@@ -94,10 +94,13 @@ const CursorPlan& CursorDriver::Update(const MouseCursors& cursors, bool vetoed,
     const CursorImage* image = cursors.CurrentImage();
     const std::string& name = cursors.Current();
     const uint64_t serial = cursors.CurrentSerial();
-    const float framebuffer = device.FramebufferScale() > 0.0f ? device.FramebufferScale() : 1.0f;
+    // The screen is asked only for a cursor that is wanted: on some desktops each answer is a round trip, and every game runs this every frame.
+    float framebuffer = 1.0f;
     float hardwareScale = 1.0f;
     float softwareScale = 1.0f;
     if (image != nullptr) {
+        const float scale = device.FramebufferScale();
+        framebuffer = scale > 0.0f ? scale : 1.0f;
         hardwareScale = CursorScaleFor(*image, HardwareCursorScale(device.ContentScale(), framebuffer));
         softwareScale = CursorScaleFor(*image, SoftwareCursorScale(device.ContentScale()));
     }

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The app shows the game's cursor (HS21)    the commit that carries this entry, 26 December 2026
+Level:      Additive for a game that uses no cursor: nothing is asked of the window system and no log line changes.
+Changed:    `SupersonicApp` shows `WindowControl`'s cursor over the game view (the editor's Game panel, the whole window of a packaged game), while the window has the focus and the pointer is neither held by the editor, Hidden nor Locked: as a hardware cursor on the desktop, else drawn over the picture (Android, iOS, a platform refusal, `SetSoftwareCursor`). New `platform/PointerCursor.hpp`; `InputPolling::ApplyCursorMode` and `ApplyCursorShapeOwnership` take a defaulted flag each.
+Affects:    A game that calls `UseCursor` or `SetCursorImage`, and code that wraps those two functions (a new defaulted parameter).
+To do:      `DefineCursor` once, `UseCursor` per command; `DefineCommandCursors(window.Cursors())` for placeholder art.
+Fallout:    A drawn cursor is in `--screenshot-ui` pictures; a hardware one is in none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `tools/verify-cursor-host.sh` under Xvfb (what the X server shows, what the picture holds; `tools/check.sh frames` runs it on Linux), `test_mousecursors`, `test_input`, `test_gpupass`, `test_gameruntime`, `test_simdriver`, a MainScene replay against its pins. Windows, macOS, Android, iOS: not run (the local testing queue, BK.HS21). No game suite run.
+
 ### WindowControl carries the game's cursors (HS21)    the commit that carries this entry, 26 December 2026
 Level:      Additive: new non-virtual members of `WindowControl`
 Changed:    `DefineCursor`, `UseCursor`, `SetCursorImage(rgba, width, height, hotX, hotY)`, `SetSoftwareCursor`, `Cursors()`, `CursorPathInForce()` and the app's `ReportCursorPath`; `CursorPath` moved into `core/MouseCursors.hpp`. No new virtual: a suite's stand-in that overrides the four old pure virtuals compiles as before.

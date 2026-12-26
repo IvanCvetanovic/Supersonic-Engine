@@ -12,8 +12,10 @@ namespace Supersonic {
 // and before the renderer's NewImGuiFrame; set exactly when owned and CLEARED otherwise, so in Normal the editor keeps ImGui's own
 // text caret and resize cursors. Returning to Normal hands the shape back: the backend invalidated its cached cursor on its early
 // return, so it sets the arrow again on the next frame.
-inline void ApplyCursorShapeOwnership(ImGuiIO& io) {
-    if (Input::CursorShapeIsEngineOwned()) {
+//
+// `gameCursor` (HS21): the game's own cursor image is in place (core/CursorDriver.hpp), which the backend would otherwise replace with an arrow every frame.
+inline void ApplyCursorShapeOwnership(ImGuiIO& io, bool gameCursor = false) {
+    if (gameCursor || Input::CursorShapeIsEngineOwned()) {
         io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     } else {
         io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;

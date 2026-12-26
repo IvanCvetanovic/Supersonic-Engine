@@ -411,8 +411,9 @@ public:
     uint64_t freed{0};
 
     bool HasHardwareCursors() const override { return hardware; }
-    float ContentScale() const override { return content; }
-    float FramebufferScale() const override { return framebuffer; }
+    mutable int scaleAsked{0};   // the platform's answers cost round trips on some desktops
+    float ContentScale() const override { ++scaleAsked; return content; }
+    float FramebufferScale() const override { ++scaleAsked; return framebuffer; }
     uint64_t CreateHardware(const CursorImage& image) override {
         ++hardwareAsked;
         if (refuseHardware) return 0;
@@ -537,6 +538,7 @@ void testNothingIsMadeForAGameThatAsksForNothing() {
     CursorDriver driver;
     for (int frame = 0; frame < 3; ++frame) CHECK(over(driver, cursors, device).path == CursorPath::Off);
     CHECK(device.shows.empty() && device.hardwareAsked == 0 && device.textureAsked == 0);
+    CHECK_MSG(device.scaleAsked == 0, "the screen is not asked about either");
     driver.Release(device);
     CHECK_MSG(device.shows.empty(), "and releasing nothing does nothing");
 }
