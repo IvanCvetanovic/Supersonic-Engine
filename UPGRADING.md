@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The device enables VK_EXT_memory_budget where it is offered (HU13)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (a device extension), Compile (additive).
+Changed:    A device and instance of Vulkan 1.1 or newer that offer `VK_EXT_memory_budget` now have it enabled, and the allocator is told to use it. New: `VulkanDevice::MemoryHeaps()` and `HasMemoryBudget()`.
+Affects:    Every run on such a device creates its device with one more extension. No picture, no hash and no line of output changes.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_device` on lavapipe, plain, with a 1.0 instance, and with the validation layers and synchronization validation loaded. No phone and no discrete card has run it.
+
 ### Unused textures and meshes can be unloaded, when a game asks (HU13)    the commit that carries this entry, 26 December 2026
 Level:      Compile (additive). Nothing changes unless a game asks.
 Changed:    `TextureRegistry`, `MeshRegistry` and `UIImageStore` are `ResourceSource`s. A texture or model read from a file that is evicted keeps its id (and a texture its size, a mesh its bounds and material) and is read back on its next use: `Acquire`, `AcquireMaterialSet` naming it, or `RenderSystem::SyncResources` for a renderable holding it. No registry generation moves. `GpuMesh` has new members (`sourcePath`, `key`, `evicted`, `lastUse`); an evicted mesh has no buffers, no sections and `indexCount` 0 until it is back. `VulkanImage` and `VulkanBuffer` have `GetAllocationBytes()`, `TextureRegistry` `ImageOf()`.

@@ -10,6 +10,8 @@
 #include <vulkan/vulkan.hpp>
 #include <vk_mem_alloc.h>
 
+#include "core/ResourceLedger.hpp"
+
 #include "platform/Window.hpp"
 #include "renderer/SceneLimits.hpp"
 
@@ -136,6 +138,11 @@ public:
     TimestampSupport GetTimestampSupport() const;
     VmaAllocator GetAllocator() const { return m_allocator; }
 
+    // What is allocated in each memory heap, and what the driver says may be (HU13). Read on demand: it asks the driver afresh.
+    MemoryFigures MemoryHeaps() const;
+    // Whether VK_EXT_memory_budget was enabled, so the figures above are the driver's.
+    bool HasMemoryBudget() const { return m_memoryBudget; }
+
     SwapChainSupportDetails QuerySwapChainSupport() const { return querySwapChainSupport(m_physicalDevice); }
     QueueFamilyIndices FindQueueFamilies() const { return findQueueFamilies(m_physicalDevice); }
 
@@ -182,6 +189,7 @@ private:
     uint32_t m_instanceApiVersion{kRequiredApiVersion};
     uint32_t m_requiredApiVersion{kRequiredApiVersion};
     bool m_compactSceneSet{false};
+    bool m_memoryBudget{false};
     std::string m_rejections;
 
     vk::Instance m_instance{nullptr};

@@ -100,6 +100,22 @@ struct ResourceReferences {
     std::uint32_t Count(const ResourceEntry& entry) const;
 };
 
+// One memory heap of the device, as the allocator sees it (HU13). `budgetBytes` and `usageBytes` are the driver's own answer (VK_EXT_memory_budget: what this
+// process may use now, and uses) where MemoryFigures::driverBudget, and the allocator's estimate where not (four fifths of the heap; its own blocks).
+struct MemoryHeapFigure {
+    uint32_t index{0};
+    bool deviceLocal{false};
+    uint64_t sizeBytes{0};
+    uint64_t budgetBytes{0};
+    uint64_t usageBytes{0};
+    uint64_t blockBytes{0};       // what the allocator holds in Vulkan memory
+    uint64_t allocatedBytes{0};   // of that, what resources occupy
+};
+struct MemoryFigures {
+    bool driverBudget{false};
+    std::vector<MemoryHeapFigure> heaps;
+};
+
 namespace ResourceLedger {
 
 // A process-wide order of uses: a source stamps an entry with the next number when it is read, drawn or played.

@@ -4,6 +4,7 @@
 #include "renderer/DeviceChoice.hpp"
 #include "renderer/SceneLimits.hpp"
 
+#include <array>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -384,12 +385,24 @@ void VulkanDevice::createLogicalDevice() {
     vk::PhysicalDeviceFeatures deviceFeatures{};
     deviceFeatures.samplerAnisotropy = m_features.samplerAnisotropy;
 
+    // VK_EXT_memory_budget where the device offers it (HU13): the driver's own answer to what each heap may hold, which the allocator then reports in place
+    // of its estimate. Not in the list a device must have. It needs vkGetPhysicalDeviceMemoryProperties2, which is core from 1.1.
+    std::vector<const char*> extensions = m_deviceExtensions;
+    if (GameRuntime::AllocatorVulkanMinor(VK_API_VERSION_MINOR(m_physicalDevice.getProperties().apiVersion),
+                                          VK_API_VERSION_MINOR(m_instanceApiVersion)) >= 1) {
+        for (const vk::ExtensionProperties& extension : m_physicalDevice.enumerateDeviceExtensionProperties()) {
+            if (std::strcmp(extension.extensionName.data(), VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) == 0) {
+                extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+                m_memoryBudget = true;
+                break;
+            }
+        }
+    }
+
     vk::DeviceCreateInfo createInfo{};
     createInfo.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size());
     createInfo.pQueueCreateInfos = queueCreateInfos.data();
     createInfo.pEnabledFeatures = &deviceFeatures;
-    createInfo.enabledExtensionCount = static_cast<uint32_t>(m_deviceExtensions.size());
-    createInfo.ppEnabledExtensionNames = m_deviceExtensions.data();
 
 #if defined(__APPLE__)
     // A device that advertises VK_KHR_portability_subset (MoltenVK does) must
@@ -397,16 +410,15 @@ void VulkanDevice::createLogicalDevice() {
     // knows the device is not full Vulkan. MoltenVK works without it; the
     // validation layer reports it on every device creation. The name is spelled
     // out because its macro is in vulkan_beta.h.
-    std::vector<const char*> appleExtensions = m_deviceExtensions;
     for (const vk::ExtensionProperties& extension : m_physicalDevice.enumerateDeviceExtensionProperties()) {
         if (std::strcmp(extension.extensionName.data(), "VK_KHR_portability_subset") == 0) {
-            appleExtensions.push_back("VK_KHR_portability_subset");
+            extensions.push_back("VK_KHR_portability_subset");
             break;
         }
     }
-    createInfo.enabledExtensionCount = static_cast<uint32_t>(appleExtensions.size());
-    createInfo.ppEnabledExtensionNames = appleExtensions.data();
 #endif
+    createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+    createInfo.ppEnabledExtensionNames = extensions.data();
 
     m_device = m_physicalDevice.createDevice(createInfo);
     SUPERSONIC_LOG_INFO("VulkanDevice") << "Vulkan Logical Device created successfully." << std::endl;
@@ -435,6 +447,7 @@ void VulkanDevice::initVMA() {
     allocatorCreateInfo.instance = static_cast<VkInstance>(m_instance);
     allocatorCreateInfo.physicalDevice = static_cast<VkPhysicalDevice>(m_physicalDevice);
     allocatorCreateInfo.device = static_cast<VkDevice>(m_device);
+    if (m_memoryBudget) allocatorCreateInfo.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
 
 #if defined(__ANDROID__)
     // VMA fetches its entry points at run time on Android (CMakeLists.txt says
@@ -508,6 +521,31 @@ void VulkanDevice::FlushDeferredDestroys() {
     for (auto& pending : all) {
         pending.deleter();
     }
+}
+
+MemoryFigures VulkanDevice::MemoryHeaps() const {
+    MemoryFigures figures;
+    figures.driverBudget = m_memoryBudget;
+    if (!m_allocator) return figures;
+    // The allocator keeps the driver's answer until the frame index moves; asked for now, it is read again.
+    vmaSetCurrentFrameIndex(m_allocator, static_cast<uint32_t>(m_frameNumber));
+
+    const VkPhysicalDeviceMemoryProperties* properties = nullptr;
+    vmaGetMemoryProperties(m_allocator, &properties);
+    std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+    vmaGetHeapBudgets(m_allocator, budgets.data());
+    for (uint32_t i = 0; i < properties->memoryHeapCount; ++i) {
+        MemoryHeapFigure heap;
+        heap.index = i;
+        heap.deviceLocal = (properties->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
+        heap.sizeBytes = properties->memoryHeaps[i].size;
+        heap.budgetBytes = budgets[i].budget;
+        heap.usageBytes = budgets[i].usage;
+        heap.blockBytes = budgets[i].statistics.blockBytes;
+        heap.allocatedBytes = budgets[i].statistics.allocationBytes;
+        figures.heaps.push_back(heap);
+    }
+    return figures;
 }
 
 } // namespace Supersonic

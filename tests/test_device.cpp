@@ -2547,6 +2547,50 @@ static void testUnusedTexturesAndMeshesAreLetGoAndComeBackUnderTheSameIds(Device
     f.device->GetDevice().destroyDescriptorSetLayout(layout);
 }
 
+// HU13. The figures a report prints: the allocator's own count in each heap, and the driver's budget where the device offers VK_EXT_memory_budget.
+static void testTheMemoryFiguresAreTheAllocatorsAndTheDrivers(DeviceFixture& f) {
+    bool offered = false;
+    for (const vk::ExtensionProperties& extension : f.device->GetPhysicalDevice().enumerateDeviceExtensionProperties()) {
+        if (std::string(extension.extensionName.data()) == VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) offered = true;
+    }
+    const bool speaks11 = f.device->GetPhysicalDevice().getProperties().apiVersion >= VK_API_VERSION_1_1 &&
+                          f.device->GetInstanceApiVersion() >= VK_API_VERSION_1_1;
+    CHECK_EQ(f.device->HasMemoryBudget(), offered && speaks11);
+
+    const auto allocated = [](const MemoryFigures& figures) {
+        uint64_t total = 0;
+        for (const MemoryHeapFigure& heap : figures.heaps) total += heap.allocatedBytes;
+        return total;
+    };
+    const auto statistics = [&f] {
+        VmaTotalStatistics total{};
+        vmaCalculateStatistics(f.device->GetAllocator(), &total);
+        return static_cast<uint64_t>(total.total.statistics.allocationBytes);
+    };
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    const MemoryFigures before = f.device->MemoryHeaps();
+    CHECK_EQ(before.driverBudget, f.device->HasMemoryBudget());
+    CHECK_EQ(before.heaps.size(), size_t{f.device->GetPhysicalDevice().getMemoryProperties().memoryHeapCount});
+    bool anyDeviceLocal = false;
+    for (const MemoryHeapFigure& heap : before.heaps) {
+        anyDeviceLocal = anyDeviceLocal || heap.deviceLocal;
+        CHECK(heap.sizeBytes > 0);
+        CHECK(heap.budgetBytes > 0);
+        CHECK(heap.blockBytes >= heap.allocatedBytes);
+    }
+    CHECK(anyDeviceLocal);
+    CHECK_EQ(allocated(before), statistics());
+    {
+        const uint64_t size = 8u * 1024u * 1024u;
+        VulkanBuffer big(f.device->GetAllocator(), size, vk::BufferUsageFlagBits::eVertexBuffer, VMA_MEMORY_USAGE_GPU_ONLY);
+        const MemoryFigures during = f.device->MemoryHeaps();
+        CHECK_EQ(allocated(during) - allocated(before), big.GetAllocationBytes());
+        CHECK(big.GetAllocationBytes() >= size);
+    }
+    CHECK_EQ(allocated(f.device->MemoryHeaps()), allocated(before));
+}
+
 int main() {
     // The device, or the end of the process with the right verdict (a skip, a failure, a setting that did not
     // take effect, validation required and not loaded): tests/DeviceFixture.hpp, StartDeviceSuite.
@@ -2583,6 +2627,7 @@ int main() {
     testALevelOfDetailIsResolvedAndBothGathersDrawTheMeshForTheDistance(*fixture);
     testASkinCrowdFitsTheBudgetAndDrawsPastTheFirstThousandMatrices(*fixture);
     testUnusedTexturesAndMeshesAreLetGoAndComeBackUnderTheSameIds(*fixture);
+    testTheMemoryFiguresAreTheAllocatorsAndTheDrivers(*fixture);
 
     // Everything above ran under whatever validation layers the build asked for
     // (SUPERSONIC_ENABLE_VALIDATION), whose callback only COUNTS errors - it is the
@@ -2610,6 +2655,7 @@ int main() {
     // the layers or the scene set, so the floor is 232.
     // S21 A2's case of the environment loaded in the background adds 70 checks, five of them of the sky's colour, which the compact scene set does not make, so
     // the floor rises by 65.
-    // HU13's case of the registries letting go and reading back adds fifty, none of which depends on the layers or the scene set, so the floor rises to 356.
-    return ::test::summary("test_device", 356);
+    // HU13's case of the registries letting go and reading back adds fifty, none of which depends on the layers or the scene set, so the floor rises to 356;
+    // its memory figures add eight and three a heap, so eleven at least: 367.
+    return ::test::summary("test_device", 367);
 }
