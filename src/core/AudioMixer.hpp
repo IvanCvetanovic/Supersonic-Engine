@@ -111,6 +111,9 @@ public:
     // Takes out, at once, every voice the cap took the place of that is still fading out under this clip, and returns how
     // many. A voice a caller holds is not touched: ending that is the caller's own Remove.
     size_t DropFadingVoicesReading(const AudioClip& clip);
+    // Forgets every voice that has finished and still points into `clip` (nobody has reaped it): what lets the clip's samples be freed (HU13). A finished
+    // voice is not rendered and holds no slot of the cap, so nothing heard changes. Its id answers as a reaped one's does. Returns how many.
+    size_t DropFinishedVoicesReading(const AudioClip& clip);
 
     // Pitch applies at once; volume and pan ramp (see above), except on a voice that has not been mixed yet.
     void SetParameters(VoiceId voice, float volume, float pitch, float pan);

@@ -5,12 +5,14 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "core/AssetWatcher.hpp"
 #include "core/AudioClip.hpp"
 #include "core/AudioStream.hpp"
 #include "core/AudioTypes.hpp"
+#include "core/ResourceLedger.hpp"
 
 namespace Supersonic {
 
@@ -78,7 +80,7 @@ public:
     virtual uint8_t GroupByName(const std::string& /*name*/) const { return AudioGroups::Invalid; }
 };
 
-class AudioEngine : public AudioVoiceControl {
+class AudioEngine : public AudioVoiceControl, public ResourceSource {
 public:
     // Opaque handle to a playing voice.
     using VoiceId = uint32_t;
@@ -334,6 +336,14 @@ public:
     // for a file somebody has just fixed.
     bool UnloadClip(const std::string& path);
 
+    // ---- WHAT IS RESIDENT (HU13, core/ResourceLedger.hpp) ----
+    // The whole clips held, one entry each, a clip's name its key. Only one read from a file that no voice is playing is evictable: what a game made
+    // (AddClip) has no file to read again. Evicting drops the samples and keeps the length the simulation was told (AudioClipInfo), and the next play
+    // reads it WHOLE again, so a voice starts and ends exactly as it would have. Never a stream's: a stream holds no whole clip.
+    void ReportResources(std::vector<ResourceEntry>& out) const override;
+    bool EvictResource(const ResourceEntry& entry) override;
+    void TouchResource(const ResourceEntry& entry) override;
+
 private:
     struct Impl;
 
@@ -403,6 +413,11 @@ private:
     bool m_available{false};
     std::string m_status{"not initialised"};
     std::unordered_map<std::string, AudioClip> m_clips;
+    // HU13: what a game made (AddClip), which is never evicted; what was evicted, so that the next play reads it whole again and never streams it; and when each
+    // clip was last loaded, played or named (ResourceLedger::NextUseStamp).
+    std::unordered_set<std::string> m_madeClips;
+    std::unordered_set<std::string> m_evictedClips;
+    std::unordered_map<std::string, uint64_t> m_clipUses;
 
     // THE ONE PLACE VOICES LIVE, on every platform. Made once the device has said what rate it runs at (or
     // what channel count, on Windows), or at once for a headless engine; null for an engine with no device.

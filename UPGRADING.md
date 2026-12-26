@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Unused clips can be unloaded, when a game asks (HU13)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Nothing changes unless a game asks.
+Changed:    `AudioEngine` is a `ResourceSource` (`core/ResourceLedger.hpp`): it reports the whole clips it holds (bytes, when last used, whether evictable) and can let go of one that was read from a file and that no voice plays. The simulation keeps the clip's length (`AudioClipInfo`), and the next play reads it whole again, never streamed in its place. A clip a game made (`AddClip`) is never evicted. `AudioMixer::DropFinishedVoicesReading` is new.
+Affects:    Nothing that does not ask: nothing calls the trim by default. A game class deriving from both `AudioEngine` and something with a `ReportResources`, `EvictResource` or `TouchResource` of its own would clash.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_resourceledger` (a headless engine). No game suite run.
+
 ### A package holds every data asset under assets/ (HU16)    the commit that carries this entry, 26 December 2026
 Level:      Data, only for a project that has a `.dataasset` file.
 Changed:    "Package Standalone Game", a preset's export and `--package` copy every `*.dataasset` and `*.dataasset.meta` found anywhere under `assets/`, whatever trees the preset lists, unless an exclude matches it. Nothing else in such a folder is copied.

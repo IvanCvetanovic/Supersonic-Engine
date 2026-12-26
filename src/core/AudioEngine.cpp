@@ -1031,7 +1031,8 @@ AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, const AudioP
 
     status = AudioPlayStatus::ClipUnavailable;
     // A stream, if one is wanted and the file makes one. A name already held whole is played from memory: there is nothing left to save.
-    if (canStream() && (params.stream || AudioClipInfo::IsStreamed(path)) && m_clips.find(path) == m_clips.end()) {
+    // One let go by a trim (HU13) is read whole again: streaming it instead would change when the voice ends.
+    if (canStream() && (params.stream || AudioClipInfo::IsStreamed(path)) && m_clips.find(path) == m_clips.end() && m_evictedClips.count(path) == 0) {
         if (std::shared_ptr<AudioStreamSource> stream = openStream(path)) {
             dropEndedStreams();
             status = AudioPlayStatus::Started;
@@ -1468,8 +1469,15 @@ std::vector<AudioEngine::VoiceId> AudioEngine::StopVoicesUsing(const std::string
 bool AudioEngine::UnloadClip(const std::string& path) {
     AssetPrefetch::Get().Forget(PrefetchKind::Clip, AssetPrefetch::ClipKey(path));   // a decode of the old bytes is stale once the file is reloaded
     m_streamLengths.erase(path);
+    m_madeClips.erase(path);
+    m_clipUses.erase(path);
+    const bool evicted = m_evictedClips.erase(path) != 0;
     const auto clip = m_clips.find(path);
-    if (clip == m_clips.end()) return false;
+    if (clip == m_clips.end()) {
+        // An evicted one kept its length for the simulation; a reload (which is what an unload is for) forgets it like any other.
+        if (evicted) AudioClipInfo::ForgetDecoded(path);
+        return evicted;
+    }
     // The same, for a caller that unloads without stopping first (the contract says it must, and the fading voice is the
     // one a caller cannot stop).
     if (m_mixer) m_mixer->DropFadingVoicesReading(clip->second);
@@ -1494,11 +1502,16 @@ const AudioClip* AudioEngine::AddClip(const std::string& name, AudioClip clip) {
         if (m_mixer && m_mixer->IsReadingClip(existing->second)) return nullptr;
         existing->second = std::move(clip);
         rememberLength(name, existing->second, false);
+        m_madeClips.insert(name);
+        m_clipUses[name] = ResourceLedger::NextUseStamp();
         return &existing->second;
     }
 
     auto [it, inserted] = m_clips.emplace(name, std::move(clip));
     rememberLength(name, it->second, false);
+    m_madeClips.insert(name);
+    m_evictedClips.erase(name);
+    m_clipUses[name] = ResourceLedger::NextUseStamp();
     return &it->second;
 }
 
@@ -1509,8 +1522,13 @@ bool AudioEngine::HasClip(const std::string& name) const {
 
 const AudioClip* AudioEngine::LoadClip(const std::string& path) {
     if (auto it = m_clips.find(path); it != m_clips.end()) {
-        return it->second.valid() ? &it->second : nullptr;
+        if (!it->second.valid()) return nullptr;
+        m_clipUses[path] = ResourceLedger::NextUseStamp();
+        return &it->second;
     }
+    // Read again after a trim: the length the simulation was told stays as it was, whatever this decode measures (without the trim the old samples would
+    // still be held). A failure is cached like any other.
+    const bool readAgain = m_evictedClips.erase(path) != 0;
 
     AudioClip clip;
     std::string error;
@@ -1533,9 +1551,47 @@ const AudioClip* AudioEngine::LoadClip(const std::string& path) {
     // The length service is told what this decode measures only where it is what the ledger would measure (AudioClip::LoadForLength): an MP3 on
     // Windows is decoded here by Media Foundation, whose clip is another length than dr_mp3's, and the ledger's must be the same on every machine.
     // There the name is left to be measured the portable way on the first ask, and a stale answer for it (a cached failure) is dropped.
-    if (AudioClip::LoadMatchesLoadForLength(path)) rememberLength(path, it->second, true);
-    else AudioClipInfo::ForgetDecoded(path);
+    if (!readAgain) {
+        if (AudioClip::LoadMatchesLoadForLength(path)) rememberLength(path, it->second, true);
+        else AudioClipInfo::ForgetDecoded(path);
+    }
+    m_clipUses[path] = ResourceLedger::NextUseStamp();
     return &it->second;
+}
+
+void AudioEngine::ReportResources(std::vector<ResourceEntry>& out) const {
+    for (const auto& [name, clip] : m_clips) {
+        if (clip.pcm.empty()) continue;
+        const bool made = m_madeClips.count(name) != 0;
+        const auto use = m_clipUses.find(name);
+        ResourceEntry entry;
+        entry.kind = ResourceKind::AudioClip;
+        entry.key = name;
+        entry.path = made ? std::string() : name;
+        entry.bytes = clip.pcm.size();
+        entry.lastUse = use == m_clipUses.end() ? 0 : use->second;
+        // A finished voice that nobody has reaped does not keep it: the trim forgets it (below).
+        entry.evictable = !made && !(m_mixer && m_mixer->IsReadingClip(clip));
+        out.push_back(std::move(entry));
+    }
+}
+
+bool AudioEngine::EvictResource(const ResourceEntry& entry) {
+    const auto it = m_clips.find(entry.key);
+    if (it == m_clips.end() || it->second.pcm.empty() || m_madeClips.count(entry.key) != 0) return false;
+    if (m_mixer) {
+        // Only this thread starts voices, so none can start reading between the two calls.
+        if (m_mixer->IsReadingClip(it->second)) return false;
+        m_mixer->DropFinishedVoicesReading(it->second);
+    }
+    m_clips.erase(it);
+    m_clipUses.erase(entry.key);
+    m_evictedClips.insert(entry.key);
+    return true;
+}
+
+void AudioEngine::TouchResource(const ResourceEntry& entry) {
+    if (m_clips.count(entry.key) != 0) m_clipUses[entry.key] = ResourceLedger::NextUseStamp();
 }
 
 } // namespace Supersonic

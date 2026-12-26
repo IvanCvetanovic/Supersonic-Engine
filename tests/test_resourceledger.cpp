@@ -2,10 +2,13 @@
 // The registries that hold GPU memory are test_device's.
 
 #include "TestHarness.hpp"
+#include "AudioFixtures.hpp"
 #include "core/ResourceLedger.hpp"
 #include "core/ResourceCensus.hpp"
 
 #include "core/Activation.hpp"
+#include "core/AudioClipInfo.hpp"
+#include "core/AudioEngine.hpp"
 #include "core/Beam.hpp"
 #include "core/Components.hpp"
 #include "core/Decals.hpp"
@@ -322,6 +325,164 @@ void testTheCensusNamesEveryHolder() {
     CHECK_EQ(idCount(after.textureIds, 10), 1u);
 }
 
+// A mono 16-bit PCM WAV of `frames` at 22050 Hz.
+void writeWav(const std::string& path, uint32_t frames) {
+    std::ofstream file(path, std::ios::binary);
+    const auto u32 = [&file](uint32_t v) { for (int i = 0; i < 4; ++i) file.put(static_cast<char>((v >> (8 * i)) & 0xFF)); };
+    const auto u16 = [&file](uint32_t v) { for (int i = 0; i < 2; ++i) file.put(static_cast<char>((v >> (8 * i)) & 0xFF)); };
+    file.write("RIFF", 4);
+    u32(36 + frames * 2);
+    file.write("WAVEfmt ", 8);
+    u32(16);
+    u16(1);
+    u16(1);
+    u32(22050);
+    u32(22050 * 2);
+    u16(2);
+    u16(16);
+    file.write("data", 4);
+    u32(frames * 2);
+    for (uint32_t i = 0; i < frames; ++i) u16(i * 7);
+}
+
+AudioEngineOptions handPumped() {
+    AudioEngineOptions options;
+    options.headless = true;
+    options.autoPump = false;
+    options.sampleRate = 22050;   // the clips' rate, so a pumped frame is a clip frame
+    return options;
+}
+
+// Frames pumped one at a time until the voice has ended.
+uint64_t framesToEnd(AudioEngine& audio, AudioEngine::VoiceId voice) {
+    uint64_t frames = 0;
+    while (audio.IsVoicePlaying(voice) && frames < 100000) {
+        audio.PumpHeadless(1);
+        ++frames;
+    }
+    return frames;
+}
+
+const ResourceEntry* named(const std::vector<ResourceEntry>& entries, const std::string& key) {
+    for (const ResourceEntry& entry : entries) {
+        if (entry.key == key) return &entry;
+    }
+    return nullptr;
+}
+
+std::vector<ResourceEntry> reportOf(const ResourceSource& source) {
+    std::vector<ResourceEntry> entries;
+    source.ReportResources(entries);
+    return entries;
+}
+
+void testAnEvictedClipIsReadAgainAndTheSimulationNeverKnows() {
+    AudioClipInfo::Clear();
+    const std::string beep = (scratch() / "beep.wav").generic_string();
+    const std::string other = (scratch() / "other.wav").generic_string();
+    writeWav(beep, 1000);
+    writeWav(other, 3000);
+    AudioEngine audio(handPumped());
+
+    const AudioEngine::VoiceId first = audio.Play(beep, false, 1.0f, 1.0f);   // finishes and is never reaped
+    const uint64_t length = framesToEnd(audio, first);
+    CHECK(length > 900 && length < 1100);
+    AudioClipInfo::Info info;
+    CHECK(AudioClipInfo::Get(beep, info));
+    CHECK_EQ(info.frames, size_t{1000});
+    const uint64_t decodes = AudioClipInfo::WholeDecodes();
+
+    std::vector<ResourceEntry> entries = reportOf(audio);
+    const ResourceEntry* clip = named(entries, beep);
+    CHECK(clip != nullptr);
+    if (!clip) return;
+    CHECK(clip->kind == ResourceKind::AudioClip);
+    CHECK_EQ(clip->bytes, uint64_t{2000});
+    CHECK(clip->evictable);
+    CHECK(clip->lastUse > 0);
+
+    // A voice reading it keeps it, whatever is asked.
+    const AudioEngine::VoiceId reading = audio.Play(beep, false, 1.0f, 1.0f);
+    CHECK(!named(reportOf(audio), beep)->evictable);
+    CHECK(!audio.EvictResource(*clip));
+    CHECK(audio.HasClip(beep));
+    framesToEnd(audio, reading);
+
+    // A clip a game made has no file to read again.
+    AudioClip made;
+    made.channels = 1;
+    made.sampleRate = 22050;
+    made.bitsPerSample = 16;
+    made.pcm.assign(200, 0);
+    CHECK(audio.AddClip("made", made) != nullptr);
+    CHECK(!named(reportOf(audio), "made")->evictable);
+    CHECK(!audio.EvictResource(*named(reportOf(audio), "made")));
+
+    // Trimming while another clip plays moves nothing of that voice: it ends on the same pumped frame.
+    const uint64_t otherLength = framesToEnd(audio, audio.Play(other, false, 1.0f, 1.0f));
+    const AudioEngine::VoiceId during = audio.Play(other, false, 1.0f, 1.0f);
+    for (int i = 0; i < 100; ++i) audio.PumpHeadless(1);
+    ResourceSource* const sources[] = {&audio};
+    ResourceBudget sounds;
+    sounds.audioBytes = 0;
+    const uint32_t clipsBefore = audio.GetStats().clipCount;
+    CHECK(audio.VoicePositionSeconds(first) > 0.0);   // the mixer still holds it, pointing into the samples
+    const TrimResult trimmed = ResourceLedger::Trim(sources, ResourceReferences{}, sounds);
+    CHECK_EQ(trimmed.evicted.size(), size_t{1});
+    CHECK_EQ(trimmed.audioBytesFreed, uint64_t{2000});
+    CHECK(!audio.HasClip(beep));
+    CHECK(audio.HasClip(other));
+    CHECK(audio.HasClip("made"));
+    CHECK(audio.VoicePositionSeconds(first) < 0.0);   // forgotten with them, as a reaped one is
+    CHECK_EQ(audio.GetStats().clipCount, clipsBefore - 1);
+    CHECK_EQ(100 + framesToEnd(audio, during), otherLength);
+
+    // The length the simulation reads stays, with nothing decoded for it.
+    CHECK(AudioClipInfo::Get(beep, info));
+    CHECK_EQ(info.frames, size_t{1000});
+    CHECK_EQ(AudioClipInfo::WholeDecodes(), decodes);
+    // Played again it is read again, and runs exactly as long.
+    CHECK_EQ(framesToEnd(audio, audio.Play(beep, false, 1.0f, 1.0f)), length);
+    CHECK(audio.HasClip(beep));
+
+    // A reload after an eviction does not move the simulation's length, even over a file that has changed since: without the eviction the old samples would
+    // still be held. Only an unload (a hot reload) forgets it.
+    CHECK(audio.EvictResource(*named(reportOf(audio), beep)));
+    writeWav(beep, 500);
+    CHECK(audio.LoadClip(beep) != nullptr);
+    CHECK(AudioClipInfo::Get(beep, info));
+    CHECK_EQ(info.frames, size_t{1000});
+    // The control: an unload forgets it, of an evicted clip too.
+    CHECK(audio.EvictResource(*named(reportOf(audio), beep)));
+    CHECK(audio.UnloadClip(beep));
+    CHECK(AudioClipInfo::Get(beep, info));
+    CHECK_EQ(info.frames, size_t{500});
+    CHECK_EQ(AudioClipInfo::WholeDecodes(), decodes + 1);   // so a forgotten length is counted, and the eviction above forgot none
+    CHECK(!audio.UnloadClip(beep));
+}
+
+void testAnEvictedClipIsNeverStreamedInItsPlace() {
+    AudioClipInfo::Clear();
+    const std::string flac = (scratch() / "tune.flac").generic_string();
+    std::ofstream(flac, std::ios::binary).write(reinterpret_cast<const char*>(AudioFixtures::kMono16Flac), sizeof(AudioFixtures::kMono16Flac));
+    AudioClipInfo::Declare(flac, true);
+    {
+        // The control: a streamed file that was never held is streamed, and holds no clip.
+        AudioEngine audio(handPumped());
+        CHECK(audio.Play(flac, false, 1.0f, 1.0f) != AudioEngine::kInvalidVoice);
+        CHECK(!audio.HasClip(flac));
+    }
+    AudioEngine audio(handPumped());
+    CHECK(audio.LoadClip(flac) != nullptr);   // held whole, by the game's choice
+    const uint64_t length = framesToEnd(audio, audio.Play(flac, false, 1.0f, 1.0f));
+    CHECK_EQ(reportOf(audio).size(), size_t{1});
+    CHECK(audio.EvictResource(reportOf(audio).front()));
+    const AudioEngine::VoiceId voice = audio.Play(flac, false, 1.0f, 1.0f);
+    CHECK(audio.HasClip(flac));
+    CHECK_EQ(framesToEnd(audio, voice), length);
+    AudioClipInfo::Declare(flac, false);
+}
+
 void runTests() {
     testThePlanTakesTheLeastRecentlyUsedUntilThePoolIsWithinBudget();
     testThePlanNeverTakesWhatIsNamedOrCannotBeReadAgain();
@@ -329,6 +490,8 @@ void runTests() {
     testAMeshesTexturesStayUntilTheMeshGoes();
     testTheLedgerCollectsTheNamesAndTrimsThroughItsSources();
     testTheCensusNamesEveryHolder();
+    testAnEvictedClipIsReadAgainAndTheSimulationNeverKnows();
+    testAnEvictedClipIsNeverStreamedInItsPlace();
 }
 
 }  // namespace
