@@ -1,9 +1,11 @@
 // THE ENGINE'S ONE WAY TO READ AN ASSET (HU12, core/AssetIO.hpp): logical paths, a folder as a source, the mounts and their order, listings sorted by bytes, the
-// filesystem behind them, and reads from threads while the mounts change. No device, and everything it writes is in a folder of its own under the temp directory.
+// filesystem behind them, reads from threads while the mounts change, and the pack (core/PackFile.hpp): its round trip, and every way of saying it wrong. No device, and everything it writes is in a folder of its own under the temp directory.
 
 #include "TestHarness.hpp"
 
 #include "core/AssetIO.hpp"
+#include "core/PackFile.hpp"
+#include "core/net/TickCommand.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -12,8 +14,10 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace Supersonic;
@@ -318,8 +322,15 @@ void threads() {
     }
     scratch.write("disk/data/disk.bin", std::string(5000, 'd'));
     scratch.write("other/data/other.bin", "other");
+    std::vector<PackInput> packedInputs;
+    for (const auto& [name, text] : expected) packedInputs.push_back({"packed/" + name, scratch.root / "mount" / name});
+    std::string error;
+    CHECK_MSG(WritePack(packedInputs, scratch.root / "threads.sspk", error), error);
+    const std::shared_ptr<const PackSource> pack = PackSource::OpenFile(scratch.root / "threads.sspk", error);
+    CHECK_MSG(pack != nullptr, error);
     const InFolder here(scratch.root / "disk");
     const AssetIO::ScopedMount mount(std::make_shared<AssetIO::FolderSource>(scratch.root / "mount"));
+    const AssetIO::ScopedMount packMount(pack);   // one pack, read by every thread at once
 
     std::atomic<int> wrong{0};
     std::atomic<int> reads{0};
@@ -331,6 +342,7 @@ void threads() {
             while (!stop.load()) {
                 const std::string name = "data/" + std::to_string(at++ % 16) + ".bin";
                 if (readText(name) != expected.at(name)) wrong.fetch_add(1);
+                if (readText("packed/" + name) != expected.at(name)) wrong.fetch_add(1);
                 if (readText("data/disk.bin") != std::string(5000, 'd')) wrong.fetch_add(1);
                 reads.fetch_add(2);
                 (void)AssetIO::ListFiles("data", false);
@@ -353,6 +365,330 @@ void threads() {
     CHECK_EQ(wrong.load(), 0);
 }
 
+// ---- The pack (core/PackFile.hpp) -----------------------------------------------------------------------------------------------
+
+std::vector<std::uint8_t> bytesOfFile(const fs::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+}
+
+void crc32() {
+    CHECK_EQ(PackCrc32("123456789", 9), 0xCBF43926u);
+    CHECK_EQ(PackCrc32("", 0), 0u);
+    // The other CRC-32 of the engine is bit by bit and was written apart: the two agree at every length up to a kilobyte.
+    std::vector<std::uint8_t> data;
+    std::uint32_t x = 12345;
+    for (int i = 0; i < 1024; ++i) {
+        x = x * 1103515245u + 12345u;
+        data.push_back(static_cast<std::uint8_t>(x >> 16));
+        CHECK(PackCrc32(data.data(), data.size()) == Net::Crc32(data.data(), data.size()));
+    }
+    // Summed in two pieces as in one.
+    CHECK_EQ(PackCrc32(data.data() + 100, data.size() - 100, PackCrc32(data.data(), 100)), PackCrc32(data.data(), data.size()));
+}
+
+// The files of one small pack, and their bytes.
+const std::map<std::string, std::string>& packedFiles() {
+    static const std::map<std::string, std::string> files = {
+        {"assets/a.txt", "alpha"},
+        {"assets/scenes/one.scene", "{\"one\": 1}\n"},
+        {"assets/textures/b.bin", std::string("\x00\x01\x02\xff", 4)},
+        {"assets/textures/empty.bin", ""},
+        {"cache/gltf/c.png", std::string(70000, 'c')},   // past one chunk of the writer
+        {"assets/scenes.txt", "sorts before the folder's files"},
+    };
+    return files;
+}
+
+std::vector<PackInput> writeInputs(const Scratch& scratch) {
+    std::vector<PackInput> inputs;
+    int i = 0;
+    for (const auto& [name, text] : packedFiles()) {
+        const fs::path file = scratch.write("src/" + std::to_string(i++), text);
+        inputs.push_back({name, file});
+    }
+    return inputs;
+}
+
+std::shared_ptr<const PackSource> openBytes(std::vector<std::uint8_t> bytes, std::string& error) {
+    return PackSource::Open(MakeMemoryPackReader(std::move(bytes)), "bytes", error);
+}
+
+void packRoundTrip() {
+    const Scratch scratch;
+    const std::vector<PackInput> inputs = writeInputs(scratch);
+    std::string error;
+    std::uint64_t packed = 0;
+    CHECK_MSG(WritePack(inputs, scratch.root / "out/game.sspk", error, &packed), error);
+    std::uint64_t total = 0;
+    for (const auto& [name, text] : packedFiles()) total += text.size();
+    CHECK_EQ(packed, total);
+
+    const std::shared_ptr<const PackSource> pack = PackSource::OpenFile(scratch.root / "out/game.sspk", error);
+    CHECK_MSG(pack != nullptr, error);
+    if (!pack) return;
+    CHECK_EQ(pack->Entries().size(), packedFiles().size());
+    for (std::size_t i = 1; i < pack->Entries().size(); ++i) CHECK(pack->Entries()[i - 1].path < pack->Entries()[i].path);
+    for (const auto& [name, text] : packedFiles()) {
+        std::vector<std::uint8_t> bytes;
+        CHECK_MSG(pack->Read(name, bytes, error), error);
+        CHECK_TEXT(textOf(bytes), text);
+        CHECK(pack->Stat(name).kind == AssetIO::Kind::File);
+        CHECK_EQ(pack->Stat(name).size, static_cast<std::uint64_t>(text.size()));
+        CHECK_EQ(pack->Stat(name).crc, PackCrc32(text.data(), text.size()));
+    }
+    CHECK(pack->Verify(error));
+    CHECK(pack->Stat("assets").kind == AssetIO::Kind::Folder);
+    CHECK(pack->Stat("assets/textures").kind == AssetIO::Kind::Folder);
+    CHECK(pack->Stat("").kind == AssetIO::Kind::Folder);
+    CHECK(pack->Stat("assets/tex").kind == AssetIO::Kind::Missing);
+    CHECK(pack->Stat("assets/a.txt/x").kind == AssetIO::Kind::Missing);
+    std::vector<std::uint8_t> bytes;
+    CHECK(!pack->Read("assets", bytes, error));
+    std::vector<std::string> direct;
+    pack->ListFiles("assets", false, direct);
+    CHECK((direct == std::vector<std::string>{"assets/a.txt", "assets/scenes.txt"}));
+    std::vector<std::string> all;
+    pack->ListFiles("assets", true, all);
+    CHECK((all == std::vector<std::string>{"assets/a.txt", "assets/scenes.txt", "assets/scenes/one.scene", "assets/textures/b.bin", "assets/textures/empty.bin"}));
+    CHECK(pack->Describe().find("game.sspk") != std::string::npos);
+
+    // Mounted, its files are read before the disk's.
+    scratch.write("disk/assets/a.txt", "on disk");
+    scratch.write("disk/assets/only.txt", "only on disk");
+    const InFolder here(scratch.root / "disk");
+    const AssetIO::ScopedMount mount(pack);
+    CHECK_TEXT(readText("assets/a.txt"), std::string("alpha"));
+    CHECK_TEXT(readText("assets/only.txt"), std::string("only on disk"));
+    CHECK_TEXT(streamText("cache/gltf/c.png", std::ios::binary), packedFiles().at("cache/gltf/c.png"));
+    CHECK((AssetIO::ListFiles("assets", false) == std::vector<std::string>{"assets/a.txt", "assets/only.txt", "assets/scenes.txt"}));
+
+    // THE SAME FILES, THE SAME BYTES, whatever order the caller names them in; a different file, different bytes.
+    std::vector<PackInput> reversed(inputs.rbegin(), inputs.rend());
+    CHECK(WritePack(reversed, scratch.root / "out/again.sspk", error));
+    CHECK(bytesOfFile(scratch.root / "out/again.sspk") == bytesOfFile(scratch.root / "out/game.sspk"));
+    std::ofstream(inputs[0].file, std::ios::binary) << "Alpha";
+    CHECK(WritePack(inputs, scratch.root / "out/other.sspk", error));
+    CHECK(bytesOfFile(scratch.root / "out/other.sspk") != bytesOfFile(scratch.root / "out/game.sspk"));
+
+    // What a writer refuses, leaving what was there.
+    const std::vector<std::uint8_t> before = bytesOfFile(scratch.root / "out/game.sspk");
+    for (const std::string& bad : {std::string("../up"), std::string("/abs"), std::string("a//b"), std::string("./a"), std::string(""), std::string("a\\b")}) {
+        CHECK_MSG(!WritePack({{bad, inputs[0].file}}, scratch.root / "out/game.sspk", error), bad);
+    }
+    CHECK(!WritePack({{"a", inputs[0].file}, {"a", inputs[1].file}}, scratch.root / "out/game.sspk", error));
+    CHECK(!WritePack({{"a", inputs[0].file}, {"a/b", inputs[1].file}}, scratch.root / "out/game.sspk", error));
+    CHECK(!WritePack({{"a", scratch.root / "absent"}}, scratch.root / "out/game.sspk", error));
+    CHECK(bytesOfFile(scratch.root / "out/game.sspk") == before);
+}
+
+// A pack written by this file's own encoder, so that each field can be said wrong.
+struct PackSpec {
+    struct Row {
+        Row(std::string p, std::string d) : path(std::move(p)), data(std::move(d)) {}
+        std::string path;
+        std::string data;
+        int method{0};
+        std::optional<std::uint64_t> offset;
+        std::optional<std::uint64_t> size;
+        std::optional<std::uint16_t> length;
+    };
+    std::vector<Row> rows;
+    std::string magic{"SSPK"};
+    std::uint32_t version{1};
+    std::uint32_t flags{0};
+    std::optional<std::uint32_t> count;
+    std::optional<std::uint64_t> tableOffset;
+    std::optional<std::uint64_t> tableSize;
+    std::string trailing;          // bytes after the last entry, inside the table
+    bool badTableCrc{false};
+    bool badHeaderCrc{false};
+
+    std::vector<std::uint8_t> encode() const {
+        const auto put = [](std::vector<std::uint8_t>& out, std::uint64_t value, int bytes) {
+            for (int i = 0; i < bytes; ++i) out.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+        };
+        std::vector<std::uint8_t> data;
+        std::vector<std::uint8_t> table;
+        std::uint64_t at = 40;
+        for (const Row& row : rows) {
+            put(table, row.length ? *row.length : row.path.size(), 2);
+            table.insert(table.end(), row.path.begin(), row.path.end());
+            table.push_back(static_cast<std::uint8_t>(row.method));
+            put(table, row.offset ? *row.offset : at, 8);
+            put(table, row.size ? *row.size : row.data.size(), 8);
+            put(table, Net::Crc32(reinterpret_cast<const std::uint8_t*>(row.data.data()), row.data.size()), 4);
+            data.insert(data.end(), row.data.begin(), row.data.end());
+            at += row.data.size();
+        }
+        table.insert(table.end(), trailing.begin(), trailing.end());
+        std::vector<std::uint8_t> header(magic.begin(), magic.end());
+        put(header, version, 4);
+        put(header, count ? *count : rows.size(), 4);
+        put(header, flags, 4);
+        put(header, tableOffset ? *tableOffset : at, 8);
+        put(header, tableSize ? *tableSize : table.size(), 8);
+        put(header, Net::Crc32(table.data(), table.size()) ^ (badTableCrc ? 1u : 0u), 4);
+        put(header, Net::Crc32(header.data(), header.size()) ^ (badHeaderCrc ? 1u : 0u), 4);
+        std::vector<std::uint8_t> out = header;
+        out.insert(out.end(), data.begin(), data.end());
+        out.insert(out.end(), table.begin(), table.end());
+        return out;
+    }
+};
+
+PackSpec twoFiles() {
+    PackSpec spec;
+    spec.rows.push_back({"a/one.txt", "first"});
+    spec.rows.push_back({"b.txt", "second file"});
+    return spec;
+}
+
+void packRefusals() {
+    std::string error;
+    // THE CONTROL: the encoder's own pack, as the format says, opens and reads.
+    const auto good = openBytes(twoFiles().encode(), error);
+    CHECK_MSG(good != nullptr, error);
+    if (good) {
+        std::vector<std::uint8_t> bytes;
+        CHECK(good->Read("a/one.txt", bytes, error));
+        CHECK_TEXT(textOf(bytes), std::string("first"));
+        CHECK(good->Read("b.txt", bytes, error));
+        CHECK_TEXT(textOf(bytes), std::string("second file"));
+    }
+
+    const auto refused = [&](const PackSpec& spec, const std::string& phrase) {
+        std::string why;
+        const auto pack = openBytes(spec.encode(), why);
+        CHECK_MSG(pack == nullptr && why.find(phrase) != std::string::npos, "expected \"" + phrase + "\", got \"" + why + "\"");
+    };
+    const auto with = [](auto change) {
+        PackSpec spec = twoFiles();
+        change(spec);
+        return spec;
+    };
+    refused(with([](PackSpec& s) { s.magic = "SSPL"; }), "SSPK");
+    refused(with([](PackSpec& s) { s.version = 2; }), "version 2");
+    refused(with([](PackSpec& s) { s.flags = 1; }), "flags");
+    refused(with([](PackSpec& s) { s.badHeaderCrc = true; }), "header is damaged");
+    refused(with([](PackSpec& s) { s.badTableCrc = true; }), "table is damaged");
+    refused(with([](PackSpec& s) { s.tableOffset = 39; s.tableSize = 0; }), "not where it says");
+    refused(with([](PackSpec& s) { s.tableOffset = 1u << 20; }), "not where it says");
+    refused(with([](PackSpec& s) { s.tableSize = 3; }), "not where it says");
+    refused(with([](PackSpec& s) { s.tableSize = ~std::uint64_t{0}; }), "not where it says");
+    refused(with([](PackSpec& s) { s.count = 0xFFFFFFFFu; }), "more entries");
+    refused(with([](PackSpec& s) { s.count = 1; }), "after its last entry");
+    refused(with([](PackSpec& s) { s.count = 3; }), "more entries");
+    // Long enough a table that three entries could be in it, so the count passes the cheap bound and the parse finds the table ended.
+    refused(with([](PackSpec& s) { s.rows[0].path = "a/a-name-long-enough-that-three-could-fit.txt"; s.count = 3; }), "cut short");
+    refused(with([](PackSpec& s) { s.trailing = "x"; }), "after its last entry");
+    refused(with([](PackSpec& s) { s.rows[0].length = 0; }), "cut short");
+    refused(with([](PackSpec& s) { s.rows[1].length = 4000; }), "cut short");
+    refused(with([](PackSpec& s) { s.rows[0].path = "../escape"; }), "not one inside a game");
+    refused(with([](PackSpec& s) { s.rows[0].path = "/etc/passwd"; }), "not one inside a game");
+    refused(with([](PackSpec& s) { s.rows[0].path = "a\\one.txt"; }), "not one inside a game");
+    refused(with([](PackSpec& s) { s.rows[0].path = "a//one.txt"; }), "not one inside a game");
+    refused(with([](PackSpec& s) { s.rows[0].path = "a/./one.txt"; }), "not one inside a game");
+    refused(with([](PackSpec& s) { s.rows[0].path = "C:/one.txt"; }), "not one inside a game");
+    refused(with([](PackSpec& s) { s.rows[0].path = std::string("a\0b", 3); }), "not one inside a game");
+    refused(with([](PackSpec& s) { s.rows[0].method = 1; }), "method");
+    refused(with([](PackSpec& s) { s.rows[0].offset = 39; }), "outside the pack's files");
+    refused(with([](PackSpec& s) { s.rows[1].size = 12; }), "outside the pack's files");   // one byte into the table
+    refused(with([](PackSpec& s) { s.rows[0].offset = ~std::uint64_t{0}; }), "outside the pack's files");
+    refused(with([](PackSpec& s) { s.rows[0].size = ~std::uint64_t{0}; }), "outside the pack's files");
+    refused(with([](PackSpec& s) { s.rows[0].offset = 45; s.rows[0].size = ~std::uint64_t{0} - 40; }), "outside the pack's files");
+    refused(with([](PackSpec& s) { std::swap(s.rows[0], s.rows[1]); }), "order");
+    refused(with([](PackSpec& s) { s.rows[1].path = "a/one.txt"; }), "order");
+    refused(with([](PackSpec& s) { s.rows[0].path = "b"; s.rows[1].path = "b/c"; }), "as a file and as a folder");
+    refused(with([](PackSpec& s) { s.rows.insert(s.rows.begin(), {"a", "x"}); s.rows.insert(s.rows.begin() + 1, {"a.txt", "y"}); }), "as a file and as a folder");
+
+    // Not a pack at all.
+    for (const std::vector<std::uint8_t>& junk : {std::vector<std::uint8_t>{}, std::vector<std::uint8_t>(39, 'S'), std::vector<std::uint8_t>(4096, 0)}) {
+        std::string why;
+        CHECK(openBytes(junk, why) == nullptr);
+        CHECK(!why.empty());
+    }
+    std::string why;
+    CHECK(PackSource::OpenFile("no/such/pack.sspk", why) == nullptr);
+    CHECK(!why.empty());
+}
+
+// Every byte of a written pack flipped, and every length it can be cut to: refused at open or at read, never a quiet wrong byte.
+void packDamage() {
+    const Scratch scratch;
+    scratch.write("src/x", "the first file's bytes");
+    scratch.write("src/y", "the second");
+    std::string error;
+    CHECK(WritePack({{"d/x", scratch.root / "src/x"}, {"y", scratch.root / "src/y"}}, scratch.root / "p.sspk", error));
+    const std::vector<std::uint8_t> good = bytesOfFile(scratch.root / "p.sspk");
+    CHECK(!good.empty());
+
+    const auto whole = [&](std::vector<std::uint8_t> bytes) {
+        std::string why;
+        const auto pack = openBytes(std::move(bytes), why);
+        if (!pack) return false;
+        std::vector<std::uint8_t> x;
+        std::vector<std::uint8_t> y;
+        return pack->Read("d/x", x, why) && pack->Read("y", y, why) && textOf(x) == "the first file's bytes" && textOf(y) == "the second" && pack->Entries().size() == 2;
+    };
+    CHECK(whole(good));
+    int taken = 0;   // flips after which both files still read
+    int quiet = 0;   // reads that said they worked and gave other bytes
+    for (std::size_t i = 0; i < good.size(); ++i) {
+        std::vector<std::uint8_t> bytes = good;
+        bytes[i] ^= 0x5A;
+        std::string why;
+        const auto pack = openBytes(std::move(bytes), why);
+        if (!pack) continue;
+        std::vector<std::uint8_t> x;
+        std::vector<std::uint8_t> y;
+        const bool readX = pack->Read("d/x", x, why);
+        const bool readY = pack->Read("y", y, why);
+        if (readX && textOf(x) != "the first file's bytes") ++quiet;
+        if (readY && textOf(y) != "the second") ++quiet;
+        if (readX && readY) ++taken;
+    }
+    CHECK_EQ(quiet, 0);
+    CHECK_EQ(taken, 0);
+    // A flip in a file's own bytes opens (the header and the table are whole) and fails at the read, which says why.
+    {
+        std::vector<std::uint8_t> bytes = good;
+        bytes[40] ^= 0x01;
+        std::string why;
+        const auto pack = openBytes(std::move(bytes), why);
+        CHECK_MSG(pack != nullptr, why);
+        if (pack) {
+            std::vector<std::uint8_t> x{1};
+            CHECK(!pack->Read("d/x", x, why));
+            CHECK(x.empty());
+            CHECK_MSG(why.find("damaged") != std::string::npos, why);
+            CHECK(!pack->Verify(why));
+            CHECK_MSG(why.find("d/x") != std::string::npos, why);
+        }
+    }
+    for (std::size_t length = 0; length < good.size(); ++length) {
+        std::string why;
+        CHECK(openBytes(std::vector<std::uint8_t>(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(length)), why) == nullptr);
+    }
+    std::vector<std::uint8_t> longer = good;
+    longer.push_back(0);
+    std::string why;
+    CHECK(openBytes(longer, why) == nullptr);
+
+    // THE CONTROL: the same flip in a file's byte with that file's CRC and the table's and the header's rewritten to match is taken, so it is the checksum that catches it.
+    PackSpec spec;
+    spec.rows.push_back({"d/x", "the first file's bytes"});
+    spec.rows.push_back({"y", "the second"});
+    spec.rows[0].data[0] = 'T';
+    const auto reforged = openBytes(spec.encode(), why);
+    CHECK_MSG(reforged != nullptr, why);
+    if (reforged) {
+        std::vector<std::uint8_t> x;
+        CHECK(reforged->Read("d/x", x, why));
+        CHECK_TEXT(textOf(x), std::string("The first file's bytes"));
+    }
+}
+
 void runTests() {
     logicalPaths();
     folderSource();
@@ -362,8 +698,12 @@ void runTests() {
     damagedSource();
     textMode();
     threads();
+    crc32();
+    packRoundTrip();
+    packRefusals();
+    packDamage();
 }
 
 } // namespace
 
-TEST_MAIN("assetio", 90)
+TEST_MAIN("assetio", 1350)

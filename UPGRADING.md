@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A pack file format and a source that reads it (HU12)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive) and Data (a new file type, `.sspk`; nothing existing changes).
+Changed:    `core/PackFile.hpp`: `WritePack` writes many files into one, uncompressed, each with a CRC-32, the same input giving the same bytes; `PackSource` reads it and is an `AssetIO` source. A pack that is not exactly what the format says is refused with a sentence, and a damaged file is a failed read, never wrong bytes.
+Affects:    Nothing by itself.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_assetio`. No game suite run.
+
 ### Assets can be read from mounted sources (HU12)    the commit that carries this entry, 26 December 2026
 Level:      Compile (additive) and Build (new source files).
 Changed:    `core/AssetIO.hpp`: logical paths, `AssetSource`, `FolderSource`, `AssetIO::Mount`/`Unmount` (searched by priority, then mount order, then the filesystem), `AssetIO::Open`/`Read`/`Stat`/`ListFiles`. Nothing is mounted unless a game mounts it.
