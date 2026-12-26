@@ -43,12 +43,12 @@ std::unordered_map<std::string, bool> g_actionCurrent;
 std::unordered_map<std::string, bool> g_actionPrevious;
 std::unordered_map<std::string, bool> g_deviceCurrent;
 
-// The source's word, and every name it has ever held since ClearBindings (in the order first held), so a recording names them.
+// The sources' word (the game's and the widgets'), and every name either has ever held since ClearBindings (in the order first held), so a recording names them.
 struct VirtualState {
     std::unordered_set<std::string> actions;
     std::unordered_map<std::string, float> axes;
 };
-VirtualState g_virtual;
+VirtualState g_virtual[2];   // by VirtualSource
 std::vector<std::string> g_virtualActionNames;
 std::vector<std::string> g_virtualAxisNames;
 
@@ -396,7 +396,9 @@ void evaluateDevices() {
 void joinAndLatch() {
     for (auto& [name, down] : g_actionCurrent) down = false;
     for (const auto& [name, down] : g_deviceCurrent) g_actionCurrent[name] = down;
-    for (const std::string& name : g_virtual.actions) g_actionCurrent[name] = true;
+    for (const VirtualState& source : g_virtual) {
+        for (const std::string& name : source.actions) g_actionCurrent[name] = true;
+    }
 
     g_framePress.clear();
     g_frameRelease.clear();
@@ -431,7 +433,7 @@ void Input::ClearBindings() {
     g_actionCurrent.clear();
     g_actionPrevious.clear();
     g_deviceCurrent.clear();
-    g_virtual = VirtualState{};
+    g_virtual[0] = g_virtual[1] = VirtualState{};
     g_virtualActionNames.clear();
     g_virtualAxisNames.clear();
     g_claims.clear();
@@ -518,19 +520,25 @@ bool Input::ContactClaimed(int id) { return claimedContact(id); }
 
 bool Input::PointerClaimed() { return g_pointerClaim >= 0; }
 
-void Input::SetVirtualInput(const VirtualInput& input) {
+bool Input::HasVirtualInput(VirtualSource source) {
+    const VirtualState& state = g_virtual[static_cast<int>(source)];
+    return !state.actions.empty() || !state.axes.empty();
+}
+
+void Input::SetVirtualInput(const VirtualInput& input, VirtualSource source) {
     undoFrameLatches();
 
-    g_virtual = VirtualState{};
+    VirtualState& state = g_virtual[static_cast<int>(source)];
+    state = VirtualState{};
     for (const std::string& name : input.actions) {
         if (!validVirtualName(name)) continue;
-        g_virtual.actions.insert(name);
+        state.actions.insert(name);
         noteName(g_virtualActionNames, name);
     }
     for (const auto& [name, value] : input.axes) {
         if (!validVirtualName(name)) continue;
         const float held = std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) : 0.0f;
-        const auto [it, added] = g_virtual.axes.try_emplace(name, held);
+        const auto [it, added] = state.axes.try_emplace(name, held);
         if (!added && std::fabs(held) > std::fabs(it->second)) it->second = held;
         noteName(g_virtualAxisNames, name);
     }
@@ -1166,9 +1174,11 @@ float Input::GetAxis(const std::string& axis) {
         return replayed != g_replayAxes.end() ? replayed->second : 0.0f;
     }
 
-    // Whatever the source holds beside the bindings is the answer where it is pushed further (HU14).
+    // Whatever a source holds beside the bindings is the answer where it is pushed further (HU14); the game's wins a tie with the widgets'.
     float held = 0.0f;
-    if (const auto v = g_virtual.axes.find(axis); v != g_virtual.axes.end()) held = v->second;
+    for (const VirtualState& source : g_virtual) {
+        if (const auto v = source.axes.find(axis); v != source.axes.end() && std::fabs(v->second) > std::fabs(held)) held = v->second;
+    }
 
     const auto it = g_axes.find(axis);
     if (it == g_axes.end()) return held;

@@ -300,6 +300,9 @@ struct StickProcessing {
 // What a source that is not a device holds this frame (card HU14): an on-screen stick or button, or a game's own. It joins the devices' input by NAME. An action is held if a
 // binding or the source holds it; an axis reads whichever of the two is pushed further (a tie is the binding's). Both are recorded and replayed like any other. A name that is
 // empty or holds a line break is ignored (the recording is line based), and an axis value is held to [-1, 1] (not a number reads as 0).
+// Who holds it: the game's own code, or the engine's on-screen widgets (core/TouchControls.hpp). Each replaces only its own word, so one does not undo the other.
+enum class VirtualSource : uint8_t { Game = 0, Widgets = 1 };
+
 struct VirtualInput {
     std::vector<std::string> actions;
     std::vector<std::pair<std::string, float>> axes;
@@ -908,8 +911,10 @@ public:
     static void SynthesiseMouseContact(RawInputState& state);
 
     // ---- A source that is not a device ----
-    // Call on the frame, after Update and before the ticks: replaces what the source held and adds its claims. ApplyMap keeps it; ClearBindings drops it.
-    static void SetVirtualInput(const VirtualInput& input);
+    // Call on the frame, after Update and before the ticks: replaces what this source held and adds its claims. ApplyMap keeps it; ClearBindings drops it.
+    static void SetVirtualInput(const VirtualInput& input, VirtualSource source = VirtualSource::Game);
+    // Does this source hold any action or axis?
+    static bool HasVirtualInput(VirtualSource source);
     // Every contact the devices report this frame, claimed or not (the other contact queries leave the claimed ones out).
     static const std::vector<Contact>& DeviceContacts();
     static bool ContactClaimed(int id);

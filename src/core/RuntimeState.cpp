@@ -48,6 +48,7 @@
 #include "core/StateHash.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TransformMemo.hpp"
+#include "core/TouchControls.hpp"
 #include "core/TweenComponent.hpp"
 
 namespace Supersonic::RuntimeState {
@@ -541,6 +542,8 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(UITextFieldComponent, "UITextField", Carry::Scene, ""),
         SS_STORAGE(UIToggleComponent, "UIToggle", Carry::Scene, ""),
         SS_STORAGE(UISliderComponent, "UISlider", Carry::Scene, ""),
+        SS_STORAGE(UIVirtualStickComponent, "UIVirtualStick", Carry::Scene, ""),
+        SS_STORAGE(UITouchButtonComponent, "UITouchButton", Carry::Scene, ""),
         SS_STORAGE(InterpolatedTransformComponent, "InterpolatedTransform", Carry::Block, ""),
         SS_STORAGE(InterpolatedCameraComponent, "InterpolatedCamera", Carry::Block, ""),
         SS_STORAGE(TweenComponent, "Tween", Carry::Block, ""),

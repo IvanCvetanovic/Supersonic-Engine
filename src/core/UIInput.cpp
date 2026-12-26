@@ -559,6 +559,16 @@ bool PointerOwnerNeeded(const entt::registry& registry) {
     return false;
 }
 
+bool BlockingElementAbove(const entt::registry& registry, const UIRect& gameRect, float scale, const UICanvas::StackedLayout& stacked, const glm::vec2& point,
+                          int32_t layer, int32_t z) {
+    if (!UICanvas::HudVisible(registry)) return false;
+    UICanvas::UIPointer pointer;
+    pointer.position = point;
+    pointer.active = true;
+    const Topmost topmost = topmostUnderPointer(registry, gameRect, scale, stacked, pointer);
+    return topmost.any && topmost.blocksGame && (topmost.where.layer > layer || (topmost.where.layer == layer && topmost.where.z > z));
+}
+
 void ResolvePointerOwner(entt::registry& registry, const UIRect& gameRect,
                          const UICanvas::UIPointer& pointer,
                          const UICanvas::StackedLayout& stacked) {

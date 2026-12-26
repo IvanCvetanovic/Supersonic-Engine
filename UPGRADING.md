@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### On-screen stick and touch button (HU14)    the commit that carries this entry, 26 December 2026
+Level:      Data (two new components) and Compile (additive). A scene without them runs as before.
+Changed:    `UIVirtualStickComponent` and `UITouchButtonComponent` (`core/TouchControls.hpp`), saved as `UIVirtualStick` and `UITouchButton`, write named axes and actions through `Input::SetVirtualInput(.., VirtualSource::Widgets)`, which a game's own call (`VirtualSource::Game`, the default) does not overwrite. `TouchControls::Update`/`UpdateFromInput` run them; `UIInput::BlockingElementAbove` says whether a HUD element takes the finger first. A Runtime save carries them like any HUD component.
+Affects:    A scene that has them (the engine draws and runs them in later steps).
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_touch`, `test_checkpoint`, `test_assetwatcher`. No game suite run.
+
 ### A source that is not a device, and claimed fingers (HU14)    the commit that carries this entry, 26 December 2026
 Level:      Compile (additive). Nothing changes unless something calls `Input::SetVirtualInput`.
 Changed:    `Input::SetVirtualInput(VirtualInput)` (`core/Input.hpp`) holds named actions and axes beside the devices: an action is held if a binding or the source holds it, an axis is whichever is pushed further, both are recorded and replayed by name, `ApplyMap` keeps them and `ClearBindings` drops them. `claimedContacts` takes fingers until they lift: `ContactCount`/`GetContact`, the recording (`TickInput::contacts`) and so gestures do not see them, and a claimed pointer's left button reads as up with no movement. `DeviceContacts`, `ContactClaimed` and `PointerClaimed` say what was taken.

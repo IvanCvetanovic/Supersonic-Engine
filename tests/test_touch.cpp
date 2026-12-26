@@ -10,12 +10,18 @@
 #include "core/InputMap.hpp"
 #include "core/InputRecording.hpp"
 #include "core/PointerGestures.hpp"
+#include "core/Activation.hpp"
+#include "core/Components.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/TouchControls.hpp"
+#include "core/UIInput.hpp"
 #include "core/ViewportInfo.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <limits>
 
 #include <cmath>
@@ -667,6 +673,21 @@ void testVirtualInputReplaysFromTheFile() {
     CHECK(seen.size() == 3 && seen[0] == expected[0] && seen[2] == expected[2] && seen[1] == "d---0.250000");
 }
 
+void testTwoSourcesDoNotOverwriteEachOther() {
+    quietInput();
+    Input::Update(RawInputState{});
+    Input::SetVirtualInput(holding({"Widget"}, {{"MoveX", 0.25f}}), VirtualSource::Widgets);
+    Input::SetVirtualInput(holding({"Mine"}, {{"MoveX", -0.75f}}));   // a game's own, the same frame
+    CHECK(Input::IsDown("Widget") && Input::IsDown("Mine"));
+    CHECK_NEAR(Input::GetAxis("MoveX"), -0.75f);
+    CHECK(Input::HasVirtualInput(VirtualSource::Widgets) && Input::HasVirtualInput(VirtualSource::Game));
+    Input::Update(RawInputState{});
+    Input::SetVirtualInput(holding({}), VirtualSource::Game);   // CONTROL: the same source replaces itself
+    CHECK(Input::IsDown("Widget") && !Input::IsDown("Mine"));
+    CHECK_NEAR(Input::GetAxis("MoveX"), 0.25f);
+    CHECK(!Input::HasVirtualInput(VirtualSource::Game));
+}
+
 // ---- A claimed finger --------------------------------------------------------------------------------------------------------------------------------
 
 // Two fingers, the first of them also the mouse as a phone reports it.
@@ -748,6 +769,328 @@ void testMovementBeforeAClaimIsKept() {
     CHECK_NEAR(Input::TickMouseDelta().x, 15.0f);
 }
 
+// ---- On-screen controls ----------------------------------------------------------------------------------------------------------------------------
+
+// A HUD of widgets at 1920 x 1080, one unit to a pixel, and a frame of fingers at a time.
+struct Rig {
+    entt::registry registry;
+    UIRect view{{0.0f, 0.0f}, {1920.0f, 1080.0f}};
+    glm::vec4 insets{0.0f};
+    float scale{1.0f};
+    bool pointerOverGame{true};
+    bool active{true};
+    std::function<bool(const glm::vec2&, int32_t, int32_t)> blocked;
+
+    Rig() { quietInput(); }
+
+    entt::entity stick() {
+        const entt::entity e = registry.create();
+        registry.emplace<UIVirtualStickComponent>(e);
+        return e;
+    }
+    entt::entity button() {
+        const entt::entity e = registry.create();
+        registry.emplace<UITouchButtonComponent>(e);
+        return e;
+    }
+    void frame(std::initializer_list<RawContact> contacts = {}) {
+        Input::Update(fingers(contacts));
+        TouchControls::TouchFrame f;
+        f.view = view;
+        f.scale = scale;
+        f.safeInsets = insets;
+        f.contacts = Input::DeviceContacts();
+        f.pointerOverGame = pointerOverGame;
+        f.active = active;
+        f.blocked = blocked;
+        TouchControls::Update(registry, f);
+    }
+    TouchControls::Placed placedOf(entt::entity e) {
+        for (const TouchControls::Placed& p : TouchControls::Layout(registry, view, insets, scale)) {
+            if (p.entity == e) return p;
+        }
+        return TouchControls::Placed{};
+    }
+};
+
+// The default stick sits bottom left, the default button bottom right.
+constexpr glm::vec2 kStickAt{200.0f, 880.0f};
+constexpr glm::vec2 kButtonAt{1780.0f, 940.0f};
+
+void testPlacement() {
+    Rig rig;
+    const entt::entity stick = rig.stick();
+    const entt::entity button = rig.button();
+    CHECK(rig.placedOf(stick).centre == kStickAt && rig.placedOf(stick).radius == 140.0f);
+    CHECK(rig.placedOf(button).centre == kButtonAt && rig.placedOf(button).radius == 80.0f);
+
+    rig.insets = glm::vec4(100.0f, 0.0f, 30.0f, 50.0f);
+    CHECK(rig.placedOf(stick).centre == kStickAt + glm::vec2(100.0f, -50.0f));
+    CHECK(rig.placedOf(button).centre == kButtonAt + glm::vec2(-30.0f, -50.0f));
+    CHECK(TouchControls::Area(rig.view, rig.insets).min == glm::vec2(100.0f, 0.0f));
+
+    rig.insets = glm::vec4(0.0f);
+    rig.view = UIRect{{0.0f, 0.0f}, {960.0f, 540.0f}};
+    rig.scale = 0.5f;
+    CHECK(rig.placedOf(stick).centre == glm::vec2(100.0f, 440.0f));
+    CHECK(rig.placedOf(stick).radius == 70.0f);
+}
+
+void testStickValueShape() {
+    using TouchControls::StickValue;
+    CHECK(StickValue({0.0f, 0.0f}, 100.0f, 0.15f) == glm::vec2(0.0f));
+    CHECK(StickValue({14.0f, 0.0f}, 100.0f, 0.15f) == glm::vec2(0.0f));
+    CHECK(StickValue({16.0f, 0.0f}, 100.0f, 0.15f).x > 0.0f);
+    CHECK_NEAR(StickValue({100.0f, 0.0f}, 100.0f, 0.15f).x, 1.0f);
+    CHECK_NEAR(StickValue({0.0f, -100.0f}, 100.0f, 0.15f).y, 1.0f);   // up on the screen is positive
+    CHECK_NEAR(StickValue({0.0f, 100.0f}, 100.0f, 0.15f).y, -1.0f);
+    CHECK_NEAR(StickValue({57.5f, 0.0f}, 100.0f, 0.15f).x, 0.5f);
+    const glm::vec2 corner = StickValue({900.0f, 900.0f}, 100.0f, 0.15f);
+    CHECK_NEAR(corner.x, 0.70710677f);
+    CHECK_NEAR(corner.y, -0.70710677f);
+    CHECK(StickValue({50.0f, 0.0f}, 0.0f, 0.15f) == glm::vec2(0.0f));
+}
+
+void testTheStickWritesItsAxes() {
+    Rig rig;
+    const entt::entity stick = rig.stick();
+    rig.frame({RawContact{5, kStickAt + glm::vec2(140.0f, 0.0f)}});
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+    CHECK_NEAR(Input::GetAxis("MoveY"), 0.0f);
+    CHECK(Input::ContactClaimed(5) && Input::ContactCount() == 0);
+    CHECK_EQ(rig.registry.get<UIVirtualStickComponent>(stick).contact, 5);
+
+    // Outside the circle it stays held, and reads the full push.
+    rig.frame({RawContact{5, kStickAt + glm::vec2(0.0f, -900.0f)}});
+    CHECK_NEAR(Input::GetAxis("MoveY"), 1.0f);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 0.0f);
+    CHECK_NEAR(rig.registry.get<UIVirtualStickComponent>(stick).value.y, 1.0f);
+
+    rig.frame({});
+    CHECK_NEAR(Input::GetAxis("MoveY"), 0.0f);
+    CHECK_EQ(rig.registry.get<UIVirtualStickComponent>(stick).contact, -1);
+
+    // CONTROL: a finger that lands outside and slides in takes nothing.
+    rig.frame({RawContact{6, {900.0f, 500.0f}}});
+    rig.frame({RawContact{6, kStickAt}});
+    rig.frame({RawContact{6, kStickAt + glm::vec2(100.0f, 0.0f)}});
+    CHECK_NEAR(Input::GetAxis("MoveX"), 0.0f);
+    CHECK(!Input::ContactClaimed(6) && Input::ContactCount() == 1);
+}
+
+void testTheButtonHoldsItsAction() {
+    Rig rig;
+    rig.button();
+    float seconds = 0.0f;
+    float strength = 0.0f;
+    Input::TakeVibrate(seconds, strength);   // drained
+    rig.frame({RawContact{1, kButtonAt}});
+    CHECK(Input::IsDown("Jump") && Input::WasPressed("Jump"));
+    CHECK_MSG(!Input::TakeVibrate(seconds, strength), "no haptic by default");
+    Input::BeginTickInput();
+    CHECK(Input::TickWasPressed("Jump") && listed(Input::CaptureTickInput().down, "Jump"));
+    rig.frame({});
+    CHECK(!Input::IsDown("Jump") && Input::WasReleased("Jump"));
+
+    rig.registry.view<UITouchButtonComponent>().each([](UITouchButtonComponent& b) { b.haptic = 0.05f; });
+    rig.frame({RawContact{1, kButtonAt}});
+    CHECK(Input::TakeVibrate(seconds, strength));
+    CHECK_NEAR(seconds, 0.05f);
+    rig.frame({RawContact{1, kButtonAt}});
+    CHECK_MSG(!Input::TakeVibrate(seconds, strength), "once, when it is taken");
+}
+
+void testOneFingerOneWidget() {
+    Rig rig;
+    const entt::entity button = rig.button();
+    rig.frame({RawContact{1, kButtonAt}});
+    rig.frame({RawContact{1, kButtonAt}, RawContact{2, kButtonAt}});
+    CHECK_EQ(rig.registry.get<UITouchButtonComponent>(button).contact, 1);
+    CHECK(!Input::ContactClaimed(2) && Input::ContactCount() == 1);
+    rig.frame({RawContact{2, kButtonAt}});   // the first lifts: the second did not land now, so it takes nothing
+    CHECK_EQ(rig.registry.get<UITouchButtonComponent>(button).contact, -1);
+    CHECK(!Input::IsDown("Jump"));
+}
+
+void testALiftSeenByNoWidgetStillReleases() {
+    Rig rig;
+    rig.button();
+    rig.frame({RawContact{1, kButtonAt}});
+    CHECK(Input::IsDown("Jump"));
+    Input::Update(fingers({}));   // a frame on which the widgets did not run: the finger lifts
+    rig.frame({RawContact{1, {10.0f, 10.0f}}});   // and a new one lands under the same id, elsewhere
+    CHECK(!Input::IsDown("Jump") && Input::ContactCount() == 1);
+}
+
+void testOverlapGoesToTheOneOnTop() {
+    Rig rig;
+    const entt::entity stick = rig.stick();
+    const entt::entity button = rig.button();
+    rig.registry.get<UITouchButtonComponent>(button).anchor = UIAnchor::BottomLeft;   // on the stick
+    rig.registry.get<UITouchButtonComponent>(button).offset = {120.0f, 120.0f};
+    const glm::vec2 both = rig.placedOf(button).centre;
+    rig.frame({RawContact{1, both}});
+    CHECK_EQ(rig.registry.get<UITouchButtonComponent>(button).contact, 1);
+    CHECK_EQ(rig.registry.get<UIVirtualStickComponent>(stick).contact, -1);
+    rig.frame({});
+
+    rig.registry.emplace<UIOrderComponent>(stick).z = 1;   // now the stick is drawn over it
+    rig.frame({RawContact{2, both}});
+    CHECK_EQ(rig.registry.get<UIVirtualStickComponent>(stick).contact, 2);
+    CHECK_EQ(rig.registry.get<UITouchButtonComponent>(button).contact, -1);
+    CHECK(TouchControls::Layout(rig.registry, rig.view, rig.insets, rig.scale).back().entity == stick);
+    rig.frame({});
+
+    // The one on top is taken: the next finger goes to the free one below.
+    rig.frame({RawContact{3, both}});
+    rig.frame({RawContact{3, both}, RawContact{4, both}});
+    CHECK_EQ(rig.registry.get<UIVirtualStickComponent>(stick).contact, 3);
+    CHECK_EQ(rig.registry.get<UITouchButtonComponent>(button).contact, 4);
+}
+
+// Releases a held button by `change`, and says whether the action went with it and the finger stayed claimed.
+bool releases(const std::function<void(Rig&, entt::entity)>& change) {
+    Rig rig;
+    const entt::entity button = rig.button();
+    rig.frame({RawContact{1, kButtonAt}});
+    if (!Input::IsDown("Jump")) return false;
+    change(rig, button);
+    rig.frame({RawContact{1, kButtonAt}});
+    return !Input::IsDown("Jump") && Input::WasReleased("Jump") && Input::ContactClaimed(1) && Input::ContactCount() == 0;
+}
+
+void testWhatReleasesAWidget() {
+    CHECK(releases([](Rig& r, entt::entity e) { r.registry.get<UITouchButtonComponent>(e).visible = false; }));
+    CHECK(releases([](Rig& r, entt::entity e) { r.registry.get<UITouchButtonComponent>(e).enabled = false; }));
+    CHECK(releases([](Rig& r, entt::entity e) { Activation::SetActive(r.registry, e, false); }));
+    CHECK(releases([](Rig& r, entt::entity e) { r.registry.destroy(e); }));
+    CHECK(releases([](Rig& r, entt::entity) { r.registry.ctx().insert_or_assign(UICanvas::UIHudSettings{false}); }));
+    CHECK(releases([](Rig& r, entt::entity) { r.active = false; }));
+    CHECK(!releases([](Rig&, entt::entity) {}));   // CONTROL: nothing changed, nothing released
+}
+
+void testWhatIsNotCaptured() {
+    {
+        Rig rig;   // a lone finger while the pointer is over something else
+        rig.button();
+        rig.pointerOverGame = false;
+        rig.frame({RawContact{1, kButtonAt}});
+        CHECK(!Input::IsDown("Jump") && !Input::ContactClaimed(1));
+        rig.frame({});
+        rig.frame({RawContact{1, kButtonAt}, RawContact{2, {10.0f, 10.0f}}});   // CONTROL: two fingers are not the pointer
+        CHECK(Input::IsDown("Jump"));
+    }
+    {
+        Rig rig;
+        rig.button();
+        rig.registry.view<UITouchButtonComponent>().each([](UITouchButtonComponent& b) { b.enabled = false; });
+        rig.frame({RawContact{1, kButtonAt}});
+        CHECK_MSG(Input::ContactClaimed(1) && !Input::IsDown("Jump"), "a disabled button covers");
+    }
+    {
+        Rig rig;
+        rig.button();
+        rig.active = false;
+        rig.frame({RawContact{1, kButtonAt}});
+        CHECK(!Input::IsDown("Jump") && !Input::ContactClaimed(1));
+    }
+}
+
+void testABlockingElementAboveWins() {
+    const auto takes = [](int32_t layer, bool blocks) {
+        Rig rig;
+        rig.button();
+        const entt::entity panel = rig.registry.create();
+        auto& p = rig.registry.emplace<UIPanelComponent>(panel);
+        p.anchor = UIAnchor::BottomRight;
+        p.offset = {0.0f, 0.0f};
+        p.size = {400.0f, 400.0f};
+        p.blocksGame = blocks;
+        rig.registry.emplace<UIOrderComponent>(panel).layer = layer;
+        rig.blocked = [&rig](const glm::vec2& point, int32_t l, int32_t z) {
+            return UIInput::BlockingElementAbove(rig.registry, rig.view, rig.scale, UICanvas::StackedLayout{}, point, l, z);
+        };
+        rig.frame({RawContact{1, kButtonAt}});
+        return Input::IsDown("Jump");
+    };
+    CHECK(!takes(1, true));
+    CHECK(takes(-1, true));   // CONTROL: under the widget
+    CHECK(takes(1, false));   // CONTROL: over it, but the game's tap passes through it
+    CHECK(takes(0, true));    // the same place: the widget is drawn over the panel
+}
+
+void testAHiddenSceneDoesNotTouchAGamesInput() {
+    Rig rig;
+    Input::Update(RawInputState{});
+    Input::SetVirtualInput(holding({"Mine"}));
+    rig.frame({});   // no widgets
+    CHECK(Input::IsDown("Mine"));
+}
+
+void testTheWidgetsAreSavedWithTheScene() {
+    entt::registry registry;
+    const entt::entity stick = registry.create();
+    registry.emplace<TagComponent>(stick).tag = "stick";
+    UIVirtualStickComponent& s = registry.emplace<UIVirtualStickComponent>(stick);
+    s.name = "move";
+    s.axisX = "Strafe";
+    s.axisY = "Walk";
+    s.anchor = UIAnchor::MiddleLeft;
+    s.offset = {11.0f, 22.0f};
+    s.radius = 99.0f;
+    s.knobRadius = 33.0f;
+    s.deadZone = 0.25f;
+    s.color = {0.1f, 0.2f, 0.3f, 0.4f};
+    s.knobColor = {0.5f, 0.6f, 0.7f, 0.8f};
+    s.visible = false;
+    s.contact = 3;
+    const entt::entity button = registry.create();
+    registry.emplace<TagComponent>(button).tag = "button";
+    UITouchButtonComponent& b = registry.emplace<UITouchButtonComponent>(button);
+    b.name = "fire";
+    b.action = "Fire \"A\"";
+    b.label = "Go";
+    b.anchor = UIAnchor::TopRight;
+    b.offset = {1.0f, 2.0f};
+    b.radius = 44.0f;
+    b.fontSize = 12.0f;
+    b.font = "body";
+    b.color = {0.9f, 0.8f, 0.7f, 0.6f};
+    b.pressedColor = {0.1f, 0.1f, 0.1f, 1.0f};
+    b.textColor = {0.0f, 0.0f, 0.0f, 1.0f};
+    b.haptic = 0.03f;
+    b.visible = false;
+    b.enabled = false;
+    b.contact = 4;
+
+    const std::string scene = SceneSerializer::SerializeToString(registry);
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, scene).ok);
+    int sticks = 0;
+    int buttons = 0;
+    for (auto [e, got] : loaded.view<UIVirtualStickComponent>().each()) {
+        ++sticks;
+        CHECK(got.name == "move" && got.axisX == "Strafe" && got.axisY == "Walk" && got.anchor == UIAnchor::MiddleLeft);
+        CHECK(got.offset == s.offset && got.radius == 99.0f && got.knobRadius == 33.0f && got.deadZone == 0.25f);
+        CHECK(got.color == s.color && got.knobColor == s.knobColor && !got.visible);
+        CHECK_MSG(got.contact == -1, "the finger is not saved");
+    }
+    for (auto [e, got] : loaded.view<UITouchButtonComponent>().each()) {
+        ++buttons;
+        CHECK(got.name == "fire" && got.action == b.action && got.label == "Go" && got.anchor == UIAnchor::TopRight);
+        CHECK(got.offset == b.offset && got.radius == 44.0f && got.fontSize == 12.0f && got.font == "body");
+        CHECK(got.color == b.color && got.pressedColor == b.pressedColor && got.textColor == b.textColor);
+        CHECK(got.haptic == 0.03f && !got.visible && !got.enabled && got.contact == -1);
+    }
+    CHECK_EQ(sticks, 1);
+    CHECK_EQ(buttons, 1);
+
+    entt::registry plain;   // CONTROL: a scene without either says nothing about them
+    plain.emplace<TagComponent>(plain.create()).tag = "x";
+    const std::string bare = SceneSerializer::SerializeToString(plain);
+    CHECK(bare.find("UIVirtualStick") == std::string::npos && bare.find("UITouchButton") == std::string::npos);
+}
+
 void runTests() {
     testSwipes();
     testPinchAndTurn();
@@ -762,10 +1105,23 @@ void runTests() {
     testVirtualAxesTakeTheStronger();
     testApplyMapKeepsTheSourceAndClearDropsIt();
     testNamesAFileCannotHoldAreIgnored();
+    testTwoSourcesDoNotOverwriteEachOther();
     testVirtualInputReplaysFromTheFile();
     testAClaimedFingerIsHidden();
     testTheClaimedPointerDoesNotFire();
     testMovementBeforeAClaimIsKept();
+    testPlacement();
+    testStickValueShape();
+    testTheStickWritesItsAxes();
+    testTheButtonHoldsItsAction();
+    testOneFingerOneWidget();
+    testALiftSeenByNoWidgetStillReleases();
+    testOverlapGoesToTheOneOnTop();
+    testWhatReleasesAWidget();
+    testWhatIsNotCaptured();
+    testABlockingElementAboveWins();
+    testAHiddenSceneDoesNotTouchAGamesInput();
+    testTheWidgetsAreSavedWithTheScene();
 }
 
 }   // namespace

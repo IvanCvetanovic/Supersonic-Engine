@@ -1342,6 +1342,7 @@ static void testTheTableAndTheHeadersAgree() {
         "src/core/WeaponEffects.hpp",     // HP9: a muzzle prefab is exempt (no asset kind for prefabs)
         "src/core/OrderSystem.hpp",    // HS10: the owner and the order queue
         "src/core/VisionSystem.hpp",      // HS12: a watcher and a blocker, no path
+        "src/core/TouchControls.hpp",     // HU14: a stick and a touch button, no path (the font is a face's name)
     };
     std::vector<AssetRefs::HeaderText> headers;
     for (const char* path : kScanned) headers.push_back({path, readHeader(path)});
