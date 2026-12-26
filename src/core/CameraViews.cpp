@@ -50,9 +50,10 @@ CameraComponent Compose(const CameraComponent& presentedMain, const CameraCompon
     return view;
 }
 
-std::vector<CameraComponent> ComposeOverlays(const entt::registry& registry, entt::entity main, const CameraComponent& presentedMain) {
+std::vector<CameraComponent> ComposeOverlays(const entt::registry& registry, entt::entity main, const CameraComponent& presentedMain,
+                                             std::size_t* dropped) {
     std::vector<CameraComponent> views;
-    for (const entt::entity entity : Overlays(registry, main)) views.push_back(Compose(presentedMain, registry.get<CameraComponent>(entity)));
+    for (const entt::entity entity : Overlays(registry, main, dropped)) views.push_back(Compose(presentedMain, registry.get<CameraComponent>(entity)));
     return views;
 }
 

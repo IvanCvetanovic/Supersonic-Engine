@@ -165,6 +165,9 @@ void testOverlaysOfEqualPriorityAreOrderedByStableIdAndCapped() {
     CHECK_EQ(CameraViews::kMaxOverlayViews, static_cast<std::size_t>(4));
     CHECK(kept == (std::vector<entt::entity>{made[2], made[3], made[4], made[5]}));
     CHECK_EQ(dropped, static_cast<std::size_t>(2));
+    dropped = 0;
+    CHECK_EQ(CameraViews::ComposeOverlays(many, FindPrimaryCamera(many), CameraComponent{}, &dropped).size(), static_cast<std::size_t>(4));
+    CHECK_EQ(dropped, static_cast<std::size_t>(2));
 }
 
 void testAnOverlayViewLooksFromTheMainCameraThroughItsOwnLens() {

@@ -29,8 +29,9 @@ std::vector<entt::entity> Overlays(const entt::registry& registry, entt::entity 
 // position and angles are not read.
 CameraComponent Compose(const CameraComponent& presentedMain, const CameraComponent& overlay);
 
-// Compose for every overlay of `main`, in draw order: what the renderer takes. Empty when `main` is null.
-std::vector<CameraComponent> ComposeOverlays(const entt::registry& registry, entt::entity main, const CameraComponent& presentedMain);
+// Compose for every overlay of `main`, in draw order: what the renderer takes. Empty when `main` is null. `dropped` as for Overlays.
+std::vector<CameraComponent> ComposeOverlays(const entt::registry& registry, entt::entity main, const CameraComponent& presentedMain,
+                                             std::size_t* dropped = nullptr);
 
 } // namespace CameraViews
 } // namespace Supersonic

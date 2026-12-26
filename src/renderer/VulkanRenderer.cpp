@@ -16,6 +16,7 @@
 #include "core/RenderSystem.hpp"
 #include "core/MaterialSystem.hpp"
 #include "core/LightSelection.hpp"
+#include "core/CameraViews.hpp"
 #include "core/ClusterGrid.hpp"
 #include "core/WorldShapes.hpp"
 #include "core/ScreenOverlay.hpp"
@@ -285,6 +286,11 @@ VulkanRenderer::~VulkanRenderer() {
         device.destroyDescriptorPool(m_descriptorPool);
         m_descriptorPool = nullptr;
     }
+    if (m_overlayPool) {
+        device.destroyDescriptorPool(m_overlayPool);
+        m_overlayPool = nullptr;
+    }
+    m_overlayViews = {};
 
     m_textureRegistry.reset();
     m_uniformBuffers.clear();
@@ -1963,10 +1969,149 @@ void VulkanRenderer::NewImGuiFrame() {
 // An unclaimed shadow slot draws nothing, and signs for nothing.
 static const std::vector<RenderSystem::ShadowCaster> kNoCasters;
 
+// Posts the frame's local lights (m_lightScratch past the directional ones) into the froxels of one view's lens, into that view's buffers (HP2).
+void VulkanRenderer::assignClusters(const glm::mat4& viewMatrix, const CameraComponent& camera, uint32_t directionalCount,
+                                    VulkanBuffer& ranges, VulkanBuffer& indices, uint32_t& overflowReportedFor) {
+    m_localLightScratch.clear();
+    for (size_t i = directionalCount; i < m_lightScratch.size(); ++i) {
+        const GpuLight& light = m_lightScratch[i];
+        ClusterGrid::LocalLight local;
+        // Into VIEW space, with z as positive distance in FRONT of the camera -
+        // which is the negated z of a right-handed view space, and the single
+        // easiest sign in this file to get backwards.
+        const glm::vec3 viewPosition =
+            glm::vec3(viewMatrix * glm::vec4(glm::vec3(light.positionOrDirection), 1.0f));
+        local.viewPosition = glm::vec3(viewPosition.x, viewPosition.y, -viewPosition.z);
+        // The range, which is already a hard cutoff in the shader - so a sphere
+        // of exactly that radius is not an approximation of the light's reach,
+        // it is its reach.
+        local.radius = light.attenuation.x;
+        m_localLightScratch.push_back(local);
+    }
+
+    // The volume the grid cuts up, taken from the camera's OWN projection.
+    //
+    // This was tan(fov/2) unconditionally, and `fov` is a field an orthographic
+    // camera never reads - so a 2D scene's froxels were a pyramid fitted to a
+    // number nothing had set for it, and its point and spot lights were
+    // gathered for the wrong screen tiles. See ClusterGrid::ViewVolume.
+    const float aspect = std::max(camera.aspect, 0.0001f);
+    const ClusterGrid::ViewVolume volume =
+        camera.isOrthographic()
+            ? ClusterGrid::ViewVolume::Orthographic(camera.orthoHeight, aspect)
+            : ClusterGrid::ViewVolume::Perspective(
+                  std::tan(glm::radians(camera.fov) * 0.5f), aspect);
+
+    const ClusterGrid::Assignment assignment = ClusterGrid::Assign(
+        m_localLightScratch, camera.nearPlane, camera.farPlane, volume);
+
+    if (assignment.dropped > 0 && overflowReportedFor != assignment.dropped) {
+        overflowReportedFor = assignment.dropped;
+        SUPERSONIC_LOG_WARN("VulkanRenderer")
+            << "The froxel index list is full: " << assignment.dropped
+            << " light-cluster pairs were dropped, so part of the frame is missing light. "
+            << "Raise ClusterGrid::kMaxLightIndices." << std::endl;
+    }
+
+    // Indices are made ABSOLUTE here rather than in the shader. The assignment
+    // numbered the local lights from zero, because it was handed only those;
+    // the fragment indexes one array holding the directionals first.
+    m_lightIndexScratch.clear();
+    m_lightIndexScratch.reserve(assignment.indices.size());
+    for (const uint32_t local : assignment.indices) {
+        m_lightIndexScratch.push_back(local + directionalCount);
+    }
+
+    ranges.UploadData(
+        assignment.clusters.data(),
+        sizeof(ClusterGrid::ClusterRange) * assignment.clusters.size());
+    if (!m_lightIndexScratch.empty()) {
+        indices.UploadData(
+            m_lightIndexScratch.data(), sizeof(uint32_t) * m_lightIndexScratch.size());
+    }
+}
+
+// HP2: an overlay view's own UBO, froxels and scene set for this frame. The frame's fence was waited on, so nothing still reads them. The set is the
+// main view's, copied, with the view's own UBO and froxels, and the scene depth's far-plane stand-in: an overlay has no depth of the scene to read.
+vk::DescriptorSet VulkanRenderer::prepareOverlayView(std::size_t view, const UniformBufferObject& scene, const CameraComponent& camera,
+                                                     uint32_t width, uint32_t height) {
+    const vk::Device device = m_deviceRef.GetDevice();
+    OverlayViewResources& own = m_overlayViews[m_currentFrame][view];
+    if (!own.set) {
+        if (!m_overlayPool) {
+            constexpr uint32_t kSets = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * static_cast<uint32_t>(CameraViews::kMaxOverlayViews);
+            const std::array<vk::DescriptorPoolSize, 4> sizes = {
+                vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, kSets},
+                vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, kSets * VulkanPipeline::kSamplersPerSceneSet},
+                vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, kSets * VulkanPipeline::kStorageBuffersPerSceneSet},
+                vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, kSets * VulkanPipeline::kSampledImagesPerSceneSet}};
+            vk::DescriptorPoolCreateInfo info{};
+            info.poolSizeCount = static_cast<uint32_t>(sizes.size());
+            info.pPoolSizes = sizes.data();
+            info.maxSets = kSets;
+            m_overlayPool = device.createDescriptorPool(info);
+        }
+        const auto make = [this](vk::DeviceSize bytes, vk::BufferUsageFlags usage) {
+            return std::make_unique<VulkanBuffer>(m_deviceRef.GetAllocator(), bytes, usage, VMA_MEMORY_USAGE_CPU_TO_GPU,
+                                                  VMA_ALLOCATION_CREATE_MAPPED_BIT);
+        };
+        own.uniform = make(sizeof(UniformBufferObject), vk::BufferUsageFlagBits::eUniformBuffer);
+        own.clusterRanges = make(sizeof(uint32_t) * 2 * ClusterGrid::kClusterCount, vk::BufferUsageFlagBits::eStorageBuffer);
+        own.lightIndices = make(sizeof(uint32_t) * ClusterGrid::kMaxLightIndices, vk::BufferUsageFlagBits::eStorageBuffer);
+        const vk::DescriptorSetLayout layout = m_pipeline->GetSceneSetLayout();
+        vk::DescriptorSetAllocateInfo allocate{};
+        allocate.descriptorPool = m_overlayPool;
+        allocate.descriptorSetCount = 1;
+        allocate.pSetLayouts = &layout;
+        own.set = device.allocateDescriptorSets(allocate).front();
+    }
+
+    UniformBufferObject ubo = scene;
+    ubo.view = camera.getViewMatrix();
+    ubo.proj = camera.getProjectionMatrix();
+    ubo.cameraPosition = glm::vec4(camera.position, 1.0f);
+    ubo.clusterParams = glm::vec4(static_cast<float>(width), static_cast<float>(height), camera.nearPlane, camera.farPlane);
+    own.uniform->UploadData(&ubo, sizeof(ubo));
+    assignClusters(ubo.view, camera, static_cast<uint32_t>(ubo.lightCount.y), *own.clusterRanges, *own.lightIndices,
+                   m_clusterOverflowReportedFor[1 + view]);
+
+    const bool compact = m_deviceRef.UsesCompactSceneSet();
+    std::vector<vk::CopyDescriptorSet> copies;
+    for (const vk::DescriptorSetLayoutBinding& binding : VulkanPipeline::SceneSetLayoutBindings(compact)) {
+        if (binding.binding == 0 || binding.binding == 6 || binding.binding == 7 || binding.binding == VulkanPipeline::kSceneDepthBinding) continue;
+        copies.push_back(vk::CopyDescriptorSet{m_descriptorSets[m_currentFrame], binding.binding, 0, own.set, binding.binding, 0,
+                                               binding.descriptorCount});
+    }
+    const vk::DescriptorBufferInfo uniformInfo{own.uniform->GetBuffer(), 0, sizeof(UniformBufferObject)};
+    const vk::DescriptorBufferInfo rangeInfo{own.clusterRanges->GetBuffer(), 0, sizeof(uint32_t) * 2 * ClusterGrid::kClusterCount};
+    const vk::DescriptorBufferInfo indexInfo{own.lightIndices->GetBuffer(), 0, sizeof(uint32_t) * ClusterGrid::kMaxLightIndices};
+    const vk::DescriptorImageInfo standIn{{}, m_depthPrepass->GetStandInView(), vk::ImageLayout::eDepthStencilReadOnlyOptimal};
+    std::vector<vk::WriteDescriptorSet> writes;
+    const auto write = [&](uint32_t binding, vk::DescriptorType type, const vk::DescriptorBufferInfo* buffer, const vk::DescriptorImageInfo* image) {
+        vk::WriteDescriptorSet entry{};
+        entry.dstSet = own.set;
+        entry.dstBinding = binding;
+        entry.descriptorCount = 1;
+        entry.descriptorType = type;
+        entry.pBufferInfo = buffer;
+        entry.pImageInfo = image;
+        writes.push_back(entry);
+    };
+    write(0, vk::DescriptorType::eUniformBuffer, &uniformInfo, nullptr);
+    if (!compact) {
+        write(6, vk::DescriptorType::eStorageBuffer, &rangeInfo, nullptr);
+        write(7, vk::DescriptorType::eStorageBuffer, &indexInfo, nullptr);
+    }
+    write(VulkanPipeline::kSceneDepthBinding, vk::DescriptorType::eSampledImage, nullptr, &standIn);
+    device.updateDescriptorSets(writes, copies);
+    return own.set;
+}
+
 void VulkanRenderer::DrawFrame(entt::registry& registry,
                                VulkanOffscreen& offscreen,
                                ImDrawData* drawData,
-                               const CameraComponent& camera) {
+                               const CameraComponent& camera,
+                               std::span<const CameraComponent> overlays) {
     vk::Device device = m_deviceRef.GetDevice();
 
     // Taken here, before any early return: a request is for THIS frame, and a
@@ -2147,67 +2292,12 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     const auto directionalCount = static_cast<uint32_t>(ubo.lightCount.y);
 
-    m_localLightScratch.clear();
-    for (size_t i = directionalCount; i < m_lightScratch.size(); ++i) {
-        const GpuLight& light = m_lightScratch[i];
-        ClusterGrid::LocalLight local;
-        // Into VIEW space, with z as positive distance in FRONT of the camera -
-        // which is the negated z of a right-handed view space, and the single
-        // easiest sign in this file to get backwards.
-        const glm::vec3 viewPosition =
-            glm::vec3(viewMatrix * glm::vec4(glm::vec3(light.positionOrDirection), 1.0f));
-        local.viewPosition = glm::vec3(viewPosition.x, viewPosition.y, -viewPosition.z);
-        // The range, which is already a hard cutoff in the shader - so a sphere
-        // of exactly that radius is not an approximation of the light's reach,
-        // it is its reach.
-        local.radius = light.attenuation.x;
-        m_localLightScratch.push_back(local);
-    }
-
-    // The volume the grid cuts up, taken from the camera's OWN projection.
-    //
-    // This was tan(fov/2) unconditionally, and `fov` is a field an orthographic
-    // camera never reads - so a 2D scene's froxels were a pyramid fitted to a
-    // number nothing had set for it, and its point and spot lights were
-    // gathered for the wrong screen tiles. See ClusterGrid::ViewVolume.
-    const float aspect = std::max(camera.aspect, 0.0001f);
-    const ClusterGrid::ViewVolume volume =
-        camera.isOrthographic()
-            ? ClusterGrid::ViewVolume::Orthographic(camera.orthoHeight, aspect)
-            : ClusterGrid::ViewVolume::Perspective(
-                  std::tan(glm::radians(camera.fov) * 0.5f), aspect);
-
-    const ClusterGrid::Assignment assignment = ClusterGrid::Assign(
-        m_localLightScratch, camera.nearPlane, camera.farPlane, volume);
-
-    if (assignment.dropped > 0 && m_clusterOverflowReportedFor != assignment.dropped) {
-        m_clusterOverflowReportedFor = assignment.dropped;
-        SUPERSONIC_LOG_WARN("VulkanRenderer")
-            << "The froxel index list is full: " << assignment.dropped
-            << " light-cluster pairs were dropped, so part of the frame is missing light. "
-            << "Raise ClusterGrid::kMaxLightIndices." << std::endl;
-    }
-
-    // Indices are made ABSOLUTE here rather than in the shader. The assignment
-    // numbered the local lights from zero, because it was handed only those;
-    // the fragment indexes one array holding the directionals first.
-    m_lightIndexScratch.clear();
-    m_lightIndexScratch.reserve(assignment.indices.size());
-    for (const uint32_t local : assignment.indices) {
-        m_lightIndexScratch.push_back(local + directionalCount);
-    }
-
     if (!m_lightScratch.empty()) {
         m_lightBuffers[m_currentFrame]->UploadData(
             m_lightScratch.data(), sizeof(GpuLight) * m_lightScratch.size());
     }
-    m_clusterRangeBuffers[m_currentFrame]->UploadData(
-        assignment.clusters.data(),
-        sizeof(ClusterGrid::ClusterRange) * assignment.clusters.size());
-    if (!m_lightIndexScratch.empty()) {
-        m_lightIndexBuffers[m_currentFrame]->UploadData(
-            m_lightIndexScratch.data(), sizeof(uint32_t) * m_lightIndexScratch.size());
-    }
+    assignClusters(viewMatrix, camera, directionalCount, *m_clusterRangeBuffers[m_currentFrame],
+                   *m_lightIndexBuffers[m_currentFrame], m_clusterOverflowReportedFor[0]);
 
     // Cascades are fitted to the camera, so they need the same camera the scene
     // pass is about to use rather than a fixed box around the origin.
@@ -2391,6 +2481,13 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     m_uniformBuffers[m_currentFrame]->UploadData(&ubo, sizeof(ubo));
     m_lastSceneUniforms = ubo;
+
+    // HP2: each view drawn over this one, its own UBO, froxels and set, made before anything binds them.
+    const std::size_t overlayCount = std::min(overlays.size(), CameraViews::kMaxOverlayViews);
+    std::array<vk::DescriptorSet, CameraViews::kMaxOverlayViews> overlaySets{};
+    for (std::size_t i = 0; i < overlayCount; ++i) {
+        overlaySets[i] = prepareOverlayView(i, ubo, overlays[i], offscreen.GetWidth(), offscreen.GetHeight());
+    }
 
     vk::Result resetFenceRes = device.resetFences(1, &m_inFlightFences[m_currentFrame]);
     if (resetFenceRes != vk::Result::eSuccess) {
@@ -2710,21 +2807,6 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
                          cameraFrustum, glm::vec3(ubo.cameraPosition), m_renderStats,
                          m_instanceScratch, kMaxInstances, camera.renderLayerMask);
 
-    // UPLOADED AFTER RECORDING, which is in time and not a race.
-    //
-    // Recording writes draw COMMANDS; the buffer those commands read is not
-    // touched until the GPU executes them, and that cannot happen before this
-    // command buffer is submitted - which is after this line. Uploading before
-    // Render would be the impossible order: the records do not exist yet.
-    //
-    // Guarded because a frame that drew nothing still has a valid empty vector,
-    // and UploadData with a zero size is not something to ask a driver.
-    if (!m_instanceScratch.empty()) {
-        m_instanceBuffers[m_currentFrame]->UploadData(
-            m_instanceScratch.data(),
-            sizeof(PushConstantData) * m_instanceScratch.size());
-    }
-
     // Ground grid last so it blends over the scene it is depth-tested against -
     // and only where there is an editor to want one. It is a construction
     // guide, not part of any level, and a shipped game drew it because the call
@@ -2799,6 +2881,45 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
                                VulkanPipeline::kSceneSet, 1, &m_descriptorSets[m_currentFrame],
                                0, nullptr);
         cmd.draw(6, 1, 0, 0);
+    }
+
+    // HP2: the views over the camera's own, after the world and what annotates it, which they are drawn over. DepthOnly clears the depth first, so
+    // what such a view holds is never cut off by what is in front of it in the world. No sky: the picture behind them is the one already there.
+    for (std::size_t i = 0; i < overlayCount; ++i) {
+        const CameraComponent& view = overlays[i];
+        DebugLabels::Scope viewLabel(m_labels, cmd, "Overlay view");
+        if (view.clearMode == CameraClearMode::DepthOnly) {
+            vk::ClearAttachment depth{};
+            depth.aspectMask = vk::ImageAspectFlagBits::eDepth;
+            depth.clearValue.depthStencil = vk::ClearDepthStencilValue{1.0f, 0};
+            vk::ClearRect everywhere{};
+            everywhere.rect = offscreenScissor;
+            everywhere.layerCount = 1;
+            cmd.clearAttachments(depth, everywhere);
+        }
+        cmd.setViewport(0, 1, &offscreenViewport);
+        cmd.setScissor(0, 1, &offscreenScissor);
+        const uint32_t drawnBefore = m_renderStats.drawn;
+        RenderSystem::Render(registry, pipelines, nullptr, *m_meshRegistry, *m_textureRegistry, cmd, overlaySets[i],
+                             Frustum::FromMatrix(view.getProjectionMatrix() * view.getViewMatrix()), view.position, m_renderStats,
+                             m_instanceScratch, kMaxInstances, view.renderLayerMask, false);
+        ++m_renderStats.overlayViews;
+        m_renderStats.overlayDrawn += m_renderStats.drawn - drawnBefore;
+    }
+
+    // UPLOADED AFTER RECORDING, which is in time and not a race.
+    //
+    // Recording writes draw COMMANDS; the buffer those commands read is not
+    // touched until the GPU executes them, and that cannot happen before this
+    // command buffer is submitted - which is after this line. Uploading before
+    // Render would be the impossible order: the records do not exist yet.
+    //
+    // Guarded because a frame that drew nothing still has a valid empty vector,
+    // and UploadData with a zero size is not something to ask a driver.
+    if (!m_instanceScratch.empty()) {
+        m_instanceBuffers[m_currentFrame]->UploadData(
+            m_instanceScratch.data(),
+            sizeof(PushConstantData) * m_instanceScratch.size());
     }
 
     cmd.endRenderPass();

@@ -1,0 +1,63 @@
+{
+  "Version": 3,
+  "Scene": "viewmodel",
+  "Physics": {"Gravity": [0, 0, 0], "GroundPlane": false, "GroundPlaneY": 0},
+  "Environment": {"Hdri": "", "Intensity": 1},
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [0.55, 0.6, 0.68]
+  },
+  "Entities": [
+    {
+      "Tag": "World Camera",
+      "Transform": {"Position": [0, 0, 6], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Camera": {
+        "FOV": 50,
+        "NearPlane": 0.1,
+        "FarPlane": 100,
+        "Position": [0, 0, 6],
+        "Yaw": -90,
+        "Pitch": 0,
+        "IsPrimary": true,
+        "FlyControls": false,
+        "RenderLayerMask": 1
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "View Model Camera",
+      "Transform": {"Position": [0, 0, 6], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Camera": {
+        "FOV": 40,
+        "NearPlane": 0.05,
+        "FarPlane": 10,
+        "Position": [0, 0, 6],
+        "IsPrimary": false,
+        "FlyControls": false,
+        "RenderLayerMask": 2,
+        "ClearMode": "DepthOnly"
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Wall",
+      "Transform": {"Position": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [3, 3, 0.2]},
+      "Mesh": {"Primitive": "Cube", "Path": ""},
+      "Material": {"Albedo": [0.9, 0.05, 0.05, 1], "Unlit": true},
+      "Renderable": {"Visible": true, "CastsShadow": false},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Held Item",
+      "Transform": {"Position": [0, 0, -2], "Rotation": [0, 0, 0], "Scale": [1.2, 1.2, 0.2]},
+      "Mesh": {"Primitive": "Cube", "Path": ""},
+      "Material": {"Albedo": [0.05, 0.9, 0.05, 1], "Unlit": true},
+      "Renderable": {"Visible": true, "CastsShadow": false, "RenderLayers": 2},
+      "HasRenderable": true
+    }
+  ]
+}

@@ -3981,6 +3981,157 @@ void testAViewGathersAndDrawsTheLayersOfItsMaskOnly(DeviceFixture& f) {
     CHECK(h.Composited().At(24, 32, 0) > 200);
 }
 
+// HP2: a view-model. The world camera draws layer 1 and the overlay draws layer 2 over it after a depth-only clear, so what it holds is never cut off by the
+// world; with no clear, with no overlay, or with the world in the overlay's own mask, the wall hides it again. Two overlays draw in the order given.
+void testAViewModelIsDrawnOverTheWorldAfterADepthClear(FrameHarness& h) {
+    h.ResetScene();
+    entt::registry& registry = h.Registry();
+    displayEncodedScene(registry, glm::vec3(0.0f));
+    // A red wall at z = 0 over the middle half of the picture (pixels 16 to 48), and behind it a green quad (24 to 40) on layer 2 and a blue one on layer 4.
+    const auto quad = [&](float size, float z, const glm::vec3& color, uint32_t layers) {
+        const entt::entity entity = addQuad(registry, glm::vec2(0.0f), glm::vec2(size), flatColor(color));
+        registry.get<TransformComponent>(entity).position.z = z;
+        registry.get<RenderableComponent>(entity).renderLayers = layers;
+    };
+    quad(2.0f, 0.0f, glm::vec3(1.0f, 0.0f, 0.0f), 1u);
+    quad(1.0f, -2.0f, glm::vec3(0.0f, 1.0f, 0.0f), 2u);
+    quad(0.5f, -4.0f, glm::vec3(0.0f, 0.0f, 1.0f), 4u);
+
+    CameraComponent world = sceneCamera();
+    world.renderLayerMask = 1u;
+    CameraComponent held = sceneCamera();
+    held.renderLayerMask = 2u;
+    held.clearMode = CameraClearMode::DepthOnly;
+    CameraComponent holdsBlue = held;
+    holdsBlue.renderLayerMask = 4u;
+
+    const auto is = [](const Image8& picture, uint32_t x, uint32_t y, int r, int g, int b) {
+        return std::abs(int{picture.At(x, y, 0)} - r) < 24 && std::abs(int{picture.At(x, y, 1)} - g) < 24 &&
+               std::abs(int{picture.At(x, y, 2)} - b) < 24;
+    };
+    const auto draw = [&](const std::vector<CameraComponent>& overlays) {
+        h.Render(world, overlays, 3);   // past both frames in flight
+        return h.Composited();
+    };
+
+    const Image8 over = draw({held});
+    CHECK_MSG(is(over, 32, 32, 0, 255, 0), "the held quad is drawn over the wall in front of it");
+    CHECK_MSG(is(over, 20, 20, 255, 0, 0), "and the wall is there around it");
+    CHECK_EQ(h.Renderer().GetRenderStats().overlayViews, 1u);
+    CHECK_EQ(h.Renderer().GetRenderStats().overlayDrawn, 1u);
+    CHECK_EQ(h.Renderer().GetRenderStats().drawn, 2u);
+    CHECK_MSG(h.Renderer().GetRenderStats().layerHidden == 4u, "the world camera hides two and the overlay hides two: " +
+                                                                   std::to_string(h.Renderer().GetRenderStats().layerHidden));
+
+    // CONTROLS: each way of not clearing the depth, or not drawing over, hides it.
+    CameraComponent noClear = held;
+    noClear.clearMode = CameraClearMode::None;
+    CHECK_MSG(is(draw({noClear}), 32, 32, 255, 0, 0), "with no clear the wall hides it");
+    CHECK_MSG(is(draw({}), 32, 32, 255, 0, 0), "with no overlay there is nothing over the wall");
+    CameraComponent everything = held;
+    everything.renderLayerMask = 1u | 2u;
+    CHECK_MSG(is(draw({everything}), 32, 32, 255, 0, 0), "a view that draws the wall itself hides it behind the wall, clear or not");
+
+    // Two overlays: each clears depth, so the last one drawn is on top; in the other order the other is.
+    CHECK_MSG(is(draw({held, holdsBlue}), 32, 32, 0, 0, 255), "the second overlay is drawn over the first");
+    CHECK_MSG(is(draw({holdsBlue, held}), 32, 32, 0, 255, 0), "and in the other order the other is on top");
+    // Four is the most: a fifth is left out rather than overflowing anything.
+    CHECK_EQ(h.Renderer().GetRenderStats().overlayViews, 2u);
+    draw({held, held, held, held, holdsBlue});
+    CHECK_EQ(h.Renderer().GetRenderStats().overlayViews, 4u);
+    CHECK_MSG(is(h.Composited(), 32, 32, 0, 255, 0), "the fifth was not drawn");
+}
+
+// HP2: splitting a scene between the main view and a second view of the same lens changes no pixel: lights, the clustered lamp, shadows and the floor the overlay
+// shares are the same in both. And an overlay of another lens lights what it draws as a main view of that lens would, which is its own cluster grid at work.
+void testAnOverlayViewIsLitAndShadowedAsTheMainViewWouldBe(DeviceFixture& f) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface
+    FrameHarness h(f, kSize, kSize);
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    MaterialComponent matte;
+    matte.albedoColor = glm::vec4(1.0f);
+    matte.roughness = 1.0f;
+    matte.metallic = 0.0f;
+    const entt::entity floorQuad = addQuad(registry, glm::vec2(0.0f), glm::vec2(12.0f, 12.0f), matte);
+    registry.get<RenderableComponent>(floorQuad).castsShadow = false;
+    const entt::entity slab = addQuad(registry, glm::vec2(0.0f), glm::vec2(0.9f, 0.9f), matte);
+    registry.get<MeshComponent>(slab).primitiveType = "Cube";
+    registry.get<TransformComponent>(slab).position.z = 2.0f;
+    registry.get<TransformComponent>(slab).scale.z = 0.01f;
+    registry.get<RenderableComponent>(slab).renderLayers = 2u;
+
+    const entt::entity sun = registry.create();
+    registry.emplace<TransformComponent>(sun);
+    LightComponent& sunlight = registry.emplace<LightComponent>(sun);
+    sunlight.direction = glm::vec3(-0.53f, 0.0f, 1.0f);
+    sunlight.intensity = 1.0f;
+    sunlight.castsShadow = true;
+    const entt::entity lamp = registry.create();
+    registry.emplace<TransformComponent>(lamp).position = glm::vec3(-1.0f, 0.0f, 4.0f);
+    LightComponent& point = registry.emplace<LightComponent>(lamp);
+    point.type = static_cast<int>(LightType::Point);
+    point.color = glm::vec3(1.0f);
+    point.intensity = 40.0f;
+    point.range = 30.0f;
+    point.castsShadow = true;
+
+    CameraComponent camera = sceneCamera();
+    camera.orthoHeight = 8.0f;
+    h.Render(camera, 3);
+    const ImageF one = h.SceneHdr();
+    CameraComponent ground = camera;
+    ground.renderLayerMask = 1u;
+    CameraComponent above = camera;
+    above.renderLayerMask = 2u;
+    above.clearMode = CameraClearMode::None;
+    h.Render(ground, {above}, 3);
+    const ImageDiff same = DiffImages(one, h.SceneHdr());
+    CHECK_MSG(same.Identical(), "split between two views of one lens, the picture is the one view's: " + std::to_string(same.differing) +
+                                    " pixels, at most " + std::to_string(same.maxDelta));
+    CameraComponent wider = above;
+    wider.orthoHeight = 9.0f;
+    h.Render(ground, {wider}, 3);
+    CHECK_MSG(!DiffImages(one, h.SceneHdr()).Identical(), "CONTROL: another lens in the overlay draws another picture");
+
+    // Another lens: a perspective view-model over an orthographic world, lit by a small lamp beside it that the world's own view is too narrow to see at all, so the
+    // main view's froxels list it nowhere: only the overlay's own froxels can light the object with it.
+    registry.destroy(sun);
+    registry.get<TransformComponent>(lamp).position = glm::vec3(1.4f, 1.4f, 2.6f);
+    registry.get<LightComponent>(lamp).range = 0.8f;
+    registry.get<LightComponent>(lamp).castsShadow = false;
+    registry.get<TransformComponent>(slab).position = glm::vec3(0.0f, 0.0f, 2.0f);
+    registry.get<TransformComponent>(slab).scale = glm::vec3(4.0f, 4.0f, 0.01f);
+    CameraComponent narrow = ground;
+    narrow.orthoHeight = 1.0f;
+    CameraComponent lens = sceneCamera();
+    lens.projection = CameraComponent::Projection::Perspective;
+    lens.fov = 45.0f;
+    lens.renderLayerMask = 2u;
+    lens.clearMode = CameraClearMode::DepthOnly;
+    h.Render(lens, 3);
+    const ImageF alone = h.SceneHdr();
+    h.Render(narrow, {lens}, 3);
+    const ImageF overlaid = h.SceneHdr();
+    CameraComponent otherLens = lens;
+    otherLens.fov = 50.0f;
+    h.Render(narrow, {otherLens}, 3);
+    const ImageF other = h.SceneHdr();
+    int covered = 0, wrong = 0, moved = 0, lit = 0;
+    for (uint32_t y = 0; y < kSize; ++y) {
+        for (uint32_t x = 0; x < kSize; ++x) {
+            if (alone.At(x, y, 1) <= 0.0f) continue;   // the lens's own picture is black where its object is not
+            ++covered;
+            if (alone.At(x, y, 1) > 0.2f) ++lit;
+            if (std::fabs(overlaid.At(x, y, 1) - alone.At(x, y, 1)) > 1e-3f) ++wrong;
+            if (std::fabs(other.At(x, y, 1) - alone.At(x, y, 1)) > 1e-3f) ++moved;
+        }
+    }
+    CHECK_MSG(covered > 200 && lit > 20, "the object is in the picture and the lamp is on part of it: " + std::to_string(covered) + ", " + std::to_string(lit));
+    CHECK_MSG(wrong == 0, "drawn as an overlay it is lit as the lens's own main view lights it: " + std::to_string(wrong) + " pixels differ");
+    CHECK_MSG(moved > 0, "CONTROL: another field of view differs: " + std::to_string(moved));
+}
+
 } // namespace
 
 // A texture whose .meta says Nearest shows its texels whole on a surface, however large or squashed it is drawn: every pixel of a quad with a 2 x 2 checker is one
@@ -4069,6 +4220,7 @@ int main() {
             guarded("orientation", [&] { testTheScenePictureIsTheRightWayUp(h); });
             guarded("overlay", [&] { testTheScreenOverlayBlendsInDisplayValues(h); });
             guarded("shape overlay", [&] { testAnOverlayLineShowsThroughGeometryAndADepthTestedLineDoesNot(h); });
+            guarded("view model", [&] { testAViewModelIsDrawnOverTheWorldAfterADepthClear(h); });
             guarded("biased pipelines", [&] { testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(h); });
             guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(h); });
             guarded("textured particle", [&] { testATexturedParticleIsAQuadFacingTheCamera(h); });
@@ -4107,6 +4259,7 @@ int main() {
         guarded("depth prepass geometry", [&] { testTheDepthPrepassDrawsTheLevelAndTheBlendedGroundTheSceneDraws(f); });
         guarded("depth prepass", [&] { testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(f); });
         guarded("view layers", [&] { testAViewGathersAndDrawsTheLayersOfItsMaskOnly(f); });
+        guarded("overlay view lighting", [&] { testAnOverlayViewIsLitAndShadowedAsTheMainViewWouldBe(f); });
     });
 
     CheckValidationSilent();

@@ -298,6 +298,7 @@ private:
     // The frame limit (S9): waits at the END of an iteration, after DrawFrame and never inside a tick, and takes its own sleep off
     // the delta DynamicResolution is fed. With no limit, the default, it reads no clock and sleeps never.
     FrameLimiter m_limiter;
+    bool m_overlayCapReported{false};   // HP2: said once that a scene has more overlay cameras than are drawn
     // The swapchain's build count the last time WindowControl was told (reportPresentChange).
     uint32_t m_reportedPresentBuilds{0};
     // `--present a,b` has made its switch.

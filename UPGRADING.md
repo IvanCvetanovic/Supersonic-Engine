@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A second camera draws over the first: view-models (HP2)    the commit that carries this entry, 26 December 2026
+Level:      API, Behaviour
+Changed:    Every active, enabled camera whose `ClearMode` is `DepthOnly` or `None`, other than the main one, is now drawn over the main view, in order of priority, from the main camera's pose and aspect through its own lens and layer mask (`core/CameraViews.hpp`), at most four, without a sky; `DepthOnly` clears the depth first. `VulkanRenderer::DrawFrame` takes an optional list of such views. They are drawn after the world shapes and the editor grid, in the playing and packaged game only, never through the editor's camera. `tests/smoke/viewmodel.scene` is an example.
+Affects:    Nothing that has no camera with a clear mode: the main view, its draws and its bytes are what they were.
+To do:      To hold something in view, put it on a layer the main camera's mask leaves out and add a camera with that layer in its mask and `ClearMode: "DepthOnly"`.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     no camera with a `ClearMode`.
+Verified:   `test_gpupass` (the view-model behind a wall, with its controls; a scene split between two views of one lens is pixel for pixel the one view's, with lights and shadows; an overlay's own froxels), under the validation layers and synchronization validation, `test_cameraviews`, the smoke scene through the engine; no game run, no real GPU.
+
 ### A camera draws the layers of its mask (HP2)    the commit that carries this entry, 26 December 2026
 Level:      API, Behaviour
 Changed:    The scene pass and the depth prepass draw a renderable only when its `renderLayers` shares a bit with the main camera's `renderLayerMask`; a particle counts as layer 0. Shadows and lights are not filtered. `RenderSystem::GatherDraws` and `GatherDepthPrepassDraws` take a layer mask (default all), `RenderSystem::Render` a mask and a first-view flag, and `RenderSystem::Stats` gets `layerHidden`, `overlayViews` and `overlayDrawn`, printed by `[Counts]` only when not zero.
