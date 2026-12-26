@@ -3,6 +3,7 @@
 #include "editor/AnimationGraphInspector.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/CameraRig3D.hpp"
+#include "core/CameraViews.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "editor/CameraRigInspector.hpp"
 #include "editor/EmitterInspector.hpp"
@@ -471,6 +472,21 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
                             "control existed.");
     }
 }
+
+namespace {
+
+// A 32-bit render layer mask (HP2) as a node that says which bits are set and holds a box for each, eight to a row.
+void drawLayerMask(const char* id, const char* label, uint32_t& mask) {
+    if (!ImGui::TreeNode(id, "%s: %s", label, CameraViews::LayerList(mask).c_str())) return;
+    for (uint32_t bit = 0; bit < 32; ++bit) {
+        bool set = (mask & (uint32_t{1} << bit)) != 0;
+        if (bit % 8 != 0) ImGui::SameLine();
+        if (ImGui::Checkbox(std::to_string(bit).c_str(), &set)) mask ^= uint32_t{1} << bit;
+    }
+    ImGui::TreePop();
+}
+
+} // namespace
 
 void InspectorPanel::OnImGuiRender(entt::registry& registry, entt::entity selectedEntity) {
     ImGui::Begin("Inspector");
@@ -1058,6 +1074,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             // apart with. The tooltip says what it cannot do, because an opaque quad's
             // overlap is still the depth buffer's.
             int sortLayer = static_cast<int>(renderable.sortLayer);
+            drawLayerMask("Render Layers##renderable", "Render Layers", renderable.renderLayers);
             if (ImGui::DragInt("Sorting Layer", &sortLayer, 0.2f, -1000, 1000)) {
                 renderable.sortLayer = static_cast<int32_t>(sortLayer);
             }
@@ -3339,6 +3356,23 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 ImGui::TextDisabled("W/A/S/D, Space, Shift and right-drag fly this camera in Play.");
                 ImGui::TextDisabled("Turn off for a game that binds those keys - the defaults do.");
             }
+
+            // HP2: whether the camera counts, and what it draws over the main one (core/CameraViews.hpp; the Cameras window lists the roles).
+            ImGui::Checkbox("Enabled##camera", &camera.enabled);
+            int priority = static_cast<int>(camera.priority);
+            if (ImGui::DragInt("Priority##camera", &priority, 0.1f, -1000, 1000)) camera.priority = static_cast<int32_t>(priority);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("The primary of highest priority is the main camera; the others drawn over it are drawn lowest first.");
+            }
+            int clearMode = static_cast<int>(camera.clearMode);
+            if (ImGui::Combo("Clear Mode##camera", &clearMode, "Colour\0Depth Only\0None\0")) {
+                camera.clearMode = static_cast<CameraClearMode>(clearMode);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Depth Only and None draw over the main camera's picture, from its pose, through this lens (a view-model).\n"
+                                  "Depth Only clears the depth first, so nothing in the world cuts it off. Colour is not drawn unless it is the main one.");
+            }
+            drawLayerMask("Layer Mask##camera", "Layer Mask", camera.renderLayerMask);
         }
     }
 

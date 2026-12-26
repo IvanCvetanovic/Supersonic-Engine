@@ -20,6 +20,7 @@
 #include "editor/ContentBrowserPanel.hpp"
 #include "editor/InputMapPanel.hpp"
 #include "editor/ExportDialog.hpp"
+#include "editor/CameraListPanel.hpp"
 #include "editor/TextureImportPanel.hpp"
 #include "editor/ThumbnailCache.hpp"
 #include "editor/EditorCamera.hpp"
@@ -271,6 +272,7 @@ private:
     ContentBrowserPanel m_contentBrowserPanel;
     InputMapPanel m_inputMapPanel;
     TextureImportPanel m_textureImportPanel;
+    CameraListPanel m_cameraListPanel;   // HP2
 
     bool m_gameMode{false};
     bool m_viewGrid{true};

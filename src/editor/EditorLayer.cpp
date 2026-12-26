@@ -821,6 +821,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                 if (m_inputMapPanel.IsOpen()) m_inputMapPanel.Close();
                 else OpenInputMap("assets/input/default.inputmap");
             }
+            if (ImGui::MenuItem("Cameras", nullptr, m_cameraListPanel.IsOpen())) {
+                if (m_cameraListPanel.IsOpen()) m_cameraListPanel.Close();
+                else m_cameraListPanel.Open();
+            }
             if (ImGui::MenuItem("Texture Import", nullptr, m_textureImportPanel.IsOpen())) {
                 if (m_textureImportPanel.IsOpen()) m_textureImportPanel.Close();
                 else SetStatus("Click a texture in the Content Browser to edit its import settings.");
@@ -1105,6 +1109,11 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
     {
         bool inputMapError = false;
         if (const std::string said = m_inputMapPanel.OnImGuiRender(inputMapError); !said.empty()) SetStatus(said, inputMapError);
+    }
+
+    // HP2: the camera list; a click selects the camera, whose settings are the Inspector's.
+    if (const entt::entity clickedCamera = m_cameraListPanel.OnImGuiRender(registry, m_hierarchyPanel.GetSelectedEntity()); clickedCamera != entt::null) {
+        m_hierarchyPanel.SetSelectedEntity(clickedCamera);
     }
 
     // A texture clicked in the browser opens in the Texture Import panel (S15), which writes the .meta beside it on Apply.

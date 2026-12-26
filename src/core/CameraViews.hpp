@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "core/Components.hpp"
@@ -32,6 +33,18 @@ CameraComponent Compose(const CameraComponent& presentedMain, const CameraCompon
 // Compose for every overlay of `main`, in draw order: what the renderer takes. Empty when `main` is null. `dropped` as for Overlays.
 std::vector<CameraComponent> ComposeOverlays(const entt::registry& registry, entt::entity main, const CameraComponent& presentedMain,
                                              std::size_t* dropped = nullptr);
+
+// What the editor's camera list says a camera does (HP2).
+enum class Role { Main, Overlay, NotDrawn, Disabled, SwitchedOff };
+struct ListedCamera {
+    entt::entity entity{entt::null};
+    Role role{Role::NotDrawn};
+};
+// Every camera of the registry: the main one first, then the overlays in draw order, then the rest by stable id.
+std::vector<ListedCamera> List(const entt::registry& registry);
+const char* RoleName(Role role);
+// A layer mask for a person: "all", "none", or the bits set, as "0, 3".
+std::string LayerList(uint32_t mask);
 
 } // namespace CameraViews
 } // namespace Supersonic
