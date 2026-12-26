@@ -453,6 +453,16 @@ xvfb-run -a -s "-screen 0 1600x900x24" build/tests/hud_update_host --scene asset
 software device cannot say, what the updates cost a real GPU, and for a person's look at the mips.
 
 ```bash
+# A minimap on the HUD (HS13): a procedural terrain baked once, a team's fog, 300 units as dots and the camera's outline, composed every 6th frame. Run it as a packaged game
+# (a copy beside a game.manifest saying "Game": true), because the editor draws the HUD in its viewport panel. In a shown window a click on the minimap moves the camera.
+xvfb-run -a -s "-screen 0 1280x1024x24" <copy>/minimap_host --scene assets/scenes/MainScene.scene --frames 120 --fixed-step --window 960x540 --screenshot-ui shot_ui.png
+# SUPERSONIC_MINIMAP_HOST_SIZE=256, _PERIOD=6, _UNITS=300. One `[MinimapHost]` line: the median and worst time of a composition and of an upload.
+```
+
+`tests/minimap_host.cpp` is built with the suites and is not one, and asserts no time: `test_minimap` holds every picture and mapping; the host is for a person's eyes on the picture, the click, and
+what a composition and an upload cost a real machine.
+
+```bash
 # How frames reach the screen, a ceiling on the frame rate, and the pointer a run starts asking for.
 ./build/Debug/SupersonicEngine.exe --hidden --fixed-step --frames 60 --present auto,vsync   # one switch mid-run
 ./build/Debug/SupersonicEngine.exe --hidden --window 640x360 --frames 601 --max-fps 60

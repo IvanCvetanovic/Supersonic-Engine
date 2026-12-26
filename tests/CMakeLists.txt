@@ -850,3 +850,20 @@ add_engine_test(test_selection)
 add_engine_test(test_vision)
 # The minimap (HS13, core/Minimap.hpp, core/MinimapScene.hpp): the mapping and the picker, the composed picture, the terrain colouring and what is read from the registry. CPU only, no device.
 add_engine_test(test_minimap)
+
+# NOT a suite: the host of HS13's minimap (card HS13, Local): the real app with a minimap on the HUD, for the eyes and the composition and upload times a software device cannot
+# give. A click on the minimap in a shown window moves the camera.
+add_executable(minimap_host minimap_host.cpp)
+target_link_libraries(minimap_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(minimap_host PRIVATE /W4)
+else()
+    target_compile_options(minimap_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(minimap_host PRIVATE /WX)
+    else()
+        target_compile_options(minimap_host PRIVATE -Werror)
+    endif()
+endif()
