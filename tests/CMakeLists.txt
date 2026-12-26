@@ -978,3 +978,7 @@ add_engine_test(test_touch)
 add_engine_test(test_accessibility)
 # WORKING_DIRECTORY: its caption face case loads tests/fixtures/ui/fonts.json, which resolves against the repository root.
 set_tests_properties(test_accessibility PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+# The engine's one way to read an asset (HU12, core/AssetIO.hpp): the mounts and their order, listings by bytes, a folder source, the filesystem behind them, reads from
+# threads. No device.
+add_engine_test(test_assetio)

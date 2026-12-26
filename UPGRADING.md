@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Assets can be read from mounted sources (HU12)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive) and Build (new source files).
+Changed:    `core/AssetIO.hpp`: logical paths, `AssetSource`, `FolderSource`, `AssetIO::Mount`/`Unmount` (searched by priority, then mount order, then the filesystem), `AssetIO::Open`/`Read`/`Stat`/`ListFiles`. Nothing is mounted unless a game mounts it.
+Affects:    Nothing by itself. A game may mount a folder (a mod) with `AssetIO::Mount`.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_assetio`. No game suite run.
+
 ### A finger on a stick or button is no pointer at the view's edge (HU14, HS19, HU18)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (only a scene with on-screen controls, or a game that claims the pointer's contact) and Compile (additive).
 Changed:    The strategy camera and the RTS camera rig took a claimed finger's position for the pointer, so a thumb pushed to the edge of the screen scrolled the camera, and went on scrolling after it lifted there. While the pointer is a claimed finger, and afterwards until it moves or is pressed again, `Input::MousePosition` in a tick (and so in a recording) is `PointerAway()` and the strategy camera's edge scroll, wheel, and drag do not start (`Input::PointerWithheld`, new). Outside a tick `MousePosition` still says where the finger is.
