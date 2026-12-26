@@ -12,7 +12,14 @@
 #include "core/EntityIds.hpp"
 #include "core/Minimap.hpp"
 #include "core/MinimapScene.hpp"
+#include "core/Raycast.hpp"
+#include "core/SpatialIndex.hpp"
+#include "core/StateHash.hpp"
+#include "core/StrategyCamera.hpp"
 #include "core/TerrainPick.hpp"
+#include "core/UICanvas.hpp"
+#include "core/UIInput.hpp"
+#include "core/VisionSystem.hpp"
 
 #include <glm/glm.hpp>
 
@@ -540,6 +547,385 @@ void testTheTerrainIsBaked() {
     CHECK(!MinimapScene::BakeTerrain(registry, areaXZ(0, 0, 0, 0, 8), 8, 8, style, out));
 }
 
+// ---- What is read from the world ----
+
+entt::entity unitAt(entt::registry& registry, const glm::vec3& position, uint32_t team, float range = 0.0f) {
+    const entt::entity e = registry.create();
+    registry.emplace<TransformComponent>(e).position = position;
+    registry.emplace<VisionComponent>(e, VisionComponent{team, range, 1.7f});
+    EntityIds::Assign(registry, e);
+    return e;
+}
+
+SpatialIndex indexOf(entt::registry& registry, const std::vector<entt::entity>& entities) {
+    SpatialIndex index;
+    SpatialGrid::Config config;
+    config.bounds.origin = {-32.0f, 0.0f, -32.0f};
+    config.bounds.cellSize = 1.0f;
+    config.width = 64;
+    config.height = 64;
+    CHECK(index.Configure(config));
+    index.Rebuild(registry, entities, [](entt::entity) { return std::optional<SpatialShape>{SpatialShape{}}; });
+    return index;
+}
+
+// The dots as words: colour initial and radius at x.
+#define CHECK_DOTS(got, want)                                  \
+    do {                                                      \
+        const std::string dotsGot = (got);                    \
+        CHECK_MSG(dotsGot == (want), "the dots: " + dotsGot); \
+    } while (false)
+std::string dotsOf(const SpatialIndex& index, const entt::registry& registry, std::optional<uint32_t> viewTeam) {
+    std::vector<MinimapDot> dots;
+    MinimapScene::UnitDots(index, registry, [](const entt::registry& r, entt::entity e) -> std::optional<MinimapScene::MinimapMark> {
+        if (!r.all_of<VisionComponent>(e)) return MinimapScene::MinimapMark{kWhite, 3};   // a building
+        const uint32_t team = r.get<VisionComponent>(e).team;
+        if (team == 9) return std::nullopt;                                                // not on the map
+        return MinimapScene::MinimapMark{team == 0 ? kBlue : kRed, 1};
+    }, viewTeam, dots);
+    std::string words;
+    for (const MinimapDot& dot : dots) {
+        words += dot.colour == kBlue ? 'b' : dot.colour == kRed ? 'r' : 'w';
+        words += std::to_string(dot.radius);
+        words += '@';
+        words += std::to_string(static_cast<int>(std::lround(dot.position.x)));
+        words += ' ';
+    }
+    return words;
+}
+
+VisionConfig visionOver16(uint32_t teams = 2) {
+    VisionConfig config;
+    config.bounds.origin = {-8.0f, 0.0f, -8.0f};
+    config.bounds.cellSize = 1.0f;
+    config.width = 16;
+    config.height = 16;
+    config.teams = teams;
+    config.period = 1;
+    return config;
+}
+
+void testTheUnitDots() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(VisionSystem::Configure(registry, visionOver16()));
+    const entt::entity mine = unitAt(registry, {-6.0f, 0.0f, -6.0f}, 0, 4.0f);
+    const entt::entity near = unitAt(registry, {-4.0f, 0.0f, -6.0f}, 1);
+    const entt::entity far = unitAt(registry, {6.0f, 0.0f, 6.0f}, 1);
+    const entt::entity building = registry.create();
+    registry.emplace<TransformComponent>(building).position = {5.0f, 0.0f, 5.0f};
+    EntityIds::Assign(registry, building);
+    const entt::entity off = unitAt(registry, {1.0f, 0.0f, 1.0f}, 9);
+    VisionSystem::Update(registry);
+    CHECK(VisionSystem::Sees(registry, 0, near));
+    CHECK(!VisionSystem::Sees(registry, 0, far));
+
+    const SpatialIndex index = indexOf(registry, {mine, near, far, building, off});
+    CHECK_DOTS(dotsOf(index, registry, std::nullopt), "w3@5 b1@-6 r1@-4 r1@6 ");
+    // Team 0 sees its own, the near one and every building; not the far one.
+    CHECK_DOTS(dotsOf(index, registry, 0u), "w3@5 b1@-6 r1@-4 ");
+    // Team 1 sees only its own units: team 0 has no eyes on it.
+    CHECK_DOTS(dotsOf(index, registry, 1u), "w3@5 r1@-4 r1@6 ");
+    // A spectator sees everything.
+    CHECK_DOTS(dotsOf(index, registry, 7u), "w3@5 b1@-6 r1@-4 r1@6 ");
+    // Whatever order the index was filled in.
+    CHECK_DOTS(dotsOf(indexOf(registry, {off, building, far, near, mine}), registry, std::nullopt), "w3@5 b1@-6 r1@-4 r1@6 ");
+
+    // Something mounted on an unseen unit goes with it.
+    registry.emplace<HierarchyComponent>(building).parent = far;
+    CHECK_DOTS(dotsOf(index, registry, 0u), "b1@-6 r1@-4 ");
+    registry.remove<HierarchyComponent>(building);
+    // Switched off or destroyed since the index was built.
+    Activation::SetActive(registry, near, false);
+    CHECK_DOTS(dotsOf(index, registry, std::nullopt), "w3@5 b1@-6 r1@6 ");
+    Activation::SetActive(registry, near, true);
+    registry.destroy(far);
+    CHECK_DOTS(dotsOf(index, registry, std::nullopt), "w3@5 b1@-6 r1@-4 ");
+    // Appends.
+    std::vector<MinimapDot> dots(2);
+    MinimapScene::UnitDots(index, registry, [](const entt::registry&, entt::entity) { return std::optional<MinimapScene::MinimapMark>{MinimapScene::MinimapMark{}}; },
+                           std::nullopt, dots);
+    CHECK_EQ(dots.size(), size_t{6});
+}
+
+void testTheFogLayer() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    MinimapImage fog;
+    MinimapArea area;
+    const FogColours colours;
+    CHECK(!MinimapScene::FogLayer(registry, 0, colours, false, fog, area));
+    CHECK(VisionSystem::Configure(registry, visionOver16()));
+    const entt::entity eye = unitAt(registry, {-4.0f, 0.0f, -4.0f}, 0, 3.0f);
+    VisionSystem::Update(registry);
+    CHECK(MinimapScene::FogLayer(registry, 0, colours, false, fog, area));
+    CHECK(fog.width == 16 && fog.height == 16);
+    CHECK(area.plane == NavBounds::Plane::XZ && near3(area.origin, -8.0f, 0.0f, -8.0f) && near2(glm::dvec2(area.extent), 16.0, 16.0));
+    // Over a map of the same area, at one pixel a cell: the unit's cell shows the ground, the far corner is black.
+    const MinimapMapping mapping(area, 16, 16);
+    MinimapImage out;
+    MinimapBuilder::Compose(mapping, {kOutside, kGround}, {{&fog, area}}, {}, {}, out);
+    CHECK(out.At(4, 4) == kGround);
+    CHECK(out.At(15, 15) == (MinimapColour{0, 0, 0, 255}));
+    // Where it has been and no longer is: darker, not black.
+    registry.get<TransformComponent>(eye).position = {4.0f, 0.0f, 4.0f};
+    VisionSystem::Update(registry);
+    CHECK(MinimapScene::FogLayer(registry, 0, colours, false, fog, area));
+    MinimapBuilder::Compose(mapping, {kOutside, kGround}, {{&fog, area}}, {}, {}, out);
+    CHECK(out.At(12, 12) == kGround);
+    CHECK(out.At(4, 4).at(1) < kGround[1] && out.At(4, 4).at(1) > 0);
+    // Another team sees another map.
+    MinimapImage other;
+    CHECK(MinimapScene::FogLayer(registry, 1, colours, false, other, area));
+    CHECK(other.rgba != fog.rgba);
+    CHECK(MinimapScene::FogLayer(registry, 0, colours, true, other, area));
+    CHECK(other.width == 32 && other.height == 32);
+    CHECK(!MinimapScene::FogLayer(registry, 2, colours, false, other, area));
+}
+
+CameraComponent downward(float height) {
+    CameraComponent camera;
+    camera.position = {0.0f, height, 0.0f};
+    camera.front = {0.0f, -1.0f, 0.0f};
+    camera.up = {0.0f, 0.0f, -1.0f};
+    camera.right = {1.0f, 0.0f, 0.0f};
+    camera.fov = 90.0f;
+    camera.farPlane = 1000.0f;
+    return camera;
+}
+
+bool quad(const std::vector<glm::vec3>& points, std::initializer_list<glm::vec3> expected) {
+    if (points.size() != expected.size()) return false;
+    size_t i = 0;
+    for (const glm::vec3& e : expected) {
+        if (glm::length(points[i++] - e) > 0.02f) return false;
+    }
+    return true;
+}
+
+void testTheCameraOutline() {
+    const MinimapArea area = areaXZ(-32.0f, 0.0f, -32.0f, 64.0f, 64.0f);
+    std::vector<glm::vec3> points;
+    // Straight down from ten up with a 90 degree lens in a view twice as wide as tall: 20 either way across, 10 up and down the screen.
+    CHECK(MinimapScene::CameraOnGround(downward(10.0f), {200.0f, 100.0f}, area, 0.0f, 500.0f, points));
+    CHECK(quad(points, {{-20.0f, 0.0f, -10.0f}, {20.0f, 0.0f, -10.0f}, {20.0f, 0.0f, 10.0f}, {-20.0f, 0.0f, 10.0f}}));
+    CHECK(MinimapScene::CameraOnGround(downward(10.0f), {200.0f, 100.0f}, area, 4.0f, 500.0f, points));
+    CHECK(quad(points, {{-12.0f, 4.0f, -6.0f}, {12.0f, 4.0f, -6.0f}, {12.0f, 4.0f, 6.0f}, {-12.0f, 4.0f, 6.0f}}));
+    CameraComponent ortho = downward(10.0f);
+    ortho.projection = CameraComponent::Projection::Orthographic;
+    ortho.orthoHeight = 10.0f;
+    CHECK(MinimapScene::CameraOnGround(ortho, {200.0f, 100.0f}, area, 0.0f, 500.0f, points));
+    CHECK(quad(points, {{-10.0f, 0.0f, -5.0f}, {10.0f, 0.0f, -5.0f}, {10.0f, 0.0f, 5.0f}, {-10.0f, 0.0f, 5.0f}}));
+
+    // Level with the horizon: the upper corners see sky and are put maxDistance along their rays (2, 1, -1)/sqrt(6), the lower ones meet the ground.
+    CameraComponent level = downward(10.0f);
+    level.front = {0.0f, 0.0f, -1.0f};
+    level.up = {0.0f, 1.0f, 0.0f};
+    CHECK(MinimapScene::CameraOnGround(level, {200.0f, 100.0f}, area, 0.0f, 100.0f, points));
+    const float along = 100.0f / std::sqrt(6.0f);
+    CHECK(quad(points, {{-2.0f * along, 0.0f, -along}, {2.0f * along, 0.0f, -along}, {20.0f, 0.0f, -10.0f}, {-20.0f, 0.0f, -10.0f}}));
+    // Cut nearer than the ground is: every corner along its ray.
+    CHECK(MinimapScene::CameraOnGround(level, {200.0f, 100.0f}, area, 0.0f, 10.0f, points));
+    const float ten = 10.0f / std::sqrt(6.0f);
+    CHECK(quad(points, {{-2.0f * ten, 0.0f, -ten}, {2.0f * ten, 0.0f, -ten}, {2.0f * ten, 0.0f, -ten}, {-2.0f * ten, 0.0f, -ten}}));
+    // Below the plane, looking down: nothing of it is met from above.
+    CHECK(MinimapScene::CameraOnGround(downward(-5.0f), {200.0f, 100.0f}, area, 0.0f, 100.0f, points));
+    CHECK(points.size() == 4 && glm::length(glm::vec3(points[0].x, 0.0f, points[0].z)) > 50.0f);
+
+    // XY: a 2D game's orthographic camera looking down -z.
+    CameraComponent flat;
+    flat.position = {3.0f, 2.0f, 10.0f};
+    flat.projection = CameraComponent::Projection::Orthographic;
+    flat.orthoHeight = 10.0f;
+    CHECK(MinimapScene::CameraOnGround(flat, {200.0f, 100.0f}, areaXY(0.0f, 0.0f, 0.0f, 32.0f, 32.0f), 0.0f, 100.0f, points));
+    CHECK(quad(points, {{-7.0f, 7.0f, 0.0f}, {13.0f, 7.0f, 0.0f}, {13.0f, -3.0f, 0.0f}, {-7.0f, -3.0f, 0.0f}}));
+
+    CHECK(!MinimapScene::CameraOnGround(downward(10.0f), {0.0f, 100.0f}, area, 0.0f, 100.0f, points));
+    CHECK(points.empty());
+    CHECK(!MinimapScene::CameraOnGround(downward(10.0f), {200.0f, 100.0f}, area, 0.0f, 0.0f, points));
+    CHECK(!MinimapScene::CameraOnGround(downward(10.0f), {200.0f, 100.0f}, area, 0.0f, std::numeric_limits<float>::infinity(), points));
+}
+
+void testTheCameraOutlineOnTerrain() {
+    // A flat terrain two units up under the camera.
+    std::vector<uint16_t> samples(64 * 64, 2);
+    const fs::path file = scratchFolder() / "flat.r16";
+    CHECK(heightmapfiles::writeBytes(file, heightmapfiles::rawBytes16(samples)));
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity ground = registry.create();
+    registry.emplace<TransformComponent>(ground);
+    auto& terrain = registry.emplace<HeightfieldColliderComponent>(ground);
+    terrain.sourcePath = file.generic_string();
+    terrain.width = 64;
+    terrain.depth = 64;
+    terrain.heightScale = 65535.0f;
+    std::vector<glm::vec3> points;
+    CHECK(MinimapScene::CameraOnTerrain(registry, downward(10.0f), {200.0f, 100.0f}, 0.0f, 500.0f, points));
+    CHECK(quad(points, {{-16.0f, 2.0f, -8.0f}, {16.0f, 2.0f, -8.0f}, {16.0f, 2.0f, 8.0f}, {-16.0f, 2.0f, 8.0f}}));
+    // Without the terrain, the plane.
+    registry.destroy(ground);
+    CHECK(MinimapScene::CameraOnTerrain(registry, downward(10.0f), {200.0f, 100.0f}, 0.0f, 500.0f, points));
+    CHECK(quad(points, {{-20.0f, 0.0f, -10.0f}, {20.0f, 0.0f, -10.0f}, {20.0f, 0.0f, 10.0f}, {-20.0f, 0.0f, 10.0f}}));
+}
+
+void testAClickMovesTheCameraThere() {
+    const MinimapArea area = areaXZ(-32.0f, 0.0f, -32.0f, 64.0f, 64.0f);
+    const MinimapMapping mapping(area, 128, 128);
+    const UIRect shown{{1000.0f, 600.0f}, {1256.0f, 856.0f}};
+    entt::registry registry;
+    StrategyCameraSettings settings;
+    for (const glm::vec2 click : {glm::vec2(1037.0f, 615.0f), glm::vec2(1200.0f, 801.0f), glm::vec2(1128.0f, 728.0f)}) {
+        const auto picked = MinimapScene::PickPoint(registry, mapping, shown, {0.0f, 0.0f}, {1.0f, 1.0f}, click);
+        CHECK(picked.has_value());
+        if (!picked) continue;
+        StrategyCameraState state;
+        StrategyCamera::Place(state, settings, {0.0f, 0.0f, 0.0f}, -90.0f, -55.0f, 20.0f);
+        CHECK(StrategyCamera::Focus(state, settings, *picked, true));
+        const CameraComponent camera = StrategyCamera::Apply(CameraComponent{}, state, settings, false);
+        const auto seen = TerrainPick::GroundPoint(registry, Raycast::ScreenPointToRay({960.0f, 540.0f}, {1920.0f, 1080.0f}, camera), 0.0f);
+        CHECK(seen.has_value());
+        if (!seen) continue;
+        const auto back = MinimapPicker::WorldToScreen(mapping, shown, {0.0f, 0.0f}, {1.0f, 1.0f}, seen->point);
+        CHECK(back && std::fabs(back->x - click.x) < 0.01f && std::fabs(back->y - click.y) < 0.01f);
+    }
+    // With terrain under the click, its height; off the map, nothing unless clamped.
+    std::vector<uint16_t> samples(64 * 64, 3);
+    const fs::path file = scratchFolder() / "flat3.r16";
+    CHECK(heightmapfiles::writeBytes(file, heightmapfiles::rawBytes16(samples)));
+    const entt::entity ground = registry.create();
+    registry.emplace<TransformComponent>(ground);
+    auto& terrain = registry.emplace<HeightfieldColliderComponent>(ground);
+    terrain.sourcePath = file.generic_string();
+    terrain.width = 64;
+    terrain.depth = 64;
+    terrain.heightScale = 65535.0f;
+    auto picked = MinimapScene::PickPoint(registry, mapping, shown, {0.0f, 0.0f}, {1.0f, 1.0f}, {1128.0f, 728.0f});
+    CHECK(picked && near3(*picked, 0.0f, 3.0f, 0.0f));
+    CHECK(!MinimapScene::PickPoint(registry, mapping, shown, {0.0f, 0.0f}, {1.0f, 1.0f}, {900.0f, 728.0f}));
+    picked = MinimapScene::PickPoint(registry, mapping, shown, {0.0f, 0.0f}, {1.0f, 1.0f}, {900.0f, 728.0f}, true);
+    CHECK(picked && near3(*picked, -32.0f, 3.0f, 0.0f));   // the terrain's west edge
+}
+
+void testWhereTheImageIsDrawn() {
+    entt::registry registry;
+    const entt::entity image = registry.create();
+    auto& shown = registry.emplace<UIImageComponent>(image);
+    shown.anchor = UIAnchor::BottomRight;
+    shown.offset = {24.0f, 16.0f};
+    shown.size = {256.0f, 200.0f};
+    // A panel beside it, anchored the same, is what the pointer pass hit tests: the two must agree.
+    entt::registry panels;
+    const entt::entity panel = panels.create();
+    auto& blocking = panels.emplace<UIPanelComponent>(panel);
+    blocking.anchor = shown.anchor;
+    blocking.offset = shown.offset;
+    blocking.size = shown.size;
+    blocking.blocksGame = true;
+    const auto owned = [&](const UIRect& game, const glm::vec2& at) {
+        UICanvas::StackedLayout stacked;
+        stacked.mirrored = UICanvas::FlowOf(panels).rightToLeft;
+        UIInput::ResolvePointerOwner(panels, game, UICanvas::UIPointer{at}, stacked);
+        return panels.ctx().get<UIInput::UIPointerOwnership>().owned;
+    };
+    const auto agrees = [&](const UIRect& game) {
+        const std::optional<UIRect> rect = MinimapScene::ImageRect(registry, image, game);
+        if (!rect) return false;
+        const glm::vec2 mid = (rect->min + rect->max) * 0.5f;
+        bool same = owned(game, mid);
+        for (const glm::vec2 inside : {glm::vec2(rect->min.x + 0.5f, mid.y), glm::vec2(rect->max.x - 0.5f, mid.y), glm::vec2(mid.x, rect->min.y + 0.5f),
+                                       glm::vec2(mid.x, rect->max.y - 0.5f)}) {
+            same = same && owned(game, inside);
+        }
+        for (const glm::vec2 outside : {glm::vec2(rect->min.x - 0.5f, mid.y), glm::vec2(rect->max.x + 0.5f, mid.y), glm::vec2(mid.x, rect->min.y - 0.5f),
+                                        glm::vec2(mid.x, rect->max.y + 0.5f)}) {
+            same = same && !owned(game, outside);
+        }
+        return same;
+    };
+    const UIRect tall{{0.0f, 0.0f}, {1920.0f, 1080.0f}};
+    const UIRect small{{100.0f, 50.0f}, {1380.0f, 770.0f}};
+    CHECK(agrees(tall));
+    CHECK(agrees(small));
+    const auto ltr = MinimapScene::ImageRect(registry, image, tall);
+    CHECK(ltr && ltr->min.x > 1500.0f);
+    UICanvas::UIDirectionSettings rtl;
+    rtl.direction = UICanvas::UIDirectionSettings::Direction::RightToLeft;
+    registry.ctx().emplace<UICanvas::UIDirectionSettings>(rtl);
+    panels.ctx().emplace<UICanvas::UIDirectionSettings>(rtl);
+    CHECK(agrees(tall));
+    CHECK(agrees(small));
+    const auto mirrored = MinimapScene::ImageRect(registry, image, tall);
+    CHECK(mirrored && mirrored->max.x < 400.0f);
+    registry.ctx().erase<UICanvas::UIDirectionSettings>();
+    panels.ctx().erase<UICanvas::UIDirectionSettings>();
+    // Filling the width.
+    registry.get<UIImageComponent>(image).fillWidth = true;
+    panels.get<UIPanelComponent>(panel).fillWidth = true;
+    CHECK(agrees(small));
+    registry.get<UIImageComponent>(image).fillWidth = false;
+
+    // Not drawn: nothing.
+    const auto gone = [&] { return !MinimapScene::ImageRect(registry, image, tall).has_value(); };
+    registry.get<UIImageComponent>(image).visible = false;
+    CHECK(gone());
+    registry.get<UIImageComponent>(image).visible = true;
+    Activation::SetActive(registry, image, false);
+    CHECK(gone());
+    Activation::SetActive(registry, image, true);
+    registry.ctx().emplace<UICanvas::UIHudSettings>().visible = false;
+    CHECK(gone());
+    registry.ctx().erase<UICanvas::UIHudSettings>();
+    const entt::entity holder = registry.create();
+    registry.emplace<HierarchyComponent>(image).parent = holder;
+    CHECK(!gone());
+    registry.emplace<UIStackComponent>(holder);
+    CHECK(gone());
+    registry.remove<UIStackComponent>(holder);
+    registry.emplace<UIPanelComponent>(holder);
+    CHECK(!gone());
+    registry.get<UIPanelComponent>(holder).clipsChildren = true;
+    CHECK(gone());
+    registry.get<UIPanelComponent>(holder).clipsChildren = false;
+    CHECK(!gone());
+    CHECK(!MinimapScene::ImageRect(registry, holder, tall));
+    CHECK(!MinimapScene::ImageRect(registry, image, UIRect{}));
+}
+
+void testNothingMovesTheState() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(VisionSystem::Configure(registry, visionOver16()));
+    const entt::entity mine = unitAt(registry, {-4.0f, 0.0f, -4.0f}, 0, 3.0f);
+    const entt::entity theirs = unitAt(registry, {4.0f, 0.0f, 4.0f}, 1);
+    const std::string path = rawTerrain();
+    addTerrain(registry, path);
+    VisionSystem::Update(registry);
+    const uint64_t before = StateHash::Compute(registry);
+
+    const MinimapArea area = areaXZ(-8.0f, 0.0f, -8.0f, 16.0f, 16.0f);
+    const MinimapMapping mapping(area, 64, 64);
+    MinimapImage terrain;
+    MinimapImage fog;
+    MinimapArea fogArea;
+    MinimapScene::BakeTerrain(registry, area, 32, 32, MinimapTerrainStyle::Default(), terrain);
+    MinimapScene::FogLayer(registry, 0, {}, true, fog, fogArea);
+    std::vector<MinimapDot> dots;
+    const SpatialIndex index = indexOf(registry, {mine, theirs});
+    MinimapScene::UnitDots(index, registry, [](const entt::registry&, entt::entity) { return std::optional<MinimapScene::MinimapMark>{MinimapScene::MinimapMark{}}; }, 0u,
+                           dots);
+    std::vector<glm::vec3> outline;
+    MinimapScene::CameraOnTerrain(registry, downward(10.0f), {200.0f, 100.0f}, 0.0f, 100.0f, outline);
+    MinimapImage out;
+    MinimapBuilder::Compose(mapping, {}, {{&terrain, area}, {&fog, fogArea}}, dots, {{outline, kWhite}}, out);
+    MinimapScene::PickPoint(registry, mapping, {{0.0f, 0.0f}, {64.0f, 64.0f}}, {0.0f, 0.0f}, {1.0f, 1.0f}, {32.0f, 32.0f});
+    CHECK(out.width == 64 && !outline.empty() && !dots.empty());
+    CHECK_EQ(StateHash::Compute(registry), before);
+    // The control: moving a unit does move it.
+    registry.get<TransformComponent>(theirs).position.x += 1.0f;
+    CHECK(StateHash::Compute(registry) != before);
+}
+
 void runTests() {
     testTheAreaOfAGrid();
     testTheCornersAndWhichWayIsUp();
@@ -554,8 +940,15 @@ void runTests() {
     testASlopeIsShaded();
     testTheBandsAndWhereThereIsNoGround();
     testTheTerrainIsBaked();
+    testTheUnitDots();
+    testTheFogLayer();
+    testTheCameraOutline();
+    testTheCameraOutlineOnTerrain();
+    testAClickMovesTheCameraThere();
+    testWhereTheImageIsDrawn();
+    testNothingMovesTheState();
 }
 
 } // namespace
 
-TEST_MAIN("test_minimap", 134)
+TEST_MAIN("test_minimap", 225)

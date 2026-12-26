@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The minimap read from the world: units, fog, camera, clicks (HS13)    the commit that carries this entry, 26 December 2026
+Level:      Additive: new functions
+Changed:    `MinimapScene` (`core/MinimapScene.hpp`): `UnitDots` from a spatial index (a team's unseen units left out), `FogLayer`, `CameraOnGround` and `CameraOnTerrain` (the view's outline), `ImageRect` (where the HUD draws the minimap, not for one in a stack or under a clipping panel) and `PickPoint` (a click to a world point with the terrain's height).
+Affects:    Nothing that does not call it. Nothing is saved or hashed.
+To do:      A game that wants a minimap: bake the terrain once, compose a few times a second, `UIImageStore::Create` once and `Update` after, put the handle in a `UIImageComponent`, and pass a click through `PickPoint` to `StrategyCamera::Focus` (or quantise it for an order).
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_minimap`. No game suite run.
+
 ### The minimap's terrain picture (HS13)    the commit that carries this entry, 26 December 2026
 Level:      Additive: new types and functions
 Changed:    `MinimapBuilder::ColourHeights` (`core/Minimap.hpp`) and `MinimapScene::BakeTerrain` (`core/MinimapScene.hpp`): a picture of the terrain by height bands and slope shading, baked once at load. `core/TerrainGround.hpp` holds which terrain counts as ground, which the vision grid now reads through (its pictures and hashes are as they were).
