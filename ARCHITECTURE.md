@@ -6085,7 +6085,7 @@ A game that moves through many levels can let go of what no level names any more
 | Memory | `VulkanDevice::MemoryHeaps()` (`vmaGetHeapBudgets`); `VK_EXT_memory_budget` is enabled where offered on a 1.1+ device and instance, and the figures say whether they are the driver's or an estimate |
 | Seen | `--report-resources` (a `[Resources]` block at each change of world, after a trim and at the end of a `--frames` run); the editor's statistics panel, RESOURCES, with "Unload unused" |
 | Held by | `test_resourceledger` (planner, census, audio, control); `test_device` (bytes freed as VMA counts them, ids and pixels back, the figures); `test_launchoptions` |
-| Not built | Environments and probes, surface shaders, font atlases, animation-library models, the prefetch cache and prefab templates are not in the ledger; no script ABI call, no pin call, no automatic trim; a reload after a trim is read on the main thread unless a prefetch had decoded it |
+| Not built | Environments and probes, surface shaders, font atlases, animation-library models, the prefetch cache, prefab templates and the render-texture targets (HP3, `RenderTextureTargets`, at most four) are not in the ledger, so the per-kind totals leave them out (the heap figures count the GPU ones); no script ABI call, no pin call, no automatic trim; a reload after a trim is read on the main thread unless a prefetch had decoded it |
 
 ### 9. Game runtime and packaging
 
