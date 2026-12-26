@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The Inspector edits a camera's picture, and `[Counts]` counts render textures (HP3, fourth part)    the commit that carries this entry, 26 December 2026
+Level:      API, Behaviour
+Changed:    The camera section of the Inspector has `Target Texture` (applied on Enter or on leaving the box), and with a name `Target Width`, `Target Height`, `Target Interval`, `Target Follows Main` and a preview, which keeps that picture drawn while the camera is inspected. A `--frames` run prints `Render textures`, `Render textures skipped` and `Render texture pixels` after the other `[Counts]` rows when a frame had one.
+Affects:    The editor, and a script that reads `[Counts]` rows by position (new rows are last, and absent with no render texture).
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     none; rows are absent with no render texture.
+Verified:   `test_rendertexture` (the five fields, the preview as a UI command naming the picture, none without a name) and `test_speed` (the rows, after the others, and absent with none).
+
 ### A HUD image and a screen overlay quad can show a render texture (HP3, third part)    the commit that carries this entry, 26 December 2026
 Level:      API, Behaviour
 Changed:    A UI image path or a `ScreenOverlay` quad texture `rt:<name>` shows the picture composited as the main view is. A UI command drawing it, or a quad naming it, is enough to have it drawn. `UIImageStore` has `SetExternal` and `RemoveExternal` (the renderer's), and `Acquire` answers an `rt:` path from them without reading a file.

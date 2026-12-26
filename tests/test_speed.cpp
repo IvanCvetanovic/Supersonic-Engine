@@ -460,6 +460,19 @@ void testTheCountsBlockIsTheOldTextAndNamesDroppedDraws() {
     CHECK_MSG(views.find("  Layer hidden: 2 (worst 2)\n") != std::string::npos, views);
     CHECK_MSG(views.rfind("  Overlay views") > views.rfind("  UI element visits"), "after the rows a parser already reads");
 
+    // HP3: render textures. No row with none; drawn, skipped and pixels, last, when a frame had one (entities drawn in them are in "Drawn").
+    CHECK_MSG(views.find("Render texture") == std::string::npos, "no render texture row without one");
+    std::vector<RenderSystem::Stats> rendered = viewed;
+    for (auto& frame : rendered) {
+        frame.renderTextureViews = 1;
+        frame.renderTextureSkipped = 2;
+        frame.renderTextureDrawn = 5;
+        frame.renderTexturePixels = 4096;
+    }
+    const std::string pictures = RunReport::FormatCountsBlock(rendered);
+    CHECK_MSG(pictures.find("  Render textures: 1 (worst 1)\n  Render textures skipped: 2 (worst 2)\n  Render texture pixels: 4096 (worst 4096)\n") != std::string::npos, pictures);
+    CHECK_MSG(pictures.rfind("  Render textures:") > pictures.rfind("  Layer hidden"), "after the rows a parser already reads");
+
     CHECK_MSG(RunReport::FormatCountsBlock({}).empty(), "no samples, no block (the old code printed none either)");
 
     // HK13: the HUD image copies. None, no rows (the four speed scenes draw no UI image, so their counts do not move); some, three rows after "Dropped draws".

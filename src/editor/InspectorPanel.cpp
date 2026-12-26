@@ -20,6 +20,8 @@
 #include "core/ProjectileSystem.hpp"
 #include "core/NavAgentSystem.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/RenderTextures.hpp"
+#include "core/UIImageFiles.hpp"
 #include "core/ShadowQualityControl.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SolverSettingsFields.hpp"
@@ -3373,6 +3375,39 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                                   "Depth Only clears the depth first, so nothing in the world cuts it off. Colour is not drawn unless it is the main one.");
             }
             drawLayerMask("Layer Mask##camera", "Layer Mask", camera.renderLayerMask);
+
+            // HP3: the camera draws a picture of its own (core/RenderTextures.hpp) and not the screen. The name is committed on Enter or on leaving the box, as a path is:
+            // every prefix of it would otherwise be a picture made and thrown away.
+            drawPathBox("Target Texture##camera", camera.targetTexture);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Names a render texture; empty draws to the screen. A material or a HUD image shows it as rt:<name>.");
+            }
+            if (!camera.targetTexture.empty()) {
+                if (!RenderTextures::ValidName(camera.targetTexture)) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Letters, digits, '_', '-' and '.', at most %d: nothing is drawn.",
+                                       static_cast<int>(RenderTextures::kMaxNameLength));
+                }
+                const auto pixels = [](const char* label, uint32_t& value, int lowest, int highest) {
+                    int edited = static_cast<int>(value);
+                    if (ImGui::DragInt(label, &edited, 1.0f, lowest, highest, "%d", ImGuiSliderFlags_AlwaysClamp)) value = static_cast<uint32_t>(edited);
+                };
+                pixels("Target Width##camera", camera.targetWidth, static_cast<int>(RenderTextures::kMinSide), static_cast<int>(RenderTextures::kMaxSide));
+                pixels("Target Height##camera", camera.targetHeight, static_cast<int>(RenderTextures::kMinSide), static_cast<int>(RenderTextures::kMaxSide));
+                pixels("Target Interval##camera", camera.targetInterval, 1, 3600);
+                ImGui::Checkbox("Target Follows Main##camera", &camera.targetFollowsMain);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drawn from the main view's pose through this camera's lens: a scope.");
+                // The preview is a UI command drawing the picture, which is what keeps it drawn while the camera is inspected.
+                const auto* resolve = registry.ctx().find<UIImageResolver>();
+                const UIImageInfo shown = resolve != nullptr && *resolve && RenderTextures::ValidName(camera.targetTexture)
+                                              ? (*resolve)(std::string(RenderTextures::kPrefix) + camera.targetTexture)
+                                              : UIImageInfo{};
+                if (shown.texture != 0 && shown.size.x > 0.0f && shown.size.y > 0.0f) {
+                    const float width = std::min(256.0f, std::max(ImGui::GetContentRegionAvail().x, 16.0f));
+                    ImGui::Image(static_cast<ImTextureID>(shown.texture), ImVec2(width, width * shown.size.y / shown.size.x));
+                } else {
+                    ImGui::TextDisabled("No picture: none yet, or over the budget (the log says).");
+                }
+            }
         }
     }
 

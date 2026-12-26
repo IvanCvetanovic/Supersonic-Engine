@@ -11,6 +11,11 @@
 #include "core/EntityIds.hpp"
 #include "core/RenderTextures.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/UIImageFiles.hpp"
+#include "editor/InspectorPanel.hpp"
+
+#include <imgui.h>
+#include <imgui_internal.h>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -440,6 +445,90 @@ void testTheAssetTableDoesNotTakeAPictureForAFile() {
     CHECK_MSG(mutated.size() == 1 && mutated[0] == "assets/textures/real_normal.png", "nothing repoints a picture");
 }
 
+
+// The Inspector's camera section (ImGui with no backend, the pointer walking down the window until ImGui says which widget it is over, as test_cameraviews does): the
+// five fields, and a preview of the picture, which is a UI command naming the picture's texture and so keeps the target drawn.
+struct InspectorFrames {
+    InspectorFrames(entt::registry& registry, entt::entity entity) : registry(registry), entity(entity) {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 4000.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+        for (int i = 0; i < 3; ++i) frame();
+    }
+    ~InspectorFrames() { ImGui::DestroyContext(); }
+    void frame() {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(700.0f, 3900.0f));
+        panel.OnImGuiRender(registry, entity);
+        hovered = ImGui::GetCurrentContext()->HoveredId;
+        ImGui::Render();
+    }
+    bool click(const char* label) {
+        const ImGuiWindow* window = ImGui::FindWindowByName("Inspector");
+        const int entityKey = static_cast<int>(entt::to_integral(entity));
+        const ImGuiID id = ImHashStr(label, 0, ImHashData(&entityKey, sizeof(entityKey), window ? window->ID : 0));
+        for (float y = 5.0f; y < 3800.0f; y += 2.0f) {
+            ImGui::GetIO().AddMousePosEvent(12.0f, y);
+            frame();
+            if (hovered != id) continue;
+            ImGui::GetIO().AddMouseButtonEvent(0, true);
+            frame();
+            ImGui::GetIO().AddMouseButtonEvent(0, false);
+            frame();
+            return true;
+        }
+        return false;
+    }
+    // Whether the frame just built has a command drawing the user texture `texture`.
+    bool draws(ImTextureID texture) {
+        frame();
+        const ImDrawData* data = ImGui::GetDrawData();
+        for (int i = 0; data != nullptr && i < data->CmdListsCount; ++i) {
+            for (const ImDrawCmd& command : data->CmdLists[i]->CmdBuffer) {
+                if (command.ElemCount > 0 && command.TexRef._TexData == nullptr && command.TexRef._TexID == texture) return true;
+            }
+        }
+        return false;
+    }
+    entt::registry& registry;
+    entt::entity entity;
+    InspectorPanel panel;
+    ImGuiID hovered{0};
+};
+
+void testTheInspectorShowsTheTargetAndItsPicture() {
+    entt::registry registry;
+    const entt::entity eye = camera(registry, "scope");
+    std::vector<std::string> asked;
+    registry.ctx().insert_or_assign<UIImageResolver>([&asked](const std::string& path) {
+        asked.push_back(path);
+        return path == "rt:scope" ? UIImageInfo{123, {64.0f, 32.0f}, false} : UIImageInfo{};
+    });
+    {
+        InspectorFrames inspector(registry, eye);
+        CHECK_MSG(inspector.click("Target Texture##camera"), "the camera section names the picture");
+        CHECK_MSG(inspector.click("Target Width##camera"), "a width");
+        CHECK_MSG(inspector.click("Target Height##camera"), "a height");
+        CHECK_MSG(inspector.click("Target Interval##camera"), "an interval");
+        CHECK_MSG(inspector.click("Target Follows Main##camera"), "and a follows-main box");
+        CHECK(registry.get<CameraComponent>(eye).targetFollowsMain);
+        CHECK_MSG(inspector.draws(static_cast<ImTextureID>(123)), "the preview draws the picture, which keeps the target drawn");
+        CHECK(std::find(asked.begin(), asked.end(), std::string("rt:scope")) != asked.end());
+    }
+    // A camera with no name: no preview, and nothing is asked.
+    const entt::entity plain = camera(registry);
+    asked.clear();
+    InspectorFrames inspector(registry, plain);
+    CHECK(!inspector.draws(static_cast<ImTextureID>(123)));
+    CHECK(asked.empty());
+    CHECK_MSG(!inspector.click("Target Width##camera"), "CONTROL: no size fields without a name");
+}
+
 void runTests() {
     testNames();
     testACameraWithATargetIsNeitherTheMainNorAnOverlayOne();
@@ -451,6 +540,7 @@ void runTests() {
     testWhatSomethingWouldShow();
     testTheSceneCodec();
     testTheAssetTableDoesNotTakeAPictureForAFile();
+    testTheInspectorShowsTheTargetAndItsPicture();
 }
 
 } // namespace
