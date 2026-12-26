@@ -1407,7 +1407,7 @@ static void testTheTableAndTheHeadersAgree() {
     // What the exemptions say is exempt, so the list does not grow without a reason.
     for (const AssetRefs::AssetRefExemption& exemption : AssetRefs::Exemptions()) CHECK_MSG(std::string(exemption.reason).size() > 10, std::string(exemption.declaredField) + " has a reason");
     CHECK_EQ(AssetRefs::Table().size(), size_t{37});
-    CHECK_EQ(AssetRefs::Exemptions().size(), size_t{6});   // HP3 added CameraComponent::targetTexture: a render texture's name, not a file
+    CHECK_EQ(AssetRefs::Exemptions().size(), size_t{5});
 }
 
 static void testTheLintReadsEverySuffixItClaimsAndNoOther() {

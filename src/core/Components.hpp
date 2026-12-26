@@ -278,6 +278,23 @@ enum class CameraClearMode : uint8_t { Colour = 0, DepthOnly = 1, None = 2 };
 inline constexpr uint32_t kAllRenderLayers = 0xFFFFFFFFu;
 inline constexpr uint32_t kDefaultRenderLayer = 1u;
 
+// A render texture's name as a camera holds it (HP3, core/RenderTextures.hpp): held in place and not in a std::string, so that a camera stays a plain value that can be copied and
+// compared byte for byte, as it was. It keeps one character more than the longest name a picture may have ("rt:" and 64 more), so that a name too long stays too long.
+struct RenderTextureName {
+    static constexpr std::size_t kCapacity = 69;
+    std::array<char, kCapacity> text{};
+    RenderTextureName& operator=(std::string_view name) {
+        text.fill('\0');
+        name.copy(text.data(), kCapacity - 1);
+        return *this;
+    }
+    std::string_view view() const { return std::string_view(text.data()); }
+    operator std::string_view() const { return view(); }
+    bool empty() const { return text[0] == '\0'; }
+    void clear() { text.fill('\0'); }
+    friend bool operator==(const RenderTextureName& a, std::string_view b) { return a.view() == b; }
+};
+
 struct CameraComponent {
     // Which projection this camera builds.
     //
@@ -345,7 +362,7 @@ struct CameraComponent {
     // HP3. A camera with a target draws into a picture instead of the screen (core/RenderTextures.hpp), and is then neither the main camera nor an overlay: a material, a HUD
     // image or a screen overlay quad names the picture "rt:<targetTexture>". Empty, the default, is no target. Width and height are pixels and the camera's aspect is
     // their quotient; the picture is drawn every `targetInterval` frames while something shows it (core/RenderTextures.hpp says when).
-    std::string targetTexture;
+    RenderTextureName targetTexture;
     uint32_t targetWidth{512};
     uint32_t targetHeight{512};
     uint32_t targetInterval{1};

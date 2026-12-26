@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 using namespace Supersonic;
@@ -76,6 +77,26 @@ void testNames() {
     CHECK(RenderTextures::CameraName("") == std::string(""));
     CHECK(RenderTextures::CameraName("rt:") == std::string(""));
     CHECK(RenderTextures::CameraName("two words") == std::string(""));
+}
+
+// A camera holds the name in place (a plain value, as it was: test_camerarig compares two byte for byte), and a name too long to be a picture's stays too long.
+static_assert(std::is_trivially_copyable_v<CameraComponent>, "a camera is a plain value");
+
+void testTheNameACameraHolds() {
+    CameraComponent eye;
+    CHECK(eye.targetTexture.empty());
+    eye.targetTexture = std::string("rt:") + std::string(64, 'a');
+    CHECK_MSG(RenderTextures::CameraName(eye.targetTexture) == std::string(64, 'a'), "the longest name, written with its prefix, is kept whole");
+    eye.targetTexture = std::string(65, 'a');
+    CHECK(RenderTextures::CameraName(eye.targetTexture).empty());
+    eye.targetTexture = std::string("rt:") + std::string(65, 'a');
+    CHECK(RenderTextures::CameraName(eye.targetTexture).empty());
+    eye.targetTexture = std::string(500, 'a');
+    CHECK_MSG(!eye.targetTexture.empty() && RenderTextures::CameraName(eye.targetTexture).empty(), "a far longer name is cut, and is still no picture's name");
+    eye.targetTexture = "scope";
+    CHECK(eye.targetTexture == "scope");
+    eye.targetTexture.clear();
+    CHECK(eye.targetTexture.empty() && eye.targetTexture.view().empty());
 }
 
 void testACameraWithATargetIsNeitherTheMainNorAnOverlayOne() {
@@ -531,6 +552,7 @@ void testTheInspectorShowsTheTargetAndItsPicture() {
 
 void runTests() {
     testNames();
+    testTheNameACameraHolds();
     testACameraWithATargetIsNeitherTheMainNorAnOverlayOne();
     testWhichCamerasGetAPicture();
     testCamerasSharingANameShareOnePicture();

@@ -3378,7 +3378,8 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 
             // HP3: the camera draws a picture of its own (core/RenderTextures.hpp) and not the screen. The name is committed on Enter or on leaving the box, as a path is:
             // every prefix of it would otherwise be a picture made and thrown away.
-            drawPathBox("Target Texture##camera", camera.targetTexture);
+            std::string target(camera.targetTexture.view());
+            if (drawPathBox("Target Texture##camera", target)) camera.targetTexture = target;
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Names a render texture; empty draws to the screen. A material or a HUD image shows it as rt:<name>.");
             }
@@ -3399,7 +3400,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 // The preview is a UI command drawing the picture, which is what keeps it drawn while the camera is inspected.
                 const auto* resolve = registry.ctx().find<UIImageResolver>();
                 const UIImageInfo shown = resolve != nullptr && *resolve && RenderTextures::ValidName(camera.targetTexture)
-                                              ? (*resolve)(std::string(RenderTextures::kPrefix) + camera.targetTexture)
+                                              ? (*resolve)(std::string(RenderTextures::kPrefix).append(camera.targetTexture.view()))
                                               : UIImageInfo{};
                 if (shown.texture != 0 && shown.size.x > 0.0f && shown.size.y > 0.0f) {
                     const float width = std::min(256.0f, std::max(ImGui::GetContentRegionAvail().x, 16.0f));

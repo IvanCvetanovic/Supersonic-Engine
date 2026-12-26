@@ -461,7 +461,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             out << ",\n" << indent << "  \"ClearMode\": \"" << (camera->clearMode == CameraClearMode::DepthOnly ? "DepthOnly" : "None") << "\"";
         }
         // HP3: the same rule as above, each only when it is not the default.
-        if (!camera->targetTexture.empty()) out << ",\n" << indent << "  \"TargetTexture\": \"" << Json::Escape(camera->targetTexture) << "\"";
+        if (!camera->targetTexture.empty()) out << ",\n" << indent << "  \"TargetTexture\": \"" << Json::Escape(std::string(camera->targetTexture.view())) << "\"";
         if (camera->targetWidth != CameraComponent{}.targetWidth) out << ",\n" << indent << "  \"TargetWidth\": " << camera->targetWidth;
         if (camera->targetHeight != CameraComponent{}.targetHeight) out << ",\n" << indent << "  \"TargetHeight\": " << camera->targetHeight;
         if (camera->targetInterval != CameraComponent{}.targetInterval) out << ",\n" << indent << "  \"TargetInterval\": " << camera->targetInterval;

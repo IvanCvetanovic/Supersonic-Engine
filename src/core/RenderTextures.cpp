@@ -53,7 +53,7 @@ std::vector<Target> Select(const entt::registry& registry, std::vector<Refused>*
         if (camera.targetTexture.empty()) continue;
         const std::string name = CameraName(camera.targetTexture);
         if (name.empty()) {
-            if (refused != nullptr) refused->push_back({camera.targetTexture, Refusal::BadName});
+            if (refused != nullptr) refused->push_back({std::string(camera.targetTexture.view()), Refusal::BadName});
             continue;
         }
         const bool drawn = camera.enabled && (!anyInactive || Activation::IsActive(registry, entity));

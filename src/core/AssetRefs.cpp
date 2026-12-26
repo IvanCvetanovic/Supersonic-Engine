@@ -90,7 +90,6 @@ constexpr AssetRefs::AssetRefExemption kExemptions[] = {
     {"AudioSourceComponent", "finishedCue", "runtime: a copy of cue once its one sound has played"},
     {"AnimatorComponent", "blendFromClip", "a clip NAME inside the animator's own asset, not a file"},
     {"AnimatorComponent", "activeClip", "a clip NAME inside the animator's own asset, not a file"},
-    {"CameraComponent", "targetTexture", "a render texture's name (core/RenderTextures.hpp), not a file"},
 };
 
 // Whether a path names a file: not empty, and not a render texture ("rt:<name>", core/RenderTextures.hpp), which is nothing to watch, fetch, package or move.
