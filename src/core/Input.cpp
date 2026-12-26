@@ -613,9 +613,11 @@ void Input::SetToggleActions(const std::vector<std::string>& actions) {
     }
     // An action that becomes a switch keeps the level it has, and whatever holds it now is not a new press. One that stops being one goes back to the joined level at
     // the next frame, with the edge that makes.
+    // Last frame's joined level too, so that this frame's levels, worked out again after a source's word, turn nothing over.
     for (const std::string& name : next) {
         if (g_toggleActions.count(name) != 0) continue;
         if (const auto level = g_actionCurrent.find(name); level != g_actionCurrent.end()) g_rawCurrent[name] = level->second;
+        if (const auto level = g_actionPrevious.find(name); level != g_actionPrevious.end()) g_rawPrevious[name] = level->second;
     }
     for (const std::string& name : g_toggleActions) {
         if (next.count(name) != 0) continue;

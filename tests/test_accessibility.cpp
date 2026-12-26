@@ -473,6 +473,17 @@ void testAWidgetFlipsItAndAPauseDoesNot() {
     Input::BeginTickInput();
     CHECK(!Input::IsDown("Sprint") && Input::TickWasReleased("Sprint"));
 
+    // Chosen in the middle of a frame while the key is held, and the frame's levels then worked out again (a widget's word): nothing is turned over.
+    restInput();
+    bindSprint();
+    tickOf(true);
+    Input::Update(held(true));
+    Input::SetToggleActions({"Sprint"});
+    Input::SetVirtualInput(VirtualInput{});
+    Input::BeginTickInput();
+    CHECK(Input::IsDown("Sprint") && !Input::TickWasReleased("Sprint") && !Input::TickWasPressed("Sprint"));
+    CHECK((tickOf(false) == Level{true, false, false}));   // and it is a switch from here: letting go leaves it on
+
     // A frame whose input is discarded (a pause menu, the editor) flips nothing, and neither does the key still being held after it.
     restInput();
     bindSprint();
@@ -1119,4 +1130,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_accessibility", 20)
+TEST_MAIN("test_accessibility", 320)
