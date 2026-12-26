@@ -30,6 +30,7 @@
 #include "core/PhysicsSystem.hpp"
 
 #include "core/Activation.hpp"
+#include "core/BoundsGrid.hpp"
 #include "core/CollisionHull.hpp"
 #include "core/CollisionSAT.hpp"
 #include "core/CompoundCollider.hpp"
@@ -51,6 +52,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <type_traits>
 
 namespace Supersonic {
 
@@ -432,9 +434,10 @@ bool rayHitsTileGrid(const QueryShape& shape, const glm::vec3& origin, const glm
     return true;
 }
 
-// Walks every collider in the solver's gather order and hands each to `visit` as a QueryShape - once
-// `wanted(entity, isTrigger, layer, collidesWith)` has said so, which is where a query's ignore, trigger
-// and layer filters go: BEFORE the matrix work rather than after it.
+// One collider kind of one entity, placed and handed to `visit` as a QueryShape - once `wanted(entity, isTrigger, layer, collidesWith)` has said so, which is
+// where a query's ignore, trigger and layer filters go: BEFORE the matrix work rather than after it. Each emitter applies the gather's precedence and the walk's
+// checks itself, so the walk (forEachShape) and the index (core/PhysicsQueryIndex.hpp) hand out the same shape for the same collider by the same code. An
+// entity that no longer has the collider is nothing.
 //
 // It used to build the whole list for every call, so a script's IsGrounded was one allocation and one
 // placement per collider in the scene, per query, per tick, most of them for shapes the query then skipped and
@@ -442,26 +445,24 @@ bool rayHitsTileGrid(const QueryShape& shape, const glm::vec3& origin, const glm
 // goes sees exactly the sequence it saw, and the cache lookups a hull and a terrain make on the way are made
 // as they were.
 template <typename Wanted, typename Visit>
-void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
-    QueryShapeMemo& memo = QueryShapeMemo::For(registry);
-    // The walks below are the solver's gather walks, and in the same order (card HS18): the view's own, or stable ids when the scene asks, so that a tie and the
-    // order of a list do not depend on how the registry came to hold what it holds.
-    const bool canonical = CanonicalOrder::Physics(registry);
-    const auto walk = [&](auto view) { return CanonicalOrder::Walk(registry, std::move(view), canonical); };
+struct ShapeEmitter {
+    ShapeEmitter(entt::registry& world, Wanted& wantedFilter, Visit& visitor)
+        : registry(world), wanted(wantedFilter), visit(visitor), memo(QueryShapeMemo::For(world)), anyInactive(Activation::Any(world)) {}
 
+    entt::registry& registry;
+    Wanted& wanted;
+    Visit& visit;
+    QueryShapeMemo& memo;
     // An inactive collider is not in the world, so a ray, an overlap, a point query, a shape cast and a grounding check do not see it
     // (card S5). It is read ONCE for the whole walk, so a world that switches nothing off pays one branch here, and the test is made
     // before anything a switched-off collider would cost: a hull's cache entry is not built for it and a terrain's grid is not fetched.
-    const bool anyInactive = Activation::Any(registry);
-    const auto inactive = [&registry, anyInactive](entt::entity entity) {
-        return anyInactive && !Activation::IsActive(registry, entity);
-    };
+    bool anyInactive;
 
-    const auto collect = [&](entt::entity entity, QueryShape::Kind kind,
-                             const glm::vec3& localHalfExtent, bool isTrigger,
-                             const glm::vec3& localCenter, uint32_t layer, uint32_t collidesWith,
-                             const ConvexDecomposition* hull) {
-        if (inactive(entity)) return;
+    bool Inactive(entt::entity entity) const { return anyInactive && !Activation::IsActive(registry, entity); }
+
+    void Collect(entt::entity entity, QueryShape::Kind kind, const glm::vec3& localHalfExtent, bool isTrigger, const glm::vec3& localCenter,
+                 uint32_t layer, uint32_t collidesWith, const ConvexDecomposition* hull) {
+        if (Inactive(entity)) return;
         if (!wanted(entity, isTrigger, layer, collidesWith)) return;
         const auto* transform = registry.try_get<TransformComponent>(entity);
         if (!transform) return;
@@ -504,72 +505,69 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
         shape.hullUsable = placed.hullUsable;
         shape.placeable = placed.placeable;
         visit(shape);
-    };
+    }
 
-    for (auto entity : walk(registry.view<BoxColliderComponent>())) {
-        const auto& box = registry.get<BoxColliderComponent>(entity);
-        collect(entity, QueryShape::Kind::Box, box.size * 0.5f, box.isTrigger, box.center,
-                box.layer, box.collidesWith, nullptr);
+    void Box(entt::entity entity) {
+        const auto* box = registry.try_get<BoxColliderComponent>(entity);
+        if (!box) return;
+        Collect(entity, QueryShape::Kind::Box, box->size * 0.5f, box->isTrigger, box->center, box->layer, box->collidesWith, nullptr);
     }
-    for (auto entity : walk(registry.view<CapsuleColliderComponent>())) {
-        if (registry.all_of<BoxColliderComponent>(entity)) continue;
-        const auto& capsule = registry.get<CapsuleColliderComponent>(entity);
-        collect(entity, QueryShape::Kind::Capsule,
-                glm::vec3(capsule.radius, capsule.height * 0.5f, capsule.radius),
-                capsule.isTrigger, capsule.center, capsule.layer, capsule.collidesWith, nullptr);
+
+    void Capsule(entt::entity entity) {
+        if (registry.all_of<BoxColliderComponent>(entity)) return;
+        const auto* capsule = registry.try_get<CapsuleColliderComponent>(entity);
+        if (!capsule) return;
+        Collect(entity, QueryShape::Kind::Capsule, glm::vec3(capsule->radius, capsule->height * 0.5f, capsule->radius), capsule->isTrigger,
+                capsule->center, capsule->layer, capsule->collidesWith, nullptr);
     }
-    for (auto entity : walk(registry.view<SphereColliderComponent>())) {
+
+    void Sphere(entt::entity entity) {
         // Matching the solver, in the same order: an entity with more than one
         // collider is gathered once, or a query would report it against itself.
-        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent>(entity)) continue;
-        const auto& sphere = registry.get<SphereColliderComponent>(entity);
-        collect(entity, QueryShape::Kind::Sphere, glm::vec3(sphere.radius), sphere.isTrigger,
-                sphere.center, sphere.layer, sphere.collidesWith, nullptr);
+        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent>(entity)) return;
+        const auto* sphere = registry.try_get<SphereColliderComponent>(entity);
+        if (!sphere) return;
+        Collect(entity, QueryShape::Kind::Sphere, glm::vec3(sphere->radius), sphere->isTrigger, sphere->center, sphere->layer, sphere->collidesWith, nullptr);
     }
 
     // Hulls. They were missing from the queries altogether until the Magic Portals spike found a body at rest on
     // one that IsGrounded said was standing on nothing; a hull is solid to the narrowphase, so it is solid here.
-    for (auto entity : walk(registry.view<ConvexHullColliderComponent>())) {
+    void Hull(entt::entity entity) {
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent,
                             HeightfieldColliderComponent>(entity)) {
-            continue;
+            return;
         }
-        if (inactive(entity)) continue;
-        const auto& authored = registry.get<ConvexHullColliderComponent>(entity);
+        if (Inactive(entity)) return;
+        const auto* authored = registry.try_get<ConvexHullColliderComponent>(entity);
+        if (!authored) return;
         // A pointer into the cache, valid until the next Trim and fetched on EVERY visit, as it always was.
-        const ConvexDecomposition* hull = ConvexHullCache::For(registry).Get(registry, entity, authored);
-        if (!hull) continue;
+        const ConvexDecomposition* hull = ConvexHullCache::For(registry).Get(registry, entity, *authored);
+        if (!hull) return;
         const glm::vec3 localMin = hull->boundsMin();
         const glm::vec3 localMax = hull->boundsMax();
-        collect(entity, QueryShape::Kind::Hull, (localMax - localMin) * 0.5f, authored.isTrigger,
-                (localMin + localMax) * 0.5f, authored.layer, authored.collidesWith, hull);
+        Collect(entity, QueryShape::Kind::Hull, (localMax - localMin) * 0.5f, authored->isTrigger,
+                (localMin + localMax) * 0.5f, authored->layer, authored->collidesWith, hull);
     }
 
-    // Terrain last, which is the order the solver gathers in.
-    //
-    // Same rule as the solver's gather: trimmed before the loop, because the shapes below hold pointers into
-    // the cache for as long as the query runs.
-    HeightfieldCache::For(registry).Trim();
-
-    for (auto entity : walk(registry.view<HeightfieldColliderComponent>())) {
+    void Terrain(entt::entity entity) {
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent,
-                            SphereColliderComponent>(entity)) continue;
-        if (inactive(entity)) continue;
+                            SphereColliderComponent>(entity)) return;
+        if (Inactive(entity)) return;
 
         const auto* transform = registry.try_get<TransformComponent>(entity);
-        if (!transform) continue;
+        const auto* terrain = registry.try_get<HeightfieldColliderComponent>(entity);
+        if (!transform || !terrain) return;
 
-        const auto& terrain = registry.get<HeightfieldColliderComponent>(entity);
-        const Heightfield* field = HeightfieldCache::For(registry).Get(terrain);
-        if (!field) continue;
-        if (!wanted(entity, terrain.isTrigger, terrain.layer, terrain.collidesWith)) continue;
+        const Heightfield* field = HeightfieldCache::For(registry).Get(*terrain);
+        if (!field) return;
+        if (!wanted(entity, terrain->isTrigger, terrain->layer, terrain->collidesWith)) return;
 
         const glm::mat4 world = parentWorldMatrix(registry, entity) * transform->getModelMatrix();
 
         QueryShape shape;
         shape.entity = entity;
         shape.kind = QueryShape::Kind::Heightfield;
-        shape.isTrigger = terrain.isTrigger;
+        shape.isTrigger = terrain->isTrigger;
         shape.field = field;
         shape.fieldOrigin = glm::vec3(world[3]);
 
@@ -600,29 +598,29 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
         visit(shape);
     }
 
-    // Tile maps last (S35), as the solver gathers them: an entity with any other collider is that and not a map. The bounds are the grid the narrowphase works in (the
-    // world box of the uniform-scale frame), which IS a superset of what a query asks about, so the walks may reject on them, unlike terrain's.
-    for (auto entity : walk(registry.view<TilemapColliderComponent>())) {
+    // The bounds are the grid the narrowphase works in (the world box of the uniform-scale frame), which IS a superset of what a query asks about, so the queries may
+    // reject on them, unlike terrain's.
+    void Tiles(entt::entity entity) {
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
-                            HeightfieldColliderComponent>(entity)) continue;
-        if (inactive(entity)) continue;
+                            HeightfieldColliderComponent>(entity)) return;
+        if (Inactive(entity)) return;
 
         const auto* transform = registry.try_get<TransformComponent>(entity);
         const auto* tiles = registry.try_get<TilemapComponent>(entity);
-        if (!transform || !tiles) continue;
+        const auto* collider = registry.try_get<TilemapColliderComponent>(entity);
+        if (!transform || !tiles || !collider) return;
 
-        const auto& collider = registry.get<TilemapColliderComponent>(entity);
-        if (!TileGrid::Valid(*tiles, collider)) continue;
-        if (!wanted(entity, collider.isTrigger, collider.layer, collider.collidesWith)) continue;
+        if (!TileGrid::Valid(*tiles, *collider)) return;
+        if (!wanted(entity, collider->isTrigger, collider->layer, collider->collidesWith)) return;
 
         const glm::mat4 world = parentWorldMatrix(registry, entity) * transform->getModelMatrix();
 
         QueryShape shape;
         shape.entity = entity;
         shape.kind = QueryShape::Kind::TileGrid;
-        shape.isTrigger = collider.isTrigger;
+        shape.isTrigger = collider->isTrigger;
         shape.tiles = tiles;
-        shape.tileCollider = &collider;
+        shape.tileCollider = collider;
         shape.fieldOrigin = glm::vec3(world[3]);
 
         float largestScale = 0.0f;
@@ -635,8 +633,8 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
         shape.fieldScale = largestScale > 1e-6f ? largestScale : 1.0f;
 
         // The solver's own arithmetic (PhysicsSystem.cpp, the tile gather): the box of the grid in the uniform-scale frame.
-        const glm::vec3 localMin = TileGrid::LocalMin(*tiles, collider);
-        const glm::vec3 localMax = TileGrid::LocalMax(*tiles, collider);
+        const glm::vec3 localMin = TileGrid::LocalMin(*tiles, *collider);
+        const glm::vec3 localMax = TileGrid::LocalMax(*tiles, *collider);
         const glm::vec3 localCentre = (localMin + localMax) * 0.5f;
         const glm::vec3 localHalf = (localMax - localMin) * 0.5f * shape.fieldScale;
         shape.centre = shape.fieldOrigin + shape.fieldAxes * (localCentre * shape.fieldScale);
@@ -647,32 +645,29 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
         visit(shape);
     }
 
-    // Triangle meshes last (HP11), as the solver gathers them.
-    auto meshes = registry.view<MeshColliderComponent>();
-    if (!meshes.empty()) MeshColliderCache::For(registry).Trim();
-    for (auto entity : walk(meshes)) {
+    void Mesh(entt::entity entity) {
         MeshColliderCache& cache = MeshColliderCache::For(registry);
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
-                            HeightfieldColliderComponent, TilemapColliderComponent>(entity)) continue;
-        if (inactive(entity)) continue;
+                            HeightfieldColliderComponent, TilemapColliderComponent>(entity)) return;
+        if (Inactive(entity)) return;
 
         const auto* transform = registry.try_get<TransformComponent>(entity);
-        if (!transform) continue;
+        const auto* collider = registry.try_get<MeshColliderComponent>(entity);
+        if (!transform || !collider) return;
 
-        const auto& collider = registry.get<MeshColliderComponent>(entity);
         // Fetched before the filter, as terrain is, so that a walk that sees only some meshes does not leave the others to be trimmed.
-        const TriangleMesh* triangles = cache.Get(registry, entity, collider);
-        if (!triangles) continue;
-        if (!wanted(entity, collider.isTrigger, collider.layer, collider.collidesWith)) continue;
+        const TriangleMesh* triangles = cache.Get(registry, entity, *collider);
+        if (!triangles) return;
+        if (!wanted(entity, collider->isTrigger, collider->layer, collider->collidesWith)) return;
 
         const glm::mat4 world = parentWorldMatrix(registry, entity) * transform->getModelMatrix();
         MeshCollision::Placed placed;
-        if (!MeshCollision::Place(*triangles, world, collider.doubleSided, placed)) continue;
+        if (!MeshCollision::Place(*triangles, world, collider->doubleSided, placed)) return;
 
         QueryShape shape;
         shape.entity = entity;
         shape.kind = QueryShape::Kind::Mesh;
-        shape.isTrigger = collider.isTrigger;
+        shape.isTrigger = collider->isTrigger;
         shape.mesh = &placed;
 
         const glm::vec3 localMin = triangles->boundsMin();
@@ -685,16 +680,19 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
         visit(shape);
     }
 
-    // Compound colliders last (HP12), as the solver gathers them: one shape per part, in the order of the parts. No memo: its slot is one per entity.
-    for (auto entity : walk(registry.view<CompoundColliderComponent>())) {
-        if (!CompoundCollider::Active(registry, entity) || inactive(entity)) continue;
+    // A compound collider (HP12): one shape per part, in the order of the parts; `only` for one of them. No memo: its slot is one per entity.
+    void Compound(entt::entity entity, std::size_t only = static_cast<std::size_t>(-1)) {
+        const auto* compound = registry.try_get<CompoundColliderComponent>(entity);
+        if (!compound || !CompoundCollider::Active(registry, entity) || Inactive(entity)) return;
         const auto* transform = registry.try_get<TransformComponent>(entity);
-        if (!transform) continue;
+        if (!transform) return;
 
-        const auto& compound = registry.get<CompoundColliderComponent>(entity);
         const glm::mat4 world = parentWorldMatrix(registry, entity) * transform->getModelMatrix();
-        for (std::size_t i = 0; i < CompoundCollider::Count(compound); ++i) {
-            const ColliderPart& part = compound.parts[i];
+        const std::size_t count = CompoundCollider::Count(*compound);
+        const std::size_t begin = only == static_cast<std::size_t>(-1) ? 0 : only;
+        const std::size_t end = only == static_cast<std::size_t>(-1) ? count : std::min(only + 1, count);
+        for (std::size_t i = begin; i < end; ++i) {
+            const ColliderPart& part = compound->parts[i];
             if (!wanted(entity, part.isTrigger, part.layer, part.collidesWith)) continue;
 
             QueryShape::Kind kind = QueryShape::Kind::Box;
@@ -725,6 +723,39 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
             visit(shape);
         }
     }
+};
+
+// Walks every collider in the solver's gather order and hands each to the emitter of its kind.
+template <typename Wanted, typename Visit>
+void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
+    ShapeEmitter<std::remove_reference_t<Wanted>, std::remove_reference_t<Visit>> emit(registry, wanted, visit);
+    // The walks below are the solver's gather walks, and in the same order (card HS18): the view's own, or stable ids when the scene asks, so that a tie and the
+    // order of a list do not depend on how the registry came to hold what it holds.
+    const bool canonical = CanonicalOrder::Physics(registry);
+    const auto walk = [&](auto view) { return CanonicalOrder::Walk(registry, std::move(view), canonical); };
+
+    for (auto entity : walk(registry.view<BoxColliderComponent>())) emit.Box(entity);
+    for (auto entity : walk(registry.view<CapsuleColliderComponent>())) emit.Capsule(entity);
+    for (auto entity : walk(registry.view<SphereColliderComponent>())) emit.Sphere(entity);
+    for (auto entity : walk(registry.view<ConvexHullColliderComponent>())) emit.Hull(entity);
+
+    // Terrain last, which is the order the solver gathers in.
+    //
+    // Same rule as the solver's gather: trimmed before the loop, because the shapes below hold pointers into
+    // the cache for as long as the query runs.
+    HeightfieldCache::For(registry).Trim();
+    for (auto entity : walk(registry.view<HeightfieldColliderComponent>())) emit.Terrain(entity);
+
+    // Tile maps last (S35), as the solver gathers them: an entity with any other collider is that and not a map.
+    for (auto entity : walk(registry.view<TilemapColliderComponent>())) emit.Tiles(entity);
+
+    // Triangle meshes last (HP11), as the solver gathers them.
+    auto meshes = registry.view<MeshColliderComponent>();
+    if (!meshes.empty()) MeshColliderCache::For(registry).Trim();
+    for (auto entity : walk(meshes)) emit.Mesh(entity);
+
+    // Compound colliders last (HP12), as the solver gathers them.
+    for (auto entity : walk(registry.view<CompoundColliderComponent>())) emit.Compound(entity);
 }
 
 // ---- The legacy shape tests, as one switch ------------------------------------------------------------------
@@ -778,26 +809,14 @@ ShapeRay legacyShapeRay(const QueryShape& shape, const glm::vec3& origin, const 
 // is nowhere near (scene B of physics_bench, three hundred resting spheres and two hundred rays a step, was twice as slow without it). The
 // bound is grown by an absolute 1e-4 so that rounding in the slab does not reject a ray the exact test would have hit (in a world a few kilometres
 // across; further out a float cannot tell a graze from a miss in the exact test either), and a number that is not finite rejects nothing.
+// The query index files these same corners in its grid and asks the same function (core/BoundsGrid.hpp), which is what makes it hand over every
+// collider this test would let through.
+constexpr float kRaySlack = 1e-4f;
+
 bool rayMissesBounds(const QueryShape& shape, const glm::vec3& origin, const glm::vec3& ray, float maxDistance) {
-    constexpr float kSlack = 1e-4f;
-    float tEnter = 0.0f;
-    float tExit = maxDistance;
-    for (int axis = 0; axis < 3; ++axis) {
-        const float lo = shape.centre[axis] - shape.bounds[axis] - kSlack;
-        const float hi = shape.centre[axis] + shape.bounds[axis] + kSlack;
-        if (std::fabs(ray[axis]) < 1e-8f) {
-            if (origin[axis] < lo || origin[axis] > hi) return true;
-            continue;
-        }
-        const float inverse = 1.0f / ray[axis];
-        float near = (lo - origin[axis]) * inverse;
-        float far = (hi - origin[axis]) * inverse;
-        if (near > far) std::swap(near, far);
-        if (near > tEnter) tEnter = near;
-        if (far < tExit) tExit = far;
-        if (tEnter > tExit) return true;
-    }
-    return false;
+    const glm::vec3 lo = shape.centre - shape.bounds - glm::vec3(kRaySlack);
+    const glm::vec3 hi = shape.centre + shape.bounds + glm::vec3(kRaySlack);
+    return !BoundsGrid::RayEnters(lo, hi, origin, ray, maxDistance);
 }
 
 // The exact tests. Every shape here is a solid with an inside, except terrain, which is a surface.
@@ -1299,10 +1318,30 @@ struct Wanted {
     }
 };
 
+// ---- Where a query gets its colliders from --------------------------------------------------------------------
+//
+// A query asks its source for the colliders that can matter to it, naming the region it asks about, and gets them in walk order. The walk below hands over every
+// one of them whatever the region; the index (PhysicsQueryIndex, further down) hands over the ones its grid cannot rule out. The query bodies are written once, over
+// either, and do the same tests on what they are given.
+struct WalkSource {
+    entt::registry& registry;
+
+    template <typename Wanted, typename Visit>
+    void All(Wanted&& wanted, Visit&& visit) const { forEachShape(registry, wanted, visit); }
+    template <typename Wanted, typename Visit>
+    void Ray(const glm::vec3&, const glm::vec3&, float, Wanted&& wanted, Visit&& visit) const { All(wanted, visit); }
+    template <typename Wanted, typename Visit>
+    void Box(const glm::vec3&, const glm::vec3&, Wanted&& wanted, Visit&& visit) const { All(wanted, visit); }
+    template <typename Wanted, typename Visit>
+    void Swept(const Probe&, const glm::vec3&, Wanted&& wanted, Visit&& visit) const { All(wanted, visit); }
+};
+
 // ---- The old Raycast and OverlapSphere, with the filter's name for each argument ----------------------------
 
-PhysicsSystem::RayHit legacyRaycast(entt::registry& registry, const glm::vec3& origin, const glm::vec3& direction,
+template <typename Source>
+PhysicsSystem::RayHit legacyRaycast(const Source& source, const glm::vec3& origin, const glm::vec3& direction,
                                     float maxDistance, const QueryFilter& filter) {
+    entt::registry& registry = source.registry;
     PhysicsSystem::RayHit result;
 
     const float length = glm::length(direction);
@@ -1312,7 +1351,7 @@ PhysicsSystem::RayHit legacyRaycast(entt::registry& registry, const glm::vec3& o
     const glm::vec3 ray = direction / length;
 
     float nearest = maxDistance;
-    forEachShape(registry, Wanted{filter}, [&](const QueryShape& shape) {
+    source.All(Wanted{filter}, [&](const QueryShape& shape) {
         const ShapeRay test = legacyShapeRay(shape, origin, ray, nearest);
         if (!test.hit || test.distance > nearest) return;
         // Parts of one compound at exactly the same distance: the first of them keeps the hit.
@@ -1331,7 +1370,8 @@ PhysicsSystem::RayHit legacyRaycast(entt::registry& registry, const glm::vec3& o
     return result;
 }
 
-void legacyOverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
+template <typename Source>
+void legacyOverlapSphere(const Source& source, const glm::vec3& centre, float radius,
                          std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
     if (radius <= 0.0f) return;
 
@@ -1376,7 +1416,7 @@ void legacyOverlapSphere(entt::registry& registry, const glm::vec3& centre, floa
     };
 
     entt::entity last{entt::null};   // a compound's parts come one after another: it is listed once
-    forEachShape(registry, Wanted{filter}, [&](const QueryShape& shape) {
+    source.All(Wanted{filter}, [&](const QueryShape& shape) {
         if (shape.part != kNoPart && shape.entity == last) return;
         const std::size_t before = outEntities.size();
         reaches(shape);
@@ -1502,36 +1542,22 @@ bool PhysicsShape::OfEntity(const entt::registry& registry, entt::entity entity,
     return true;
 }
 
-// ---- Raycast ------------------------------------------------------------------------------------------------
+// ---- The query bodies, over a source ----------------------------------------------------------------------------
 
-PhysicsSystem::RayHit PhysicsSystem::Raycast(entt::registry& registry, const glm::vec3& origin,
-                                             const glm::vec3& direction, float maxDistance,
-                                             entt::entity ignore, bool includeTriggers,
-                                             uint32_t layerMask) {
-    QueryFilter filter;
-    filter.layerMask = layerMask;
-    filter.ignore = ignore;
-    filter.includeTriggers = includeTriggers;
-    return Raycast(registry, origin, direction, maxDistance, filter);
-}
+namespace {
 
-PhysicsSystem::RayHit PhysicsSystem::Raycast(entt::registry& registry, const glm::vec3& origin,
-                                             const glm::vec3& direction, float maxDistance, entt::null_t) {
-    return Raycast(registry, origin, direction, maxDistance, entt::entity{entt::null});
-}
+template <typename Source>
+PhysicsSystem::RayHit raycastQuery(const Source& source, const glm::vec3& origin, const glm::vec3& direction, float maxDistance, const QueryFilter& filter) {
+    entt::registry& registry = source.registry;
+    if (filter.approximateShapes) return legacyRaycast(source, origin, direction, maxDistance, filter);
 
-PhysicsSystem::RayHit PhysicsSystem::Raycast(entt::registry& registry, const glm::vec3& origin,
-                                             const glm::vec3& direction, float maxDistance,
-                                             const QueryFilter& filter) {
-    if (filter.approximateShapes) return legacyRaycast(registry, origin, direction, maxDistance, filter);
-
-    RayHit result;
+    PhysicsSystem::RayHit result;
     glm::vec3 ray(0.0f);
     if (!prepareRay(origin, direction, maxDistance, ray)) return result;
 
     // The nearest hit so far, which is also the range a later shape is asked to beat.
     float nearest = maxDistance;
-    forEachShape(registry, Wanted{filter}, [&](const QueryShape& shape) {
+    source.Ray(origin, ray, maxDistance, Wanted{filter}, [&](const QueryShape& shape) {
         if (!shape.placeable) return;
         const ShapeRay test = exactShapeRay(shape, origin, ray, nearest);
         if (!test.hit) return;
@@ -1555,21 +1581,22 @@ PhysicsSystem::RayHit PhysicsSystem::Raycast(entt::registry& registry, const glm
     return result;
 }
 
-void PhysicsSystem::RaycastAll(entt::registry& registry, const glm::vec3& origin, const glm::vec3& direction,
-                               float maxDistance, const QueryFilter& filter, std::vector<RayHit>& out,
-                               size_t maxHits) {
+template <typename Source>
+void raycastAllQuery(const Source& source, const glm::vec3& origin, const glm::vec3& direction, float maxDistance, const QueryFilter& filter,
+                     std::vector<PhysicsSystem::RayHit>& out, size_t maxHits) {
+    entt::registry& registry = source.registry;
     glm::vec3 ray(0.0f);
     if (!prepareRay(origin, direction, maxDistance, ray)) return;
 
     struct Candidate {
-        RayHit hit;
+        PhysicsSystem::RayHit hit;
         size_t order{0};   // the position in the walk: the tie-break
         bool compound{false};
     };
     std::vector<Candidate> candidates;
 
     size_t order = 0;
-    forEachShape(registry, Wanted{filter}, [&](const QueryShape& shape) {
+    const auto visit = [&](const QueryShape& shape) {
         const size_t index = order++;
         if (!filter.approximateShapes && !shape.placeable) return;
         const ShapeRay test = filter.approximateShapes ? legacyShapeRay(shape, origin, ray, maxDistance)
@@ -1590,7 +1617,10 @@ void PhysicsSystem::RaycastAll(entt::registry& registry, const glm::vec3& origin
         candidate.hit.part = shape.part;
         candidate.compound = shape.part != kNoPart;
         candidates.push_back(candidate);
-    });
+    };
+    // The old shapes are not bounded by the boxes an index files, so they are asked of every collider.
+    if (filter.approximateShapes) source.All(Wanted{filter}, visit);
+    else source.Ray(origin, ray, maxDistance, Wanted{filter}, visit);
 
     // A STRICT TOTAL ORDER: ascending distance with a NaN last, and the position in the walk to break a tie. Not
     // std::sort's stability, which it does not have (the cautionary tale is SweepAndPrune's comment).
@@ -1607,33 +1637,21 @@ void PhysicsSystem::RaycastAll(entt::registry& registry, const glm::vec3& origin
     for (const Candidate& candidate : candidates) {
         if (kept >= keep) break;
         // One hit per entity: a compound's nearest part speaks for it.
-        if (candidate.compound && std::any_of(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(), [&](const RayHit& hit) { return hit.entity == candidate.hit.entity; })) continue;
+        if (candidate.compound && std::any_of(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(), [&](const PhysicsSystem::RayHit& hit) { return hit.entity == candidate.hit.entity; })) continue;
         out.push_back(candidate.hit);
         ++kept;
     }
 }
 
-// ---- The overlaps -------------------------------------------------------------------------------------------
+// ---- The overlaps ------------------------------------------------------------------------------------------
 
-void PhysicsSystem::OverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
-                                  std::vector<entt::entity>& outEntities, entt::entity ignore,
-                                  bool includeTriggers, uint32_t layerMask) {
-    QueryFilter filter;
-    filter.layerMask = layerMask;
-    filter.ignore = ignore;
-    filter.includeTriggers = includeTriggers;
-    OverlapSphere(registry, centre, radius, outEntities, filter);
-}
+template <typename Source>
+void overlapShapeQuery(const Source& source, const PhysicsShape& shape, std::vector<entt::entity>& outEntities, const QueryFilter& filter);
 
-void PhysicsSystem::OverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
-                                  std::vector<entt::entity>& outEntities, entt::null_t) {
-    OverlapSphere(registry, centre, radius, outEntities, entt::entity{entt::null});
-}
-
-void PhysicsSystem::OverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
-                                  std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
+template <typename Source>
+void overlapSphereQuery(const Source& source, const glm::vec3& centre, float radius, std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
     if (filter.approximateShapes) {
-        legacyOverlapSphere(registry, centre, radius, outEntities, filter);
+        legacyOverlapSphere(source, centre, radius, outEntities, filter);
         return;
     }
     // +infinity is an unbounded sphere, as it is an unbounded ray, and as it was before S3 (`inf * inf` is inf, so everything was within
@@ -1641,19 +1659,19 @@ void PhysicsSystem::OverlapSphere(entt::registry& registry, const glm::vec3& cen
     // still nothing.
     if (radius > 0.0f && std::isinf(radius)) radius = kUnbounded;
     // A sphere is a capsule of no length, so this is the same walk as any other probe.
-    OverlapShape(registry, PhysicsShape::MakeSphere(centre, radius), outEntities, filter);
+    overlapShapeQuery(source, PhysicsShape::MakeSphere(centre, radius), outEntities, filter);
 }
 
-void PhysicsSystem::OverlapShape(entt::registry& registry, const PhysicsShape& shape,
-                                 std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
+template <typename Source>
+void overlapShapeQuery(const Source& source, const PhysicsShape& shape, std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
     Probe probe;
     if (!makeProbe(shape, probe)) return;
 
     entt::entity last{entt::null};
-    forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
+    source.Box(probe.boundsMin, probe.boundsMax, Wanted{filter}, [&](const QueryShape& target) {
         if (!target.placeable) return;
         if (target.part != kNoPart && target.entity == last) return;
-        OverlapHit hit;
+        PhysicsSystem::OverlapHit hit;
         if (overlapAgainstPlaced(target, probe, hit)) {
             outEntities.push_back(target.entity);
             if (target.part != kNoPart) last = target.entity;
@@ -1661,15 +1679,16 @@ void PhysicsSystem::OverlapShape(entt::registry& registry, const PhysicsShape& s
     });
 }
 
-void PhysicsSystem::OverlapShapeHits(entt::registry& registry, const PhysicsShape& shape,
-                                     std::vector<OverlapHit>& out, const QueryFilter& filter) {
+template <typename Source>
+void overlapShapeHitsQuery(const Source& source, const PhysicsShape& shape, std::vector<PhysicsSystem::OverlapHit>& out, const QueryFilter& filter) {
+    entt::registry& registry = source.registry;
     Probe probe;
     if (!makeProbe(shape, probe)) return;
 
     entt::entity last{entt::null};
-    forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
+    source.Box(probe.boundsMin, probe.boundsMax, Wanted{filter}, [&](const QueryShape& target) {
         if (!target.placeable) return;
-        OverlapHit hit;
+        PhysicsSystem::OverlapHit hit;
         if (!overlapAgainstPlaced(target, probe, hit)) return;
         hit.entity = target.entity;
         hit.isTrigger = target.isTrigger;
@@ -1687,12 +1706,12 @@ void PhysicsSystem::OverlapShapeHits(entt::registry& registry, const PhysicsShap
     });
 }
 
-void PhysicsSystem::OverlapPoint(entt::registry& registry, const glm::vec3& point,
-                                 std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
+template <typename Source>
+void overlapPointQuery(const Source& source, const glm::vec3& point, std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
     if (!finite(point)) return;
 
     entt::entity last{entt::null};
-    forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
+    source.Box(point, point, Wanted{filter}, [&](const QueryShape& target) {
         if (!target.placeable) return;
         if (target.part != kNoPart && target.entity == last) return;
         // The same pre-reject as the shape overlaps, for the same reason, and the same NaN-safe spelling.
@@ -1708,6 +1727,73 @@ void PhysicsSystem::OverlapPoint(entt::registry& registry, const glm::vec3& poin
             if (target.part != kNoPart) last = target.entity;
         }
     });
+}
+
+} // namespace
+
+// ---- Raycast ------------------------------------------------------------------------------------------------
+
+PhysicsSystem::RayHit PhysicsSystem::Raycast(entt::registry& registry, const glm::vec3& origin,
+                                             const glm::vec3& direction, float maxDistance,
+                                             entt::entity ignore, bool includeTriggers,
+                                             uint32_t layerMask) {
+    QueryFilter filter;
+    filter.layerMask = layerMask;
+    filter.ignore = ignore;
+    filter.includeTriggers = includeTriggers;
+    return Raycast(registry, origin, direction, maxDistance, filter);
+}
+
+PhysicsSystem::RayHit PhysicsSystem::Raycast(entt::registry& registry, const glm::vec3& origin,
+                                             const glm::vec3& direction, float maxDistance, entt::null_t) {
+    return Raycast(registry, origin, direction, maxDistance, entt::entity{entt::null});
+}
+
+void PhysicsSystem::OverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
+                                  std::vector<entt::entity>& outEntities, entt::entity ignore,
+                                  bool includeTriggers, uint32_t layerMask) {
+    QueryFilter filter;
+    filter.layerMask = layerMask;
+    filter.ignore = ignore;
+    filter.includeTriggers = includeTriggers;
+    OverlapSphere(registry, centre, radius, outEntities, filter);
+}
+
+void PhysicsSystem::OverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
+                                  std::vector<entt::entity>& outEntities, entt::null_t) {
+    OverlapSphere(registry, centre, radius, outEntities, entt::entity{entt::null});
+}
+
+PhysicsSystem::RayHit PhysicsSystem::Raycast(entt::registry& registry, const glm::vec3& origin,
+                                             const glm::vec3& direction, float maxDistance,
+                                             const QueryFilter& filter) {
+    return raycastQuery(WalkSource{registry}, origin, direction, maxDistance, filter);
+}
+
+void PhysicsSystem::RaycastAll(entt::registry& registry, const glm::vec3& origin, const glm::vec3& direction,
+                               float maxDistance, const QueryFilter& filter, std::vector<RayHit>& out,
+                               size_t maxHits) {
+    raycastAllQuery(WalkSource{registry}, origin, direction, maxDistance, filter, out, maxHits);
+}
+
+void PhysicsSystem::OverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
+                                  std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
+    overlapSphereQuery(WalkSource{registry}, centre, radius, outEntities, filter);
+}
+
+void PhysicsSystem::OverlapShape(entt::registry& registry, const PhysicsShape& shape,
+                                 std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
+    overlapShapeQuery(WalkSource{registry}, shape, outEntities, filter);
+}
+
+void PhysicsSystem::OverlapShapeHits(entt::registry& registry, const PhysicsShape& shape,
+                                     std::vector<OverlapHit>& out, const QueryFilter& filter) {
+    overlapShapeHitsQuery(WalkSource{registry}, shape, out, filter);
+}
+
+void PhysicsSystem::OverlapPoint(entt::registry& registry, const glm::vec3& point,
+                                 std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
+    overlapPointQuery(WalkSource{registry}, point, outEntities, filter);
 }
 
 // ---- Shape casts (X1) ---------------------------------------------------------------------------------------
@@ -1941,10 +2027,11 @@ bool castAgainst(const entt::registry& registry, const QueryShape& target, const
     }
 }
 
-} // namespace
-
-void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter,
-                                 const ShapeCastOptions& options, std::vector<ShapeCastHit>& out, size_t maxHits) {
+// ShapeCastAll over a source.
+template <typename Source>
+void shapeCastAllQuery(const Source& source, const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter, const ShapeCastOptions& options,
+                       std::vector<ShapeCastHit>& out, size_t maxHits) {
+    entt::registry& registry = source.registry;
     Probe probe;
     if (!makeProbe(shape, probe)) return;
     // Raycast's degenerate rule: a motion that is not finite, or shorter than 1e-8, is no motion.
@@ -1956,7 +2043,7 @@ void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& s
 
     // The band the scene's settings call resting, unless the caller named its own (a negative default is "the scene's").
     ShapeCastOptions effective = options;
-    if (effective.initialOverlapDepth < 0.0f) effective.initialOverlapDepth = RestingBand(registry);
+    if (effective.initialOverlapDepth < 0.0f) effective.initialOverlapDepth = PhysicsSystem::RestingBand(registry);
 
     struct Candidate {
         ShapeCastHit hit;
@@ -1966,7 +2053,7 @@ void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& s
     std::vector<Candidate> candidates;
 
     size_t order = 0;
-    forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
+    source.Swept(probe, motion, Wanted{filter}, [&](const QueryShape& target) {
         const size_t index = order++;
         if (!target.placeable) return;
         Candidate candidate;
@@ -1996,6 +2083,13 @@ void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& s
     }
 }
 
+} // namespace
+
+void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter,
+                                 const ShapeCastOptions& options, std::vector<ShapeCastHit>& out, size_t maxHits) {
+    shapeCastAllQuery(WalkSource{registry}, shape, motion, filter, options, out, maxHits);
+}
+
 float PhysicsSystem::RestingBand(const entt::registry& registry) {
     const PhysicsSettings* stored = registry.ctx().find<const PhysicsSettings>();
     if (stored == nullptr) return kShapeCastRestDepth;
@@ -2021,6 +2115,11 @@ ShapeCastHit PhysicsSystem::ShapeCast(entt::registry& registry, const PhysicsSha
 
 // ---- IsGrounded ---------------------------------------------------------------------------------------------
 
+namespace {
+template <typename Source>
+bool isGroundedQuery(const Source& source, const glm::vec3& footPosition, float distance, const QueryFilter& filter);
+} // namespace
+
 bool PhysicsSystem::IsGrounded(entt::registry& registry, const glm::vec3& footPosition,
                                float distance, entt::entity ignore, uint32_t layerMask) {
     QueryFilter filter;
@@ -2036,6 +2135,14 @@ bool PhysicsSystem::IsGrounded(entt::registry& registry, const glm::vec3& footPo
 
 bool PhysicsSystem::IsGrounded(entt::registry& registry, const glm::vec3& footPosition,
                                float distance, const QueryFilter& filter) {
+    return isGroundedQuery(WalkSource{registry}, footPosition, distance, filter);
+}
+
+namespace {
+
+template <typename Source>
+bool isGroundedQuery(const Source& source, const glm::vec3& footPosition, float distance, const QueryFilter& filter) {
+    entt::registry& registry = source.registry;
     // The world ground plane counts when the scene has one, since the solver
     // treats it as solid even though no entity represents it. It must be asked
     // about rather than assumed: reporting solid ground on a plane that is
@@ -2051,7 +2158,9 @@ bool PhysicsSystem::IsGrounded(entt::registry& registry, const glm::vec3& footPo
     // caller's filter says about rays that begin inside a solid.
     QueryFilter down = filter;
     down.hitFromInside = true;
-    return Raycast(registry, footPosition, glm::vec3(0.0f, -1.0f, 0.0f), distance, down).hit;
+    return raycastQuery(source, footPosition, glm::vec3(0.0f, -1.0f, 0.0f), distance, down).hit;
 }
+
+} // namespace
 
 } // namespace Supersonic
