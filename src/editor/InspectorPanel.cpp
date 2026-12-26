@@ -22,6 +22,7 @@
 #include "core/ProjectileSystem.hpp"
 #include "core/NavAgentSystem.hpp"
 #include "core/OrderSystem.hpp"
+#include "core/VisionSystem.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/ShadowQualityControl.hpp"
 #include "core/SimulationClock.hpp"
@@ -2656,6 +2657,26 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
     }
 
+    // 7g''. A watcher and a blocker (HS12, core/VisionSystem.hpp)
+    if (registry.all_of<VisionComponent>(entity)) {
+        if (removableHeader<VisionComponent>("Vision", registry, entity)) {
+            auto& vision = registry.get<VisionComponent>(entity);
+            const uint32_t firstTeam = 0, lastTeam = VisionGrid::kMaxTeams;
+            ImGui::DragScalar("Team##vision", ImGuiDataType_U32, &vision.team, 0.05f, &firstTeam, &lastTeam, "%u", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Range##vision", &vision.sightRange, 0.1f, 0.0f, 10000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Eye Height##vision", &vision.eyeHeight, 0.02f, 0.0f, 10000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TextDisabled("A team past those a game configured is seen and sees nothing.");
+        }
+    }
+    if (registry.all_of<VisionBlockerComponent>(entity)) {
+        if (removableHeader<VisionBlockerComponent>("Vision Blocker", registry, entity)) {
+            auto& blocker = registry.get<VisionBlockerComponent>(entity);
+            ImGui::DragFloat2("Half Extent##visionblocker", &blocker.halfExtent.x, 0.05f, 0.0f, 10000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Height##visionblocker", &blocker.height, 0.05f, 0.0f, 10000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TextDisabled("The footprint is aligned to the grid's axes; turning the entity does not turn it.");
+        }
+    }
+
     // 7g2. The weapon effects kit (HP9). A path box applies on Enter or when it is left (every prefix of a path is a path that would be asked for), and takes a drop.
     const auto effectPath = [](const char* label, const char* payload, std::string& value) {
         char buffer[512] = {};
@@ -3975,6 +3996,14 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<NavAgentComponent>(entity) && ImGui::MenuItem("Nav Agent")) {
             registry.emplace<NavAgentComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<VisionComponent>(entity) && ImGui::MenuItem("Vision")) {
+            registry.emplace<VisionComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<VisionBlockerComponent>(entity) && ImGui::MenuItem("Vision Blocker")) {
+            registry.emplace<VisionBlockerComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<BeamComponent>(entity) && ImGui::MenuItem("Beam")) {

@@ -27,7 +27,10 @@ public:
     //
     // Reports whether the window has focus into Input on the way, because
     // losing focus is the guaranteed way out of a locked pointer.
-    static void ApplyCursorMode(Window& window);
+    //
+    // `hidePointer` (HS21): the engine is drawing a cursor of the game's where the system's would be, so a Normal pointer is applied as Hidden. It is not the game's
+    // request and is not logged as one; a Locked, Hidden or Confined pointer is as it was.
+    static void ApplyCursorMode(Window& window, bool hidePointer = false);
 
     // How many times ApplyCursorMode found the window holding a cursor mode other than the one the engine last applied: something
     // else wrote it. The engine applies once and remembers (glfwSetInputMode is not free), so before this it could not know. Each

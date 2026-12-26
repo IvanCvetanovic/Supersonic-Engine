@@ -92,6 +92,226 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The app shows the game's cursor (HS21)    the commit that carries this entry, 26 December 2026
+Level:      Additive for a game that uses no cursor: nothing is asked of the window system and no log line changes.
+Changed:    `SupersonicApp` shows `WindowControl`'s cursor over the game view (the editor's Game panel, the whole window of a packaged game), while the window has the focus and the pointer is neither held by the editor, Hidden nor Locked: as a hardware cursor on the desktop, else drawn over the picture (Android, iOS, a platform refusal, `SetSoftwareCursor`). New `src/platform/PointerCursor.hpp`; `InputPolling::ApplyCursorMode` and `ApplyCursorShapeOwnership` take a defaulted flag each.
+Affects:    A game that calls `UseCursor` or `SetCursorImage`, and code that wraps those two functions (a new defaulted parameter).
+To do:      `DefineCursor` once, `UseCursor` per command; `DefineCommandCursors(window.Cursors())` for placeholder art.
+Fallout:    A drawn cursor is in `--screenshot-ui` pictures; a hardware one is in none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `tools/verify-cursor-host.sh` under Xvfb (what the X server shows, what the picture holds; `tools/check.sh frames` runs it on Linux), `test_mousecursors`, `test_input`, `test_gpupass`, `test_gameruntime`, `test_simdriver`, a MainScene replay against its pins. Windows, macOS, Android, iOS: not run (the local testing queue, BK.HS21). No game suite run.
+
+### WindowControl carries the game's cursors (HS21)    the commit that carries this entry, 26 December 2026
+Level:      Additive: new non-virtual members of `WindowControl`
+Changed:    `DefineCursor`, `UseCursor`, `SetCursorImage(rgba, width, height, hotX, hotY)`, `SetSoftwareCursor`, `Cursors()`, `CursorPathInForce()` and the app's `ReportCursorPath`; `CursorPath` moved into `core/MouseCursors.hpp`. No new virtual: a suite's stand-in that overrides the four old pure virtuals compiles as before.
+Affects:    Nothing that does not call them. The members are read by the app in the next commit of this card.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_mousecursors` (a stand-in window with the four overrides only). No game suite run.
+
+### The cursor plan and driver (HS21)    the commit that carries this entry, 26 December 2026
+Level:      Additive: new types and functions
+Changed:    `core/CursorDriver.hpp`: `PlanCursor` (the system's pointer, a hardware cursor or one drawn over the picture) and `CursorDriver`, which makes and shows cursors through a `CursorDevice` a platform implements.
+Affects:    Nothing that does not include it.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_mousecursors` against a fake device. No game suite run.
+
+### Placeholder art for four command cursors (HS21)    the commit that carries this entry, 26 December 2026
+Level:      Additive: new functions
+Changed:    `CommandCursorImage(Move|Attack|Build|Blocked)` draws a 32 x 32 cursor with its hotspot in the middle, and `DefineCommandCursors` names the four `move`, `attack`, `build` and `blocked` in a table, leaving any the game defined itself.
+Affects:    Nothing that does not call it: nothing is defined unless a game asks.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_mousecursors`. No game suite run.
+
+### Cursor images, a named table and their scaling (HS21)    the commit that carries this entry, 26 December 2026
+Level:      Additive: new types and functions
+Changed:    `core/MouseCursors.hpp`: `CursorImage` (RGBA8 and a hotspot, sides of at most 128), `MouseCursors` (at most 64 named cursors and one without a name), and `ScaleCursor` with the factors a screen's content scale asks for.
+Affects:    Nothing that does not include it.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_mousecursors`. No game suite run.
+
+### The minimap read from the world: units, fog, camera, clicks (HS13)    the commit that carries this entry, 26 December 2026
+Level:      Additive: new functions
+Changed:    `MinimapScene` (`core/MinimapScene.hpp`): `UnitDots` from a spatial index (a team's unseen units left out), `FogLayer`, `CameraOnGround` and `CameraOnTerrain` (the view's outline), `ImageRect` (where the HUD draws the minimap, not for one in a stack or under a clipping panel) and `PickPoint` (a click to a world point with the terrain's height).
+Affects:    Nothing that does not call it. Nothing is saved or hashed.
+To do:      A game that wants a minimap: bake the terrain once, compose a few times a second, `UIImageStore::Create` once and `Update` after, put the handle in a `UIImageComponent`, and pass a click through `PickPoint` to `StrategyCamera::Focus` (or quantise it for an order). Make the entity of that component with the scene or in `OnAttach`, on every peer and replay, never on first use: every entity is in the state hash (writing the handle into it is not).
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_minimap`. No game suite run.
+
+### The minimap's terrain picture (HS13)    the commit that carries this entry, 26 December 2026
+Level:      Additive: new types and functions
+Changed:    `MinimapBuilder::ColourHeights` (`core/Minimap.hpp`) and `MinimapScene::BakeTerrain` (`core/MinimapScene.hpp`): a picture of the terrain by height bands and slope shading, baked once at load. `core/TerrainGround.hpp` holds which terrain counts as ground, which the vision grid now reads through (its pictures and hashes are as they were).
+Affects:    Nothing that does not call it.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_minimap` (shading, bands, the bake against `TerrainPick::HeightUnder` on a raw heightfield), `test_vision` unchanged (7119 checks). No game suite run.
+
+### The minimap's composed picture (HS13)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new types and functions
+Changed:    `MinimapBuilder::Compose` (`core/Minimap.hpp`): a CPU-drawn RGBA8 picture of the map from layers (terrain, fog), dots and closed outlines.
+Affects:    Nothing that does not call it.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_minimap` (a picture written by hand, see-through colours, outlines a billion units long, layers on XZ and XY). No game suite run.
+
+### A minimap's mapping and picker (HS13)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new types and functions
+Changed:    `core/Minimap.hpp`: `MinimapImage`, `MinimapArea`, `MinimapMapping` (the world onto a picture: one scale, letterboxed, north up) and `MinimapPicker` (a window position to the world and back).
+Affects:    Nothing that does not include it.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_minimap` (corners and round trips, XZ and XY, letterbox, clamping, uv rectangles). No game suite run.
+
+### Fog presentation: hidden units, a fog picture and its overlay mesh (HS12)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new types and functions
+Changed:    `core/VisionPresentation.hpp`: `FogHider` writes `RenderableComponent::isVisible` of vision units (and their children) for one team; `ComposeFog` makes a team's fog an RGBA8 picture; `BuildFogOverlayMesh` makes a mesh over the grid that follows the ground.
+Affects:    Nothing that does not call them. A game that uses `FogHider` should not also write the visibility of an entity with a `VisionComponent`, and calls `Restore` before it writes a save.
+To do:      Nothing. The entity a game draws the fog overlay on is in the state hash like any other: make it with the scene or in `OnAttach`, on every peer and replay.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_vision` (hidden and shown units and subtrees, after a saved snapshot, the picture pixel by pixel, the mesh).
+
+### Heightfield terrain is the ground of the vision grid (HS12)    the commit that carries this entry, 25 December 2026
+Level:      Additive: one function
+Changed:    `VisionSystem::StampTerrain(registry, layerMask)` writes each cell's ground from the heightfield colliders under its middle (the highest wins; XZ only), so hills block sight.
+Affects:    Nothing that does not call it.
+To do:      Nothing. A game with terrain calls it after a load and after a terrain changes.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_vision` (every cell against the collision field, two terrains, a scale, what is not ground, hills that hide).
+
+### A Runtime save carries the vision store (HS12)    the commit that carries this entry, 25 December 2026
+Level:      Additive: one member of the Runtime block, only when the store exists
+Changed:    `RuntimeState` writes "Vision" (the store's bytes: configuration, layers, walls, watchers and their bits, blockers, what each team saw) and restores it; a block whose member does not read is refused.
+Affects:    Nothing that does not call `VisionSystem::Configure`. A Runtime checkpoint of such a game written by this build does not restore on an older one with the fog it had.
+To do:      Nothing.
+Fallout:    none. A block of a world without a store is written as before.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_checkpoint` (a walking world resumed bit for bit; the Gameplay-mode control differs), `test_vision` (the bytes round-trip; truncated, extended and foreign bytes are refused).
+
+### A watcher and a blocker are components (HS12)    the commit that carries this entry, 25 December 2026
+Level:      Additive: two scene members, two inspector sections, two Runtime-save storage rules
+Changed:    `VisionComponent` ("Vision": Team, Range, EyeHeight) and `VisionBlockerComponent` ("VisionBlocker": HalfExtent, Height) are read and written by the codec, only when present; the inspector draws and adds them; `RuntimeState` carries them with the scene.
+Affects:    Nothing that does not put them in a scene. A game's own component of the same JSON name would now be read as the engine's (neither live game has one).
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_vision` (round trip to the same bytes, defaults, an additive load's watchers, the inspector rows), `test_checkpoint`, `test_assetwatcher`, `test_componentfields`, `test_serialize`.
+
+### Who sees what: a vision store in the simulation (HS12)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new types and functions; a new state-hash term that exists only for a registry with a vision store
+Changed:    `core/VisionSystem.hpp`: `VisionComponent`, `VisionBlockerComponent` and a store a game makes with `VisionSystem::Configure`, updated by its own `VisionSystem::Update` call once a tick: per-team visibility and explored cells, what each team sees of the others, entered and left events, `CanSee` for AI. Nothing in the engine calls it. `StateHash` folds the store ("vision", after the loaded scenes), only while it exists; a replacing scene load removes it.
+Affects:    Nothing that does not call `Configure`. Neither live game does.
+To do:      Nothing.
+Fallout:    none. No pinned value moves: a registry without a store hashes as before.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_vision` (events, turns, blockers, the counters against a recomputation from the components, the hash with and without a store). No game suite run.
+
+### A grid that says what a watcher sees (HS12)    the commit that carries this entry, 25 December 2026
+Level:      Additive: a new class
+Changed:    `core/VisionGrid.hpp`: per-team vision on a grid of whole numbers (ground and standing heights in millimetres, line of sight over both, a disc per watcher, counters and explored memory). Pure: no registry, no Vulkan, nothing calls it.
+Affects:    Nothing that does not use it.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_vision` (the line of sight against `NavGrid::LineOfSight` on walled maps and against a brute force on random height maps). No game suite run.
+
+### Selection rings, order lines and a drag rectangle (HS11)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new functions
+Changed:    `core/SelectionDraw.hpp`: `Rings` (under each unit) and `OrderLine` (through a path of points, a ring at the last) emit `WorldShapes` lines; `Marquee` draws a screen rectangle as overlay lines in the world; `MarqueeShapes` returns four `UIShapeComponent` lines that land on the rectangle's pixels at the HUD's scale, also under a right-to-left HUD (the game puts them on four entities of its own).
+Affects:    Nothing that does not call them.
+To do:      Nothing. A game that uses `MarqueeShapes` makes its four entities with the scene or in `OnAttach`, on every peer and replay, never at the first drag: every entity is in the state hash (the shapes written into them are not).
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_selection` (ring and line geometry; the world marquee projected back onto its pixels, with a moved camera as the control; the HUD marquee read from the vertices `UISystem::Render` makes, left to right and right to left). Not looked at on a real GPU (queue, BK.HS11). No game suite run.
+
+### An optional gesture machine: tap, hold, drag, two fingers (HS11)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new class and function
+Changed:    `PointerGestures` (`core/PointerGestures.hpp`) turns `Input::Contact`s (fingers, or the left button as contact 0) into `Tap` (and a double tap), `Hold`, drags (flagged when held first) and a two-finger drag, with every threshold in `GestureSettings`. `UpdateFromInput` feeds it from `Input` and `ViewportInfo`, once a rendered frame.
+Affects:    Nothing that does not use it. S12's action mapping has no gestures; this is separate from it.
+To do:      Nothing. A game with its own gesture code keeps it.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_selection` (scripted contacts with each threshold moved as a control; from raw input through `Input`: the view, a panel, focus loss, a locked or held pointer). Not tried with a touch screen (queue, BK.HS11). No game suite run.
+
+### Click, box and same-type picking for units (HS11)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new class, new `SpatialGrid::Entries`
+Changed:    `SelectionPick` (`core/SelectionPick.hpp`) picks over a `SpatialIndex`: `ClickPick`/`ClickPickAt` take the nearest unit whose sphere the ray meets, `BoxPick` takes those whose centre projects into a screen rectangle, `SameTypeOnScreen` those of one type in view. A `SelectionFilter` carries the team or type mask, a callable, a centre offset, a minimum click radius and a farthest distance.
+Affects:    Nothing that does not call it. `Raycast::PickEntity` is unchanged and still what the editor uses.
+To do:      Nothing. A game that picks its units with its own code may move to it, with an index of the units it lets be selected.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_selection` (hand cases; a brute force with its own projection and ray over 200 units, perspective and orthographic, with a moved camera as the control; the state hash unchanged). No game suite run.
+
+### A selection set and control groups (HS11)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new classes
+Changed:    `SelectionSet` (`core/SelectionSet.hpp`) holds the selected units as sorted stable ids and `ControlGroups` ten of them. Ids are read and never made. `Prune` drops what is destroyed or switched off and empties a set whose scene was replaced; an id given by id after the load stays. `ControlGroups::Recall` takes the registry and recalls nothing from a scene that is gone. Local presentation state: not a component, not saved, not hashed, not read by the simulation.
+Affects:    Nothing that does not use it.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_selection` (the sorted set, no id minted and the state hash unchanged, pruning, the scene replaced and added to, ids given by id after a load, the ten groups). No game suite run.
+
+### A strategy camera driven once a frame (HS19)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new class
+Changed:    `StrategyCameraSystem::Drive(registry, camera, state, settings, dt)` (`core/StrategyCameraSystem.hpp`) takes a camera over (the picture does not jump), reads the controls (`MoveX`/`MoveY` pan, edge scroll over the game view, `AltFire` held turns, `LookX` turns, `LookY` and the wheel zoom, the middle button or a bound `CameraDrag` drags the ground), updates the state, follows the ground when asked and writes the `CameraComponent` only. It refuses a follow, rig or interpolated camera.
+Affects:    Nothing that does not call it. Turn the camera's fly controls off (`flyControlsEnabled`) when a game drives it.
+To do:      Nothing.
+Fallout:    none. No pinned value moves. The state hash is not touched.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_strategycamera` (the driver from raw input: takeover, keys, wheel, edge, turn, drag, ground following, refusals, the state hash unchanged), with mutants of it that it catches. Not tried by hand with a mouse (queue, BK.HS19). No game suite run.
+
+### A strategy camera's arithmetic (HS19)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new header and functions
+Changed:    `core/StrategyCamera.hpp` holds a state, settings and per-frame update for an RTS camera: pan by keys and the screen edge, zoom, turn, tilt, drag the ground, focus on a point or a selection, ground-rectangle bounds, ground following and shake. It reuses the maths of `CameraRig3D` and `CameraFollow`. Pure functions: no registry, no component, nothing saved, hashed or replayed.
+Affects:    Nothing that does not call it. Games with their own camera keep it.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_strategycamera` (the arithmetic against hand values and the ground under a pixel), with mutants of the maths that it catches. No game suite run.
+
+### A terrain pick that walks only the heightfields (HS19)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new class, new `Heightfield` method
+Changed:    `TerrainPick` (`core/TerrainPick.hpp`) answers where a ray meets the ground without walking every collider: `Raycast`, `GroundPoint` (with a plane fallback) and `HeightUnder`, filtered by a `QueryFilter`. `Heightfield::RaycastExact` is the march it uses: the same surface in a march of its own, wholly in doubles, so that neither a far edge, a float grid coordinate a rounding short of a line nor a ray through a shared edge or vertex loses a hit. `CameraRig3D::GroundPan` is the RTS rig's pan axes made public, the same expression.
+Affects:    Nothing that does not call them. `Heightfield::Raycast` and `PhysicsSystem::Raycast` answer as before, bit for bit.
+To do:      Nothing. Known, and left as it is: the queries' march can miss a cell, or answer farther, for a ray that reaches a terrain at its far (+x or +z) edge, and finds no ground straight down a float rounding short of a grid line; `TerrainPick` does neither (queue, HS19).
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_strategycamera` (hand-worked hits, a brute force over every triangle, the queries, the far-edge ray, rays a rounding short of grid lines and rays aimed at the grid's vertices). No game suite run.
+
 ### The weapon samples leave bullet holes (HP4)    the commit that carries this entry, 25 December 2026
 Level:      Additive: assets
 Changed:    `assets/materials/weapons/hole_*.material` and `assets/textures/weapons/hole_*.png` (made by `tools/make_weapon_assets.py`, which writes the older files byte for byte as before), and `assets/materials/weapons.surfaces` names a hole and a size for metal, dirt and concrete, so `assets/scenes/WeaponEffects.scene` leaves three holes.

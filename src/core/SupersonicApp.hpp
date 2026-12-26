@@ -12,6 +12,7 @@
 #include "core/RenderScaleControl.hpp"
 #include "core/SceneDepthControl.hpp"
 #include "core/ShadowQualityControl.hpp"
+#include "core/CursorDriver.hpp"
 #include "core/DebugDraw.hpp"
 #include "core/WorldShapes.hpp"
 #include "core/ScreenOverlay.hpp"
@@ -192,6 +193,9 @@ private:
     // Its requests are applied at the top of the frame, before events are
     // polled; see NativeWindowControl::ApplyPending.
     std::unique_ptr<NativeWindowControl> m_windowControl;
+    // The game's custom cursor (HS21): the table is the window control's; this shows it through the platform (m_cursorDevice, made with the renderer's UI images).
+    CursorDriver m_cursorDriver;
+    std::unique_ptr<CursorDevice> m_cursorDevice;
 
     std::unique_ptr<VulkanContext> m_vulkanContext;
     std::unique_ptr<VulkanDevice> m_vulkanDevice;

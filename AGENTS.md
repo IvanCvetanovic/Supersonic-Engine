@@ -139,7 +139,7 @@ The probe's suite runs with `ctest --no-tests=error`, so a suite that was no lon
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-132 suites. Rather than repeat the list here - the copy that used to
+137 suites. Rather than repeat the list here - the copy that used to
 live in this file had fallen thirteen entries behind - see the table in
 [README.md](README.md#testing), or read it from the build, which is where CI
 gets it:
@@ -451,6 +451,16 @@ xvfb-run -a -s "-screen 0 1600x900x24" build/tests/hud_update_host --scene asset
 
 `tests/hud_update_host.cpp` is built with the suites and is not one, and asserts no time: `test_gpupass` holds that an update waits on nothing and reaches the screen; the host is for what a
 software device cannot say, what the updates cost a real GPU, and for a person's look at the mips.
+
+```bash
+# A minimap on the HUD (HS13): a procedural terrain baked once, a team's fog, 300 units as dots and the camera's outline, composed every 6th frame. Run it as a packaged game
+# (a copy beside a game.manifest saying "Game": true), because the editor draws the HUD in its viewport panel. In a shown window a click on the minimap moves the camera.
+xvfb-run -a -s "-screen 0 1280x1024x24" <copy>/minimap_host --scene assets/scenes/MainScene.scene --frames 120 --fixed-step --window 960x540 --screenshot-ui shot_ui.png
+# SUPERSONIC_MINIMAP_HOST_SIZE=256, _PERIOD=6, _UNITS=300. One `[MinimapHost]` line: the median and worst time of a composition and of an upload.
+```
+
+`tests/minimap_host.cpp` is built with the suites and is not one, and asserts no time: `test_minimap` holds every picture and mapping; the host is for a person's eyes on the picture, the click, and
+what a composition and an upload cost a real machine.
 
 ```bash
 # How frames reach the screen, a ceiling on the frame rate, and the pointer a run starts asking for.
@@ -1019,6 +1029,19 @@ manifest names MainScene, no `--scene`: exit 0, `[GameRuntime] Running as a pack
 the shared startup's own fallback lines, which are not asserted absent: `LoadStartupWorld` says what it did before the host reads its answer). **Controls that must fail**: a manifest that names another scene
 fails P1's check, a scene that exists given to P2's check fails it (no fallback logged), a stand-in that prints the right lines and exits 1 fails on the status, one that prints nothing and exits 0 fails on the lines.
 It needs a window for P1 to P3 (Xvfb is used when there is no display) and says NOT CHECKED, exit 77, without one.
+
+#### `frames`' custom cursor leg (HS21, Linux)
+
+```bash
+tools/verify-cursor-host.sh --exe build-check/release/tests/cursor_host     # `tools/check.sh frames` runs it on Linux; NOT CHECKED (77) with no X server, XFixes or python3
+```
+
+`tests/cursor_host.cpp` is the real app with a layer that uses one of the four command cursors (`SUPERSONIC_CURSOR_HOST_MODE=hardware|software|hidden|confined|confined-software|none`,
+`_CURSOR=move|attack|build|blocked`, `_RELEASE=1`), warps the pointer into the middle of its window (X11) and prints what the engine reports and what the X server shows there (XFixes). The script
+runs it as a packaged game under `xvfb-run` with `--screenshot-ui` and holds: the server shows the command's image for a hardware cursor and nothing for a drawn one; the drawn one is in the picture at
+the pointer and a hardware one is not; a confined, hidden or unused cursor behaves; the arrow comes back. Every run has the UI ask for a text caret for a dozen frames, so that ImGui writing the pointer
+over a game's cursor is a failure. Controls: each check against another run's log or picture, a missing picture and stand-ins that exit 1 or print nothing. On a real desktop it is eyes: the queue's
+BK.HS21 rows.
 
 #### `frames`' decode cache leg: the window switches the cache on, and nothing else runs it that way (X4, review pass)
 

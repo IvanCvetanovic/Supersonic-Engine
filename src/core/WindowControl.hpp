@@ -6,6 +6,7 @@
 
 #include <glm/glm.hpp>
 
+#include "core/MouseCursors.hpp"
 #include "core/PresentChoice.hpp"
 
 namespace Supersonic {
@@ -68,6 +69,9 @@ struct DisplayMode {
 // struct and a Take of their own, and no new virtual was added: both live games subclass WindowControl in their suites and
 // override exactly the four pure ones, so a fifth would not compile for them. What the swapchain did with a request is
 // reported back by the app (ReportPresent), and read here.
+//
+// THE CURSOR'S IMAGE (HS21) is the same split for a third thing: the table of cursors a game defines is plain state in this class (core/MouseCursors.hpp), the app
+// reads it each frame and reports how the pointer is shown (ReportCursorPath). No new virtual, so a subclass of this class in a game's suite compiles as before.
 class WindowControl {
 public:
     virtual ~WindowControl() = default;
@@ -209,6 +213,36 @@ public:
     // invisible and is left alone, or hiding the cursor would end a mouse-look.
     void SetCursorVisible(bool visible);
 
+    // ---- The cursor's image -------------------------------------------------
+    //
+    // A custom pointer: command cursors, a sight, a hand. The table is MouseCursors' (core/MouseCursors.hpp, which has the limits); nothing is shown until UseCursor
+    // or SetCursorImage, and the picture is shown on the next frame, over the game view only, while the window is focused and the pointer is not Hidden or Locked.
+    // Where the platform has no hardware cursor (Android, iOS), or refuses one, or SetSoftwareCursor asked, the engine draws it over the picture itself.
+    //
+    //     window.DefineCursor("attack", attackImage);   // once, at start
+    //     window.UseCursor("attack");                   // while an attack is being aimed
+    //     window.UseCursor("");                         // the system's arrow again
+
+    // Refused (false, an error in the log, nothing changes) for an image that cannot be a cursor, a name beginning with '*', or a 65th name. Defining the image that is
+    // there already changes nothing, so a game may define every frame.
+    bool DefineCursor(const std::string& name, const CursorImage& image) { return m_cursors.Define(name, image); }
+
+    // "" for the system's arrow. False, and the cursor shown stays, for a name that is not defined.
+    bool UseCursor(const std::string& name) { return m_cursors.Use(name); }
+
+    // Show this image now, without giving it a name: `width` x `height` x 4 bytes of RGBA8, row major from the top, and the pixel that points. Copied.
+    bool SetCursorImage(const uint8_t* rgba, uint32_t width, uint32_t height, uint32_t hotX, uint32_t hotY);
+
+    // Draw it over the picture even where the platform could (a game that wants it in its screenshots, or one with a frame it must match).
+    void SetSoftwareCursor(bool software) { m_cursors.SetSoftware(software); }
+
+    // The table itself: Has, Forget, Current, and DefineCommandCursors(window.Cursors()).
+    MouseCursors& Cursors() { return m_cursors; }
+    const MouseCursors& Cursors() const { return m_cursors; }
+
+    // How the pointer is shown right now; Off before the app has reported, and in a run with no window.
+    CursorPath CursorPathInForce() const { return m_cursorPath; }
+
     // ---- The present mode and the frame limit -----------------------------
 
     // How frames reach the screen (core/PresentChoice.hpp): Auto, today's rule (Mailbox where the surface offers it, else
@@ -298,6 +332,9 @@ public:
     // The app's side of the start: what the swapchain is built with before any frame, from the command line or the manifest,
     // so a game reads back what is in force and nothing is latched for a build that already happened. Not for a game.
     void InitPresent(PresentPreference preference, uint32_t limitHz);
+
+    // The app's side of the cursor's readback. Not for a game.
+    void ReportCursorPath(CursorPath path) { m_cursorPath = path; }
 
     // ---- The decisions, pure so a suite can reach them ------------------
 
@@ -401,6 +438,8 @@ private:
     uint32_t m_frameRateLimit{0};
     std::string m_presentInForce;
     std::vector<std::string> m_presentOffered;
+    MouseCursors m_cursors;
+    CursorPath m_cursorPath{CursorPath::Off};
 };
 
 } // namespace Supersonic

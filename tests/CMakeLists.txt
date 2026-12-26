@@ -849,3 +849,51 @@ set_tests_properties(test_turnsession PROPERTIES WORKING_DIRECTORY "${SUPERSONIC
 # Formations (HS7, core/Formations.hpp). CPU only, no device. WORKING_DIRECTORY: its checkpoint and replay cases load the built-in input bindings from the repository.
 add_engine_test(test_formations)
 set_tests_properties(test_formations PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The strategy camera and the terrain pick (HS19, core/StrategyCamera.hpp, core/TerrainPick.hpp): the pick against hits worked by hand, a brute force over every triangle and the
+# queries; the camera's maths and its per-frame driver. CPU only, no device.
+add_engine_test(test_strategycamera)
+# Selection (HS11, core/SelectionSet.hpp, core/SelectionPick.hpp, core/PointerGestures.hpp, core/SelectionDraw.hpp): the set and control groups, the picks over HS1's index, the
+# gesture machine over scripted contacts and the marquee, ring and order-line pictures. CPU only, no device.
+add_engine_test(test_selection)
+# Visibility and fog of war (HS12, core/VisionGrid.hpp, core/VisionSystem.hpp, core/VisionPresentation.hpp): line of sight against two oracles, the store, the hash, the checkpoint and the
+# presentation. CPU only, no device.
+add_engine_test(test_vision)
+# The minimap (HS13, core/Minimap.hpp, core/MinimapScene.hpp): the mapping and the picker, the composed picture, the terrain colouring and what is read from the registry. CPU only, no device.
+add_engine_test(test_minimap)
+# Custom mouse cursors (HS21, core/MouseCursors.hpp, core/CursorDriver.hpp): the named table and the scaling, the command cursors' art, the plan and the driver against a
+# fake platform, and WindowControl's members. CPU only, no window and no device.
+add_engine_test(test_mousecursors)
+
+# NOT a suite: the host of HS13's minimap (card HS13, Local): the real app with a minimap on the HUD, for the eyes and the composition and upload times a software device cannot
+# give. A click on the minimap in a shown window moves the camera.
+add_executable(minimap_host minimap_host.cpp)
+target_link_libraries(minimap_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(minimap_host PRIVATE /W4)
+else()
+    target_compile_options(minimap_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(minimap_host PRIVATE /WX)
+    else()
+        target_compile_options(minimap_host PRIVATE -Werror)
+    endif()
+endif()
+
+# NOT a suite: the host of HS21's custom cursor (card HS21): the real app with a command cursor in the window. tools/verify-cursor-host.sh reads what it prints and what the X
+# server shows; on a real screen the pointer is there for the eyes. cursor_x11.cpp opens Xlib and XFixes at run time, so nothing is linked for them.
+add_executable(cursor_host cursor_host.cpp cursor_x11.cpp)
+target_link_libraries(cursor_host PRIVATE SupersonicCore ${CMAKE_DL_LIBS})
+if (MSVC)
+    target_compile_options(cursor_host PRIVATE /W4)
+else()
+    target_compile_options(cursor_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(cursor_host PRIVATE /WX)
+    else()
+        target_compile_options(cursor_host PRIVATE -Werror)
+    endif()
+endif()

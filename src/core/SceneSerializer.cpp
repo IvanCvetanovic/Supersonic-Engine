@@ -24,6 +24,7 @@
 #include "core/RenderSettings.hpp"
 #include "core/RuntimeState.hpp"
 #include "core/SceneMembership.hpp"
+#include "core/VisionSystem.hpp"
 #include "core/SceneSwitch.hpp"
 
 #include <algorithm>
@@ -665,6 +666,8 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
     // scene would otherwise reach a script that has never heard of it. The first tick after this is
     // told once, by a SCENE_LOADED derived from the scene generation bumped below (EventQueue.hpp).
     EventQueue::Clear(registry);
+    // Who sees what was about that world (HS12): the new level configures its own, and a checkpoint puts its own back.
+    VisionSystem::Remove(registry);
 
     // A checkpoint's entities come back under the handles they had (core/RuntimeState.hpp), so the entity storage is made the saved one first.
     if (runtime != nullptr) RuntimeState::ResetEntities(registry, *runtime);

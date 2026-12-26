@@ -26,6 +26,8 @@ bool g_gamepadScanned = false;
 // glfwSetInputMode is not free, and under GLFW_CURSOR_DISABLED re-setting the
 // same mode is not documented as a no-op on every platform.
 int g_appliedCursorMode = GLFW_CURSOR_NORMAL;
+// What the engine last logged: the mode the game is given, which a drawn cursor's hiding of the system's does not change (HS21).
+int g_loggedCursorMode = GLFW_CURSOR_NORMAL;
 bool g_appliedRawMotion = false;
 
 // How often the window held something else than g_appliedCursorMode when it was looked at (InputPolling::CursorModeOverrides).
@@ -99,7 +101,7 @@ static_assert(Pad::ButtonCount == GLFW_GAMEPAD_BUTTON_LAST + 1, "pad button coun
 static_assert(Pad::AxisCount == GLFW_GAMEPAD_AXIS_LAST + 1, "pad axis count must mirror GLFW");
 } // namespace
 
-void InputPolling::ApplyCursorMode(Window& window) {
+void InputPolling::ApplyCursorMode(Window& window, bool hidePointer) {
     GLFWwindow* native = window.GetNativeWindow();
     if (!native) return;
 
@@ -109,7 +111,8 @@ void InputPolling::ApplyCursorMode(Window& window) {
     // tested without a window.
     Input::SetWindowFocused(glfwGetWindowAttrib(native, GLFW_FOCUSED) == GLFW_TRUE);
 
-    const int desired = glfwCursorFor(Input::EffectiveCursorMode());
+    const int asked = glfwCursorFor(Input::EffectiveCursorMode());
+    const int desired = hidePointer && asked == GLFW_CURSOR_NORMAL ? GLFW_CURSOR_HIDDEN : asked;
 
     // What the window HOLDS, which is what GLFW stored the last time anything wrote it (no call into the OS), against what the
     // engine last applied. They differ only if something else wrote the cursor mode in between: ImGui's GLFW backend does, every
@@ -130,22 +133,23 @@ void InputPolling::ApplyCursorMode(Window& window) {
 
     if (desired != g_appliedCursorMode || overridden) {
         glfwSetInputMode(native, GLFW_CURSOR, desired);
-        const bool changed = desired != g_appliedCursorMode;
         g_appliedCursorMode = desired;
+    }
 
-        // Logged because it is otherwise invisible and it is the first thing to
-        // check when a game "will not let go of the mouse" or "will not take
-        // it": the request, the veto and the window's focus all feed one
-        // decision, and only the outcome is observable from outside. Only for a
-        // CHANGE of what the engine wants: putting a mode back that something
-        // else undid is the warning above, not a line a frame.
-        if (changed) {
-            SUPERSONIC_LOG_INFO("Input")
-                << "Cursor " << cursorModeName(desired)
-                << " (asked for " << cursorModeName(glfwCursorFor(Input::RequestedCursorMode()))
-                << (Input::CursorCaptureSuppressed() ? ", host holds it" : "")
-                << (Input::WindowFocused() ? "" : ", window unfocused") << ")." << std::endl;
-        }
+    // Logged because it is otherwise invisible and it is the first thing to
+    // check when a game "will not let go of the mouse" or "will not take
+    // it": the request, the veto and the window's focus all feed one
+    // decision, and only the outcome is observable from outside. Only for a
+    // CHANGE of what the game is given: putting a mode back that something
+    // else undid is the warning above, not a line a frame, and hiding the
+    // pointer under a drawn cursor is not the game's mode changing.
+    if (asked != g_loggedCursorMode) {
+        g_loggedCursorMode = asked;
+        SUPERSONIC_LOG_INFO("Input")
+            << "Cursor " << cursorModeName(asked)
+            << " (asked for " << cursorModeName(glfwCursorFor(Input::RequestedCursorMode()))
+            << (Input::CursorCaptureSuppressed() ? ", host holds it" : "")
+            << (Input::WindowFocused() ? "" : ", window unfocused") << ")." << std::endl;
     }
 
     // Raw motion only means anything while the pointer is locked, and GLFW says

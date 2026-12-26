@@ -98,6 +98,12 @@ glm::vec2 EdgePan(const glm::vec2& pointer, const glm::vec2& size, float margin)
     return pan;
 }
 
+glm::vec3 GroundPan(float yawDegrees, const glm::vec2& pan) {
+    float sine = 0.0f, cosine = 1.0f;
+    DetMath::sincos(glm::radians(yawDegrees), sine, cosine);
+    return glm::vec3(cosine, 0.0f, sine) * pan.y + glm::vec3(-sine, 0.0f, cosine) * pan.x;
+}
+
 glm::vec3 ClampFocus(const glm::vec3& focus, const glm::vec2& boundsMin, const glm::vec2& boundsMax) {
     return glm::vec3(clampAxis(focus.x, boundsMin.x, boundsMax.x), focus.y, clampAxis(focus.z, boundsMin.y, boundsMax.y));
 }

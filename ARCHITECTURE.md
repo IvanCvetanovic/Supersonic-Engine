@@ -5875,6 +5875,68 @@ A bullet hole or a scorch mark is a flat quad laid on the surface it hit, not a 
 | Drawing | `RenderSystem::AppendDecalDraws`: a blended quad with the depth bias of `groundBias` (HK10), in sort layer -1, first in its layer and among themselves in spawn order, culled by the frustum, lit (or not) as its spawn says, reading the reflection probe of what it lies on. `[Counts]` has a `Decals` row when a frame drew one |
 | Not built | Projected decals (they need the scene's depth and a shader), a per-surface cap, an authored `DecalComponent` (a game authors a flat quad with `groundBias` today), a script verb, decals on skins, a skip on a headless host (a headless run makes decals and effects as a windowed one does; none is hashed) |
 
+### 8r. The strategy camera and the terrain pick (HS19)
+
+An RTS camera a game drives itself, once a frame, and a question it asks the ground. Both are presentation: no component, no scene data, nothing saved, hashed or replayed, and nothing in a game that calls neither. A command the game sends carries the picked point, never the camera (HS10).
+
+| | |
+|---|---|
+| Arithmetic | `core/StrategyCamera.hpp`: a `StrategyCameraState` (focus, yaw, pitch, distance, trauma), settings, and `Update` with one frame's `StrategyCameraInput`. Pan by keys and the screen edge, zoom a fraction per notch with a half-life, turn and tilt inside limits, drag the ground, hold the focus in a ground rectangle, follow the ground, shake. It reuses `CameraRig3D` (basis, edge pan, ground axes, bounds) and `CameraFollow` (smoothing, trauma, shake noise) |
+| Driver | `StrategyCameraSystem::Drive` (`core/StrategyCameraSystem.hpp`), from a layer's `OnUpdate` (after the fly camera and every tick, so it is the last writer). Takes the camera over without moving the picture, reads `Input` and `ViewportInfo`, writes the `CameraComponent` only. It refuses a camera a follow or rig system, or interpolation, owns |
+| Pick | `TerrainPick` (`core/TerrainPick.hpp`): `Raycast`, `GroundPoint` (with a plane fallback) and `HeightUnder` over the heightfields only, filtered by a `QueryFilter`. It marches with `Heightfield::RaycastExact`, a march of its own wholly in doubles; `Heightfield::Raycast` (the queries') keeps its answers and can miss a cell for a ray that reaches a terrain at its far edge or runs a float rounding short of a grid line. It reads `HeightfieldCache::Read`, so call it between ticks |
+| Not built | A scene-authored camera component, its inspector or a script verb; zoom to fit a selection; look-ahead; a minimap (HS21) |
+
+### 8s. Selecting units: the set, the picks, gestures and pictures (HS11)
+
+Mechanism for a game that selects units; the gestures' meaning, the hotkeys and the look are the game's. All of it is presentation: local to one player, not a component, not saved, not hashed, never read by the simulation. What goes into the simulation is a command naming stable ids (HS10).
+
+| | |
+|---|---|
+| Set and groups | `SelectionSet` and ten `ControlGroups` (`core/SelectionSet.hpp`): sorted `EntityIds`, read and never minted (assigning one changes the state hash). `Prune` drops the destroyed and switched off (kept when told) and what the game's rule refuses. Each id is stamped with the scene (`SceneGeneration`) it was taken in, so a set whose scene was replaced empties and an additive load keeps it; an id given by id after a load stays, and `ControlGroups::Recall` (which takes the registry) refuses a group that holds nothing of the scene there is |
+| Picks | `SelectionPick` (`core/SelectionPick.hpp`) over an HS1 `SpatialIndex` of the units the game lets be selected: `ClickPick` (nearest sphere along a ray, a minimum radius and a farthest distance), `BoxPick` (centres that project into a screen rectangle), `SameTypeOnScreen`. It walks `SpatialGrid::Entries` and skips the dead and switched off. `Raycast::PickEntity`, which walks every drawable, stays the editor's |
+| Gestures (optional) | `PointerGestures` (`core/PointerGestures.hpp`): tap and double tap, hold, drag (flagged when held first), two-finger drag, over `Input::Contact`; thresholds in `GestureSettings`. `UpdateFromInput` refuses a contact outside the view or over a panel and cancels on lost focus, a locked or a held pointer. Frame level: from a layer's `OnUpdate`, never a tick. S12's action mapping has no gestures |
+| Pictures | `SelectionDraw` (`core/SelectionDraw.hpp`): rings and order lines as `WorldShapes`, a marquee as overlay lines in the world or as four `UIShapeComponent` lines on the game's own entities, mirrored for a right-to-left HUD. Those entities (and a minimap's, 8u) are made with the scene or in `OnAttach`, on every peer and replay: every entity is in the state hash, its HUD fields are not |
+| Not built | Outlines through walls (HS20), a minimap's clicks (8u), the commands (HS10), a script verb (no ABI block), pinch and three-finger gestures |
+
+### 8t. Visibility and fog of war (HS12)
+
+Who sees what, computed in the simulation so that hidden enemies can be gated and replayed; what a player is shown of it is a separate, unhashed step. A game opts in; nothing in the engine calls any of it, and the tick's twenty steps are unchanged (the game calls `Update` once a tick from its own layer).
+
+| | |
+|---|---|
+| Grid | `VisionGrid` (`core/VisionGrid.hpp`, pure): a ground height and a solid height per cell (whole millimetres), and per team a counter of the watchers that see each cell and an explored bit. The disc is `dx*dx + dy*dy <= r*r + r`, at most 64 cells. Line of sight is exact whole-number geometry: the ground is sampled along the major axis (a slope never hides itself), solid cells over the supercover walk (a corner touches all four, as `NavGrid::LineOfSight`), and the watcher's own footprint counts as ground to it |
+| Store | `VisionSystem` (`core/VisionSystem.hpp`): `Configure` makes it in the registry's context on a `NavBounds` grid; `Update` reads the `VisionComponent`s and `VisionBlockerComponent`s in stable-id order, adds and takes back only the masks that changed, and a moved watcher looks again when `(key + updates) % period == 0` (a new one, or another team, range or eye, at once; a removed, switched off or destroyed one gives back at once). `StampTerrain` reads heightfield terrain into the ground (XZ only), `SetWall` adds a tile map's walls |
+| Queries | `IsVisible`, `IsExplored`, `Sees` (as of the last update), `CanSee` (computed now, for AI and a shooter's perception) and `Events` (who entered or left each team's sight) |
+| State | A world term "vision" in `StateHash`, only while the store exists; `RuntimeState` carries the whole store in a `SnapshotMode::Runtime` save; a replacing scene load removes it (an additive one keeps it). A Gameplay-mode save does not carry explored memory |
+| Presentation | `core/VisionPresentation.hpp`: `FogHider` (units and their children hidden by writing `RenderableComponent::isVisible`), `ComposeFog` (an RGBA8 picture, for `UIImageStore` or a texture) and `BuildFogOverlayMesh` (a mesh that follows the ground, for `MeshRegistry::Replace`). Never hashed |
+| Not built | The scene shader sampling the fog by world position (stage 2: shader work), last-seen ghosts, vision cones, turned footprints, a script ABI block, terrain on an XY grid |
+
+### 8u. The minimap (HS13)
+
+A picture of the map built on the CPU from simulation data, not a second render of the scene, and a click on it turned into a world point. Presentation only: a game calls it from its own frame a few times a second; nothing is a component, saved or hashed, and nothing in the engine calls it.
+
+| | |
+|---|---|
+| Picture | `core/Minimap.hpp` (pure): `MinimapMapping` puts a world rectangle (`MinimapArea`: the `NavBounds` corner, XZ or XY) on a picture at one scale, letterboxed, north up. `MinimapBuilder::Compose` draws the ground colour, layers (RGBA8 pictures over their own areas, sampled at each pixel's middle), unit dots and closed outlines clipped to the map; straight alpha, whole numbers |
+| Terrain | `ColourHeights` (height bands, slope shading lit from the top left) and `MinimapScene::BakeTerrain` (once at load, XZ). Which terrain is ground, and its height under a point, is `core/TerrainGround.hpp`, which the vision grid reads too |
+| From the world | `core/MinimapScene.hpp`: `UnitDots` from a `SpatialIndex` (a team's unseen vision units left out, as `FogHider` hides them), `FogLayer` (8t's `ComposeFog`), `CameraOnGround`/`CameraOnTerrain` (the view's four corners; a sky corner is put a given distance along its ray) |
+| On the screen | The game uploads with `UIImageStore` (`Create` once, `Update` after; since HK13 it does not wait on the queue) and puts the handle in a `UIImageComponent` of an entity made with the scene or in `OnAttach` (8s). `ImageRect` is where `UISystem` draws it (not one in a stack or under a clipping panel), `PickPoint` turns a pointer there into a world point with the terrain's height, for `StrategyCamera::Focus` or an order the game quantises |
+| Not built | A render-to-texture minimap, turning with the camera, pings and waypoints, icons other than discs, an engine refresh clock, a component or script ABI block, orders (HS10's) |
+
+### 8v. A custom mouse cursor (HS21)
+
+Command cursors (move, attack, build, blocked) or any picture as the pointer, over the game view. Presentation only: nothing is a component, saved, hashed or read by the simulation, and a game that asks for none is asked nothing.
+
+| | |
+|---|---|
+| What a game calls | `WindowControl::DefineCursor(name, image)`, `UseCursor(name)` ("" is the system's arrow), `SetCursorImage(rgba, width, height, hotX, hotY)`, `SetSoftwareCursor`, `Cursors()` and `CursorPathInForce()`: plain members, no new virtual. The table is `core/MouseCursors.hpp` (at most 64 names and one unnamed image, sides 1..128, hotspot inside; an identical redefinition is no change). `DefineCommandCursors` adds placeholder art for the four commands where a game has none |
+| Size | The screen's content scale, at least 1, rounded to quarters, capped so no side passes 256. A hardware cursor is made at content scale over framebuffer scale (macOS sizes cursors in points), a drawn one at the content scale and placed in screen units; whole factors are exact, others premultiplied bilinear |
+| Which path | `core/CursorDriver.hpp` (`PlanCursor`, pure): off with no cursor, the host holding the pointer (the editor between plays), no focus, a pointer elsewhere, or a mode that shows none (Hidden, Locked); else the hardware cursor, and drawn where there is none, where the platform refused it, or where the game asked. A drawn one hides the system's (a Confined one cannot be hidden: a blank image) |
+| The platform | `src/platform/PointerCursor.hpp`: GLFW's cursor-from-image on the desktop. Android and iOS have none and draw at the last touch. A drawn cursor is ImGui's foreground draw list, over everything, and is in `--screenshot-ui`; a hardware one is in no picture |
+| ImGui | While the game's cursor is in place, `ApplyCursorShapeOwnership` sets `ImGuiConfigFlags_NoMouseCursorChange`, or the backend would write its arrow or caret over it (S9's flag, 6b) |
+| Held by | `test_mousecursors` (table, scaling, plan, driver against a fake platform, `WindowControl`'s members); `tools/verify-cursor-host.sh`, which reads what the X server shows and what the picture holds under Xvfb |
+| Not built | Animated cursors, cursor sets per resolution, the script ABI, an inspector or scene field, per-monitor art, the window icon, a second window |
+
 ### 9. Game runtime and packaging
 
 #### The manifest

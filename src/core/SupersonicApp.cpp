@@ -50,6 +50,7 @@
 #include "core/ViewportInfo.hpp"
 #include "platform/Gamepads.hpp"
 #include "platform/InputPolling.hpp"
+#include "platform/PointerCursor.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/TimeTravelDebugger.hpp"
 #include "core/EcsUtils.hpp"
@@ -118,6 +119,29 @@ void PumpRumble() {
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     Input::PumpRumble(now, sink);
 }
+
+} // namespace
+
+namespace {
+
+// What the custom cursor's driver asks of this build (core/CursorDriver.hpp): the platform for the hardware cursor, the renderer's UI images for a drawn one.
+class AppCursorDevice final : public CursorDevice {
+public:
+    AppCursorDevice(Window& window, UIImageStore& images) : m_window(window), m_images(images) {}
+
+    bool HasHardwareCursors() const override { return PointerCursor::HasHardwareCursors(); }
+    float ContentScale() const override { return PointerCursor::ContentScale(m_window); }
+    float FramebufferScale() const override { return PointerCursor::FramebufferScale(m_window); }
+    uint64_t CreateHardware(const CursorImage& image) override { return PointerCursor::Create(image); }
+    void DestroyHardware(uint64_t cursor) override { PointerCursor::Destroy(cursor); }
+    void ShowHardware(uint64_t cursor) override { PointerCursor::Show(m_window, cursor); }
+    uint64_t CreateTexture(const CursorImage& image) override { return m_images.Create(image.rgba.data(), image.width, image.height); }
+    void DestroyTexture(uint64_t texture) override { m_images.Destroy(texture); }
+
+private:
+    Window& m_window;
+    UIImageStore& m_images;
+};
 
 } // namespace
 
@@ -821,6 +845,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     m_registry.ctx().insert_or_assign<ScreenOverlay*>(&m_screenOverlay);
 
     m_registry.ctx().insert_or_assign<UIImageStore*>(&m_renderer->GetUIImageStore());
+    m_cursorDevice = std::make_unique<AppCursorDevice>(*m_window, m_renderer->GetUIImageStore());
     // And the same store as a function, for UISystem: an image named by PATH (UIImageComponent::path) is asked of this, so UISystem never names the
     // renderer's class (a headless program links UISystem and must not link a Vulkan object), and a suite can publish a fake. The store is the
     // renderer's and outlives every scene load, like the pointer above.
@@ -1000,6 +1025,12 @@ SupersonicApp::~SupersonicApp() {
     m_registry.ctx().erase<RenderScaleControl*>();
     m_registry.ctx().erase<ShadowQualityControl*>();
     m_registry.ctx().erase<SceneDepthControl*>();
+
+    // The custom cursors first, while the window and the renderer's images are still there.
+    if (m_cursorDevice) {
+        m_cursorDriver.Release(*m_cursorDevice);
+        m_cursorDevice.reset();
+    }
 
     // Order matters: the editor frees an ImGui descriptor set, which must
     // happen before ImGui_ImplVulkan_Shutdown runs in ~VulkanRenderer.
@@ -1757,7 +1788,18 @@ void SupersonicApp::Run() {
         // The same assignment every frame for the focus navigation (S14, stage 4): the game's keys and pad buttons are the navigation's while its ring shows. Read from the
         // state the PREVIOUS frame's UI pass left, so the press that first shows the ring is also the game's (Input::SetNavigationCaptureActive).
         Input::SetNavigationCaptureActive(UIInput::NavigationCapturesGameInput(m_registry));
-        InputPolling::ApplyCursorMode(*m_window);
+        // The game's cursor image (HS21), decided before the mode is applied because a drawn one needs the system's pointer hidden. Over the game view only (the
+        // editor's Game panel; the whole window of a packaged game), while the window has focus and the host does not hold the pointer. The window is asked only for a game
+        // that wants a cursor: the answers are round trips on some desktops.
+        {
+            const bool wanted = m_windowControl->Cursors().CurrentImage() != nullptr;
+            const bool vetoed = wanted && (Input::CursorCaptureSuppressed() || !PointerCursor::Focused(*m_window));
+            const bool overGame = wanted && m_editorLayer->IsViewportHovered() && PointerCursor::Hovered(*m_window);
+            const CursorPlan& plan = m_cursorDriver.Update(m_windowControl->Cursors(), vetoed, overGame,
+                                                           vetoed ? CursorMode::Normal : Input::RequestedCursorMode(), *m_cursorDevice);
+            m_windowControl->ReportCursorPath(plan.path);
+        }
+        InputPolling::ApplyCursorMode(*m_window, m_cursorDriver.Plan().hidePointer);
 
 #if SUPERSONIC_WINDOW_GLFW
         const double currentTime = glfwGetTime();
@@ -1993,7 +2035,7 @@ void SupersonicApp::Run() {
 
         // Whose pointer shape this is, before ImGui's backend can write it: NewFrame ends in a write of the cursor mode that, for
         // any mode but a locked pointer, is Normal. While the engine owns the mode (anything but Normal) ImGui is told to leave it.
-        ApplyCursorShapeOwnership(ImGui::GetIO());
+        ApplyCursorShapeOwnership(ImGui::GetIO(), m_cursorDriver.Plan().OwnsShape());
 
         // NewFrame computes WantCaptureMouse/Keyboard for THIS frame, which is
         // what lets the camera know whether the UI owns the input. Running the
@@ -2184,6 +2226,10 @@ void SupersonicApp::Run() {
         // because a scene load clears the registry. The play state is read HERE, after the call that builds the UI, because the
         // editor can press Stop there; it is the live one, which the click discard reads as well as the state the frame began with.
         m_driver.CloseFrameInput(m_playMode.ShouldSimulate());
+        // A cursor the engine draws itself (HS21), over everything the UI put down, at the pointer polled above.
+        if (const auto quad = m_cursorDriver.Quad(Input::MousePosition())) {
+            ImGui::GetForegroundDrawList()->AddImage(static_cast<ImTextureID>(quad->texture), ImVec2(quad->min.x, quad->min.y), ImVec2(quad->max.x, quad->max.y));
+        }
         { SUPERSONIC_PROFILE(ImGuiRender); ImGui::Render(); }
 
         // Again, because the editor may have moved, reparented or created

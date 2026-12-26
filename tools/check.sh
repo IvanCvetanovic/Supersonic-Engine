@@ -47,6 +47,8 @@
 #                                 and the UI font table through the real app (S13: tools/verify-ui-fonts.sh: loaded, built into a real atlas, drawn, a game that lost its fonts stopped),
 #                                 and the decode cache's windowed path (X4: tools/verify-prefetch-host.sh: a level prepared in the window and a level not prepared, the cache's
 #                                 line, and the same last frame, with controls)
+#                                 and the custom cursor through the real app (HS21, Linux: tools/verify-cursor-host.sh: what the X server shows and what the picture holds, hardware
+#                                 and drawn, confined and hidden, with controls)
 #                                 and the app's background loading of environments (S21 A2: tools/verify-background-environment.sh: a watched run keeps what it
 #                                 baked and the next reads it from the cache, a reproducible one keeps nothing, with controls)
 #   tools/check.sh package        the engine's own project packaged by `SupersonicEngine --package` in a scratch copy (S33, tools/verify-package.sh): refusals that write
@@ -911,6 +913,20 @@ check_frames() {
             if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
         *)  return "$code" ;;
     esac
+    # And the custom cursor through the real app (HS21): the image the platform is given, read back from the X server, and the one the engine draws, read from the picture; no
+    # suite can construct the app. X11 only (it reads what the server shows); elsewhere it is the owner's eyes (the local testing queue, BK.HS21).
+    if [ "$(uname -s)" = "Linux" ]; then
+        code=0
+        bash tools/verify-cursor-host.sh --exe "$BUILD_ROOT/release/tests/cursor_host" || code=$?
+        case "$code" in
+            0)  ;;
+            77) echo "frames: the custom cursor is NOT CHECKED (above). This is not a pass."
+                if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
+            *)  return "$code" ;;
+        esac
+    else
+        echo "frames: the custom cursor is NOT CHECKED (Linux only). This is not a pass."
+    fi
     # And the app's one line that loads an HDRI or a reflection probe in a job for a watched run (S21 A2): no suite can construct the app, and every other gate runs it
     # with --hidden or --frames, which draw the environment from the first frame.
     code=0

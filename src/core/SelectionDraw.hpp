@@ -1,0 +1,70 @@
+#pragma once
+
+#include <array>
+#include <functional>
+#include <span>
+
+#include <entt/entt.hpp>
+#include <glm/glm.hpp>
+
+#include "core/Components.hpp"
+#include "core/UICanvas.hpp"
+#include "core/WorldShapes.hpp"
+
+namespace Supersonic {
+
+// The pictures a selection needs (card HS11): rings under units, a line to where one was sent, and the drag rectangle. The colours
+// and sizes are the game's.
+//
+// The world ones are WorldShapes lines: immediate, emitted every frame from a layer's OnUpdate, where a unit's matrix is the pose
+// the frame draws. The HUD marquee is four UIShapeComponent lines the game puts on four entities of its own: nothing here creates
+// an entity. Make those four at the same point on every peer and every replay (authored in the scene, or in OnAttach), never at the
+// first drag: every entity is in the state hash, so one a peer makes later, or never (a headless one), is a hash of its own. Writing
+// the shapes into them changes no hash.
+
+struct SelectionRingStyle {
+    glm::vec4 color{0.2f, 1.0f, 0.3f, 1.0f};
+    float radius{1.0f};   // world units, when no radiusOf is given
+    float lift{0.05f};    // along `up`, so the ring is not inside the ground it lies on
+    glm::vec3 up{0.0f, 1.0f, 0.0f};
+    int segments{32};
+    WorldShapePass pass{WorldShapePass::DepthTested};
+};
+
+struct OrderLineStyle {
+    glm::vec4 color{0.2f, 1.0f, 0.3f, 1.0f};
+    float lift{0.05f};
+    glm::vec3 up{0.0f, 1.0f, 0.0f};
+    float markerRadius{0.35f};   // the ring at the destination; 0 draws none
+    int segments{16};
+    WorldShapePass pass{WorldShapePass::DepthTested};
+};
+
+struct MarqueeStyle {
+    glm::vec4 color{0.4f, 1.0f, 0.5f, 1.0f};
+    float thickness{2.0f};   // screen pixels, whatever the HUD scale
+};
+
+namespace SelectionDraw {
+
+// A ring under each of `entities` (the dead, the switched off and those with no transform are skipped), of `radiusOf(entity)` or
+// style.radius; a radius that is not above 0 draws none.
+void Rings(WorldShapes& shapes, const entt::registry& registry, std::span<const entt::entity> entities,
+           const SelectionRingStyle& style = SelectionRingStyle{}, const std::function<float(entt::entity)>& radiusOf = {});
+
+// A line through `path` (a unit's position, then where it was sent and any waypoints after), with a ring at the last point. Fewer
+// than two points draw nothing.
+void OrderLine(WorldShapes& shapes, std::span<const glm::vec3> path, const OrderLineStyle& style = OrderLineStyle{});
+
+// The screen rectangle between the two corners (clipped to the view) drawn as four overlay lines in the world, just in front of the
+// camera, so it shows over everything without a HUD.
+void Marquee(WorldShapes& shapes, const CameraComponent& camera, const UIRect& view, const glm::vec2& cornerA, const glm::vec2& cornerB,
+             const glm::vec4& color);
+
+// The same rectangle as four HUD lines, placed so that they land on those pixels at the HUD's scale, also under a right-to-left HUD.
+std::array<UIShapeComponent, 4> MarqueeShapes(const entt::registry& registry, const UIRect& view, const glm::vec2& cornerA,
+                                              const glm::vec2& cornerB, const MarqueeStyle& style = MarqueeStyle{});
+
+} // namespace SelectionDraw
+
+} // namespace Supersonic
