@@ -1442,8 +1442,9 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS8: composites | As built: they resume at the running child; `Reactive: true` starts over and abandons it. Other way: reactive by default. | [HS8](2026-11-27-plan/cards/HS8.md) |
 | HS8: who is skipped under a cap | As built: the longest waiting think first, then by id; the rest stay due. A switched-off agent and one whose brain lost a leaf wait without their places in the queue. Other way: a priority a game sets. | [HS8](2026-11-27-plan/cards/HS8.md) |
 | HS8: AI commands | As built: the game passes a vector to `Update` and on to `OrderSystem::Update`; one sequence counter for every AI agent, the player taken from the unit's `OwnerComponent`. Other way: the AI writes the order queues itself. | [HS8](2026-11-27-plan/cards/HS8.md) |
-| HS8: a brain loaded again | As built: its agents start over (no running node, first state), keep blackboard values whose key name and type are unchanged and, where they took the brain's `Period`, take the new one; a checkpoint from the old file is refused. Other way: keep running nodes where the shape did not change. | [HS8](2026-11-27-plan/cards/HS8.md) |
+| HS8: a brain loaded again | As built: its agents start over (no running node, first state), keep blackboard values whose key name and type are unchanged and, where they took the brain's `Period`, take the new one; a checkpoint from the old file restores the world with no agents and logs an error. Other way: keep running nodes where the shape did not change. | [HS8](2026-11-27-plan/cards/HS8.md) |
 | HS8: brain files in a package | As built: a game lists its brain folder in its export preset's `Trees`; no default tree holds `.aibrain`. Other way: `assets/ai` in the default trees. | [HS8](2026-11-27-plan/cards/HS8.md) |
+| HS8: a checkpoint whose brain changed | As built: `SaveGame::Restore` accepts it, as contributors are read after the restore; the AI comes back with no agents and logs an error, and the game adds them again. Other way: refuse the restore before anything changes, which needs a check hook for runtime contributors and cannot check a brain that a scene change loads later. | [HS8](2026-11-27-plan/cards/HS8.md) |
 | HS9: the editor panel | As built: in the first cut (the row asked), read-only but for the "trace" boxes: no breakpoints, stepping or editing of values. Other way: overlay and dump only, or a debugger that pauses and steps. | [HS9](2026-11-27-plan/cards/HS9.md) |
 | HS9: labels | As built: drawn over the picture by the editor from a list of points and strings, so a game without the editor draws its own from `AiDebug::CollectLabels`. Other way: `UITextComponent` entities, which the state hash would then see. | [HS9](2026-11-27-plan/cards/HS9.md) |
 | HS9: who the overlay shows | As built: the watched agents, or every agent of the published worlds when none is watched; labels for watched ones only. Other way: watched only, or a filter by team or selection. | [HS9](2026-11-27-plan/cards/HS9.md) |
@@ -4029,7 +4030,7 @@ Card: [HS8.md](2026-11-27-plan/cards/HS8.md). Nothing in the engine calls the ne
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HS8.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_ai`, `test_orders`, `test_spatialgrid` | No warning, 0 failures; `test_ai` about 12,255 checks (floor 12,200). A failing pin (`kAiPin`) is a finding to record, not a value to re-pin |
+| [ ] | PC | agent | BK.HS8.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_ai`, `test_orders`, `test_spatialgrid` | No warning, 0 failures; `test_ai` about 12,380 checks (floor 12,200). A failing pin (`kAiPin`) is a finding to record, not a value to re-pin |
 | [ ] | a laptop, then the other | agent | BK.HS8.02: a Release build on each, `test_ai` | 0 failures on both, the pin included |
 
 #### HS9, AI debugging (branch `cloud/bk-ai`)

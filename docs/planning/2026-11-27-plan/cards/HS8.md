@@ -120,6 +120,8 @@ The design above, points 1 to 9, with no new component, no tick step, no plugin 
 - **No running-node stack.** The row asks for a status array plus a stack of depth 16. The stack is implicit: each composite remembers its running child (design point 5), so nothing can disagree with it. The depth limit of 16 is kept, on the file.
 - **The long run compares bytes, not the hash.** Every 500 ticks of the 50,000 the state's bytes and every unit's position to the bit are compared (twice, and with the entities made backwards), then folded into the pin. The hash is the same walk as the bytes, and `test_ai` holds that a byte the bytes carry moves it.
 - **The contributor's name is the game's** (`RegisterContributor(name)`), as `FormationStore`'s is, not a fixed `Ai`.
+- **A changed brain refuses `Decode`, not the restore.** Design point 9's refusal holds for the bytes. `SaveGame::Restore` checks only that the contributor is registered, so such a checkpoint is restored with no agents and an error in the log. A review found the docs saying the checkpoint was refused.
+- **A period remembers where it came from.** An agent added with period 0 takes a reloaded brain's `Period`; one given its own keeps it (the top bit of the encoded period word). A review found the old period kept.
 
 ### Seen to fail first, and controls
 
@@ -138,7 +140,7 @@ The suite's own controls: a brain with one node type swapped gives another trace
 
 ### Owner decisions
 
-Nine, in the second table of section 5 of the [local testing queue](../../2026-12-05-local-testing-queue.md): the leaves (native C++ only, so no ABI minor is taken and 14.22 is free), text assets with no editor, what a leaf may reach (no user pointer), AI kept out of gameplay saves, composites resuming by default, the cap's order, how commands are issued, what a reload keeps, and the package trees.
+Ten, in the second table of section 5 of the [local testing queue](../../2026-12-05-local-testing-queue.md): the leaves (native C++ only, so no ABI minor is taken and 14.22 is free), text assets with no editor, what a leaf may reach (no user pointer), AI kept out of gameplay saves, composites resuming by default, the cap's order, how commands are issued, what a reload keeps, and the package trees.
 
 ### Left
 

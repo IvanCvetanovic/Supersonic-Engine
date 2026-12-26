@@ -814,11 +814,10 @@ bool AiWorld::RegisterContributor(const std::string& name) {
         },
         [name](entt::registry& registry, const std::string& bytes) {
             AiWorld* world = publishedWorld(registry, name);
-            if (bytes.empty()) {
-                if (world != nullptr) world->Clear();
-                return true;
-            }
-            return world != nullptr && world->Decode(bytes);
+            if (world != nullptr && !bytes.empty() && world->Decode(bytes)) return true;
+            // Nothing held, or brains that are not this run's. The restored world is in place by now, so no agent of the run it replaced stays beside it.
+            if (world != nullptr) world->Clear();
+            return bytes.empty();
         });
     return true;
 }

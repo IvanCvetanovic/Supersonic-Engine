@@ -207,6 +207,8 @@ public:
     static void Publish(entt::registry& registry, const std::string& name, AiWorld* world);
     // Registers the state hash and runtime checkpoint contributor `name`, which fold and keep the world published under it. False for a
     // name already registered. A game that replaces its scene calls Clear.
+    // A Runtime checkpoint is read in the first tick after its restore, so SaveGame::Restore accepts one whose brains are not this run's (Decode): the
+    // world is then left with no agents and the failure is logged.
     static bool RegisterContributor(const std::string& name);
 
 private:

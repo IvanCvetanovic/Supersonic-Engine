@@ -1439,6 +1439,7 @@ struct AiGame {
     uint64_t thoughts{0};
     uint64_t issued{0};
     bool addBackwards{false};
+    bool keepsOnSceneChange{false};   // a layer that does not Clear when the scene is replaced
 
     explicit AiGame(int rest = 40) {
         registerGameLeaves(leaves);
@@ -1497,7 +1498,9 @@ struct AiLayer final : EngineLayer {
     const char* Name() const override { return "Ai"; }
     void OnAttach(entt::registry& registry) override { AiWorld::Publish(registry, "game.ai", game->world.get()); }
     void OnDetach(entt::registry& registry) override { AiWorld::Publish(registry, "game.ai", nullptr); }
-    void OnSceneChanged(entt::registry&) override { game->world->Clear(); }
+    void OnSceneChanged(entt::registry&) override {
+        if (!game->keepsOnSceneChange) game->world->Clear();
+    }
     void OnFixedUpdate(entt::registry& registry, float) override {
         const auto* clock = registry.ctx().find<const SimulationClock>();
         if (clock != nullptr && clock->tick == 1) {
@@ -1617,6 +1620,42 @@ void testACheckpointResumesTheAgents() {
         const Trail after = runGame(start, root / "gameplay", saveAt, 150, sg::SnapshotMode::Gameplay, true);
         CHECK_MSG(differing(before, after, 1) > 0, label + ": the Gameplay control brought the agents back");
     }
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    StateHash::ClearContributors();
+    RuntimeState::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+}
+
+// SaveGame::Restore does not read what a contributor wrote: a checkpoint whose brain has another content now is accepted, and the load, in the first tick after it,
+// leaves no agents. None of the run it replaced stays beside the restored world, whatever the layer does on a scene change.
+void testACheckpointOfAChangedBrainLeavesNoAgents() {
+    StateHash::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+    RuntimeState::ClearContributors();
+    CHECK(AiWorld::RegisterContributor("game.ai"));
+    const std::filesystem::path root = scratch("changedbrain");
+    const std::filesystem::path world = root / "world.scene";
+    const std::filesystem::path start = root / "start.scene";
+    writeScenes(world, start);
+    runGame(world, root / "slot", 45, 0, sg::SnapshotMode::Runtime, false);
+    restProcess();
+    {
+        AiGame game(41);   // the soldier brain rests longer: another fingerprint
+        game.keepsOnSceneChange = true;
+        SimulationHost host(headlessOptions(world));
+        host.PushLayer(std::make_unique<AiLayer>(game));
+        host.RunFrames(10);
+        CHECK(game.world->Size() == 16);
+        sg::RestoreOptions options;
+        options.mode = sg::SnapshotMode::Runtime;
+        options.recover = false;
+        const sg::RestoreResult restored = sg::Restore(host.Registry(), root / "slot", "checkpoint", options);
+        CHECK_MSG(restored.queued, restored.error);
+        host.RunFrames(2);   // the slot's world, then the contributors at the head of the next frame
+        CHECK_MSG(game.world->Size() == 0, std::to_string(game.world->Size()) + " agents of the run before the restore are left");
+    }
+    restProcess();
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
     StateHash::ClearContributors();
@@ -1785,6 +1824,7 @@ static void runTests() {
     testBytesThatAreNotOursChangeNothing();
     testTheStateHashHoldsTheAgents();
     testACheckpointResumesTheAgents();
+    testACheckpointOfAChangedBrainLeavesNoAgents();
     testARunReplays();
     testALongRunIsTheSameRun();
 }
