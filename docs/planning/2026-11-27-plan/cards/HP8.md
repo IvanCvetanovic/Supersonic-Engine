@@ -65,7 +65,7 @@ Design points 1 to 8 with the differences below. A registry with no ragdoll and 
 - A motion root (a parentless joint whose only child branches) gets no body, found on a rig whose root sits between the feet.
 - A limit the spawn pose already breaks is widened to it.
 - A scene switch keeps the bodies of a kept character by adding them to the kept set, not by rewriting references: entity handles are stable through a switch.
-- A scene file holds a marker (`"RagdollBody"`) on each body; a body loaded without its owner (a Gameplay slot) is destroyed on the first tick.
+- A scene file holds a marker (`"RagdollBody"`) on each body; a body loaded without its owner (a Gameplay slot) is destroyed as it is loaded, before any physics step, and a Gameplay slot writes a ragdolled character with its animator playing as it did before (the joined review; before it, both waited for the first tick and the animator came back stopped).
 - The pose pass poses a ragdolled entity with or without an animator, in its own pass.
 - A character that is switched off has its ragdoll frozen at the next tick, so its bodies do not go on falling unseen.
 

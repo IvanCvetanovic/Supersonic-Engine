@@ -17,6 +17,7 @@
 #include "core/EnvironmentSettings.hpp"
 #include "core/GlobalState.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/SolverSettingsFields.hpp"
 #include "core/RandomService.hpp"
 #include "core/SimulationClock.hpp"
@@ -26,6 +27,7 @@
 #include "core/SceneMembership.hpp"
 #include "core/VisionSystem.hpp"
 #include "core/SceneSwitch.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -597,6 +599,16 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
 // PersistOnLoadComponent, and what hangs from them, stay, and the rest of the registry is destroyed one entity at a time instead of cleared. Every other caller
 // - a snapshot restore (undo, redo, Play, Stop), a New scene, a plain load - is a Replace, which is the function as it was and ignores the tag. A Switch of a
 // registry in which nothing carries the tag is a Replace too.
+// A ragdoll's body read from a scene, with no checkpoint to say whose it was, goes at once and not at the first tick: one physics step among its character's colliders, with none of the
+// collision exceptions, would throw the character off (HP8).
+void dropOwnerlessBones(entt::registry& registry, const std::vector<entt::entity>& created) {
+    std::vector<entt::entity> bones;
+    for (const entt::entity entity : created) {
+        if (registry.all_of<RagdollBoneComponent>(entity)) bones.push_back(entity);
+    }
+    if (!bones.empty()) TransformSystem::DestroySubtrees(registry, bones);
+}
+
 SerializationResult applyScene(entt::registry& registry, const Json::Value& root,
                                const std::string& source, LoadMode mode = LoadMode::Replace, const RuntimeState::Block* runtime = nullptr) {
     const Json::Array& entities = root["Entities"].AsArray();
@@ -721,6 +733,7 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
         SceneSwitch::WarnAboutCopies(registry, plan, created);
         SceneSwitch::CutKept(registry, plan);
     }
+    if (runtime == nullptr) dropOwnerlessBones(registry, created);
 
     // Everything the scene asked for that no asset answers to, in one line
     // rather than one per reference.
@@ -1000,6 +1013,7 @@ SerializationResult SceneSerializer::DeserializeAdditiveFromString(entt::registr
         SUPERSONIC_LOG_INFO("SceneMembership") << renumbered.size() << (renumbered.size() == 1 ? " entity of " : " entities of ") << source
                                                << " were renumbered, because an id they ask for is held (or still named) by an entity that was already there; the references follow." << std::endl;
     }
+    dropOwnerlessBones(registry, created);
 
     AssetDatabase::Instance().ReportUnresolved();
 

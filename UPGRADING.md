@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A Gameplay slot leaves nothing of a ragdoll behind (HP8 with S20)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour
+Changed:    A body a ragdoll made, read from a scene or slot without a checkpoint, is destroyed as it is loaded. Before, it lived for one physics step with no collision exceptions, which threw a dynamic character with a collider off its place. A Gameplay slot also writes a ragdolled character with `AnimatorComponent::playing` as it was before the ragdoll, so the character comes back animating, as `RagdollSystem::Deactivate` would leave it; before it came back stopped. The world that writes is not changed.
+Affects:    A game with ragdolls and save slots. A game that keeps a dead character from animating after a restore sets it from its own saved state (or uses a Runtime checkpoint, which carries the ragdoll).
+To do:      Nothing, unless you relied on the character coming back stopped.
+Fallout:    slots written from now differ in the animator's `Playing` of a ragdolled character.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_ragdoll` (a dynamic character with a capsule, standing and limp, restored: not moved, at rest, animating, no bodies; the writer's world unchanged), `test_savegame`, `test_checkpoint`.
+
 ### A shot past a compound's sensor part still hits its body (HP12 with HP1)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    A projectile with `hitTriggers` that passes a trigger part of a compound collider, entering it or starting inside it, leaves the rest of the entity to be met. Before, the whole compound counted as passed, so the shot went through its solid parts too. A passed solid part still passes the whole body.

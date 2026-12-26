@@ -1,10 +1,12 @@
 #include "core/SaveGame.hpp"
 
 #include "core/AssetVersion.hpp"
+#include "core/Components.hpp"
 #include "core/EntityListCodec.hpp"
 #include "core/FiniteNumbers.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/JsonWriter.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/RuntimeState.hpp"
 #include "core/SceneManager.hpp"
 #include "core/SceneSerializer.hpp"
@@ -21,6 +23,7 @@
 #include <exception>
 #include <limits>
 #include <new>
+#include <optional>
 #include <queue>
 #include <string>
 #include <thread>
@@ -706,6 +709,33 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
     return result;
 }
 
+namespace {
+
+// A Gameplay slot takes no ragdoll along (HP8), so a ragdolled character is written as Deactivate would leave it, its animator playing as it did before. Put back when the text is made.
+class AnimatorsAsIfLetGo {
+public:
+    explicit AnimatorsAsIfLetGo(entt::registry& registry) : m_registry(registry) {
+        const auto* states = std::as_const(registry).storage<RagdollStateComponent>();
+        if (states == nullptr || states->empty()) return;
+        for (auto [character, state, animator] : registry.view<const RagdollStateComponent, AnimatorComponent>().each()) {
+            if (animator.playing == state.wasPlaying) continue;
+            m_changed.emplace_back(character, animator.playing);
+            animator.playing = state.wasPlaying;
+        }
+    }
+    ~AnimatorsAsIfLetGo() {
+        for (const auto& [character, playing] : m_changed) m_registry.get<AnimatorComponent>(character).playing = playing;
+    }
+    AnimatorsAsIfLetGo(const AnimatorsAsIfLetGo&) = delete;
+    AnimatorsAsIfLetGo& operator=(const AnimatorsAsIfLetGo&) = delete;
+
+private:
+    entt::registry& m_registry;
+    std::vector<std::pair<entt::entity, bool>> m_changed;
+};
+
+} // namespace
+
 WriteResult Write(const fs::path& folder, const std::string& slot, entt::registry& registry, const WriteOptions& options) {
     WriteResult result;
     try {
@@ -725,6 +755,8 @@ WriteResult Write(const fs::path& folder, const std::string& slot, entt::registr
         std::string runtimeText;
         {
             InterpolationSystem::WorldPoseScope world(registry);
+            std::optional<AnimatorsAsIfLetGo> letGo;
+            if (options.mode == SnapshotMode::Gameplay) letGo.emplace(registry);
             if (options.mode == SnapshotMode::Runtime) {
                 // The block and the scene are taken from the same world, and a refusal leaves the old file as it was.
                 runtimeText = RuntimeState::Capture(registry, why);

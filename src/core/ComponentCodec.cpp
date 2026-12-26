@@ -1371,7 +1371,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
 
     if (registry.all_of<RagdollBoneComponent>(entity)) {
         // A body a ragdoll made (HP8). A marker: whose it is travels only in a Runtime checkpoint, so a body loaded from a scene has no owner and is
-        // destroyed on the first tick.
+        // destroyed as it is loaded (SceneSerializer).
         out << indent << "\"RagdollBody\": true,\n";
     }
 

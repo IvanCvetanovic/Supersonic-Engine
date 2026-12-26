@@ -1331,6 +1331,60 @@ void testARuntimeSlotCarriesARagdoll() {
     restProcess();
 }
 
+// A Gameplay slot takes no ragdoll along (HP8 with S20): the character comes back where it was saved, moving again, and no bone is ever in the world with it.
+void testAGameplaySlotLeavesNothingOfARagdoll() {
+    const fs::path folder = scratch("plainslot");
+    entt::registry stage;
+    CHECK(SceneSerializer::Deserialize(stage, writeStage(folder).string()).ok);
+    const entt::entity built = tagged(stage, "person");
+    auto& collider = stage.emplace<CapsuleColliderComponent>(built);
+    collider.radius = 0.35f;
+    collider.height = 1.8f;
+    collider.center = glm::vec3(0.0f, 0.9f, 0.0f);
+    stage.emplace<RigidBodyComponent>(built).useGravity = false;
+    stage.emplace<AnimatorComponent>(built).simulated = true;
+    const fs::path scene = folder / "body.scene";
+    std::ofstream(scene, std::ios::binary) << SceneSerializer::SerializeSnapshot(stage);
+
+    for (const bool limp : {false, true}) {
+        glm::vec3 savedAt(0.0f);
+        {
+            restProcess();
+            SimulationHost host(headlessOptions(scene));
+            insertRig(host.Registry());
+            host.RunFrames(2);
+            const entt::entity character = tagged(host.Registry(), "person");
+            if (limp) CHECK(RagdollSystem::Activate(host.Registry(), character));
+            CHECK_EQ(host.Registry().get<AnimatorComponent>(character).playing, !limp);
+            host.RunFrames(2);
+            savedAt = host.Registry().get<TransformComponent>(character).position;
+            sg::WriteOptions options;
+            options.slot.name = "plain";
+            options.slot.savedAt = 1798000000.0;
+            CHECK(sg::Write(folder, "plain", host.Registry(), options).ok);
+            // Writing changes nothing in the world that wrote.
+            CHECK_EQ(host.Registry().get<AnimatorComponent>(character).playing, !limp);
+            CHECK_EQ(RagdollSystem::IsRagdoll(host.Registry(), character), limp);
+        }
+        restProcess();
+        SimulationHost host(headlessOptions(scene));
+        insertRig(host.Registry());
+        sg::RestoreOptions options;
+        options.recover = false;
+        CHECK(sg::Restore(host.Registry(), folder, "plain", options).queued);
+        host.RunFrames(60);
+        const entt::entity character = tagged(host.Registry(), "person");
+        CHECK(character != entt::null && !RagdollSystem::IsRagdoll(host.Registry(), character));
+        CHECK_EQ(RagdollSystem::BodyCount(host.Registry()), 0u);
+        const glm::vec3 at = host.Registry().get<TransformComponent>(character).position;
+        const float moved = glm::length(at - savedAt);
+        const float speed = glm::length(host.Registry().get<RigidBodyComponent>(character).velocity);
+        CHECK_MSG(moved < 1.0e-4f && speed < 1.0e-4f, std::string(limp ? "limp: " : "standing: ") + "moved " + std::to_string(moved) + ", at speed " + std::to_string(speed));
+        CHECK_MSG(host.Registry().get<AnimatorComponent>(character).playing, limp ? "limp: the animator is left stopped" : "standing: the animator is left stopped");
+    }
+    restProcess();
+}
+
 void testTheHashSeesTheRagdoll() {
     Town town;
     found(town);
@@ -1961,6 +2015,7 @@ static void runTests() {
     testLimbsDoNotCollideAndACharacterThatGoesTakesItsBodies();
     testASwitchedOffCharactersRagdollIsFrozen();
     testARuntimeSlotCarriesARagdoll();
+    testAGameplaySlotLeavesNothingOfARagdoll();
     testTheHashSeesTheRagdoll();
     testTheCodecCarriesARagdollComponent();
     testASwitchKeepsAPersistedRagdollsBodies();
