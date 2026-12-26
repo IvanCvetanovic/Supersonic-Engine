@@ -5,6 +5,7 @@
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
+#include "core/HitboxSystem.hpp"
 #include "core/Joints.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/Activation.hpp"
@@ -19,6 +20,7 @@
 #include "core/Skeleton.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/ProjectileSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/AssetRefs.hpp"
 #include "core/Input.hpp"
@@ -1705,6 +1707,117 @@ std::size_t pictureOf(InspectorPanel& panel, entt::registry& registry, entt::ent
     return vertices;
 }
 
+// ---- a corpse and what shoots at it (HP1, HP7 with HP8) ---------------------------------------------------------------------------------------------
+
+// Hit zones for the humanoid's bones and a head that is worth four.
+void zoneTheHumanoid(Town& town, entt::entity character) {
+    auto& animator = town.registry.get<AnimatorComponent>(character);
+    animator.simulated = true;
+    auto& set = town.registry.emplace<HitboxSetComponent>(character);
+    set.hitboxes = HitboxSystem::GenerateFromSkeleton(town.skeleton);
+    Hitbox head;
+    head.joint = "head";
+    head.shape = HitboxShape::Sphere;
+    head.offset = glm::vec3(0.0f, 0.06f, 0.0f);
+    head.radius = 0.13f;
+    head.group = 1;
+    head.damage = 4.0f;
+    set.hitboxes.push_back(head);
+    SimAnimationSystem::Tick(town.registry, kStep);
+}
+
+// One shot fired and moved by one tick; what it met.
+std::vector<ProjectileHit> shoot(Town& town, const glm::vec3& from, const glm::vec3& velocity, std::uint32_t pierce, entt::entity owner = entt::null,
+                                 float pushMass = 0.0f) {
+    const entt::entity bullet = town.registry.create();
+    town.registry.emplace<TransformComponent>(bullet, from);
+    auto& projectile = town.registry.emplace<ProjectileComponent>(bullet);
+    projectile.velocity = velocity;
+    projectile.gravityScale = 0.0f;
+    projectile.radius = 0.01f;
+    projectile.hitHitboxes = true;
+    projectile.pierceCount = pierce;
+    projectile.pushMass = pushMass;
+    if (owner != entt::null) projectile.owner.id = EntityIds::Assign(town.registry, owner);
+    ProjectileSystem::Update(town.registry, kStep);
+    const std::vector<ProjectileHit> hits = ProjectileSystem::Hits(town.registry);
+    town.registry.destroy(bullet);
+    return hits;
+}
+
+void testAZonedCorpseIsHitThroughItsZones() {
+    for (const bool limp : {false, true}) {
+        Town town;
+        found(town);
+        const entt::entity character = person(town, glm::vec3(0.0f));
+        zoneTheHumanoid(town, character);
+        if (limp) CHECK(RagdollSystem::Activate(town.registry, character));
+        const std::string how = limp ? "limp" : "CONTROL, standing";
+        const std::vector<ProjectileHit> hits = shoot(town, glm::vec3(0.0f, 1.82f, 3.0f), glm::vec3(0.0f, 0.0f, -300.0f), 0);
+        CHECK_MSG(hits.size() == 1, how + ": one hit on the head, " + std::to_string(hits.size()));
+        if (hits.empty()) continue;
+        CHECK_MSG(hits[0].other == character, how + ": the character, not one of its bones");
+        CHECK_MSG(hits[0].hitbox != kNoHitbox && hits[0].group == 1 && hits[0].damage == 4.0f, how + ": the head zone's group and damage");
+
+        // Over the whole figure: whatever a shot meets on it is a zone of the character, never one of the bones its zones stand in for.
+        int zones = 0;
+        int bones = 0;
+        for (float x = -0.3f; x <= 0.301f; x += 0.05f) {
+            for (float y = 0.2f; y <= 1.9f; y += 0.05f) {
+                for (const ProjectileHit& hit : shoot(town, glm::vec3(x, y, 3.0f), glm::vec3(0.0f, 0.0f, -300.0f), 0)) {
+                    if (hit.other == character) ++zones;
+                    else if (town.registry.all_of<RagdollBoneComponent>(hit.other)) ++bones;
+                }
+            }
+        }
+        CHECK_MSG(zones > 20, how + ": CONTROL: the zones are hit: " + std::to_string(zones));
+        CHECK_MSG(bones == 0, how + ": and no bone: " + std::to_string(bones));
+    }
+}
+
+// A round with a weight pushes what it hits: a zone of a ragdoll pushes the bone there.
+void testAShotPushesAZonedCorpse() {
+    Town town;
+    found(town);
+    const entt::entity character = person(town, glm::vec3(0.0f));
+    zoneTheHumanoid(town, character);
+    CHECK(RagdollSystem::Activate(town.registry, character));
+    const entt::entity head = bodyOf(town, character, 4);  // the head's joint
+    const entt::entity chest = bodyOf(town, character, 2);
+    CHECK(head != entt::null && chest != entt::null);
+    if (head == entt::null || chest == entt::null) return;
+    const std::vector<ProjectileHit> hits = shoot(town, glm::vec3(0.0f, 1.82f, 3.0f), glm::vec3(0.0f, 0.0f, -300.0f), 0, entt::null, 0.05f);
+    CHECK_EQ(hits.size(), 1u);
+    CHECK_MSG(town.registry.get<RigidBodyComponent>(head).velocity.z < -0.5f,
+              "the head is knocked back: " + std::to_string(town.registry.get<RigidBodyComponent>(head).velocity.z));
+    CHECK_MSG(town.registry.get<RigidBodyComponent>(chest).velocity.z == 0.0f, "and the chest, which was not there, is not");
+}
+
+void testACorpseIsOneTargetAndItsOwnersNeverOne() {
+    const auto along = [](bool own, std::uint32_t pierce) {
+        Town town;
+        found(town);
+        const entt::entity character = person(town, glm::vec3(0.0f));
+        CHECK(RagdollSystem::Activate(town.registry, character));
+        const entt::entity wall = town.registry.create();
+        town.registry.emplace<TransformComponent>(wall, glm::vec3(-3.0f, 1.0f, 0.0f));
+        town.registry.emplace<BoxColliderComponent>(wall).size = glm::vec3(0.2f, 3.0f, 3.0f);
+        town.registry.emplace<TagComponent>(wall).tag = "wall";
+        // Along the arms, which stick out along x: through five bones.
+        const std::vector<ProjectileHit> hits = shoot(town, glm::vec3(3.0f, 1.55f, 0.0f), glm::vec3(-400.0f, 0.0f, 0.0f), pierce, own ? character : entt::null);
+        std::vector<std::string> met;
+        for (const ProjectileHit& hit : hits) met.push_back(town.registry.all_of<RagdollBoneComponent>(hit.other) ? "bone" : "wall");
+        return met;
+    };
+    const std::vector<std::string> pierced = along(false, 1);
+    CHECK_MSG((pierced == std::vector<std::string>{"bone", "wall"}), "one pierce for the corpse, then the wall: " + std::to_string(pierced.size()) +
+                                                                        (pierced.size() > 1 ? " " + pierced[0] + " " + pierced[1] : ""));
+    const std::vector<std::string> own = along(true, 0);
+    CHECK_MSG((own == std::vector<std::string>{"wall"}), "the shooter's own corpse is not in the way: " + (own.empty() ? std::string("nothing") : own[0]));
+    const std::vector<std::string> stopped = along(false, 0);
+    CHECK_MSG((stopped == std::vector<std::string>{"bone"}), "CONTROL: another's stops the shot");
+}
+
 // A follow rig with collision (HU18) on a character that falls limp: the bones are the character's own body, not a wall that pushes the camera in. A target that only
 // hangs from the character (a head) is the same, and anything else still is a wall.
 void testAFollowCameraIsNotPushedInByTheCorpse() {
@@ -1827,6 +1940,9 @@ static void runTests() {
     testAGeneratedDefinitionCanBeWrittenOnce();
     testTheInspectorShowsARagdollAndAFrameChangesNothing();
     testAFollowCameraIsNotPushedInByTheCorpse();
+    testAZonedCorpseIsHitThroughItsZones();
+    testAShotPushesAZonedCorpse();
+    testACorpseIsOneTargetAndItsOwnersNeverOne();
 }
 
 TEST_MAIN("test_ragdoll", 595)

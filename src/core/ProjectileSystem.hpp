@@ -42,7 +42,8 @@ struct ProjectileComponent {
     bool hitTriggers{false};             // triggers are targets too; nothing reflects off one, and one the shot started inside is gone through with no pierce spent
     float pushMass{0.0f};                // kilograms; > 0 and a dynamic body it hits is given an impulse of pushMass x the approach speed, into the body
     // HP7: meet the HIT ZONES of a character that has them (core/HitboxSystem.hpp) instead of its collider, and say which. Swept against the zones as
-    // the last tick's pose and this tick's transforms leave them. A character with no zone this projectile's layerMask sees keeps its collider.
+    // the last tick's pose and this tick's transforms leave them. A character with no zone this projectile's layerMask sees keeps its collider. A ragdoll's bodies
+    // (HP8) are their character in all of this: refused where its collider is, the owner's too, and one target however many bones a shot crosses.
     bool hitHitboxes{false};
 
     // ---- running state: not scene data (Stop, load and undo make it new), hashed, carried by a checkpoint ----

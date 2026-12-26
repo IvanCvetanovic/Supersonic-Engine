@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A projectile takes a ragdoll for its character (HP1 and HP7 with HP8)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour
+Changed:    A ragdoll's bodies are part of their character to a projectile. A character with hit zones is met through them alone while it lies limp too: its bones are refused, a zone hit names the character with its group and damage, and its `pushMass` pushes the bone nearest the point. A ragdoll is one target: one pierce, however many bones the path crosses. The shooter's own corpse is not in the way. Before, the bones stood beside the zones (a hit on one had no zone and damage 1), each bone cost a pierce, and a shot could stop in its owner's corpse.
+Affects:    A game with ragdolls and projectiles: `ProjectileHit::other` for a zoned corpse is the character, not the bone. A character without zones is still met bone by bone, the hit naming the bone (`RagdollBoneComponent::owner` says whose).
+To do:      A game that read the bone from a hit on a zoned character reads the zone (`hitbox`, `group`) instead. `PhysicsSystem::Raycast` still sees the bones.
+Fallout:    replays of a game that shot a ragdoll may differ.
+Migrator:   none.
+Switch:     none; leave `HitHitboxes` off to meet the bones.
+Verified:   `test_ragdoll` (every shot over a limp zoned figure meets a zone or nothing, the zone's group and damage, the push on the head bone, one pierce then the wall behind, the owner's corpse passed), `test_projectiles`, `test_hitboxes`.
+
 ### A camera rig is not pushed in by its target's ragdoll (HU18 with HP8)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    The push-in of a follow, orbit or RTS rig with `collision` on passes through the ragdoll bodies of its target, of the character the target is part of and of anything the target hangs from, as it already passed through their colliders. Before, the bodies of a character that fell limp counted as walls and pulled the camera inside the corpse.

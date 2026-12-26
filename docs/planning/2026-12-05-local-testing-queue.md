@@ -1514,6 +1514,7 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP3: portals and mirrors | As built: not built (they need an oblique near plane and a mirrored frustum); the backlog row asks whether they are wanted. | [HP3.md](2026-11-27-plan/cards/HP3.md) |
 | HP12: a solid part touching after a trigger one of the same entity | As built: a `Stay` with `isTrigger` false, not a new `Enter` (one event per pair, so no `Exit` would match a second `Enter`). Other way: report a new `Enter`, or one event per pair and trigger flag. | [HP12](2026-11-27-plan/cards/HP12.md) |
 | HP2: a primary camera that does not clear colour | As built: it gives way to a primary camera that does, whatever their priorities, and is the main one only when there is none. Other way: priority alone, with the view-model author told to clear `IsPrimary`. | [HP2.md](2026-11-27-plan/cards/HP2.md) |
+| HP1 and HP7 with HP8: what a projectile meets on a ragdoll | As built: the ragdoll is one target, passed and owned as its character; a character with zones is met through them alone (its bones are refused, so a shot through a gap passes) and a zone hit with a `pushMass` pushes the bone nearest the point. A character without zones is met bone by bone, the hit naming the bone. Other way: bones stay solid behind the zones, so a shot through a gap still stops in the corpse, with no group and damage 1. | [HP8](2026-11-27-plan/cards/HP8.md), [HP7](2026-11-27-plan/cards/HP7.md) |
 
 ## 6. What the cloud already ran
 

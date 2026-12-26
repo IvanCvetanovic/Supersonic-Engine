@@ -12,6 +12,7 @@
 #include "core/MeshContacts.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/TransformSystem.hpp"
 
@@ -63,12 +64,27 @@ bool sameSurface(const entt::registry& registry, uint32_t passed, const ShapeCas
     return MeshCollision::ContinuesSheet(placed, passed, hit.part, hit.point, 2.0f * radius + 0.01f);
 }
 
+// The character a ragdoll's bone is a part of (HP8), or the entity itself. A projectile takes a ragdoll for its character: refused where the character's collider is
+// (zones, the owner), and passed as one thing.
+entt::entity wholeOf(const entt::registry& registry, entt::entity entity) {
+    const auto* bone = registry.try_get<RagdollBoneComponent>(entity);
+    return bone != nullptr && registry.valid(bone->owner) ? bone->owner : entity;
+}
+
+// What a pierced hit leaves in `passed`: the character for one of its bones, which has no part of its own.
+ProjectileComponent::Passed passedAs(const entt::registry& registry, const ShapeCastHit& hit) {
+    const entt::entity whole = wholeOf(registry, hit.entity);
+    return {whole, whole == hit.entity ? hit.part : kNoPart};
+}
+
 bool acceptHit(void* user, const ShapeCastHit& hit) {
     const Refusal& refusal = *static_cast<const Refusal*>(user);
-    if (refusal.zoned != nullptr && std::find(refusal.zoned->begin(), refusal.zoned->end(), hit.entity) != refusal.zoned->end()) return false;
+    const entt::entity whole = wholeOf(*refusal.registry, hit.entity);
+    if (refusal.zoned != nullptr && std::find(refusal.zoned->begin(), refusal.zoned->end(), whole) != refusal.zoned->end()) return false;
     if (TransformSystem::IsDescendantOf(*refusal.registry, hit.entity, refusal.self)) return false;
-    if (refusal.owner != entt::null && TransformSystem::IsDescendantOf(*refusal.registry, hit.entity, refusal.owner)) return false;
+    if (refusal.owner != entt::null && TransformSystem::IsDescendantOf(*refusal.registry, whole, refusal.owner)) return false;
     for (const ProjectileComponent::Passed& past : *refusal.passed) {
+        if (whole != hit.entity && past.entity == whole) return false;
         // What was passed as one thing is passed whole: a zone records no part (HP7), so a zoned character that loses its zones later is not met again on
         // the triangles of its mesh collider either (HP11).
         // A compound collider (HP12) is one body: what was passed once is passed whole, its other parts too.
@@ -206,6 +222,23 @@ ZoneHit firstZone(const std::vector<HitShape>& zones, const glm::vec3& from, con
     return best;
 }
 
+// What a zone hit pushes: the character, or while it is a ragdoll the bone nearest the point (the rule of RagdollActivation::impulsePoint), its zones standing in for
+// its bones. Among equals the one EntityIds::Before calls first.
+entt::entity pushedBy(const entt::registry& registry, entt::entity character, const glm::vec3& point) {
+    entt::entity nearest = character;
+    float best = 0.0f;
+    for (const auto [body, bone, transform] : registry.view<const RagdollBoneComponent, const TransformComponent>().each()) {
+        if (bone.owner != character) continue;
+        const glm::vec3 away = transform.position - point;
+        const float distance = glm::dot(away, away);
+        if (nearest == character || distance < best || (distance == best && EntityIds::Before(registry, body, nearest))) {
+            nearest = body;
+            best = distance;
+        }
+    }
+    return nearest;
+}
+
 void queueDestroy(entt::registry& registry, entt::entity entity) {
     ScriptEngine::PendingCommands* queue = registry.ctx().find<ScriptEngine::PendingCommands>();
     if (queue == nullptr) queue = &registry.ctx().emplace<ScriptEngine::PendingCommands>();
@@ -305,11 +338,11 @@ void moveOne(entt::registry& registry, entt::entity self, const glm::vec3& gravi
 
         // A trigger is no surface. One the shot started inside (a zone round a muzzle or a target) is told of and gone through, spending nothing; nothing reflects off one.
         if (hit.isTrigger && hit.startsOverlapping) {
-            p.passed.push_back({hit.entity, hit.part});
+            p.passed.push_back(passedAs(registry, hit));
             record.outcome = ProjectileOutcome::Pierced;
         } else if (p.pierced < p.pierceCount) {
             ++p.pierced;
-            p.passed.push_back({hit.entity, hit.part});
+            p.passed.push_back(passedAs(registry, hit));
             record.outcome = ProjectileOutcome::Pierced;
             position = at;
             consumed = when;
@@ -330,7 +363,8 @@ void moveOne(entt::registry& registry, entt::entity self, const glm::vec3& gravi
         hits.push_back(record);
 
         if (p.pushMass > 0.0f && std::isfinite(p.pushMass) && into > 0.0f && !hit.isTrigger) {
-            PhysicsSystem::AddImpulseAtPoint(registry, hit.entity, -hit.normal * (into * p.pushMass), hit.point);
+            const entt::entity pushed = onZone ? pushedBy(registry, hit.entity, hit.point) : hit.entity;
+            PhysicsSystem::AddImpulseAtPoint(registry, pushed, -hit.normal * (into * p.pushMass), hit.point);
         }
         if (p.stopped) break;
     }
