@@ -1030,6 +1030,19 @@ the shared startup's own fallback lines, which are not asserted absent: `LoadSta
 fails P1's check, a scene that exists given to P2's check fails it (no fallback logged), a stand-in that prints the right lines and exits 1 fails on the status, one that prints nothing and exits 0 fails on the lines.
 It needs a window for P1 to P3 (Xvfb is used when there is no display) and says NOT CHECKED, exit 77, without one.
 
+#### `frames`' custom cursor leg (HS21, Linux)
+
+```bash
+tools/verify-cursor-host.sh --exe build-check/release/tests/cursor_host     # `tools/check.sh frames` runs it on Linux; NOT CHECKED (77) with no X server, XFixes or python3
+```
+
+`tests/cursor_host.cpp` is the real app with a layer that uses one of the four command cursors (`SUPERSONIC_CURSOR_HOST_MODE=hardware|software|hidden|confined|confined-software|none`,
+`_CURSOR=move|attack|build|blocked`, `_RELEASE=1`), warps the pointer into the middle of its window (X11) and prints what the engine reports and what the X server shows there (XFixes). The script
+runs it as a packaged game under `xvfb-run` with `--screenshot-ui` and holds: the server shows the command's image for a hardware cursor and nothing for a drawn one; the drawn one is in the picture at
+the pointer and a hardware one is not; a confined, hidden or unused cursor behaves; the arrow comes back. Every run has the UI ask for a text caret for a dozen frames, so that ImGui writing the pointer
+over a game's cursor is a failure. Controls: each check against another run's log or picture, a missing picture and stand-ins that exit 1 or print nothing. On a real desktop it is eyes: the queue's
+BK.HS21 rows.
+
 #### `frames`' decode cache leg: the window switches the cache on, and nothing else runs it that way (X4, review pass)
 
 ```bash
