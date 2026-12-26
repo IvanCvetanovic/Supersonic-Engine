@@ -461,6 +461,19 @@ void advanceRotation(TransformComponent& transform, const RigidBodyComponent& ri
     }
 }
 
+// ---- A ragdoll bone resting in the level (HP8) --------------------------------
+//
+// Contacts push a penetrating body out by translation, and the joint position pass, which runs after them, pulls it back by translation. A ragdoll's soft
+// swing limit (RagdollSystem.cpp) goes on turning a limb that is past its cone, and a limb it has turned into the floor cannot turn back out: the contact
+// lifts it and the joint returns it, every step, so it lies inside the floor for good. With RagdollSettings::keepLimbsOutOfLevel the joint pass does not
+// pull such a bone back into the level.
+
+// Level geometry: nothing the solver can move, a static collider or a kinematic body. A sleeping dynamic body is not level.
+bool isLevelGeometry(const Body& body) { return body.rigid == nullptr || body.rigid->isKinematic; }
+
+// How far past its swing cone a joint must be for the rule to apply, radians: about a degree, so a limb that only sags against its spring is left as it was.
+constexpr float kRestingConeSlop = 0.02f;
+
 } // namespace
 
 void PhysicsSystem::SweepAndPrune(std::vector<Proxy>& proxies,
@@ -1904,6 +1917,12 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // One collector for every mesh pair of the step.
     MeshCollision::Collector meshContacts;
 
+    // HP8: each ragdoll bone resting in level geometry this step, with the way out of it, in pair order. Read by the joint position pass below. Empty unless a
+    // game asked for it (RagdollSettings::keepLimbsOutOfLevel).
+    const RagdollSettings* ragdollSettings = registry.ctx().find<RagdollSettings>();
+    const bool keepLimbsOut = ragdollSettings != nullptr && ragdollSettings->keepLimbsOutOfLevel;
+    std::vector<std::pair<std::size_t, glm::vec3>> rests;
+
     for (const auto& [pi, pj] : pairs) {
         Body& a = bodies[proxies[pi].index];
         Body& b = bodies[proxies[pj].index];
@@ -2578,6 +2597,11 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             moveParts(b, shiftB);
         }
 
+        if (keepLimbsOut && !speculative && penetration > solver.slop) {
+            if (isLevelGeometry(b) && registry.all_of<RagdollBoneComponent>(a.entity)) rests.emplace_back(proxies[pi].index, -normal);
+            if (isLevelGeometry(a) && registry.all_of<RagdollBoneComponent>(b.entity)) rests.emplace_back(proxies[pj].index, normal);
+        }
+
         auto* rigidA = a.rigid;
         auto* rigidB = b.rigid;
 
@@ -2744,6 +2768,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
 
         Joints::Body state;
         bool usable{false};
+        std::size_t index{std::numeric_limits<std::size_t>::max()};  // into `bodies`, when the step gathered one
 
         // A dynamic compound (HP12) has its centre of mass away from the transform origin: the joint solver's position is the centre of mass, the anchors are still
         // authored from the origin. Zero and unused for every other end.
@@ -2796,6 +2821,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
 
             const auto found = byEntity.find(entity);
             if (found != byEntity.end()) {
+                end.index = found->second;
                 end.state.inverseMass = bodies[found->second].inverseMass;
                 end.state.inverseInertia = bodies[found->second].inverseInertia;
                 end.state.linearFactor = bodies[found->second].linearFactor;
@@ -3085,6 +3111,18 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         joint.constraint.armB = spunB * joint.constraint.armB;
     };
 
+    // HP8 (see isLevelGeometry above): takes the part of `shift` that would pull a bone back into the level it rests in out of it, and gives it to the other
+    // end where that can move, so the joint closes from that side instead.
+    const auto keepOut = [&rests](const JointEnd& end, glm::vec3& shift, const JointEnd& other, glm::vec3& otherShift) {
+        for (const auto& [body, out] : rests) {
+            if (body != end.index) continue;
+            const float into = glm::dot(shift, out);
+            if (into >= 0.0f) continue;
+            shift = (shift - out * into) * end.state.linearFactor;
+            if (other.transform && other.state.inverseMass > 0.0f) otherShift -= out * into * other.state.linearFactor;
+        }
+    };
+
     if (!joints.empty()) {
         for (int pass = 0; pass < solver.jointIterations; ++pass) {
             for (JointRuntime& joint : joints) {
@@ -3149,6 +3187,10 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                 if (!Joints::SolvePosition(joint.constraint, joint.a.state, joint.b.state,
                                            joint.stiffness, shiftA, shiftB)) {
                     continue;
+                }
+                if (cone && !rests.empty() && Joints::SwingOvershoot(joint.constraint) > kRestingConeSlop) {
+                    keepOut(joint.a, shiftA, joint.b, shiftB);
+                    keepOut(joint.b, shiftB, joint.a, shiftA);
                 }
 
                 // Velocity is world space; position is relative to the parent.

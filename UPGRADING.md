@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A switch that keeps a ragdoll's limb out of the floor, off (HP8)    the commit that carries this entry, 26 December 2026
+Level:      Compile (only additions)
+Changed:    New `RagdollSettings::keepLimbsOutOfLevel` (registry context), false. A ragdoll's soft swing limit can turn a limb into the floor, where its joint pulls it back after every contact correction, so it can rest several centimetres inside the floor. With the switch on, a bone that is in a static or kinematic collider by more than the solver's slop, on a joint past its swing cone by more than about a degree, is not pulled back into it by that joint: the other end takes the share. It does not act on the world ground plane, on other dynamic bodies, or on joints inside their cone.
+Affects:    No game until it sets it: a world without the switch simulates bit for bit as before, ragdolls and authored joints alike.
+To do:      Nothing. To use it: `registry.ctx().emplace<RagdollSettings>().keepLimbsOutOfLevel = true` before the first tick.
+Fallout:    with the switch on, the paths of ragdolls on floors differ, and so do their hashes and recordings.
+Migrator:   none.
+Switch:     off by default.
+Verified:   not run against a game (no game sources here); `test_ragdoll` (72 pushes of the test figure: 14 left a body more than 2 cm in the floor without it and 3 with it, 9.3 cm against 2.4 cm at most; the rule by itself against six controls), and every pin unchanged.
+
 ### A query index for many queries over a still world (HS2)    the commit that carries this entry, 26 December 2026
 Level:      Compile (only additions)
 Changed:    New `PhysicsQueryIndex` (`core/PhysicsQueryIndex.hpp`) and `BoundsGrid` (`core/BoundsGrid.hpp`). `Build(registry)` files the colliders; its queries answer as `PhysicsSystem`'s filtered ones do, element for element and to the same bits, and much faster over many colliders (about 80 times for 200 rays and 50 overlaps over 2,300, the build included). `PhysicsSystem`'s own queries are unchanged and use no index.

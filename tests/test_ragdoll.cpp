@@ -921,6 +921,134 @@ void testPushedAnyWayItComesToRest() {
     CHECK_MSG(awake > 0, "CONTROL: without resting, one stays awake");
 }
 
+// The lowest point of any ragdoll body, capsule or box, metres. The floor's top is y = 0.
+float deepestPart(const Town& town) {
+    float low = lowestPoint(town);
+    for (const auto [body, bone, transform, box] : town.registry.view<const RagdollBoneComponent, const TransformComponent, const BoxColliderComponent>().each()) {
+        const glm::mat3 r = glm::mat3(transform.getRotationMatrix());
+        const glm::vec3 h = box.size * 0.5f;
+        low = std::min(low, transform.position.y - (std::abs(r[0].y) * h.x + std::abs(r[1].y) * h.y + std::abs(r[2].y) * h.z));
+    }
+    return low;
+}
+
+// What 72 pushes of the figure at the chest leave behind: twelve ways round, three strengths, with and without lift.
+struct Sweep {
+    int pushes{0};
+    int deep{0};    // pushes that leave a body more than 2 cm in the floor
+    int awake{0};   // pushes whose figure had not come to rest in 30 seconds
+    float lowest{0.0f};
+    float past{0.0f};  // the furthest a joint rests past its cone, degrees
+};
+
+Sweep sweepOfPushes(bool keepLimbsOut) {
+    Sweep sweep;
+    for (int way = 0; way < 12; ++way) {
+        for (const float strength : {15.0f, 30.0f, 50.0f}) {
+            for (const float lift : {0.0f, 20.0f}) {
+                Town town;
+                found(town);
+                if (keepLimbsOut) town.registry.ctx().emplace<RagdollSettings>().keepLimbsOutOfLevel = true;
+                const float angle = static_cast<float>(way) * kPi / 6.0f;
+                push(town, glm::vec3(strength * std::cos(angle), lift, strength * std::sin(angle)), 0.0f);
+                float worst = 0.0f;
+                if (runUntilAsleep(town, 1800, worst) < 0) ++sweep.awake;
+                const float low = deepestPart(town);
+                sweep.lowest = std::min(sweep.lowest, low);
+                if (low < -0.02f) ++sweep.deep;
+                sweep.past = std::max(sweep.past, worstSwingPast(town));
+                ++sweep.pushes;
+            }
+        }
+    }
+    return sweep;
+}
+
+// HP8's known weakness: the soft swing-limit spring turns a limb into the floor, the contact lifts it by translation and its joint pulls it straight back,
+// so it can rest inside the floor for good. RagdollSettings::keepLimbsOutOfLevel fixes it. The counts are chaotic from compiler to compiler, so the bounds
+// have room: measured on GCC 13.3, without the switch 14 pushes leave a body more than 2 cm in (9.3 cm at most) and a joint rests up to 26 degrees past its
+// cone; with it 3 (2.4 cm) and 13 degrees. See the card (docs/planning/2026-11-27-plan/cards/HP8.md).
+void testAHardPushDoesNotLeaveALimbInTheFloor() {
+    const Sweep kept = sweepOfPushes(true);
+    CHECK_EQ(kept.pushes, 72);
+    CHECK_MSG(kept.deep <= 8, "pushes that leave a body more than 2 cm in the floor: " + std::to_string(kept.deep));
+    CHECK_MSG(kept.lowest > -0.04f, "and the deepest: " + std::to_string(kept.lowest));
+    CHECK_MSG(kept.past < 20.0f, "no joint rests far past its cone: " + std::to_string(kept.past));
+    CHECK_MSG(kept.awake <= 2, "and they come to rest: " + std::to_string(kept.awake) + " did not");
+
+    // CONTROL: the same pushes without the switch show the weakness.
+    const Sweep asItWas = sweepOfPushes(false);
+    CHECK_MSG(asItWas.deep > kept.deep, "CONTROL: without it more stay in the floor: " + std::to_string(asItWas.deep));
+    CHECK_MSG(asItWas.lowest < -0.04f, "CONTROL: and deeper: " + std::to_string(asItWas.lowest));
+}
+
+// What is below a bone in the test of the rule.
+enum class Under { Level, Mover, Crate };
+
+// One step for a bone lying 3 cm in what is below it (or `depth`), hung by a cone-twist joint that wants it 7 cm lower, on a body above. The bone's height
+// after the step.
+float boneHeightAfterAStep(bool isBone, Under under, float swingDegrees, float depth = 0.03f, bool keepLimbsOut = true) {
+    entt::registry registry;
+    registry.ctx().emplace<PhysicsSettings>();
+    registry.ctx().emplace<RagdollSettings>().keepLimbsOutOfLevel = keepLimbsOut;
+    const entt::entity ground = registry.create();
+    registry.emplace<TransformComponent>(ground, glm::vec3(0.0f, -0.5f, 0.0f));
+    registry.emplace<BoxColliderComponent>(ground).size = glm::vec3(10.0f, 1.0f, 10.0f);
+    if (under != Under::Level) {
+        auto& rigid = registry.emplace<RigidBodyComponent>(ground);
+        rigid.isKinematic = under == Under::Mover;
+        rigid.useGravity = false;
+        rigid.mass = 1000.0f;
+    }
+
+    const auto body = [&](const glm::vec3& at) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity, at);
+        auto& rigid = registry.emplace<RigidBodyComponent>(entity);
+        rigid.useGravity = false;
+        rigid.integrateAfterSolve = true;
+        return entity;
+    };
+    const entt::entity bone = body(glm::vec3(0.0f, 0.1f - depth, 0.0f));
+    registry.get<TransformComponent>(bone).rotation = glm::vec3(0.0f, 0.0f, kPi * 0.5f);  // lying: its axis (local +Y) points along -X
+    auto& capsule = registry.emplace<CapsuleColliderComponent>(bone);
+    capsule.radius = 0.1f;
+    capsule.height = 0.4f;
+    if (isBone) registry.emplace<RagdollBoneComponent>(bone);
+    const entt::entity parent = body(glm::vec3(0.0f, 0.5f, 0.0f));
+    registry.emplace<SphereColliderComponent>(parent).radius = 0.05f;
+
+    auto& joint = registry.emplace<JointComponent>(bone);
+    joint.type = JointComponent::Type::ConeTwist;
+    joint.connectedBody = parent;
+    joint.connectedAnchor = glm::vec3(0.0f, 0.02f - 0.5f, 0.0f);
+    joint.axis = glm::vec3(0.0f, 1.0f, 0.0f);
+    const float swing = radians(swingDegrees);
+    joint.connectedAxis = glm::vec3(-std::cos(swing), 0.0f, std::sin(swing));  // swung in the level plane, so the spring turns it about the vertical
+    joint.useLimit = true;
+    joint.swingLimit = radians(30.0f);
+    joint.useSpring = true;
+    joint.springFrequency = 12.0f;
+    joint.springDamping = 1.0f;
+
+    PhysicsSystem::Update(registry, kStep);
+    return registry.get<TransformComponent>(bone).position.y;
+}
+
+// The rule itself, one step at a time: a ragdoll bone resting in level geometry, with its joint past its swing cone, is not pulled back into it by that
+// joint; the other end takes that share. Each control changes one thing and the joint pulls it down as it always has.
+void testABoneInTheLevelIsNotPulledBackIntoIt() {
+    // The contact pushes it up 2 cm, from 7 cm to 9: the joint, on its own, would take it down to about 5.5.
+    CHECK_MSG(boneHeightAfterAStep(true, Under::Level, 60.0f) > 0.085f, "a bone past its cone stays where the contact put it");
+    CHECK_MSG(boneHeightAfterAStep(true, Under::Mover, 60.0f) > 0.085f, "and on a kinematic mover");
+    CHECK_MSG(boneHeightAfterAStep(false, Under::Level, 60.0f) < 0.07f, "CONTROL: a jointed body that is no ragdoll bone is pulled in");
+    CHECK_MSG(boneHeightAfterAStep(true, Under::Level, 0.0f) < 0.07f, "CONTROL: a bone inside its cone is pulled in");
+    CHECK_MSG(boneHeightAfterAStep(true, Under::Crate, 60.0f) < 0.07f, "CONTROL: a body that moves under it is no floor");
+    CHECK_MSG(boneHeightAfterAStep(true, Under::Level, 60.0f, 0.003f) < 0.075f, "CONTROL: within the solver's slop it is pulled as ever");
+    CHECK_MSG(boneHeightAfterAStep(true, Under::Level, 60.0f, 0.03f, false) < 0.07f, "CONTROL: switched off, it is pulled in as before");
+    CHECK_MSG(!RagdollSettings{}.keepLimbsOutOfLevel, "and it is off unless a game asks");
+}
+
 void testARestingRagdollWakesWhenItIsHit() {
     Town town;
     found(town);
@@ -2005,6 +2133,8 @@ static void runTests() {
     testVelocityAndImpulse();
     testAHumanoidFallsAndSleepsWithItsLimits();
     testPushedAnyWayItComesToRest();
+    testAHardPushDoesNotLeaveALimbInTheFloor();
+    testABoneInTheLevelIsNotPulledBackIntoIt();
     testARestingRagdollWakesWhenItIsHit();
     testThePictureFollowsTheBodies();
     testTheSimulationReadsTheBodiesPose();
