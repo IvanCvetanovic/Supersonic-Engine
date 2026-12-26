@@ -1,4 +1,5 @@
 #include "core/EnvironmentBake.hpp"
+#include "core/AssetIO.hpp"
 
 #include <fstream>
 
@@ -48,6 +49,13 @@ Baked& convolve(Baked& result, std::vector<glm::vec3>& pixels, float intensity, 
 // The whole of a file into memory, for the cache: false for anything that is not a regular file that reads to its end, which the streaming reader then
 // refuses with its own words.
 bool readFile(const std::string& path, std::string& out) {
+    if (AssetIO::Mounted(path)) {   // HU12
+        std::vector<std::uint8_t> bytes;
+        std::string error;
+        if (!AssetIO::Read(path, bytes, error)) return false;
+        out.assign(bytes.begin(), bytes.end());
+        return true;
+    }
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) return false;
     const auto size = std::filesystem::file_size(path, ec);

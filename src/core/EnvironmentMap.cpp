@@ -1,4 +1,5 @@
 #include "core/EnvironmentMap.hpp"
+#include "core/AssetIO.hpp"
 
 #include "core/JobSystem.hpp"
 
@@ -497,6 +498,16 @@ bool LoadRadiance(const std::string& path, std::vector<glm::vec3>& outPixels,
     outWidth = 0;
     outHeight = 0;
 
+    if (AssetIO::Mounted(path)) {   // out of a mounted source (HU12), through the same reader over bytes
+        std::vector<std::uint8_t> bytes;
+        std::string why;
+        if (!AssetIO::Read(path, bytes, why)) {
+            outError = "cannot open " + path + ": " + why;
+            return false;
+        }
+        const std::string_view view(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        return LoadRadianceBytes(view, path, outPixels, outWidth, outHeight, outError, cancel);
+    }
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) {
         outError = "cannot open " + path;

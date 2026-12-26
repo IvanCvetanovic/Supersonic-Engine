@@ -1,4 +1,5 @@
 #include "core/DataAssetRegistry.hpp"
+#include "core/AssetIO.hpp"
 
 #include "core/Log.hpp"
 
@@ -34,13 +35,13 @@ const DataAssetRegistry* DataAssetRegistry::Find(const entt::registry& registry)
 
 bool DataAssetRegistry::read(const std::string& path, Entry& entry, DataAsset& out) {
     entry.problems.clear();
-    std::ifstream file(path, std::ios::binary);
-    if (!file.is_open()) {
+    const std::unique_ptr<std::istream> file = AssetIO::Open(path, std::ios::binary);
+    if (!file) {
         entry.problems.push_back("it cannot be opened");
         SUPERSONIC_LOG_ERROR("Data") << path << ": " << entry.problems.front() << "." << std::endl;
         return false;
     }
-    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const std::string text((std::istreambuf_iterator<char>(*file)), std::istreambuf_iterator<char>());
     DataParse parsed = ParseDataAsset(text, out);
     if (!parsed.ok) {
         entry.problems.push_back(parsed.error);

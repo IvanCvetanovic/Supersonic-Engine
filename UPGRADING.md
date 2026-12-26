@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The runtime reads assets through the mounts (HU12)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only with a source mounted) and Compile (additive: `core/ImageFile.hpp`).
+Changed:    Every read of game content by the runtime (scenes, prefabs, materials, models and the files they name, textures and `.meta`, audio and streams, heightmaps, environments, fonts, tables, graphs, cues, data assets, shaders, `AssetDatabase::Scan`) asks `AssetIO` first: a mounted source answers before the filesystem. A glTF's embedded texture read out of a mounted source is extracted only when the source does not already hold the same bytes under that name. What is written (imports, saves, caches, settings) is as it was.
+Affects:    A game that mounts nothing sees no change. A game that reads an asset with its own code gets a mounted file only if it reads through `AssetIO`.
+To do:      Nothing. A game that wants its own readers to see a pack calls `AssetIO::Open` or `AssetIO::Read`.
+Fallout:    none.
+Migrator:   none.
+Switch:     mount nothing.
+Verified:   `test_packedassets`, `test_assetio`, the loader suites, `test_device` and `test_gpupass`. No game suite run.
+
 ### A pack file format and a source that reads it (HU12)    the commit that carries this entry, 26 December 2026
 Level:      Compile (additive) and Data (a new file type, `.sspk`; nothing existing changes).
 Changed:    `core/PackFile.hpp`: `WritePack` writes many files into one, uncompressed, each with a CRC-32, the same input giving the same bytes; `PackSource` reads it and is an `AssetIO` source. A pack that is not exactly what the format says is refused with a sentence, and a damaged file is a failed read, never wrong bytes.

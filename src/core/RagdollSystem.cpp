@@ -1,4 +1,5 @@
 #include "core/RagdollSystem.hpp"
+#include "core/AssetIO.hpp"
 
 #include "core/Activation.hpp"
 #include "core/AnimationLibrary.hpp"
@@ -119,11 +120,11 @@ void RagdollLibrary::Insert(const std::string& key, RagdollDefinition definition
 
 bool RagdollLibrary::Reload(const std::string& path) {
     Slot& slot = m_slots[path];
-    std::ifstream file(path, std::ios::binary);
+    const std::unique_ptr<std::istream> file = AssetIO::Open(path, std::ios::binary);
     std::string error = "the file cannot be read";
     if (file) {
         std::ostringstream text;
-        text << file.rdbuf();
+        text << file->rdbuf();
         RagdollDefinition definition;
         if (Ragdoll::Parse(text.str(), definition, error)) {
             apply(std::move(definition), slot);

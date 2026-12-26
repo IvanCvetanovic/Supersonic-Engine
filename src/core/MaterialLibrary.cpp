@@ -1,4 +1,5 @@
 #include "core/MaterialLibrary.hpp"
+#include "core/AssetIO.hpp"
 #include "core/AtomicFile.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/AssetWatcher.hpp"
@@ -120,7 +121,7 @@ uint32_t MaterialLibrary::Acquire(const std::string& path) {
     Entry entry;
     entry.path = path;
 
-    std::ifstream file(path);
+    const std::unique_ptr<std::istream> file = AssetIO::Open(path);
     if (!file) {
         SUPERSONIC_LOG_ERROR("MaterialLibrary") << "Could not open " << path << "." << std::endl;
         // Cached as a miss so a broken reference is not retried every frame.
@@ -131,7 +132,7 @@ uint32_t MaterialLibrary::Acquire(const std::string& path) {
     }
 
     std::stringstream buffer;
-    buffer << file.rdbuf();
+    buffer << file->rdbuf();
 
     std::string error;
     if (!Deserialize(buffer.str(), entry.asset, error)) {
@@ -200,11 +201,11 @@ bool MaterialLibrary::Reload(const std::string& path) {
     if (it == m_lookup.end()) return false;
     const uint32_t id = it->second;
 
-    std::ifstream file(path);
+    const std::unique_ptr<std::istream> file = AssetIO::Open(path);
     if (!file) return false;
 
     std::stringstream buffer;
-    buffer << file.rdbuf();
+    buffer << file->rdbuf();
 
     // Into a temporary, so a parse that fails half way through does not leave
     // the live asset holding the fields it managed to read before it gave up.

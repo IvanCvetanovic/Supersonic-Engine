@@ -1,6 +1,7 @@
 #include "core/Localisation.hpp"
 #include "core/Locale.hpp"
 #include "core/SupersonicApp.hpp"
+#include "core/AssetIO.hpp"
 #include "core/CameraPresentation.hpp"
 #include "core/RunReport.hpp"
 #include "core/SimCounts.hpp"
@@ -235,10 +236,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     {
         const std::string table = GameRuntime::ResolveFontTable(
             m_manifest, m_options.fontTable, AssetRoot().generic_string(),
-            [](const std::string& path) {
-                std::error_code probe;
-                return std::filesystem::is_regular_file(path, probe);
-            });
+            [](const std::string& path) { return AssetIO::IsFile(path); });
         if (!table.empty()) {
             const UIFonts::TableResult loaded = UIFonts::LoadTable(table);
             std::string problem;
@@ -263,10 +261,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     {
         const std::string folder = GameRuntime::ResolveStringsFolder(
             m_manifest, AssetRoot().generic_string(),
-            [](const std::string& path) {
-                std::error_code probe;
-                return std::filesystem::exists(path, probe);
-            },
+            [](const std::string& path) { return AssetIO::Exists(path); },
             [](const std::string& path) { return StringTable::IsTableFile(path); });
         if (!folder.empty()) {
             Localisation strings;

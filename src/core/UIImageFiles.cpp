@@ -1,4 +1,5 @@
 #include "core/UIImageFiles.hpp"
+#include "core/ImageFile.hpp"
 
 #include <memory>
 
@@ -21,9 +22,10 @@ bool Load(const std::string& path, Decoded& out, std::string* reason) {
     int height = 0;
     int channels = 0;
     // Forced to four channels, as TextureRegistry does, so the upload only ever deals with RGBA8. Owned from the moment it exists.
-    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> decoded(stbi_load(path.c_str(), &width, &height, &channels, STBI_rgb_alpha), &stbi_image_free);
+    std::string why;
+    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> decoded(ImageFile::Load(path, &width, &height, &channels, STBI_rgb_alpha, why), &stbi_image_free);
     if (!decoded || width <= 0 || height <= 0) {
-        return fail(stbi_failure_reason() != nullptr ? stbi_failure_reason() : "unreadable");
+        return fail(why.empty() ? "unreadable" : why.c_str());
     }
 
     // What the .meta beside the file asks, read once per load: a hot reload (the store's Invalidate, then the next Acquire) reads it again, so an edited .meta

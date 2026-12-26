@@ -1,4 +1,5 @@
 #include "core/AssetDatabase.hpp"
+#include "core/AssetIO.hpp"
 #include "core/AtomicFile.hpp"
 
 #include <algorithm>
@@ -152,12 +153,10 @@ std::vector<std::string> AssetDatabase::CollectAssets(const std::string& root) {
     return found;
 }
 
-bool AssetDatabase::ReadMeta(const std::string& metaPath, Entry& out) {
-    std::ifstream file(metaPath, std::ios::binary);
-    if (!file.is_open()) return false;
+namespace {
 
-    const std::string text((std::istreambuf_iterator<char>(file)),
-                           std::istreambuf_iterator<char>());
+// The identity and the settings a `.meta`'s text says.
+bool metaFromText(const std::string& text, AssetDatabase::Entry& out) {
     Json::Value root;
     std::string error;
     if (!Json::Parse(text, root, error) || !root.IsObject()) return false;
@@ -172,16 +171,33 @@ bool AssetDatabase::ReadMeta(const std::string& metaPath, Entry& out) {
 
     // Absent means Linear, so every .meta already on disk keeps meaning what it
     // meant and nothing has to migrate.
-    out.filter = FilterFromName(root["Filter"].AsString(""));
+    out.filter = AssetDatabase::FilterFromName(root["Filter"].AsString(""));
 
     // The same for the rest of the import settings. A value of the wrong type -
     // "Mipmaps": "no" - is the default too, for the reason an unknown filter
     // is: the identity in this file matters more than any one setting.
-    out.wrap = WrapFromName(root["Wrap"].AsString(""));
+    out.wrap = AssetDatabase::WrapFromName(root["Wrap"].AsString(""));
     out.mipmaps = root["Mipmaps"].AsBool(true);
     out.mipmapsStated = root["Mipmaps"].IsBool();
     out.fixAlphaBorder = root["FixAlphaBorder"].AsBool(false);
     return true;
+}
+
+// The file on disk, for what WRITES sidecars (Import and SetTextureSettings): what they change is the file, not what a mounted source shows.
+bool readMetaFromDisk(const std::string& metaPath, AssetDatabase::Entry& out) {
+    std::ifstream file(metaPath, std::ios::binary);
+    if (!file.is_open()) return false;
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    return metaFromText(text, out);
+}
+
+} // namespace
+
+bool AssetDatabase::ReadMeta(const std::string& metaPath, Entry& out) {
+    const std::unique_ptr<std::istream> file = AssetIO::Open(metaPath, std::ios::binary);
+    if (!file) return false;
+    const std::string text((std::istreambuf_iterator<char>(*file)), std::istreambuf_iterator<char>());
+    return metaFromText(text, out);
 }
 
 const char* AssetDatabase::NameOfFilter(TextureFilter filter) {
@@ -257,7 +273,7 @@ bool AssetDatabase::SetTextureSettings(const std::string& assetPath, const Textu
     // setter that made one would give a file about to be adopted as somebody's rename a second identity.
     const std::string metaPath = MetaPathFor(assetPath);
     Entry entry;
-    if (!ReadMeta(metaPath, entry)) return false;
+    if (!readMetaFromDisk(metaPath, entry)) return false;
 
     // Already what was asked: nothing is written, so the file's time and its bytes stay, and a click on Apply with nothing changed is
     // not a change to commit.
@@ -367,10 +383,22 @@ AssetDatabase::ScanResult AssetDatabase::Scan(const std::string& root) {
     ScanResult result;
     std::vector<Entry> found;
     std::error_code ec;
-    if (fs::exists(root, ec) && fs::is_directory(root, ec)) {
+    const bool mounted = AssetIO::MountedFolder(root);   // a folder a mounted source holds (HU12)
+    if (mounted || (fs::exists(root, ec) && fs::is_directory(root, ec))) {
         result.ok = true;
 
-        for (const std::string& path : CollectAssets(root)) {
+        std::vector<std::string> assets = CollectAssets(root);
+        std::vector<std::string> metas;
+        if (mounted) {
+            for (const std::string& file : AssetIO::MountedFiles(root, true)) {
+                const std::string path = NormalisePath(file);
+                if (IsAssetPath(path)) assets.push_back(path);
+                if (path.size() >= 5 && path.compare(path.size() - 5, 5, ".meta") == 0) metas.push_back(path);
+            }
+            std::sort(assets.begin(), assets.end());
+            assets.erase(std::unique(assets.begin(), assets.end()), assets.end());
+        }
+        for (const std::string& path : assets) {
             Entry entry;
             if (!ReadMeta(MetaPathFor(path), entry)) {
                 ++result.unidentified;
@@ -390,8 +418,12 @@ AssetDatabase::ScanResult AssetDatabase::Scan(const std::string& root) {
             if (!it->is_regular_file(ec)) continue;
             const std::string path = NormalisePath(it->path().generic_string());
             if (path.size() < 5 || path.compare(path.size() - 5, 5, ".meta") != 0) continue;
-            const std::string asset = path.substr(0, path.size() - 5);
-            if (!fs::exists(asset, ec)) ++result.orphaned;
+            metas.push_back(path);
+        }
+        std::sort(metas.begin(), metas.end());
+        metas.erase(std::unique(metas.begin(), metas.end()), metas.end());
+        for (const std::string& path : metas) {
+            if (!AssetIO::Exists(path.substr(0, path.size() - 5))) ++result.orphaned;
         }
     }
 
@@ -418,7 +450,7 @@ AssetDatabase::ImportResult AssetDatabase::Import(const std::string& root) {
     std::vector<std::string> unidentified;
     for (const std::string& path : assets) {
         Entry entry;
-        if (!ReadMeta(MetaPathFor(path), entry)) {
+        if (!readMetaFromDisk(MetaPathFor(path), entry)) {
             unidentified.push_back(path);
             continue;
         }
@@ -465,7 +497,7 @@ AssetDatabase::ImportResult AssetDatabase::Import(const std::string& root) {
         Orphan orphan;
         orphan.metaPath = path;
         orphan.assetPath = NormalisePath(path.substr(0, path.size() - 5));
-        if (!ReadMeta(path, orphan.entry)) continue;
+        if (!readMetaFromDisk(path, orphan.entry)) continue;
         if (orphan.entry.contentHash == 0) continue;
         orphans.push_back(std::move(orphan));
     }

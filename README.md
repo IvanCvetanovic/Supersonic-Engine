@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-149%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-150%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -667,7 +667,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-149 suites, each a plain executable with no test framework behind it —
+150 suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -883,6 +883,7 @@ verified by a screenshot of geometry it never touched.
 | `test_touch` | Touch (HU14): swipes in the four directions and what is not one; a pinch and a turn against computed scale and angle, latched until the gesture ends; the recogniser run once a tick (ticks for time, UI units for distance, phases from the ticks), and a recorded touch session replayed to the same gestures; the source that is not a device (held actions and the stronger axis beside the bindings, edges for frame and tick, names recorded and replayed) and claimed fingers (hidden from the game and recordings, the claimed pointer's button and movement too); the on-screen stick and button (placement in the safe area, dead zone, capture only on landing, one finger each, the one drawn on top, a HUD element above winning, every way a widget lets go, haptics, saved with the scene, drawn where a finger finds it in the HUD's layer and z order, a claimed finger kept from the HUD, the inspector's sections); player layouts (the offset a centre needs for the nine anchors, the edit mode where a widget follows its finger inside the safe area, a round trip through the player settings) |
 | `test_accessibility` | Accessibility (HU10, `core/Accessibility.hpp`): the settings default to what the engine did and are held in range; text scale grows the letters of every HUD caption and label, and what a stack and `MeasureText` say, while boxes keep their size; reduce-motion takes the shake, bob and kick out of the drawn and picking cameras and no state; the flash limit dims light pulses; hold-to-toggle is applied before the edges are latched, recorded as switched levels and named in the replay header; captions are read from the voices that sound, drawn bottom middle through the string tables, and the files that say what is refused whole; the player settings file keeps the choices per field and Stop puts them back; the colour filter matrices a later shader will use keep white white |
 | `test_assetio` | The engine's one way to read an asset (HU12, `core/AssetIO.hpp`): logical paths, a folder as a source, mounts and their priority order, listings sorted by bytes, the filesystem behind every mount and unchanged with nothing mounted, a damaged mounted file is a failure and never a quiet fall back, reads from four threads while the mounts change; the pack file (`core/PackFile.hpp`): the same files give the same bytes, a round trip read back and mounted, every field of the header and the table said wrong is refused, every byte flipped and every length cut is refused or fails at the read and never gives wrong bytes |
+| `test_packedassets` | A game's content read out of a pack (HU12): every loader (scene, prefab, material, font, model and its files, embedded textures, pictures and their `.meta`, asset database, four audio formats and a stream, heightmap, HDR, graphs, cues, surfaces, ragdolls, captions, data assets, font and string tables, input map) answers the same out of a pack as out of loose files, and not out of an empty folder; a prefetch worker decodes out of a pack |
 
 Every suite is a regression test for a bug that actually happened. The header
 comment on each one says which.

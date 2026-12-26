@@ -1,4 +1,6 @@
 #include "core/AssetPrefetch.hpp"
+#include "core/AssetIO.hpp"
+#include "core/ImageFile.hpp"
 #include "core/AudioClipInfo.hpp"
 
 #include <algorithm>
@@ -23,9 +25,10 @@ bool decodeImageFile(const std::string& path, DecodedImage& out) {
     int height = 0;
     int channels = 0;
     // Forced to four channels, as TextureRegistry::Acquire asks for them. stb_image's failure reason is thread-local, so it is read on the thread that failed.
-    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> decoded(stbi_load(path.c_str(), &width, &height, &channels, STBI_rgb_alpha), &stbi_image_free);
+    std::string why;
+    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> decoded(ImageFile::Load(path, &width, &height, &channels, STBI_rgb_alpha, why), &stbi_image_free);
     if (!decoded || width <= 0 || height <= 0) {
-        out.error = stbi_failure_reason() ? stbi_failure_reason() : "unknown";
+        out.error = why.empty() ? "unknown" : why;
         return false;
     }
     out.width = width;
@@ -119,7 +122,7 @@ bool AssetPrefetch::RequestClip(const std::string& path) {
 
 bool AssetPrefetch::stale(const Entry& entry) {
     AssetStat now{};
-    const bool there = StatAssetFile(entry.path, now);
+    const bool there = AssetIO::Stamp(entry.path, now);
     return there != entry.stamped || (there && now != entry.stamp);
 }
 
@@ -162,7 +165,7 @@ bool AssetPrefetch::requestLocked(PrefetchKind kind, const std::string& key, con
         bool ok = false;
         try {
             // Before the read, so that a write during it leaves a stamp the take sees is old.
-            entry->stamped = StatAssetFile(entry->path, entry->stamp);
+            entry->stamped = AssetIO::Stamp(entry->path, entry->stamp);
             switch (entry->kind) {
                 case PrefetchKind::Texture: {
                     const auto& decode = decoders.image ? decoders.image : std::function<bool(const std::string&, DecodedImage&)>(decodeImageFile);

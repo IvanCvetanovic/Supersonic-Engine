@@ -1,4 +1,5 @@
 #include "core/InputMap.hpp"
+#include "core/AssetIO.hpp"
 
 #include "core/AssetVersion.hpp"
 #include "core/AtomicFile.hpp"
@@ -465,19 +466,19 @@ std::string InputMap::Serialize(const InputMap& map) {
 }
 
 bool InputMap::Load(const std::string& path, InputMap& out, std::string& error) {
-    std::ifstream file(path, std::ios::binary);
+    const std::unique_ptr<std::istream> file = AssetIO::Open(path, std::ios::binary);
     if (!file) {
         error = "cannot open " + path;
         return false;
     }
-    std::error_code sizeError;
-    const std::uintmax_t size = std::filesystem::file_size(path, sizeError);
-    if (!sizeError && size > kMaxTextBytes) {
+    const AssetIO::Info info = AssetIO::Stat(path);
+    const std::uint64_t size = info.kind == AssetIO::Kind::File ? info.size : 0;
+    if (size > kMaxTextBytes) {
         error = path + " is " + std::to_string(size) + " bytes, too large for an input map (at most " + std::to_string(kMaxTextBytes) + ")";
         return false;
     }
     std::ostringstream text;
-    text << file.rdbuf();   // read straight from the buffer: a read that fails part way is a text that is cut short, which Parse refuses with its own words
+    text << file->rdbuf();   // read straight from the buffer: a read that fails part way is a text that is cut short, which Parse refuses with its own words
     return Parse(text.str(), out, error);
 }
 
@@ -835,9 +836,8 @@ bool ApplyStartupInputMap(const std::string& manifestMap, bool isGame, const std
     if (path.empty()) {
         // A packaged game that names no map has none: nothing to apply, and nothing here may change what it does.
         if (isGame) return false;
-        std::error_code ec;
         path = "assets/input/default.inputmap";
-        if (!fs::is_regular_file(path, ec)) return false;
+        if (!AssetIO::IsFile(path)) return false;
     }
 
     InputMap map;

@@ -1,4 +1,5 @@
 #include "core/GltfLoader.hpp"
+#include "core/AssetIO.hpp"
 #include "core/AtomicFile.hpp"
 #include "core/SafeNormalize.hpp"
 #include "core/Log.hpp"
@@ -123,14 +124,7 @@ std::string extractEmbeddedImage(const tinygltf::Model& model, int imageIndex,
         return {};
     }
 
-    std::error_code ec;
     const fs::path outDir = fs::path("cache") / "gltf";
-    fs::create_directories(outDir, ec);
-    if (ec) {
-        SUPERSONIC_LOG_ERROR("GltfLoader")
-            << "Could not create " << outDir.string() << ": " << ec.message() << std::endl;
-        return {};
-    }
 
     // The stem alone is not a key. assets/models/enemies/character.glb and
     // assets/models/npcs/character.glb share one, so the second would extract
@@ -166,13 +160,40 @@ std::string extractEmbeddedImage(const tinygltf::Model& model, int imageIndex,
                   static_cast<unsigned long long>(hash));
 
     const std::string stem = fs::path(sourcePath).stem().string();
-    const fs::path outPath = outDir / (stem + "-" + std::string(discriminator, 8) +
-                                       "-image" + std::to_string(imageIndex) + extension);
+    fs::path outPath = outDir / (stem + "-" + std::string(discriminator, 8) +
+                                 "-image" + std::to_string(imageIndex) + extension);
+
+    // OUT OF A MOUNTED SOURCE (HU12) there are no times to compare, so an extraction is current when its bytes are the image's. A pack that carries the extracted
+    // picture is used as it is and nothing is written (the folder may not be writable); one that carries OTHER bytes under this name would shadow anything written
+    // here, so the name then carries the content too.
+    const uint8_t* const imageBytes = buffer.data.data() + view.byteOffset;
+    const bool fromMount = AssetIO::Mounted(sourcePath) || AssetIO::Mounted(outPath.generic_string());
+    const auto holdsImage = [&](const fs::path& at) {
+        std::vector<uint8_t> have;
+        std::string error;
+        return AssetIO::Read(at.generic_string(), have, error) && have.size() == view.byteLength && std::equal(have.begin(), have.end(), imageBytes);
+    };
+    if (AssetIO::Mounted(outPath.generic_string())) {
+        if (holdsImage(outPath)) return outPath.lexically_normal().string();
+        uint64_t content = 1469598103934665603ull;
+        for (size_t i = 0; i < view.byteLength; ++i) content = (content ^ imageBytes[i]) * 1099511628211ull;
+        std::snprintf(discriminator, sizeof(discriminator), "%016llx", static_cast<unsigned long long>(content));
+        outPath = outDir / (outPath.stem().string() + "-" + std::string(discriminator, 8) + extension);
+    }
+
+    std::error_code ec;
+    fs::create_directories(outDir, ec);
+    if (ec) {
+        SUPERSONIC_LOG_ERROR("GltfLoader")
+            << "Could not create " << outDir.string() << ": " << ec.message() << std::endl;
+        return {};
+    }
 
     // Reuse an extraction that is at least as new as the model it came from.
     // Re-exporting the .glb makes it older and the bytes are written again, so
     // hot reload still reaches an embedded texture.
     const auto extractionIsCurrent = [&]() {
+        if (fromMount) return holdsImage(outPath);
         std::error_code existsEc, srcEc, dstEc;
         if (!fs::exists(outPath, existsEc)) return false;
         const auto sourceTime = fs::last_write_time(sourcePath, srcEc);
@@ -1292,7 +1313,7 @@ void visitNode(const tinygltf::Model& model, int root, const glm::mat4& rootPare
 GltfLoader::Scene GltfLoader::Load(const std::string& path) {
     Scene scene;
 
-    if (!fs::exists(path)) {
+    if (!AssetIO::Exists(path)) {
         scene.error = "no such file: " + path;
         return scene;
     }
@@ -1315,6 +1336,38 @@ GltfLoader::Scene GltfLoader::Load(const std::string& path) {
         nullptr);
     std::string err;
     std::string warn;
+
+    // With a mounted source, tinygltf reads the model and the files beside it through the same interface (HU12); with none, its own readers, as before.
+    if (AssetIO::HasMounts()) {
+        tinygltf::FsCallbacks callbacks{};
+        callbacks.FileExists = [](const std::string& file, void*) { return AssetIO::IsFile(file); };
+        callbacks.ExpandFilePath = [](const std::string& file, void*) { return file; };
+        callbacks.ReadWholeFile = [](std::vector<unsigned char>* out, std::string* error, const std::string& file, void*) {
+            std::vector<std::uint8_t> bytes;
+            std::string why;
+            if (!AssetIO::Read(file, bytes, why)) {
+                if (error != nullptr) *error += "File open error : " + file + " : " + why + "\n";
+                return false;
+            }
+            out->assign(bytes.begin(), bytes.end());
+            return true;
+        };
+        callbacks.WriteWholeFile = &tinygltf::WriteWholeFile;
+        callbacks.GetFileSizeInBytes = [](size_t* size, std::string* error, const std::string& file, void*) {
+            const AssetIO::Info info = AssetIO::Stat(file);
+            if (info.kind != AssetIO::Kind::File) {
+                if (error != nullptr) *error += "File open error : " + file + "\n";
+                return false;
+            }
+            *size = static_cast<size_t>(info.size);
+            return true;
+        };
+        std::string callbackError;
+        if (!loader.SetFsCallbacks(callbacks, &callbackError)) {
+            scene.error = "cannot read " + path + " from the mounted sources: " + callbackError;
+            return scene;
+        }
+    }
 
     const std::string extension = fs::path(path).extension().string();
     const bool binary = extension == ".glb" || extension == ".GLB";

@@ -1,4 +1,5 @@
 #include "core/PrefabSerializer.hpp"
+#include "core/AssetIO.hpp"
 #include "core/AtomicFile.hpp"
 
 #include <unordered_map>
@@ -153,14 +154,14 @@ entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const
         // The original version never opened the file at all; it created a
         // hardcoded cube and reported success even for a path that did not
         // exist.
-        std::ifstream file(filepath);
-        if (!file.is_open()) {
+        const std::unique_ptr<std::istream> file = AssetIO::Open(filepath);
+        if (!file) {
             report(false, "No prefab at " + filepath + ".");
             return entt::null;
         }
 
         std::stringstream ss;
-        ss << file.rdbuf();
+        ss << file->rdbuf();
 
         Json::Value parsed;
         std::string error;

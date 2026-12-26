@@ -982,3 +982,7 @@ set_tests_properties(test_accessibility PROPERTIES WORKING_DIRECTORY "${SUPERSON
 # The engine's one way to read an asset (HU12, core/AssetIO.hpp): the mounts and their order, listings by bytes, a folder source, the filesystem behind them, reads from
 # threads. No device.
 add_engine_test(test_assetio)
+
+# HU12: every loader reads the same content out of a pack as out of loose files. It runs in the repository root, whose assets and fixtures it copies.
+add_engine_test(test_packedassets)
+set_tests_properties(test_packedassets PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

@@ -1,4 +1,5 @@
 #include "core/Captions.hpp"
+#include "core/AssetIO.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -64,13 +65,13 @@ bool CaptionTracks::Parse(const std::string& text, std::string& error) {
 }
 
 bool CaptionTracks::Load(const std::string& path, std::string& error) {
-    std::ifstream in(path, std::ios::binary);
+    const std::unique_ptr<std::istream> in = AssetIO::Open(path, std::ios::binary);
     if (!in) {
         error = "cannot read " + path;
         return false;
     }
     std::ostringstream text;
-    text << in.rdbuf();
+    text << in->rdbuf();
     if (!Parse(text.str(), error)) {
         error = path + ": " + error;
         return false;

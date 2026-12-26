@@ -1,4 +1,5 @@
 #include "core/AudioClip.hpp"
+#include "core/AssetIO.hpp"
 
 #include "core/DecoderOpenLock.hpp"
 #include "core/FlacDecode.hpp"
@@ -66,6 +67,22 @@ std::string extensionOf(const std::string& path) {
 // The whole of a file, for a decoder that reads from memory, refused the way LoadOgg and LoadMp3 refuse the same mistakes: a
 // file that is not there, one that is empty, and one too large for the decoders that count their input in an int.
 bool readWholeFile(const std::string& path, std::vector<uint8_t>& bytes, std::string& error) {
+    if (AssetIO::Mounted(path)) {   // out of a mounted source (HU12): the same refusals, in the same words
+        std::string why;
+        if (!AssetIO::Read(path, bytes, why)) {
+            error = "cannot open " + path + ": " + why;
+            return false;
+        }
+        if (bytes.empty()) {
+            error = path + " is empty";
+            return false;
+        }
+        if (bytes.size() > static_cast<size_t>(INT_MAX)) {
+            error = path + " is too large to decode in one piece";
+            return false;
+        }
+        return true;
+    }
 #if defined(_WIN32)
     // The engine's paths are UTF-8 (the Media Foundation path of LoadMp3 converts them the same way), and a narrow std::ifstream reads them in
     // the ANSI code page: a file whose name is not ASCII was found by Media Foundation and not here. LoadMp3Portable reads through this on
@@ -416,37 +433,41 @@ bool AudioClip::Load(const std::string& path, AudioClip& out, std::string& error
 bool AudioClip::LoadOgg(const std::string& path, AudioClip& out, std::string& error) {
     out = AudioClip{};
 
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        error = "cannot open " + path;
-        return false;
-    }
+    // Declared before the decoder, so destroyed after it: stb_vorbis reads straight out of this buffer for as long as it is open.
+    std::vector<uint8_t> bytes;
+    if (AssetIO::Mounted(path)) {
+        if (!readWholeFile(path, bytes, error)) return false;
+    } else {
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        if (!file.is_open()) {
+            error = "cannot open " + path;
+            return false;
+        }
 
-    // tellg is -1 on a stream that cannot say where it is, and stb_vorbis
-    // takes the length as an int. Both are refused rather than truncated into
-    // a length that is not the file's.
-    const std::streamoff size = file.tellg();
-    if (size < 0) {
-        error = "cannot read the size of " + path;
-        return false;
-    }
-    if (size == 0) {
-        error = path + " is empty";
-        return false;
-    }
-    if (size > INT_MAX) {
-        error = path + " is too large to decode in one piece";
-        return false;
-    }
+        // tellg is -1 on a stream that cannot say where it is, and stb_vorbis
+        // takes the length as an int. Both are refused rather than truncated into
+        // a length that is not the file's.
+        const std::streamoff size = file.tellg();
+        if (size < 0) {
+            error = "cannot read the size of " + path;
+            return false;
+        }
+        if (size == 0) {
+            error = path + " is empty";
+            return false;
+        }
+        if (size > INT_MAX) {
+            error = path + " is too large to decode in one piece";
+            return false;
+        }
 
-    // Declared before the decoder, so destroyed after it: stb_vorbis reads
-    // straight out of this buffer for as long as it is open.
-    std::vector<uint8_t> bytes(static_cast<size_t>(size));
-    file.seekg(0);
-    file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    if (!file) {
-        error = "read error on " + path;
-        return false;
+        bytes.resize(static_cast<size_t>(size));
+        file.seekg(0);
+        file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        if (!file) {
+            error = "read error on " + path;
+            return false;
+        }
     }
 
     // From memory rather than stb_vorbis_decode_filename, which opens the path
@@ -679,6 +700,8 @@ bool AudioClip::LoadMp3(const std::string& path, AudioClip& out, std::string& er
     // what Windows games have always been given.
     return LoadMp3Portable(path, out, error);
 #else
+    // Media Foundation opens a path of the disk, so an MP3 a mounted source holds is decoded by dr_mp3 here too (HU12).
+    if (AssetIO::Mounted(path)) return LoadMp3Portable(path, out, error);
     using Microsoft::WRL::ComPtr;
 
     if (!startMediaFoundation(error)) return false;
@@ -803,42 +826,59 @@ bool AudioClip::LoadWav(const std::string& path, AudioClip& out, std::string& er
         return false;
     };
 
-    // A directory opens as an ifstream on some platforms, and tellg() on one is -1
-    // or the largest offset there is. That was cast straight to size_t and handed to
-    // a vector: an exception, from a path somebody mistyped. Ask the filesystem
-    // first, and then do not trust the size either.
-    std::error_code fsError;
-    if (!std::filesystem::is_regular_file(path, fsError)) {
-        error = std::filesystem::exists(path, fsError) ? path + " is not a file"
-                                                        : "cannot open " + path;
-        return false;
-    }
+    std::vector<uint8_t> bytes;
+    if (AssetIO::Mounted(path)) {
+        std::string why;
+        if (!AssetIO::Read(path, bytes, why)) {
+            error = "cannot open " + path + ": " + why;
+            return false;
+        }
+        if (static_cast<unsigned long long>(bytes.size()) > 0xFFFFFFFFull) {
+            error = path + " is not a size a WAV file can be";
+            return false;
+        }
+        if (bytes.size() < 44) {
+            error = path + " is too small to be a WAV file";
+            return false;
+        }
+    } else {
+        // A directory opens as an ifstream on some platforms, and tellg() on one is -1
+        // or the largest offset there is. That was cast straight to size_t and handed to
+        // a vector: an exception, from a path somebody mistyped. Ask the filesystem
+        // first, and then do not trust the size either.
+        std::error_code fsError;
+        if (!std::filesystem::is_regular_file(path, fsError)) {
+            error = std::filesystem::exists(path, fsError) ? path + " is not a file"
+                                                            : "cannot open " + path;
+            return false;
+        }
 
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        error = "cannot open " + path;
-        return false;
-    }
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        if (!file.is_open()) {
+            error = "cannot open " + path;
+            return false;
+        }
 
-    const std::streamoff end = file.tellg();
-    // RIFF sizes are 32-bit, so nothing larger is a WAV file whatever it says.
-    if (end < 0 || static_cast<unsigned long long>(end) > 0xFFFFFFFFull) {
-        error = path + " is not a size a WAV file can be";
-        return false;
-    }
-    const auto size = static_cast<size_t>(end);
-    if (size < 44) {
-        error = path + " is too small to be a WAV file";
-        return false;
-    }
+        const std::streamoff end = file.tellg();
+        // RIFF sizes are 32-bit, so nothing larger is a WAV file whatever it says.
+        if (end < 0 || static_cast<unsigned long long>(end) > 0xFFFFFFFFull) {
+            error = path + " is not a size a WAV file can be";
+            return false;
+        }
+        if (static_cast<size_t>(end) < 44) {
+            error = path + " is too small to be a WAV file";
+            return false;
+        }
 
-    std::vector<uint8_t> bytes(size);
-    file.seekg(0);
-    file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
-    if (!file) {
-        error = "read error on " + path;
-        return false;
+        bytes.resize(static_cast<size_t>(end));
+        file.seekg(0);
+        file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        if (!file) {
+            error = "read error on " + path;
+            return false;
+        }
     }
+    const size_t size = bytes.size();
 
     if (std::memcmp(bytes.data(), "RIFF", 4) != 0 || std::memcmp(bytes.data() + 8, "WAVE", 4) != 0) {
         error = path + " is not a RIFF/WAVE file";

@@ -1,4 +1,5 @@
 #include "core/AnimationGraph.hpp"
+#include "core/AssetIO.hpp"
 
 #include "core/Json.hpp"
 #include "core/Log.hpp"
@@ -362,10 +363,10 @@ struct Digest {
 };
 
 bool readFile(const std::string& path, std::string& into) {
-    std::ifstream file(path, std::ios::binary);
+    const std::unique_ptr<std::istream> file = AssetIO::Open(path, std::ios::binary);
     if (!file) return false;
     std::ostringstream buffer;
-    buffer << file.rdbuf();
+    buffer << file->rdbuf();
     into = buffer.str();
     return true;
 }
