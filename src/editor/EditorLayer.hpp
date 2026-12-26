@@ -355,6 +355,9 @@ private:
     AudioDiagnostics m_audioShown;
     double m_audioDue{0.0};
     void drawSoundSection();
+    // HU13: what is resident and in what memory, and the button that lets go of what nothing names. Asked for twice a second, only while the section is open.
+    double m_resourceDue{0.0};
+    void drawResourceSection(entt::registry& registry);
 
     // Rolling frame-time history for the statistics graph. A single number
     // jitters too much to read; the shape of the last two seconds does not.

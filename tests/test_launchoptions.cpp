@@ -600,6 +600,19 @@ static void testAudioStatsIsAskedForByItsFlag() {
     CHECK_MSG(std::string(LaunchOptions::Usage()).find("--audio-stats") != std::string::npos, "and the usage text names it");
 }
 
+static void testTheResourceReportIsAskedForByItsFlag() {
+    // --report-resources (HU13): [Resources] lines at each change of the loaded world and at the end of a --frames run. Off unless asked, takes no value.
+    const auto plain = parse({"--frames", "60"});
+    CHECK(plain.ok && !plain.reportResources);
+    const auto asked = parse({"--report-resources", "--frames", "30"});
+    CHECK_MSG(asked.ok, asked.error);
+    CHECK(asked.reportResources && !asked.audioStats);
+    CHECK_EQ(asked.maxFrames, 30);
+    const auto open = parse({"--report-resources"});   // a run with no --frames prints at each change of the world alone
+    CHECK(open.ok && open.reportResources);
+    CHECK_MSG(std::string(LaunchOptions::Usage()).find("--report-resources") != std::string::npos, "and the usage text names it");
+}
+
 static void testTheTwoPerformanceFlagsAreOffUnlessAsked() {
     // --gpu-timers (timestamp queries between the passes) and --debug-labels (names for a capture tool). Neither takes a value,
     // both are off in every ordinary run, and they are independent of each other and of the testing flags.
@@ -1235,6 +1248,7 @@ static void testHeadlessRefusesEveryFlagThatAsksForAWindowADeviceOrACaptureInEit
         {"--shadow-casters", {"--shadow-casters", "0"}},
         {"--gpu-timers", {"--gpu-timers"}},
         {"--audio-stats", {"--audio-stats"}},
+        {"--report-resources", {"--report-resources"}},
         {"--debug-labels", {"--debug-labels"}},
         {"--debug-draw", {"--debug-draw", "contacts"}},
         {"--debug-draw", {"--debug-draw", "colliders"}},   // each of the four switches alone is a reason, not only the last one tested
@@ -1702,6 +1716,7 @@ static void runTests() {
     testFullscreenAndWindowedTogetherAreRefused();
     testTheVulkanOneZeroFlagIsRead();
     testAudioStatsIsAskedForByItsFlag();
+    testTheResourceReportIsAskedForByItsFlag();
     testTheTwoPerformanceFlagsAreOffUnlessAsked();
     testTheDebugDrawFlagNamesWhatToDraw();
     testThePresentAndLimitFlagsParseAndRefuseWhatTheyShould();

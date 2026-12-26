@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A game can ask for a trim or a report, and --report-resources (HU13)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Nothing changes unless a game or a command line asks.
+Changed:    The app publishes `ResourceControl*` in the registry context (like `WindowControl*`; a headless run publishes none): `Trim(budget)`, `SetSceneLoadBudget`, `RequestReport`, `LastReport`, `LastTrim` (`core/ResourceControl.hpp`), run after the frame's resources are resolved and before it is recorded. New flag `--report-resources` (a `[Resources]` block at each change of the loaded world, after each trim and at the end of a `--frames` run; refused with `--headless`). The editor's statistics panel has a RESOURCES section, shut until opened, with an "Unload unused" button.
+Affects:    A game that sets a scene-load budget or calls Trim. A run without either prints and draws what it did.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_resourceledger` and `test_launchoptions`; the app run on lavapipe with the flag, and with a throwaway layer that set the budget and changed scenes under the validation layers. No game suite run.
+
 ### The device enables VK_EXT_memory_budget where it is offered (HU13)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (a device extension), Compile (additive).
 Changed:    A device and instance of Vulkan 1.1 or newer that offer `VK_EXT_memory_budget` now have it enabled, and the allocator is told to use it. New: `VulkanDevice::MemoryHeaps()` and `HasMemoryBudget()`.

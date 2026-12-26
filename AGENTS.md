@@ -561,6 +561,16 @@ joined and ordered, and Japanese wraps with kinsoku, whatever the direction (`AR
 check of the plumbing and not of a device; `tools/verify-no-audio.sh` holds that. Without the flag nothing new is printed.
 
 ```bash
+# What is resident: [Resources] blocks at each change of the loaded world, after each trim, and at the end of a --frames run.
+./build/Debug/SupersonicEngine.exe --hidden --frames 300 --fixed-step --scene assets/scenes/MainScene.scene --report-resources
+```
+
+`--report-resources` (HU13) prints the textures, meshes, HUD pictures and whole clips resident (with what nothing loaded names), the two
+budget pools, and each memory heap's figures (the driver's where `VK_EXT_memory_budget` is offered, an estimate where not). Refused beside
+`--headless`. Unloading is never automatic: a game asks through `ResourceControl*` (`core/ResourceControl.hpp`) or a person presses
+"Unload unused" in the editor's statistics panel. Without the flag nothing new is printed.
+
+```bash
 # The UI's named font faces (S13): a table of faces, each a list of font files, merged so a later file fills in what an earlier one lacks.
 ./build/Debug/SupersonicEngine.exe --hidden --frames 12 --fixed-step --window 1280x720 --fonts tests/fixtures/ui/fonts.json \
     --scene tests/fixtures/ui/ui_text.scene --screenshot-ui shot_ui.png

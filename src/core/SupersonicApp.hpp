@@ -10,6 +10,7 @@
 #include "core/DynamicResolution.hpp"
 #include "core/PerfOverlay.hpp"
 #include "core/RenderScaleControl.hpp"
+#include "core/ResourceControl.hpp"
 #include "core/SceneDepthControl.hpp"
 #include "core/ShadowQualityControl.hpp"
 #include "core/CursorDriver.hpp"
@@ -120,6 +121,9 @@ private:
     // the last stamped frame and the final file are one copy, twice.
     void writeUiScreenshot(const std::string& path);
 
+    // What a game asked of the resources (ResourceControl.hpp) and what --report-resources prints, run at the frame's safe point and once at the end.
+    void serviceResources(bool worldChanged, bool endOfRun);
+
     // S9. What a game asked of the present mode and the frame limit since last frame, handed on: the swapchain's request (a
     // rebuild at the top of the next DrawFrame, only if it differs from what is in force) and the limiter's limit; and, for
     // `--present a,b`, the one switch, made through the same call a game makes at a frame that is not owed a capture. Called once
@@ -216,6 +220,8 @@ private:
     RenderScaleControl m_renderScaleControl;
     ShadowQualityControl m_shadowQualityControl;   // HK5: published into the registry context
     SceneDepthControl m_sceneDepthControl;         // HK6: published into the registry context
+    ResourceControl m_resourceControl;             // HU13: published into the registry context
+    AssetRefs::SweepSignal m_resourceSignal;       // and when the loaded world is another one, for its scene budget and report
     float m_controllerStartScale{1.0f};
     DynamicResolutionConfig m_declaredResolution;   // as the game gave it, with the start size its budget chose
     std::uint32_t m_floorWindowHeight{0};

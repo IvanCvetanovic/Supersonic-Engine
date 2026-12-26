@@ -795,6 +795,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     // And the size of the scene target, for a game's options screen (RenderScaleControl.hpp).
     m_registry.ctx().insert_or_assign<RenderScaleControl*>(&m_renderScaleControl);
+    // And what is resident: a game asks for a trim or a report here (ResourceControl.hpp).
+    m_registry.ctx().insert_or_assign<ResourceControl*>(&m_resourceControl);
     // And its shadows' quality (ShadowQualityControl.hpp), which lives here so that a player's choice outlasts a scene load.
     m_shadowQualityControl.Publish(m_renderer->GetShadowMapSizes());
     m_shadowQualityControl.PublishBudget(m_renderer->GetShadowCasterBudget());
@@ -1029,6 +1031,7 @@ SupersonicApp::~SupersonicApp() {
     // to, both of which go below.
     m_registry.ctx().erase<WindowControl*>();
     m_registry.ctx().erase<RenderScaleControl*>();
+    m_registry.ctx().erase<ResourceControl*>();
     m_registry.ctx().erase<ShadowQualityControl*>();
     m_registry.ctx().erase<SceneDepthControl*>();
 
@@ -1578,6 +1581,12 @@ void SupersonicApp::Run() {
                     audio = m_audioEngine->Diagnostics();
                 }
                 std::cout << FormatAudioBlock(audio);
+            }
+            // What is resident, only when asked (--report-resources), with what a trim let go given back to the allocator first.
+            if (m_options.reportResources) {
+                m_vulkanDevice->GetDevice().waitIdle();
+                m_vulkanDevice->FlushDeferredDestroys();
+                serviceResources(false, true);
             }
             std::cout << std::flush;
             // One line, only when a limit timed frames: what the limiter achieved, for a script that holds it to (frames - 1) / limit.
@@ -2353,6 +2362,10 @@ void SupersonicApp::Run() {
             SocketSystem::Apply(m_registry, *m_animationLibrary);
         }
 
+        // A game's trim or report (HU13) and --report-resources: here, where every component has been resolved for this frame and nothing of it is recorded
+        // yet. A frame that asked for nothing compares two counters.
+        serviceResources(m_resourceSignal.Moved(m_registry), false);
+
         // Whichever camera the viewport is showing - the same choice the
         // editor makes for picking and the gizmo, so all three agree on WHICH
         // camera it is. (The picture is drawn from a copy of it, made below;
@@ -2490,6 +2503,19 @@ void SupersonicApp::reportPresentChange() {
     // Whether the DISPLAY paces the loop, which is all this is about: a limit's own sleep is not a display pace (it is subtracted
     // from what the controller sees, FrameLimiter::WorkSeconds).
     if (m_dynamicResolution) m_dynamicResolution->SetLoopPaced(mode == "Fifo" || mode == "FifoRelaxed");
+}
+
+void SupersonicApp::serviceResources(bool worldChanged, bool endOfRun) {
+    if (m_options.reportResources && (worldChanged || endOfRun)) m_resourceControl.RequestReport();
+    ResourceSource* const sources[] = {&m_renderer->GetTextureRegistry(), &m_renderer->GetMeshRegistry(), &m_renderer->GetUIImageStore(),
+                                       m_audioEngine.get()};
+    const uint64_t trims = m_resourceControl.Trims();
+    if (!m_resourceControl.Service(m_registry, sources, [this] { return m_vulkanDevice->MemoryHeaps(); }, worldChanged)) return;
+    // Printed at a change of the world, after a trim and at the end; a report something else asked for (the editor's panel, a game) is theirs to read.
+    const bool trimmed = m_resourceControl.Trims() != trims;
+    if (!m_options.reportResources || !(worldChanged || endOfRun || trimmed)) return;
+    const char* when = endOfRun ? "at the end of the run" : worldChanged ? "at a change of the loaded world" : "after a trim";
+    std::cout << FormatResourceReport(*m_resourceControl.LastReport(), trimmed ? m_resourceControl.LastTrim() : nullptr, when) << std::flush;
 }
 
 void SupersonicApp::writeScreenshot(const std::string& path) {

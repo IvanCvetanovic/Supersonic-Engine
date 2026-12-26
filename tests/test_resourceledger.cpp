@@ -5,6 +5,7 @@
 #include "AudioFixtures.hpp"
 #include "core/ResourceLedger.hpp"
 #include "core/ResourceCensus.hpp"
+#include "core/ResourceControl.hpp"
 
 #include "core/Activation.hpp"
 #include "core/AudioClipInfo.hpp"
@@ -483,6 +484,155 @@ void testAnEvictedClipIsNeverStreamedInItsPlace() {
     AudioClipInfo::Declare(flac, false);
 }
 
+// ---- What a game asks and when it is run (ResourceControl) ------------------------------------------------------------------------------------------------
+
+struct ControlRig {
+    entt::registry registry;
+    FakeSource textures;
+    FakeSource clips;
+    ResourceSource* sources[2] = {&textures, &clips};
+    ResourceControl control;
+    int memoryAsked = 0;
+
+    ControlRig() {
+        ResourceEntry held = entryOf(ResourceKind::Texture, "held", 100, 1);
+        held.id = 7;
+        ResourceEntry free = entryOf(ResourceKind::Texture, "free", 200, 2);
+        free.id = 8;
+        textures.held = {held, free};
+        clips.held = {entryOf(ResourceKind::AudioClip, "bang", 50, 3)};
+        const entt::entity e = registry.create();
+        registry.emplace<RenderableComponent>(e).albedoTextureID = 7;
+    }
+    bool service(bool worldChanged = false) {
+        return control.Service(registry, sources,
+                               [this] {
+                                   ++memoryAsked;
+                                   MemoryFigures figures;
+                                   figures.heaps.push_back(MemoryHeapFigure{});
+                                   figures.heaps.back().allocatedBytes = 4096;
+                                   return figures;
+                               },
+                               worldChanged);
+    }
+};
+
+void testNothingAskedNothingDone() {
+    ControlRig rig;
+    CHECK(!rig.service(false));
+    CHECK(!rig.service(true));   // a world change alone asks for nothing
+    CHECK(rig.textures.gone.empty() && rig.clips.gone.empty() && rig.textures.touched.empty());
+    CHECK(rig.control.LastReport() == nullptr);
+    CHECK(rig.control.LastTrim() == nullptr);
+    CHECK_EQ(rig.memoryAsked, 0);
+}
+
+void testAnAskedTrimRunsOnceAndKeepsWhatTheWorldNames() {
+    ControlRig rig;
+    rig.control.Trim();
+    CHECK(rig.textures.gone.empty());   // not where it was asked
+    CHECK(rig.service());
+    CHECK_TEXT(joined(rig.textures.gone), "free");
+    CHECK_TEXT(joined(rig.clips.gone), "bang");
+    CHECK_EQ(rig.control.Trims(), uint64_t{1});
+    CHECK(rig.control.LastTrim() != nullptr && rig.control.LastTrim()->gpuBytesFreed == 200 && rig.control.LastTrim()->audioBytesFreed == 50);
+    const ResourceReport* report = rig.control.LastReport();
+    CHECK(report != nullptr);
+    if (report != nullptr) {
+        CHECK_EQ(report->summary.gpuBytes, uint64_t{100});   // what is left
+        CHECK_EQ(report->summary.kinds[static_cast<size_t>(ResourceKind::Texture)].unreferenced, size_t{0});
+        CHECK_EQ(report->memory.heaps.size(), size_t{1});
+    }
+    CHECK_EQ(rig.memoryAsked, 1);
+    CHECK(!rig.service());   // once
+    CHECK_EQ(rig.control.Trims(), uint64_t{1});
+
+    // The last budget asked before the safe point is the one run.
+    ControlRig again;
+    again.control.Trim();
+    ResourceBudget roomy;
+    roomy.gpuBytes = 1000;
+    roomy.audioBytes = 1000;
+    again.control.Trim(roomy);
+    CHECK(again.service());
+    CHECK(again.textures.gone.empty() && again.clips.gone.empty());
+}
+
+void testTheSceneBudgetIsHeldAtAWorldChangeOnly() {
+    ControlRig rig;
+    rig.control.SetSceneLoadBudget(ResourceBudget::UnloadUnused());
+    CHECK(rig.control.SceneLoadBudget().has_value());
+    CHECK(!rig.service(false));
+    CHECK(rig.textures.gone.empty());
+    CHECK(rig.service(true));
+    CHECK_TEXT(joined(rig.textures.gone), "free");
+    CHECK_EQ(rig.control.Trims(), uint64_t{1});
+    // Unset, a change of world is quiet again.
+    ControlRig unset;
+    unset.control.SetSceneLoadBudget(ResourceBudget::UnloadUnused());
+    unset.control.SetSceneLoadBudget(std::nullopt);
+    CHECK(!unset.service(true));
+    CHECK(unset.textures.gone.empty());
+
+    // Both due make one trim, to the stricter of the two in each pool: the scene budget's GPU pool and the asked one's audio pool.
+    ControlRig both;
+    ResourceBudget gpuOnly = gpu(0);
+    both.control.SetSceneLoadBudget(gpuOnly);
+    ResourceBudget audioOnly;
+    audioOnly.audioBytes = 0;
+    both.control.Trim(audioOnly);
+    CHECK(both.service(true));
+    CHECK_TEXT(joined(both.textures.gone), "free");
+    CHECK_TEXT(joined(both.clips.gone), "bang");
+    CHECK_EQ(both.control.Trims(), uint64_t{1});
+}
+
+void testAReportIsMadeWhenAskedAndLooksLikeThis() {
+    ControlRig rig;
+    rig.control.RequestReport();
+    CHECK(rig.service());
+    CHECK(rig.textures.gone.empty() && rig.control.LastTrim() == nullptr);
+    CHECK(rig.control.LastReport() != nullptr && rig.control.LastReport()->summary.gpuBytes == 300);
+    CHECK(!rig.service());
+
+    ResourceReport report;
+    report.summary.kinds[static_cast<size_t>(ResourceKind::Texture)] = {4, 5000, 1, 1000};
+    report.summary.kinds[static_cast<size_t>(ResourceKind::Mesh)] = {2, 300, 0, 0};
+    report.summary.kinds[static_cast<size_t>(ResourceKind::AudioClip)] = {1, 70, 1, 70};
+    report.summary.gpuBytes = 5300;
+    report.summary.audioBytes = 70;
+    report.memory.driverBudget = true;
+    MemoryHeapFigure heap;
+    heap.index = 0;
+    heap.deviceLocal = true;
+    heap.sizeBytes = 8000;
+    heap.budgetBytes = 7000;
+    heap.usageBytes = 6000;
+    heap.blockBytes = 5500;
+    heap.allocatedBytes = 5400;
+    report.memory.heaps.push_back(heap);
+    CHECK_TEXT(FormatResourceReport(report, nullptr, "at end of run"),
+               "[Resources] at end of run\n"
+               "  textures 4, 5000 bytes, unreferenced 1, 1000 bytes\n"
+               "  meshes 2, 300 bytes, unreferenced 0, 0 bytes\n"
+               "  HUD images 0, 0 bytes, unreferenced 0, 0 bytes\n"
+               "  clips 1, 70 bytes, unreferenced 1, 70 bytes\n"
+               "  pools: gpu 5300 bytes, audio 70 bytes\n"
+               "  heap 0 (device local): 5400 bytes allocated in 5500 of blocks, 6000 used of a budget of 7000 (the driver's figures)\n");
+    TrimResult trim;
+    trim.evicted.resize(2);
+    trim.gpuBytesFreed = 1000;
+    trim.audioBytesFreed = 70;
+    trim.withinBudget = false;
+    report.memory.driverBudget = false;
+    report.memory.heaps.back().deviceLocal = false;
+    const std::string trimmed = FormatResourceReport(report, &trim, "after a trim");
+    CHECK_MSG(trimmed.find("\n  trim: 2 unloaded, 1000 gpu bytes and 70 audio bytes, over budget by what is named or cannot be read again\n") != std::string::npos, trimmed);
+    CHECK_MSG(trimmed.find("\n  heap 0: 5400 bytes allocated in 5500 of blocks, 6000 used of a budget of 7000 (estimated)\n") != std::string::npos, trimmed);
+    trim.withinBudget = true;
+    CHECK(FormatResourceReport(report, &trim, "x").find("within budget\n") != std::string::npos);
+}
+
 void runTests() {
     testThePlanTakesTheLeastRecentlyUsedUntilThePoolIsWithinBudget();
     testThePlanNeverTakesWhatIsNamedOrCannotBeReadAgain();
@@ -492,8 +642,12 @@ void runTests() {
     testTheCensusNamesEveryHolder();
     testAnEvictedClipIsReadAgainAndTheSimulationNeverKnows();
     testAnEvictedClipIsNeverStreamedInItsPlace();
+    testNothingAskedNothingDone();
+    testAnAskedTrimRunsOnceAndKeepsWhatTheWorldNames();
+    testTheSceneBudgetIsHeldAtAWorldChangeOnly();
+    testAReportIsMadeWhenAskedAndLooksLikeThis();
 }
 
 }  // namespace
 
-TEST_MAIN("test_resourceledger", 40)
+TEST_MAIN("test_resourceledger", 155)

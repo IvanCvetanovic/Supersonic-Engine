@@ -9,6 +9,7 @@
 #include "core/AssetRepointer.hpp"
 #include "core/AudioEngine.hpp"
 #include "core/AudioReadout.hpp"
+#include "core/ResourceControl.hpp"
 #include "core/Log.hpp"
 #include "platform/ExecutablePath.hpp"
 #include "editor/CameraRigGizmo.hpp"
@@ -1534,6 +1535,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
     }
 
     drawSoundSection();
+    drawResourceSection(registry);
 
     ImGui::Separator();
     Theme::SectionLabel(ICON_FA_EYE "  CULLING");
@@ -1806,6 +1808,36 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
     handleUndoRedo(registry);
 
     ImGui::End(); // End DockSpace
+}
+
+void EditorLayer::drawResourceSection(entt::registry& registry) {
+    auto* const* control = registry.ctx().find<ResourceControl*>();
+    if (control == nullptr) return;
+    ImGui::Separator();
+    if (!Theme::SectionHeader(ICON_FA_CUBE "  RESOURCES", false)) return;
+
+    if (const double now = ImGui::GetTime(); now >= m_resourceDue) {
+        m_resourceDue = now + 0.5;
+        (*control)->RequestReport();
+    }
+    constexpr double kMiB = 1024.0 * 1024.0;
+    if (const ResourceReport* report = (*control)->LastReport()) {
+        for (size_t i = 0; i < kResourceKindCount; ++i) {
+            const ResourceTotals& totals = report->summary.kinds[i];
+            const std::string_view name = ResourceKindName(static_cast<ResourceKind>(i));
+            ImGui::Text("%-11.*s %zu, %.1f MiB (%zu unused)", static_cast<int>(name.size()), name.data(), totals.count,
+                        static_cast<double>(totals.bytes) / kMiB, totals.unreferenced);
+        }
+        for (const MemoryHeapFigure& heap : report->memory.heaps) {
+            ImGui::Text("Heap %u%s: %.0f of %.0f MiB", heap.index, heap.deviceLocal ? " (device)" : "",
+                        static_cast<double>(heap.usageBytes) / kMiB, static_cast<double>(heap.budgetBytes) / kMiB);
+        }
+        ImGui::TextDisabled("%s", report->memory.driverBudget ? "The driver's figures" : "Estimated");
+    }
+    if (ImGui::Button("Unload unused")) {
+        (*control)->Trim();
+        m_resourceDue = 0.0;
+    }
 }
 
 void EditorLayer::drawSoundSection() {
