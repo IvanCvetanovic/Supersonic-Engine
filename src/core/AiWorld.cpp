@@ -4,7 +4,9 @@
 #include "core/Components.hpp"
 #include "core/OrderSystem.hpp"
 #include "core/RandomService.hpp"
+#include "core/RuntimeState.hpp"
 #include "core/SpatialIndex.hpp"
+#include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <entt/entt.hpp>
@@ -28,6 +30,78 @@ int32_t asInt(const AiCell& c) { return static_cast<int32_t>(c[0]); }
 float asFloat(const AiCell& c) { return std::bit_cast<float>(c[0]); }
 uint64_t asId(const AiCell& c) { return static_cast<uint64_t>(c[0]) | (static_cast<uint64_t>(c[1]) << 32); }
 glm::vec3 asVec3(const AiCell& c) { return glm::vec3(std::bit_cast<float>(c[0]), std::bit_cast<float>(c[1]), std::bit_cast<float>(c[2])); }
+
+constexpr uint8_t kBytesVersion = 1;
+
+// The state's two readers: the bytes of a checkpoint and the state hash's named writes.
+struct BytesSink {
+    std::string out;
+    void raw(uint64_t v, int bytes) {
+        for (int i = 0; i < bytes; ++i) out.push_back(static_cast<char>(static_cast<uint8_t>(v >> (8 * i))));
+    }
+    void u8(const char*, uint64_t, uint8_t v) { raw(v, 1); }
+    void u32(const char*, uint64_t, uint32_t v) { raw(v, 4); }
+    void u64(const char*, uint64_t, uint64_t v) { raw(v, 8); }
+    void text(const char*, uint64_t, const std::string& s) {
+        raw(s.size(), 4);
+        out += s;
+    }
+};
+
+struct HashSink {
+    StateHash::Mixer& out;
+    void u8(const char* name, uint64_t index, uint8_t v) { out.Named(name, index).U64(v); }
+    void u32(const char* name, uint64_t index, uint32_t v) { out.Named(name, index).U64(v); }
+    void u64(const char* name, uint64_t index, uint64_t v) { out.Named(name, index).U64(v); }
+    void text(const char* name, uint64_t index, const std::string& s) { out.Named(name, index).Text(s); }
+};
+
+// Reads what BytesSink wrote; `ok` goes false, and stays false, at the first thing that is not there or is not allowed.
+struct Reader {
+    const std::string& in;
+    size_t at{0};
+    bool ok{true};
+
+    size_t left() const { return in.size() - at; }
+    uint64_t raw(int bytes) {
+        if (!ok || left() < static_cast<size_t>(bytes)) {
+            ok = false;
+            return 0;
+        }
+        uint64_t v = 0;
+        for (int i = 0; i < bytes; ++i) v |= static_cast<uint64_t>(static_cast<uint8_t>(in[at++])) << (8 * i);
+        return v;
+    }
+    uint8_t u8() { return static_cast<uint8_t>(raw(1)); }
+    uint32_t u32() { return static_cast<uint32_t>(raw(4)); }
+    uint64_t u64() { return raw(8); }
+    bool require(bool holds) {
+        ok = ok && holds;
+        return ok;
+    }
+};
+
+// Whether a stored cell is one a write of `type` makes.
+bool cellHolds(AiType type, const AiCell& c) {
+    switch (type) {
+        case AiType::Int: return c[1] == 0 && c[2] == 0;
+        case AiType::Float: return c[1] == 0 && c[2] == 0 && std::isfinite(asFloat(c));
+        case AiType::Id: return c[2] == 0 && asId(c) <= EntityIds::kMax;
+        case AiType::Vec3: return finite(asVec3(c));
+    }
+    return false;
+}
+
+struct PublishedAi {
+    std::map<std::string, AiWorld*> worlds;
+};
+
+AiWorld* publishedWorld(const entt::registry& registry, const std::string& name) {
+    const auto* directory = registry.ctx().find<PublishedAi>();
+    if (directory == nullptr) return nullptr;
+    const auto found = directory->worlds.find(name);
+    return found == directory->worlds.end() ? nullptr : found->second;
+}
 
 } // namespace
 
@@ -517,6 +591,188 @@ std::string_view AiWorld::StateName(uint64_t id) const {
 AiStatus AiWorld::Status(uint64_t id) const {
     const Agent* agent = find(id);
     return agent != nullptr ? static_cast<AiStatus>(agent->status) : AiStatus::Idle;
+}
+
+std::vector<uint16_t> AiWorld::brainsInUse() const {
+    std::vector<bool> used(m_brains.size(), false);
+    for (const Agent& agent : m_agents) used[agent.brain] = true;
+    std::vector<uint16_t> out;
+    for (size_t i = 0; i < m_brains.size(); ++i) {
+        if (used[i]) out.push_back(static_cast<uint16_t>(i));
+    }
+    std::sort(out.begin(), out.end(), [this](uint16_t a, uint16_t b) { return m_brains[a].name < m_brains[b].name; });
+    return out;
+}
+
+template <typename Sink>
+void AiWorld::walk(Sink& sink) const {
+    sink.u8("version", 0, kBytesVersion);
+    sink.u64("tick", 0, m_tick);
+    sink.u32("sequence", 0, m_sequence);
+    // The brains the agents run, by name: the order they were loaded in is not state.
+    const std::vector<uint16_t> used = brainsInUse();
+    std::vector<uint32_t> place(m_brains.size(), 0);
+    sink.u32("brains", 0, static_cast<uint32_t>(used.size()));
+    for (size_t i = 0; i < used.size(); ++i) {
+        place[used[i]] = static_cast<uint32_t>(i);
+        sink.text("brain.name", i, m_brains[used[i]].name);
+        sink.u64("brain.print", i, m_brains[used[i]].fingerprint);
+    }
+    sink.u32("agents", 0, static_cast<uint32_t>(m_agents.size()));
+    for (const Agent& agent : m_agents) {
+        const Brain& brain = m_brains[agent.brain];
+        sink.u64("agent.id", agent.id, agent.id);
+        sink.u32("agent.brain", agent.id, place[agent.brain]);
+        sink.u32("agent.period", agent.id, agent.period);
+        sink.u64("agent.due", agent.id, agent.due);
+        sink.u8("agent.status", agent.id, agent.status);
+        sink.u8("agent.entered", agent.id, agent.entered ? 1 : 0);
+        sink.u32("agent.state", agent.id, agent.state);
+        sink.u64("agent.enteredAt", agent.id, agent.enteredAt);
+        const size_t keys = brain.keys.size();
+        for (size_t k = 0; k < keys; ++k) {
+            for (const uint32_t word : brain.values[agent.slot * keys + k]) sink.u32("agent.value", agent.id, word);
+        }
+        const size_t nodes = brain.data.nodes.size();
+        for (size_t n = 0; n < nodes; ++n) sink.u8("agent.node", agent.id, brain.nodeStatus[agent.slot * nodes + n]);
+        for (size_t n = 0; n < nodes; ++n) sink.u64("agent.memo", agent.id, brain.memo[agent.slot * nodes + n]);
+    }
+}
+
+std::string AiWorld::Encode() const {
+    BytesSink sink;
+    walk(sink);
+    return std::move(sink.out);
+}
+
+bool AiWorld::Decode(const std::string& bytes) {
+    if (m_updating) return false;
+    Reader r{bytes};
+    r.require(r.u8() == kBytesVersion);
+    const uint64_t tick = r.u64();
+    const uint32_t sequence = r.u32();
+
+    const uint32_t brains = r.u32();
+    r.require(brains <= m_brains.size());
+    std::vector<size_t> table;
+    std::string previous;
+    for (uint32_t i = 0; r.ok && i < brains; ++i) {
+        const uint32_t length = r.u32();
+        if (!r.require(length >= 1 && length <= kMaxBrainName && length <= r.left())) break;
+        const std::string name = bytes.substr(r.at, length);
+        r.at += length;
+        const int index = brainIndex(name);
+        if (!r.require(r.u64() == (index >= 0 ? m_brains[static_cast<size_t>(index)].fingerprint : 0u) && index >= 0 && (i == 0 || previous < name))) break;
+        previous = name;
+        table.push_back(static_cast<size_t>(index));
+    }
+
+    struct Read {
+        Agent agent;
+        std::vector<AiCell> values;
+        std::vector<uint8_t> nodeStatus;
+        std::vector<uint64_t> memo;
+    };
+    std::vector<Read> read;
+    std::vector<bool> used(table.size(), false);
+    const uint32_t agents = r.u32();
+    r.require(agents <= r.left() / 38);   // the fixed part of an agent
+    uint64_t before = 0;
+    for (uint32_t i = 0; r.ok && i < agents; ++i) {
+        Read record;
+        Agent& agent = record.agent;
+        agent.id = r.u64();
+        const uint32_t place = r.u32();
+        agent.period = r.u32();
+        agent.due = r.u64();
+        agent.status = r.u8();
+        const uint8_t entered = r.u8();
+        const uint32_t state = r.u32();
+        agent.enteredAt = r.u64();
+        if (!r.require(agent.id > before && agent.id <= EntityIds::kMax && place < table.size())) break;
+        before = agent.id;
+        used[place] = true;
+        agent.brain = static_cast<uint16_t>(table[place]);
+        const Brain& brain = m_brains[agent.brain];
+        const bool tree = brain.data.IsTree();
+        if (!r.require(agent.period >= 1 && agent.period <= kMaxBrainPeriod && (agent.due == 0 || agent.due - 1 <= tick) && agent.status <= 3 &&
+                       entered <= (tree ? 0 : 1) && state < std::max<size_t>(1, brain.data.states.size()) && agent.enteredAt <= tick)) {
+            break;
+        }
+        agent.entered = entered != 0;
+        agent.state = static_cast<uint16_t>(state);
+        for (size_t k = 0; r.ok && k < brain.keys.size(); ++k) {
+            AiCell cell{};
+            for (uint32_t& word : cell) word = r.u32();
+            r.require(cellHolds(brain.data.keys[k].type, cell));
+            record.values.push_back(cell);
+        }
+        for (size_t n = 0; r.ok && n < brain.data.nodes.size(); ++n) {
+            record.nodeStatus.push_back(r.u8());
+            r.require(record.nodeStatus.back() <= 3);
+        }
+        for (size_t n = 0; r.ok && n < brain.data.nodes.size(); ++n) {
+            record.memo.push_back(r.u64());
+            const AiNode& node = brain.data.nodes[n];
+            const bool composite = node.type == AiNodeType::Sequence || node.type == AiNodeType::Selector;
+            r.require(!composite || record.nodeStatus[n] != static_cast<uint8_t>(AiStatus::Running) || record.memo.back() < node.count);
+        }
+        if (r.ok) read.push_back(std::move(record));
+    }
+    // Every brain named is run by someone, and nothing follows.
+    for (const bool u : used) r.require(u);
+    if (!r.ok || r.left() != 0) return false;
+
+    Clear();
+    m_tick = tick;
+    m_sequence = sequence;
+    for (Read& record : read) {
+        Agent agent = record.agent;
+        Brain& brain = m_brains[agent.brain];
+        agent.slot = takeSlot(brain);
+        std::copy(record.values.begin(), record.values.end(), brain.values.begin() + static_cast<std::ptrdiff_t>(agent.slot * brain.keys.size()));
+        std::copy(record.nodeStatus.begin(), record.nodeStatus.end(), brain.nodeStatus.begin() + static_cast<std::ptrdiff_t>(agent.slot * brain.data.nodes.size()));
+        std::copy(record.memo.begin(), record.memo.end(), brain.memo.begin() + static_cast<std::ptrdiff_t>(agent.slot * brain.data.nodes.size()));
+        m_agents.push_back(agent);
+    }
+    return true;
+}
+
+void AiWorld::Publish(entt::registry& registry, const std::string& name, AiWorld* world) {
+    auto* directory = registry.ctx().find<PublishedAi>();
+    if (world == nullptr) {
+        if (directory != nullptr) directory->worlds.erase(name);
+        return;
+    }
+    if (directory == nullptr) directory = &registry.ctx().emplace<PublishedAi>();
+    directory->worlds[name] = world;
+}
+
+bool AiWorld::RegisterContributor(const std::string& name) {
+    // A name with no world published folds nothing, so a game can register once at start-up.
+    if (!StateHash::RegisterContributor(name, [name](const entt::registry& registry, StateHash::Mixer& out) {
+            if (const AiWorld* world = publishedWorld(registry, name)) {
+                HashSink sink{out};
+                world->walk(sink);
+            }
+        })) {
+        return false;
+    }
+    RuntimeState::RegisterContributor(
+        name,
+        [name](const entt::registry& registry) {
+            const AiWorld* world = publishedWorld(registry, name);
+            return world != nullptr ? world->Encode() : std::string();
+        },
+        [name](entt::registry& registry, const std::string& bytes) {
+            AiWorld* world = publishedWorld(registry, name);
+            if (bytes.empty()) {
+                if (world != nullptr) world->Clear();
+                return true;
+            }
+            return world != nullptr && world->Decode(bytes);
+        });
+    return true;
 }
 
 // ---- blackboards ------------------------------------------------------------------------------------------------------------------------------

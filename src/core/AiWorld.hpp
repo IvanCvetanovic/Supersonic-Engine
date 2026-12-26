@@ -16,6 +16,9 @@
 
 // UNIT AI, THE RUNNING HALF (card HS8): the agents, their blackboards and what their brains (core/AiBrain.hpp) have got to, and who thinks on which tick.
 //
+// STATE. The tick, the count of commands issued, and each agent's brain, period, due tick, state machine and node runtime, and blackboard, all of which
+// Encode writes and RegisterContributor hashes. The brains, the settings and the leaf registry are not state: the game loads them the same way every run.
+//
 // AN AiWorld IS A VALUE THE GAME OWNS, like a FormationStore: there is no component. A game loads brains, Adds its units and calls Update once a tick from
 // OnFixedUpdate (the `layers` step, ARCHITECTURE.md 8f), then hands the commands the leaves issued to OrderSystem::Update with the tick's other commands.
 // An agent is named by its stable id (core/EntityIds.hpp). Time is the world's own count of Update calls.
@@ -157,6 +160,21 @@ public:
 
     const AiSettings& Settings() const { return m_settings; }
 
+    // ---- the state (the file's header says what is in it) --------------------------------------------------------------------------------
+
+    // The tick, the commands' count and every agent: its brain's name and fingerprint, period, when it came due, what it has got to and its
+    // blackboard. Canonical: the same state gives the same bytes, whatever order the brains were loaded or the agents added.
+    std::string Encode() const;
+    // Replaces the agents. False, and nothing changed, for anything Encode does not write, or a brain that is not loaded here as it was
+    // (another fingerprint), or while updating.
+    bool Decode(const std::string& bytes);
+
+    // Where RegisterContributor's hash and runtime checkpoints find the world: null takes it away.
+    static void Publish(entt::registry& registry, const std::string& name, AiWorld* world);
+    // Registers the state hash and runtime checkpoint contributor `name`, which fold and keep the world published under it. False for a
+    // name already registered. A game that replaces its scene calls Clear.
+    static bool RegisterContributor(const std::string& name);
+
 private:
     friend class AiContext;
 
@@ -211,6 +229,11 @@ private:
     bool write(uint16_t brain, uint32_t slot, AiKey key, AiType type, const AiCell& value);
     const AiCell* agentCell(uint64_t id, AiKey key, AiType type) const;
     bool writeAgent(uint64_t id, AiKey key, AiType type, const AiCell& value);
+
+    // Every part of the state, named, in the order Encode writes it: the bytes and the hash read the same walk.
+    template <typename Sink>
+    void walk(Sink& sink) const;
+    std::vector<uint16_t> brainsInUse() const;   // by name
 
     const AiLeafRegistry& m_leaves;
     AiSettings m_settings;

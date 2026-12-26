@@ -9,7 +9,9 @@
 #include "core/EntityIds.hpp"
 #include "core/OrderSystem.hpp"
 #include "core/RandomService.hpp"
+#include "core/RuntimeState.hpp"
 #include "core/SpatialIndex.hpp"
+#include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <entt/entt.hpp>
@@ -1108,6 +1110,177 @@ void testTheWorldCannotBeChangedWhileItThinks() {
     CHECK(report.thought == 1 && world.Size() == 1 && world.Tick() == 1 && !world.HasBrain("z"));
 }
 
+
+// ---- the bytes, the hash and the checkpoint ------------------------------------------------------------------------------------------------
+
+AiStatus busy(AiContext& c) {
+    const AiKey count = c.Key("count");
+    const int32_t n = c.Int(count) + 1;
+    c.SetInt(count, n);
+    c.SetFloat(c.Key("heat"), c.Float(c.Key("heat")) + 0.5f);
+    c.SetVec3(c.Key("mark"), c.Position());
+    c.SetId(c.Key("mate"), c.Self());
+    return n % 3 == 0 ? AiStatus::Success : AiStatus::Running;
+}
+
+bool even(AiContext& c) { return c.Int(c.Key("count")) % 2 == 0; }
+
+const std::string kBoard =
+    "\"Blackboard\": [{\"Key\": \"count\", \"Type\": \"Int\"}, {\"Key\": \"heat\", \"Type\": \"Float\"}, {\"Key\": \"mark\", \"Type\": \"Vec3\"}, {\"Key\": \"mate\", \"Type\": \"Id\"}], ";
+
+std::string busyTree() {
+    return "{\"Version\": 1, " + kBoard + "\"Tree\": " +
+           node("Sequence", {node("Cooldown", {"{\"Type\": \"Action\", \"Leaf\": \"busy\"}"}, "\"Ticks\": 3, "), "{\"Type\": \"Wait\", \"Ticks\": 2}",
+                             node("Repeater", {"{\"Type\": \"Action\", \"Leaf\": \"busy\"}"}, "\"Times\": 2, ")}) + "}";
+}
+std::string busyStates(int afterTicks = 3) {
+    return "{\"Version\": 1, \"Period\": 2, " + kBoard + "\"States\": [{\"Name\": \"A\", \"Update\": \"busy\", \"Transitions\": [{\"To\": \"B\", \"When\": [\"even\"]}]},"
+           "{\"Name\": \"B\", \"Update\": \"busy\", \"Transitions\": [{\"To\": \"A\", \"AfterTicks\": " + std::to_string(afterTicks) + "}]}]}";
+}
+
+struct Busy {
+    AiLeafRegistry leaves;
+    entt::registry* registry;
+    std::unique_ptr<AiWorld> world;
+
+    explicit Busy(entt::registry& shared, bool statesFirst = false, uint32_t cap = 3, int afterTicks = 3) : registry(&shared) {
+        CHECK(leaves.RegisterAction("busy", busy));
+        CHECK(leaves.RegisterCondition("even", even));
+        world = std::make_unique<AiWorld>(leaves, AiSettings{cap});
+        // Loaded in either order: what is kept does not depend on it.
+        CHECK(loads(*world, statesFirst ? "s" : "t", statesFirst ? busyStates(afterTicks) : busyTree()));
+        CHECK(loads(*world, statesFirst ? "t" : "s", statesFirst ? busyTree() : busyStates(afterTicks)));
+    }
+};
+
+// Eight agents of two brains, a cap that leaves some waiting, and a few ticks of them.
+void populate(Busy& busyWorld, entt::registry& registry, int ticks) {
+    for (int i = 0; i < 8; ++i) {
+        const entt::entity e = makeUnit(registry, static_cast<float>(i), 1.0f);
+        CHECK(busyWorld.world->Add(registry, e, i % 3 == 0 ? "s" : "t", i == 4 ? 3u : 0u));
+    }
+    for (int i = 0; i < ticks; ++i) busyWorld.world->Update(registry);
+}
+
+void testTheBytesCarryEveryAgent() {
+    entt::registry registry;
+    Busy one(registry);
+    populate(one, registry, 11);
+    const std::string bytes = one.world->Encode();
+    Busy two(registry, true);
+    CHECK(two.world->Decode(bytes));
+    CHECK(two.world->Encode() == bytes);
+    CHECK(two.world->Tick() == one.world->Tick() && two.world->Agents() == one.world->Agents());
+    for (const uint64_t id : one.world->Agents()) {
+        CHECK(two.world->GetInt(id, two.world->Key("count")) == one.world->GetInt(id, one.world->Key("count")));
+        CHECK(two.world->StateName(id) == one.world->StateName(id) && two.world->Status(id) == one.world->Status(id));
+    }
+    // And the two go on the same way.
+    for (int tick = 0; tick < 40; ++tick) {
+        one.world->Update(registry);
+        two.world->Update(registry);
+        CHECK_MSG(one.world->Encode() == two.world->Encode(), "tick " + std::to_string(tick));
+    }
+
+    // Decoding replaces what was there.
+    const std::string later = one.world->Encode();
+    CHECK(later != bytes);
+    CHECK(one.world->Decode(bytes) && one.world->Encode() == bytes);
+    CHECK(one.world->Decode(later) && one.world->Encode() == later);
+}
+
+void testBytesThatAreNotOursChangeNothing() {
+    entt::registry registry;
+    Busy one(registry);
+    populate(one, registry, 9);
+    const std::string bytes = one.world->Encode();
+    Busy two(registry);
+    populate(two, registry, 2);   // other agents, another tick
+    const std::string own = two.world->Encode();
+    for (size_t length = 0; length < bytes.size(); ++length) {
+        CHECK_MSG(!two.world->Decode(bytes.substr(0, length)) && two.world->Encode() == own, "truncated to " + std::to_string(length));
+    }
+    CHECK(!two.world->Decode(bytes + '\0') && two.world->Encode() == own);
+    // A byte changed is refused, or read and carried exactly.
+    size_t refused = 0;
+    for (size_t at = 0; at < bytes.size(); ++at) {
+        std::string changed = bytes;
+        changed[at] = static_cast<char>(changed[at] ^ 0x5A);
+        if (two.world->Decode(changed)) {
+            CHECK_MSG(two.world->Encode() == changed, "byte " + std::to_string(at) + " was read and written otherwise");
+            CHECK(two.world->Decode(own) && two.world->Encode() == own);
+        } else {
+            ++refused;
+            CHECK_MSG(two.world->Encode() == own, "byte " + std::to_string(at) + " was refused and something changed");
+        }
+    }
+    CHECK(refused > bytes.size() / 8);
+
+    // A brain that changed, or that is not there, refuses the whole checkpoint.
+    Busy changed(registry, false, 3, 4);
+    CHECK(!changed.world->Decode(bytes) && changed.world->Size() == 0);
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("busy", busy));
+    AiWorld lonely(leaves);
+    CHECK(loads(lonely, "t", busyTree()));
+    CHECK(!lonely.Decode(bytes) && lonely.Size() == 0);
+}
+
+void testTheStateHashHoldsTheAgents() {
+    StateHash::ClearContributors();
+    RuntimeState::ClearContributors();
+    CHECK(AiWorld::RegisterContributor("game.ai"));
+    CHECK(!AiWorld::RegisterContributor("game.ai"));
+    entt::registry registry;
+    Busy one(registry);
+    populate(one, registry, 0);
+    const uint64_t unpublished = StateHash::Compute(registry);
+    AiWorld::Publish(registry, "game.ai", one.world.get());
+    CHECK(StateHash::Compute(registry) != unpublished);
+    CHECK(StateHash::Compute(registry) == StateHash::Compute(registry));
+    const std::vector<uint64_t> ids = one.world->Agents();
+    const AiKey count = one.world->Key("count"), heat = one.world->Key("heat"), mark = one.world->Key("mark"), mate = one.world->Key("mate");
+    uint64_t last = StateHash::Compute(registry);
+    const auto moved = [&](const std::string& what) {
+        const uint64_t now = StateHash::Compute(registry);
+        CHECK_MSG(now != last, what + " did not move the hash");
+        last = now;
+    };
+    CHECK(one.world->SetInt(ids[1], count, 100));
+    moved("an Int");
+    CHECK(one.world->SetFloat(ids[1], heat, -0.0f));
+    moved("the sign of a zero Float");
+    CHECK(one.world->SetVec3(ids[1], mark, glm::vec3(0.0f, 0.0f, 1e-30f)));
+    moved("a Vec3");
+    CHECK(one.world->SetId(ids[1], mate, 3));
+    moved("an Id");
+    one.world->Update(registry);
+    moved("a tick");
+    CHECK(one.world->Remove(ids.back()));
+    moved("an agent gone");
+    // Every byte of the state is in the hash: whatever change the bytes carry, the hash sees it.
+    AiWorld& world = *one.world;
+    for (int i = 0; i < 5; ++i) world.Update(registry);
+    const std::string bytes = world.Encode();
+    const uint64_t whole = StateHash::Compute(registry);
+    size_t carried = 0;
+    for (size_t at = 0; at < bytes.size(); ++at) {
+        std::string changed = bytes;
+        changed[at] = static_cast<char>(changed[at] ^ 0x01);
+        if (!world.Decode(changed)) continue;
+        ++carried;
+        CHECK_MSG(StateHash::Compute(registry) != whole, "byte " + std::to_string(at) + " is not in the hash");
+        CHECK(world.Decode(bytes));
+    }
+    CHECK(carried > bytes.size() / 2);
+    CHECK(StateHash::Compute(registry) == whole);
+    AiWorld::Publish(registry, "game.ai", nullptr);
+    CHECK(StateHash::Compute(registry) == unpublished);
+    StateHash::ClearContributors();
+    RuntimeState::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+}
+
 } // namespace
 
 static void runTests() {
@@ -1138,6 +1311,9 @@ static void runTests() {
     testALeafThatLeavesStopsItsBrainUntilItIsBack();
     testABrainLoadedAgainStartsItsAgentsOverAndKeepsWhatItCan();
     testTheWorldCannotBeChangedWhileItThinks();
+    testTheBytesCarryEveryAgent();
+    testBytesThatAreNotOursChangeNothing();
+    testTheStateHashHoldsTheAgents();
 }
 
-TEST_MAIN("test_ai", 7800)
+TEST_MAIN("test_ai", 11300)
