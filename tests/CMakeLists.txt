@@ -883,3 +883,20 @@ add_engine_test(test_aidebug)
 add_engine_test(test_animbudget)
 # WORKING_DIRECTORY: its rig-reload case loads assets/models/bender.gltf.
 set_tests_properties(test_animbudget PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+# NOT a suite: a host that runs the real SupersonicApp as a packaged game on tests/smoke/anim_budget.scene with the crowd's animation budget (card HS14) set from the
+# environment, so that tools/verify-anim-budget.sh can hold that sharing, parallel posing and holding the units out of view draw the unbudgeted picture.
+add_executable(anim_budget_host anim_budget_host.cpp)
+target_link_libraries(anim_budget_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(anim_budget_host PRIVATE /W4)
+else()
+    target_compile_options(anim_budget_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(anim_budget_host PRIVATE /WX)
+    else()
+        target_compile_options(anim_budget_host PRIVATE -Werror)
+    endif()
+endif()

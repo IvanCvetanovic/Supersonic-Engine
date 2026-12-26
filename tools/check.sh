@@ -49,6 +49,7 @@
 #                                 line, and the same last frame, with controls)
 #                                 and the app's background loading of environments (S21 A2: tools/verify-background-environment.sh: a watched run keeps what it
 #                                 baked and the next reads it from the cache, a reproducible one keeps nothing, with controls)
+#                                 and the animation budget's picture (HS14: tools/verify-anim-budget.sh: shared, threaded and held poses draw what no budget draws, quantised ones do not)
 #   tools/check.sh package        the engine's own project packaged by `SupersonicEngine --package` in a scratch copy (S33, tools/verify-package.sh): refusals that write
 #                                 nothing, one JSON line whose file count is the manifest's, licenses/ there, two packages byte for byte equal, the packaged game run
 #                                 from an empty folder (NOT CHECKED without a display, a FAILURE under SUPERSONIC_REQUIRE_DISPLAY=1), with controls that must fail
@@ -918,6 +919,16 @@ check_frames() {
     case "$code" in
         0)  ;;
         77) echo "frames: the background loading of environments is NOT CHECKED (above). This is not a pass."
+            if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
+        *)  return "$code" ;;
+    esac
+    # And the crowd's animation budget (HS14) through the real app: shared poses, posing on the job system and holding units out of view draw the unbudgeted picture,
+    # and quantised phases do not (the control). Only the app has the renderer that publishes what it saw, so no suite can hold the hold.
+    code=0
+    bash tools/verify-anim-budget.sh --exe "$BUILD_ROOT/release/tests/anim_budget_host" || code=$?
+    case "$code" in
+        0)  ;;
+        77) echo "frames: the animation budget's picture is NOT CHECKED (above). This is not a pass."
             if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
         *)  return "$code" ;;
     esac

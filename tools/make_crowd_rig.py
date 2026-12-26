@@ -8,6 +8,8 @@ files; they are committed, and `tools/fixtures.py` renders the scene.
 
     python3 tools/make_crowd_rig.py          (from the repository root)
 
+With --budget it writes only tests/smoke/anim_budget.scene, the scene of the animation budget's picture check (HS14).
+
 With --crowd it writes nothing of that: it makes a skinned crowd to TIME and look at on a real GPU (the card HK1's local rows),
 <out>/crowd_rig.gltf and <out>/crowd_<N>.scene, N units of --joints joints each (20 by default, so N times 20 matrices) in a
 grid, swaying out of step, under one sun. The paths in the scene are relative to the repository root, so <out> is inside it.
@@ -202,12 +204,36 @@ def crowd(count, joints, out):
     print("%s: %d units of %d joints, %d matrices" % (path, count, joints, count * joints))
 
 
+def budget_scene():
+    """The scene tools/verify-anim-budget.sh renders (HS14): eight towers in view in two clock groups, and six far to the side that no shadow of theirs reaches."""
+    base = scene()
+    camera, sun, floor = base["Entities"][:3]
+    units = []
+    def tower(i, x, z, time, casts):
+        units.append(entity("Tower %d" % i, [x, 0, z], {
+            "Mesh": {"Primitive": "", "Path": "tests/fixtures/crowd_rig.gltf"},
+            "Material": material([0.85, 0.55, 0.25, 1] if i % 2 else [0.3, 0.6, 0.85, 1], 0.45),
+            "Renderable": {"Visible": True, "CastsShadow": casts}, "HasRenderable": True,
+            "Animator": {"Clip": "Sway", "Time": time, "Speed": 1, "Loop": True, "BlendDuration": 0.25, "Playing": True}}))
+    for i in range(8):
+        tower(i, round((i - 3.5) * 1.6, 2), 0, 0.6 if i < 4 else 1.3, True)
+    for i in range(6):
+        tower(8 + i, 60.0 + 1.6 * i, 0, 0.25 if i < 3 else 1.75, False)
+    base["Scene"] = "anim_budget"
+    base["Entities"] = [camera, sun, floor] + units
+    return base
+
+
 def main():
     parser = argparse.ArgumentParser(description="The skin_crowd fixture, or (--crowd) a skinned crowd to time on a real GPU.")
     parser.add_argument("--crowd", type=int, metavar="N", help="write a crowd of N units into --out instead of the fixture")
     parser.add_argument("--joints", type=int, default=20, help="joints in each unit of the crowd (default 20, 2 to 255)")
     parser.add_argument("--out", default="skin_crowd_out", help="the crowd's folder, relative to the repository root")
+    parser.add_argument("--budget", action="store_true", help="write tests/smoke/anim_budget.scene (tools/verify-anim-budget.sh) instead of the fixture")
     arguments = parser.parse_args()
+    if arguments.budget:
+        write_scene("tests/smoke/anim_budget.scene", budget_scene())
+        return
     if arguments.crowd is not None:
         if arguments.crowd < 1 or not 2 <= arguments.joints <= 255:
             parser.error("--crowd takes at least 1 unit and --joints 2 to 255 (a vertex's joint is one byte)")
