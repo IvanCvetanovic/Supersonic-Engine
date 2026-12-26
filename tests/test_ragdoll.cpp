@@ -1049,6 +1049,39 @@ void testABoneInTheLevelIsNotPulledBackIntoIt() {
     CHECK_MSG(!RagdollSettings{}.keepLimbsOutOfLevel, "and it is off unless a game asks");
 }
 
+// Activation leaves the character's own collider on: the standing capsule of a dead character stays in the way until the game switches it off. This holds what
+// the card tells a game to do about it (docs/planning/2026-11-27-plan/cards/HP8.md, "A dead character's own collider").
+void testADeadCharactersColliderStaysUntilTheGameSwitchesItOff() {
+    enum class Then { Leave, Remove, NoPartners, NoLayer };
+    for (const Then then : {Then::Leave, Then::Remove, Then::NoPartners, Then::NoLayer}) {
+        Town town;
+        found(town);
+        const entt::entity character = person(town, glm::vec3(0.0f));
+        {
+            auto& capsule = town.registry.emplace<CapsuleColliderComponent>(character);
+            capsule.radius = 0.3f;
+            capsule.height = 1.9f;
+            capsule.center = glm::vec3(0.0f, 0.95f, 0.0f);
+            town.registry.emplace<RigidBodyComponent>(character).isKinematic = true;
+        }
+        RagdollActivation shot;
+        shot.impulse = glm::vec3(0.0f, 0.0f, -30.0f);
+        shot.impulsePoint = glm::vec3(0.0f, 1.45f, 0.0f);
+        CHECK(RagdollSystem::Activate(town.registry, character, shot));
+        if (then == Then::Remove) town.registry.remove<CapsuleColliderComponent>(character);
+        if (then == Then::NoPartners || then == Then::NoLayer) town.registry.get<CapsuleColliderComponent>(character).collidesWith = 0;
+        if (then == Then::NoLayer) town.registry.get<CapsuleColliderComponent>(character).layer = 0;
+        run(town, 120);
+        const PhysicsSystem::RayHit ray = PhysicsSystem::Raycast(town.registry, glm::vec3(0.0f, 1.7f, 3.0f), glm::vec3(0.0f, 0.0f, -1.0f), 10.0f, QueryFilter{});
+        const bool met = ray.hit && ray.entity == character;
+        // A collider that collides with nothing is still seen by a ray; one on no layer is not.
+        CHECK_EQ(met, then == Then::Leave || then == Then::NoPartners);
+        CHECK(RagdollSystem::Deactivate(town.registry, character));
+        CHECK(town.registry.get<AnimatorComponent>(character).playing);
+        CHECK_EQ(bodiesOf(town, character), std::size_t{0});
+    }
+}
+
 void testARestingRagdollWakesWhenItIsHit() {
     Town town;
     found(town);
@@ -2159,6 +2192,7 @@ static void runTests() {
     testAShotPushesAZonedCorpse();
     testACorpseIsOneTargetAndItsOwnersNeverOne();
     testABoneIsOfItsCharactersSurfaceAndTakesNoDecal();
+    testADeadCharactersColliderStaysUntilTheGameSwitchesItOff();
 }
 
 TEST_MAIN("test_ragdoll", 595)

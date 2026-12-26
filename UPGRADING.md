@@ -100,7 +100,7 @@ To do:      Nothing. To use it: `registry.ctx().emplace<RagdollSettings>().keepL
 Fallout:    with the switch on, the paths of ragdolls on floors differ, and so do their hashes and recordings.
 Migrator:   none.
 Switch:     off by default.
-Verified:   not run against a game (no game sources here); `test_ragdoll` (72 pushes of the test figure: 14 left a body more than 2 cm in the floor without it and 3 with it, 9.3 cm against 2.4 cm at most; the rule by itself against six controls), and every pin unchanged.
+Verified:   not run against a game (no game sources here); `test_ragdoll` (72 pushes of the test figure: 14 left a body more than 2 cm in the floor without it and 3 with it, 9.3 cm against 2.4 cm at most; the rule by itself against five controls), and every pin unchanged.
 
 ### A query index for many queries over a still world (HS2)    the commit that carries this entry, 26 December 2026
 Level:      Compile (only additions)
