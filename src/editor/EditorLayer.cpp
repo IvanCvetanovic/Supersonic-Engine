@@ -71,6 +71,15 @@ void EditorLayer::SetMaterialLibrary(MaterialLibrary* library) {
     m_contentBrowserPanel.SetMaterialLibrary(library);
 }
 
+bool EditorLayer::OpenDataAsset(const std::string& path) {
+    std::string error;
+    if (!m_dataAssetPanel.Open(path, error)) {
+        SetStatus("Could not open " + path + ": " + error, true);
+        return false;
+    }
+    return true;
+}
+
 bool EditorLayer::OpenInputMap(const std::string& path) {
     std::string error;
     if (!m_inputMapPanel.Open(path, error)) {
@@ -1105,6 +1114,14 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
     {
         bool inputMapError = false;
         if (const std::string said = m_inputMapPanel.OnImGuiRender(inputMapError); !said.empty()) SetStatus(said, inputMapError);
+    }
+
+    if (const std::string data = m_contentBrowserPanel.ConsumeDataAssetClick(); !data.empty()) {
+        OpenDataAsset(data);
+    }
+    {
+        bool dataError = false;
+        if (const std::string said = m_dataAssetPanel.OnImGuiRender(dataError); !said.empty()) SetStatus(said, dataError);
     }
 
     // A texture clicked in the browser opens in the Texture Import panel (S15), which writes the .meta beside it on Apply.

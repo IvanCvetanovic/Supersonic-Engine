@@ -107,6 +107,12 @@ std::string ContentBrowserPanel::ConsumeInputMapClick() {
     return out;
 }
 
+std::string ContentBrowserPanel::ConsumeDataAssetClick() {
+    std::string out;
+    out.swap(m_clickedDataAsset);
+    return out;
+}
+
 std::string ContentBrowserPanel::ConsumeTextureClick() {
     std::string out;
     out.swap(m_clickedTexture);
@@ -319,6 +325,16 @@ std::string ContentBrowserPanel::OnImGuiRender() {
                         }
                         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ImGui::IsItemHovered()) {
                             m_clickedInputMap = path.string();
+                        }
+                    }
+
+                    // A data asset opens in the Data Asset panel (HU16). A click that starts a drag onto a reference field is not a double click.
+                    if (path.extension() == ".dataasset") {
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("Double-click to edit this data asset");
+                        }
+                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ImGui::IsItemHovered()) {
+                            m_clickedDataAsset = path.string();
                         }
                     }
 

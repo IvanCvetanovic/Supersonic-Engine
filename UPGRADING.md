@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The editor edits data assets (HU16)    the commit that carries this entry, 26 December 2026
+Level:      Additive: a new editor window.
+Changed:    A double click on a `.dataasset` in the content browser opens a Data Asset window: a widget for each field, undo, redo, save and revert, and a change on disk taken when the window holds no edits. The types it knows are the ones the running program registered, so the engine's own editor opens only a type a game compiled into its editor registers.
+Affects:    Nothing that has no data asset.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_dataasset` (the document, and the window drawn by a headless ImGui frame). Its look and its double click: not run (the local testing queue, BK.HU16).
+
 ### A recording names the data assets its run read, and a replay is held to them (HU16)    the commit that carries this entry, 26 December 2026
 Level:      Data, only for a run that reads a data asset: its recording is version 3 with one `data <hash> <path>` line a file. A recording of a run that reads none is byte for byte what it was.
 Changed:    A recorded or replayed run freezes its data assets (a change on disk is refused with a warning until the next run). A replay whose run reads a listed data asset with another content diverges there ("the data asset X does not hold what the recording computed with") and exits 1; one that cannot read a listed one it asked for diverges at the end; one that reads a file the recording does not list warns.

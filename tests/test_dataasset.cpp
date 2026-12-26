@@ -21,8 +21,13 @@
 #include "core/SceneSerializer.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
+#include "editor/ContentBrowserPanel.hpp"
+#include "editor/DataAssetDocument.hpp"
+#include "editor/DataAssetPanel.hpp"
 
 #include <entt/entt.hpp>
+#include <imgui.h>
+#include <imgui_internal.h>
 
 #include <cmath>
 #include <cstring>
@@ -519,6 +524,140 @@ void testAReferenceIsTheFileItsGuidNames() {
     AssetDatabase::Instance().Clear();
 }
 
+// ---- the editor's working copy
+
+void testAnEditIsUndoneRedoneAndSaved() {
+    DataTypes::Clear();
+    CHECK(registerUnit());
+    const fs::path root = scratch();
+    const std::string path = (root / "edited.dataasset").generic_string();
+    writeText(path, unitFile(10));
+    std::string error;
+
+    DataAssetDocument document;
+    CHECK(!document.Set(1, 12) && !document.Undo() && !document.Dirty());
+    CHECK_MSG(document.Open(path, error), error);
+    CHECK(document.IsOpen() && document.Path() == path && document.Asset().Get<int>("health") == 10);
+    CHECK(!document.Dirty() && !document.CanUndo() && !document.CanRedo());
+
+    const std::size_t health = 1;
+    CHECK(document.Asset().fields[health].name == "health");
+    CHECK_MSG(!document.Set(health, 10), "the value it holds already is no edit");
+    CHECK(!document.Set(health, 2.0f) && !document.Set(99, 1) && !document.Set(2, std::numeric_limits<float>::infinity()));
+    CHECK(!document.Dirty() && !document.CanUndo());
+
+    // A drag: three sets, one step.
+    CHECK(document.Set(health, 11) && document.Set(health, 12) && document.Set(health, 13));
+    CHECK(document.Dirty() && document.Asset().Get<int>("health") == 13);
+    document.EndGesture();
+    CHECK(document.Set(health, 20));
+    document.EndGesture();
+    CHECK(document.Undo());
+    CHECK_MSG(document.Asset().Get<int>("health") == 13, "one step back is the drag's end");
+    CHECK(document.Undo());
+    CHECK_MSG(document.Asset().Get<int>("health") == 10 && !document.Dirty() && !document.CanUndo(), "and the next is where it began");
+    CHECK(document.Redo() && document.Redo() && !document.CanRedo());
+    CHECK(document.Asset().Get<int>("health") == 20);
+    CHECK(document.Undo());
+    CHECK(document.Set(health, 14));
+    CHECK_MSG(!document.CanRedo(), "a new edit drops what was undone");
+    document.EndGesture();
+
+    CHECK_MSG(document.Save(error), error);
+    CHECK(!document.Dirty() && document.CanUndo());
+    DataAsset onDisk;
+    CHECK(ParseDataAsset(fileText(path), onDisk).ok && onDisk.Get<int>("health") == 14);
+    CHECK(document.Undo());
+    CHECK_MSG(document.Dirty(), "back past the save is a change again");
+    CHECK(document.Redo() && !document.Dirty());
+    document.Close();
+    CHECK(!document.IsOpen() && !document.CanUndo());
+}
+
+void testTheCopyFollowsTheFileUnlessItHasEditsOfItsOwn() {
+    DataTypes::Clear();
+    CHECK(registerUnit());
+    const fs::path root = scratch();
+    const std::string path = (root / "followed.dataasset").generic_string();
+    writeText(path, unitFile(10));
+    const std::string other = (root / "other.dataasset").generic_string();
+    writeText(other, unitFile(1));
+    std::string error;
+
+    DataAssetDocument document;
+    CHECK(!document.Open((root / "none.dataasset").generic_string(), error));
+    CHECK(mentions(error, "none.dataasset") && !document.IsOpen());
+    CHECK(document.Open(path, error));
+    CHECK(document.Set(1, 11));
+    document.EndGesture();
+    CHECK_MSG(!document.Open(other, error) && mentions(error, "unsaved"), "a file with edits is not replaced by opening another");
+    CHECK(document.Path() == path && document.Asset().Get<int>("health") == 11);
+    CHECK_MSG(document.Open(path, error) && document.Asset().Get<int>("health") == 11, "opening it again keeps the copy");
+
+    writeText(path, unitFile(30));
+    document.OnFileChanged(path);
+    CHECK_MSG(document.ChangedOnDisk() && document.Asset().Get<int>("health") == 11, "a copy with edits keeps them");
+    CHECK(document.Revert(error));
+    CHECK(document.Asset().Get<int>("health") == 30 && !document.Dirty() && !document.ChangedOnDisk() && !document.CanUndo());
+
+    CHECK(document.Set(1, 31));
+    document.EndGesture();
+    CHECK(document.Save(error));
+    document.OnFileChanged(path);
+    CHECK_MSG(document.CanUndo() && !document.ChangedOnDisk(), "its own save, read back, keeps the history");
+
+    writeText(path, unitFile(40));
+    document.OnFileChanged(other);
+    CHECK_MSG(document.Asset().Get<int>("health") == 31, "another file's change is not this one's");
+    document.OnFileChanged(path);
+    CHECK_MSG(document.Asset().Get<int>("health") == 40 && !document.CanUndo(), "a clean copy takes the file");
+    writeText(path, "{ broken");
+    document.OnFileChanged(path);
+    CHECK(document.ChangedOnDisk() && document.Asset().Get<int>("health") == 40);
+    CHECK(!document.Revert(error) && document.Asset().Get<int>("health") == 40);
+    CHECK(document.Open(other, error) && document.Path() == other && !document.ChangedOnDisk());
+}
+
+// The window, drawn by a headless ImGui frame: what it shows is a person's to judge, but it draws the open file and changes nothing by itself.
+void testTheWindowDrawsTheOpenAssetAndChangesNothing() {
+    DataTypes::Clear();
+    CHECK(registerUnit());
+    const fs::path root = scratch();
+    const std::string path = (root / "shown.dataasset").generic_string();
+    writeText(path, unitFile(10));
+    CHECK(DragPayloadFor(path) != nullptr && std::string(DragPayloadFor(path)) == "SUPERSONIC_DATA");
+
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 720.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.IniFilename = nullptr;
+    DataAssetPanel panel;
+    const auto frames = [&panel](int count) {
+        std::string said;
+        bool error = false;
+        for (int i = 0; i < count; ++i) {
+            ImGui::NewFrame();
+            said += panel.OnImGuiRender(error);
+            ImGui::Render();
+        }
+        return said;
+    };
+    CHECK(frames(2).empty() && ImGui::FindWindowByName("Data Asset") == nullptr);
+    std::string error;
+    CHECK_MSG(panel.Open(path, error), error);
+    CHECK(frames(3).empty());
+    ImGuiWindow* window = ImGui::FindWindowByName("Data Asset");
+    CHECK_MSG(window != nullptr && window->Active && window->ContentSize.y > 5.0f * ImGui::GetFontSize(),
+              "a row for each of the type's fields and the buttons");
+    CHECK(!panel.Document().Dirty() && !panel.Document().CanUndo() && panel.Document().Asset().Get<int>("health") == 10);
+    panel.Close();
+    frames(2);
+    CHECK_MSG(window != nullptr && !window->Active, "a closed window draws nothing");
+    ImGui::DestroyContext();
+}
+
 // ---- a recording of a run that computed with data
 
 void testARecordingNamesWhatItsRunComputedWith() {
@@ -699,6 +838,9 @@ void runTests() {
     testARecordedOrReplayedRunReadsNoFileAgain();
     testAChangeOnDiskReachesTheRecordThroughTheWatcher();
     testAReferenceIsTheFileItsGuidNames();
+    testAnEditIsUndoneRedoneAndSaved();
+    testTheCopyFollowsTheFileUnlessItHasEditsOfItsOwn();
+    testTheWindowDrawsTheOpenAssetAndChangesNothing();
     testARecordingNamesWhatItsRunComputedWith();
     testAReplayIsHeldToTheDataItsRecordingComputedWith();
     DataTypes::Clear();
