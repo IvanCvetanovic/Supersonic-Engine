@@ -134,7 +134,7 @@ Verified:   `test_assetio`. No game suite run.
 
 ### The runtime reads assets through the mounts (HU12)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (only with a source mounted) and Compile (additive: `core/ImageFile.hpp`).
-Changed:    Every read of game content by the runtime (scenes, prefabs, materials, models and the files they name, textures and `.meta`, audio and streams, heightmaps, environments, fonts, tables, graphs, cues, data assets, shaders, `AssetDatabase::Scan`) asks `AssetIO` first: a mounted source answers before the filesystem. A glTF's embedded texture read out of a mounted source is extracted only when the source does not already hold the same bytes under that name. What is written (imports, saves, caches, settings) is as it was.
+Changed:    Every read of game content by the runtime (scenes, prefabs, materials, models and the files they name, textures and `.meta`, audio and streams, heightmaps, environments, fonts, tables, graphs, cues, data assets, shaders, `AssetDatabase::Scan`) asks `AssetIO` first: a mounted source answers before the filesystem. A glTF's embedded texture read out of a mounted source is extracted only when the source does not already hold the same bytes under that name, and a model file that no source holds is read by the importer's own file functions, as with nothing mounted. What is written (imports, saves, caches, settings) is as it was.
 Affects:    A game that mounts nothing sees no change. A game that reads an asset with its own code gets a mounted file only if it reads through `AssetIO`.
 To do:      Nothing. A game that wants its own readers to see a pack calls `AssetIO::Open` or `AssetIO::Read`.
 Fallout:    none.

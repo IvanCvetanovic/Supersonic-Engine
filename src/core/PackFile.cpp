@@ -90,6 +90,12 @@ private:
     std::vector<std::uint8_t> m_bytes;
 };
 
+// A path as text for a sentence or a name, UTF-8 everywhere. The narrow string() of a path is the ANSI code page on Windows and throws for a name it cannot hold.
+std::string shown(const fs::path& path) {
+    const std::u8string text = path.u8string();
+    return std::string(text.begin(), text.end());
+}
+
 } // namespace
 
 std::uint32_t PackCrc32(const void* data, std::size_t size, std::uint32_t seed) {
@@ -102,12 +108,12 @@ std::uint32_t PackCrc32(const void* data, std::size_t size, std::uint32_t seed) 
 std::shared_ptr<const PackReader> OpenPackFileReader(const fs::path& path, std::string& error) {
     std::error_code ec;
     if (!fs::is_regular_file(path, ec)) {
-        error = "there is no file '" + path.string() + "'";
+        error = "there is no file '" + shown(path) + "'";
         return nullptr;
     }
     const std::uintmax_t size = fs::file_size(path, ec);
     if (ec) {
-        error = "'" + path.string() + "' cannot be read: " + ec.message();
+        error = "'" + shown(path) + "' cannot be read: " + ec.message();
         return nullptr;
     }
     // Absolute, so that a pack mounted before the working directory moved is still the same file.
@@ -124,7 +130,7 @@ PackSource::PackSource(std::shared_ptr<const PackReader> reader, std::string nam
 std::shared_ptr<const PackSource> PackSource::OpenFile(const fs::path& path, std::string& error) {
     auto reader = OpenPackFileReader(path, error);
     if (!reader) return nullptr;
-    return Open(std::move(reader), path.filename().string(), error);
+    return Open(std::move(reader), shown(path.filename()), error);
 }
 
 std::shared_ptr<const PackSource> PackSource::Open(std::shared_ptr<const PackReader> reader, std::string name, std::string& error) {
@@ -274,9 +280,9 @@ bool WritePack(std::vector<PackInput> inputs, const fs::path& output, std::strin
 
     std::error_code ec;
     if (output.has_parent_path()) fs::create_directories(output.parent_path(), ec);
-    AtomicFile file(output.string(), /*binary*/ true);
+    AtomicFile file(output, /*binary*/ true);
     if (!file.IsOpen()) {
-        error = "'" + output.string() + "' cannot be written";
+        error = "'" + shown(output) + "' cannot be written";
         return false;
     }
     std::ostream& stream = file.Stream();
@@ -291,7 +297,7 @@ bool WritePack(std::vector<PackInput> inputs, const fs::path& output, std::strin
     for (const PackInput& input : inputs) {
         std::ifstream source(input.file, std::ios::binary);
         if (!fs::is_regular_file(input.file, ec) || !source) {
-            error = "'" + input.file.string() + "' cannot be read";
+            error = "'" + shown(input.file) + "' cannot be read";
             return false;
         }
         std::uint64_t size = 0;
@@ -305,7 +311,7 @@ bool WritePack(std::vector<PackInput> inputs, const fs::path& output, std::strin
             size += static_cast<std::uint64_t>(got);
         }
         if (source.bad() || !stream) {
-            error = "'" + input.file.string() + "' could not be copied into the pack";
+            error = "'" + shown(input.file) + "' could not be copied into the pack";
             return false;
         }
         put(table, input.path.size(), 2);
@@ -331,7 +337,7 @@ bool WritePack(std::vector<PackInput> inputs, const fs::path& output, std::strin
     stream.write(reinterpret_cast<const char*>(header.data()), static_cast<std::streamsize>(header.size()));
     stream.seekp(0, std::ios::end);
     if (!stream || !file.Commit()) {
-        error = "'" + output.string() + "' could not be written whole";
+        error = "'" + shown(output) + "' could not be written whole";
         return false;
     }
     if (bytesPacked != nullptr) *bytesPacked = packed;

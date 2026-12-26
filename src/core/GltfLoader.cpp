@@ -1337,29 +1337,29 @@ GltfLoader::Scene GltfLoader::Load(const std::string& path) {
     std::string err;
     std::string warn;
 
-    // With a mounted source, tinygltf reads the model and the files beside it through the same interface (HU12); with none, its own readers, as before.
+    // With a mounted source, tinygltf reads what a mount holds through the same interface (HU12), and any other file with its own functions, which take the name as UTF-8,
+    // as they do with nothing mounted: mounting something else must not change how a loose model or the files beside it are found.
     if (AssetIO::HasMounts()) {
         tinygltf::FsCallbacks callbacks{};
-        callbacks.FileExists = [](const std::string& file, void*) { return AssetIO::IsFile(file); };
-        callbacks.ExpandFilePath = [](const std::string& file, void*) { return file; };
-        callbacks.ReadWholeFile = [](std::vector<unsigned char>* out, std::string* error, const std::string& file, void*) {
+        callbacks.FileExists = [](const std::string& file, void* user) { return AssetIO::Mounted(file) || tinygltf::FileExists(file, user); };
+        callbacks.ExpandFilePath = &tinygltf::ExpandFilePath;
+        callbacks.ReadWholeFile = [](std::vector<unsigned char>* out, std::string* error, const std::string& file, void* user) {
             std::vector<std::uint8_t> bytes;
             std::string why;
-            if (!AssetIO::Read(file, bytes, why)) {
-                if (error != nullptr) *error += "File open error : " + file + " : " + why + "\n";
-                return false;
+            switch (AssetIO::ReadMounted(file, bytes, why)) {
+                case AssetIO::MountedRead::NotMounted: return tinygltf::ReadWholeFile(out, error, file, user);
+                case AssetIO::MountedRead::Failed:
+                    if (error != nullptr) *error += "File open error : " + file + " : " + why + "\n";
+                    return false;
+                case AssetIO::MountedRead::Ok: break;
             }
             out->assign(bytes.begin(), bytes.end());
             return true;
         };
         callbacks.WriteWholeFile = &tinygltf::WriteWholeFile;
-        callbacks.GetFileSizeInBytes = [](size_t* size, std::string* error, const std::string& file, void*) {
-            const AssetIO::Info info = AssetIO::Stat(file);
-            if (info.kind != AssetIO::Kind::File) {
-                if (error != nullptr) *error += "File open error : " + file + "\n";
-                return false;
-            }
-            *size = static_cast<size_t>(info.size);
+        callbacks.GetFileSizeInBytes = [](size_t* size, std::string* error, const std::string& file, void* user) {
+            if (!AssetIO::Mounted(file)) return tinygltf::GetFileSizeInBytes(size, error, file, user);
+            *size = static_cast<size_t>(AssetIO::Stat(file).size);
             return true;
         };
         std::string callbackError;

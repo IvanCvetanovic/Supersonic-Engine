@@ -826,6 +826,26 @@ void packTool() {
     CHECK(read.HasFile("assets/sub/b.txt") && read.HasFolder("assets/sub") && !read.HasFile("assets/sub"));
 }
 
+// A pack, and an index, in a folder and under a name with letters outside ASCII (queue BK.HU12.06: only Windows, where a narrow string is not UTF-8, can fail here).
+void packNonAscii() {
+    const Scratch scratch;
+    const std::string folder = "Bj\xc3\xb6rn";
+    const std::string packName = "j\xc3\xa9u.sspk";
+    scratch.write(folder + "/in/assets/a.txt", "alpha");
+    const fs::path base = scratch.root / fs::path(std::u8string(folder.begin(), folder.end()));
+    const fs::path pack = base / "out" / fs::path(std::u8string(packName.begin(), packName.end()));
+    std::string error;
+    CHECK_MSG(WritePack({{"assets/a.txt", base / "in" / "assets" / "a.txt"}}, pack, error), error);
+    const std::shared_ptr<const PackSource> source = PackSource::OpenFile(pack, error);
+    CHECK_MSG(source != nullptr, error);
+    if (!source) return;
+    CHECK_TEXT(source->Describe(), "pack " + packName);
+    std::vector<std::uint8_t> bytes;
+    CHECK_MSG(source->Read("assets/a.txt", bytes, error), error);
+    CHECK_TEXT(textOf(bytes), std::string("alpha"));
+    CHECK_MSG(!PackSource::OpenFile(base / "absent.sspk", error) && error.find(folder) != std::string::npos, "a sentence, in UTF-8: " + error);
+}
+
 // A linked folder is what it holds, as the packager says (walkTree): a pack made by hand, or an APK's index, from a tree with one must not leave it out.
 void packToolLinks() {
     const Scratch scratch;
@@ -923,6 +943,7 @@ void runTests() {
     packRefusals();
     packDamage();
     packTool();
+    packNonAscii();
     packToolLinks();
     assetIndex();
 }

@@ -429,12 +429,49 @@ void prefetchFromAPack() {
     cache.SetEnabled(false);
 }
 
+// A loose model is read the same whether or not something else is mounted: once anything is, the glTF importer goes through the mounts, and it must still read a file no
+// mount holds with tinygltf's own file functions, which take its names as UTF-8. The buffer's name in the JSON is UTF-8 and has a letter outside ASCII, so a Windows build
+// (where a narrow path is the ANSI code page) fails here without that (queue BK.HU12.06); on Linux both readings are the same bytes.
+void looseModelWithSomethingElseMounted() {
+    const Scratch temp("supersonic_packed_loose");
+    const fs::path loose = temp.path / "loose";
+    const fs::path other = temp.path / "other";
+    write(other / "unrelated.txt", "nothing the model names");
+    std::ifstream source(g_repo / "assets/models/bender.gltf", std::ios::binary);
+    std::string json{std::istreambuf_iterator<char>(source), std::istreambuf_iterator<char>()};
+    const std::size_t at = json.find("\"bender.bin\"");
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    const std::string name = "b\xc3\xa9nder.bin";
+    json.replace(at, std::string("\"bender.bin\"").size(), "\"" + name + "\"");
+    write(loose / "assets/models/bender.gltf", json);
+    copy("assets/models/bender.bin", loose, "assets/models/bender.bin");
+    fs::rename(loose / "assets/models/bender.bin", loose / "assets/models" / fs::path(std::u8string(name.begin(), name.end())));
+
+    const auto read = [] {
+        const GltfLoader::Scene scene = GltfLoader::Load("assets/models/bender.gltf");
+        if (!scene.ok) return "failed: " + scene.error;
+        std::string text = std::to_string(scene.submeshes.size());
+        for (const auto& submesh : scene.submeshes) {
+            text += " " + digestOf(submesh.mesh.vertices.data(), submesh.mesh.vertices.size() * sizeof(submesh.mesh.vertices[0]));
+        }
+        return text;
+    };
+    const CurrentDir in(loose);
+    const std::string alone = read();
+    CHECK_MSG(alone.rfind("failed", 0) != 0, "the loose model loads with nothing mounted: " + alone);
+    const AssetIO::ScopedMount mount(std::make_shared<AssetIO::FolderSource>(other));
+    const std::string mounted = read();
+    CHECK_MSG(mounted == alone, "with an unrelated mount it answers the same: " + mounted);
+}
+
 void runTests() {
     g_repo = fs::current_path();
     CHECK(RegisterDataType<PackedUnit>("packedunit", ComponentFields::Field("health", &PackedUnit::health)));
     CHECK_MSG(fs::is_regular_file(g_repo / "assets/scenes/MainScene.scene"), "the suite runs in the repository root");
     everyLoader();
     prefetchFromAPack();
+    looseModelWithSomethingElseMounted();
 }
 
 } // namespace

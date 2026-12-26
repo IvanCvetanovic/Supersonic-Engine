@@ -95,7 +95,7 @@ bool CollectPackInputs(const fs::path& root, const std::vector<std::string>& sub
     out.clear();
     std::error_code ec;
     if (!fs::is_directory(root, ec)) {
-        error = "there is no folder '" + root.string() + "'";
+        error = "there is no folder '" + utf8(root) + "'";
         return false;
     }
     std::vector<fs::path> chain{root};
@@ -110,7 +110,7 @@ bool CollectPackInputs(const fs::path& root, const std::vector<std::string>& sub
         }
         const fs::path folder = logical.empty() ? root : root / fs::path(logical);
         if (!fs::is_directory(folder, ec)) {
-            error = "there is no folder '" + subtree + "' in '" + root.string() + "'";
+            error = "there is no folder '" + subtree + "' in '" + utf8(root) + "'";
             return false;
         }
         std::vector<fs::path> inside{root};
@@ -140,18 +140,18 @@ int RunPackTool(const std::vector<std::string>& args, std::ostream& out, std::os
         std::vector<PackInput> inputs;
         std::string error;
         if (!CollectPackInputs(root, subtrees, pack, inputs, error)) return fail(err, error);
-        if (inputs.empty()) return fail(err, "there is nothing to pack under '" + root.string() + "'");
+        if (inputs.empty()) return fail(err, "there is nothing to pack under '" + utf8(root) + "'");
 
         if (create) {
             std::uint64_t bytes = 0;
             if (!WritePack(inputs, pack, error, &bytes)) return fail(err, error);
-            out << "packed " << inputs.size() << " files, " << bytes << " bytes, into " << pack.string() << "\n";
+            out << "packed " << inputs.size() << " files, " << bytes << " bytes, into " << utf8(pack) << "\n";
             return 0;
         }
-        AtomicFile file((root / kAssetIndexName).string(), /*binary*/ true);
-        if (!file.IsOpen()) return fail(err, "'" + (root / kAssetIndexName).string() + "' cannot be written");
+        AtomicFile file(root / kAssetIndexName, /*binary*/ true);
+        if (!file.IsOpen()) return fail(err, "'" + utf8(root / kAssetIndexName) + "' cannot be written");
         for (const PackInput& input : inputs) file.Stream() << input.path << '\n';
-        if (!file.Stream() || !file.Commit()) return fail(err, "'" + (root / kAssetIndexName).string() + "' could not be written whole");
+        if (!file.Stream() || !file.Commit()) return fail(err, "'" + utf8(root / kAssetIndexName) + "' could not be written whole");
         out << "indexed " << inputs.size() << " files\n";
         return 0;
     }

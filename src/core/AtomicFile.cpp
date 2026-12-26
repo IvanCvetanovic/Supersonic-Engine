@@ -17,9 +17,9 @@ namespace {
 // (a scene is saved over and over) and the temp only ever comes from a run that ended badly, which is not this one.
 constexpr std::int64_t kStaleTempSeconds = 24 * 60 * 60;
 
-void sweepOnce(const std::string& target) {
+void sweepOnce(const fs::path& target) {
     static std::mutex mutex;
-    static std::set<std::string> done;
+    static std::set<fs::path> done;
     {
         std::lock_guard<std::mutex> lock(mutex);
         if (!done.insert(target).second) return;
@@ -29,7 +29,7 @@ void sweepOnce(const std::string& target) {
 
 } // namespace
 
-AtomicFile::AtomicFile(const std::string& path, bool binary, bool sweepStaleTemps) : m_target(path), m_sweep(sweepStaleTemps) {
+AtomicFile::AtomicFile(Native, const fs::path& path, bool binary, bool sweepStaleTemps) : m_target(path), m_sweep(sweepStaleTemps) {
     const std::ios::openmode mode =
         std::ios::out | std::ios::trunc | (binary ? std::ios::binary : std::ios::openmode{});
 
@@ -39,14 +39,14 @@ AtomicFile::AtomicFile(const std::string& path, bool binary, bool sweepStaleTemp
     std::error_code ec;
     if (fs::is_symlink(m_target, ec)) {
         const fs::path resolved = fs::canonical(m_target, ec);
-        if (!ec) m_target = resolved.string();
+        if (!ec) m_target = resolved;
     }
 
     // The temporary is a name of its own, made by exclusive create (UserFile::CreateTemp): a second writer of the same file, a temporary a
     // killed run left and a file somebody planted are never overwritten or renamed away, which the one fixed "<file>.tmp" could not say.
     const std::filesystem::path temp = UserFile::CreateTemp(m_target);
     if (!temp.empty()) {
-        m_temp = temp.string();
+        m_temp = temp;
         m_stream.open(m_temp, mode);
         if (m_stream.is_open()) return;
         std::error_code ignored;
@@ -111,7 +111,7 @@ bool AtomicFile::Commit() {
         fs::remove(m_temp, ignored);
         return false;
     }
-    UserFile::SyncFolder(fs::path(m_target).parent_path().empty() ? fs::path(".") : fs::path(m_target).parent_path());
+    UserFile::SyncFolder(m_target.parent_path().empty() ? fs::path(".") : m_target.parent_path());
     if (m_sweep) sweepOnce(m_target);
     return true;
 }

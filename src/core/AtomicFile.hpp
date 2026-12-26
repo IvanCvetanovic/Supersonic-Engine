@@ -1,5 +1,7 @@
 #pragma once
 
+#include <concepts>
+#include <filesystem>
 #include <fstream>
 #include <string>
 
@@ -42,7 +44,12 @@ public:
     //
     // `sweepStaleTemps`: after a good Commit, remove this file's own temporaries that a killed save left more than a day ago (UserFile::SweepStaleTemps), once per file per run.
     // Off for a caller that writes thousands of files into one folder (the import's .meta files), where a listing of the folder per file would cost more than the writes.
-    explicit AtomicFile(const std::string& path, bool binary = false, bool sweepStaleTemps = true);
+    explicit AtomicFile(const std::string& path, bool binary = false, bool sweepStaleTemps = true)
+        : AtomicFile(Native{}, std::filesystem::path(path), binary, sweepStaleTemps) {}
+    // The same for a path that is already one, taken as the file system has it: on Windows a std::filesystem::path is wide, and a narrow string of it throws for a name the
+    // system's code page cannot hold. Constrained to exactly a path, so that a string or a literal still picks the constructor above.
+    template <std::same_as<std::filesystem::path> Path>
+    explicit AtomicFile(const Path& path, bool binary = false, bool sweepStaleTemps = true) : AtomicFile(Native{}, path, binary, sweepStaleTemps) {}
     ~AtomicFile();
 
     AtomicFile(const AtomicFile&) = delete;
@@ -56,9 +63,12 @@ public:
     bool Commit();
 
 private:
-    std::string m_target;
+    struct Native {};
+    AtomicFile(Native, const std::filesystem::path& path, bool binary, bool sweepStaleTemps);
+
+    std::filesystem::path m_target;
     // Empty when the file is being written in place; see the constructor.
-    std::string m_temp;
+    std::filesystem::path m_temp;
     std::ofstream m_stream;
     bool m_finished{false};
     bool m_sweep{true};
