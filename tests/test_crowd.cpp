@@ -43,7 +43,10 @@ using namespace Supersonic;
 
 namespace {
 
-// A small fixed generator of its own, so the random cases are the same on every run and compiler.
+// A small fixed generator of its own, so the random cases are the same on every run and compiler. That holds only while no two draws share
+// one expression that leaves their order open (a call's arguments, two operands): GCC 13 and Clang 18 take them in different orders and then
+// build different worlds. Each draw has its own statement, and where GCC's order was not the written one (the last argument first) the
+// statements keep GCC's, which the values here were read with.
 struct Rng {
     uint64_t state;
     explicit Rng(uint64_t seed) : state(seed * 0x9E3779B97F4A7C15ull + 1u) {}
@@ -255,7 +258,11 @@ static int collisions(float share, uint64_t seed, int cases, int* tried) {
         const auto allowed = [&rng](const Orca::Line& line) {
             glm::vec2 v = rng.vec(8.0f);
             const float in = depth(line, v);
-            if (in > 0.0f) v += line.normal * (in + rng.between(0.0f, 1.0f) * static_cast<float>(rng.below(2)));
+            if (in > 0.0f) {
+                const float past = rng.between(0.0f, 1.0f);
+                const float taken = static_cast<float>(rng.below(2));
+                v += line.normal * (in + past * taken);
+            }
             return v;
         };
         const glm::vec2 na = allowed(la);
@@ -535,7 +542,11 @@ static void testWallsKeepAUnitOut() {
         const float cell = trial % 3 == 0 ? 0.5f : (trial % 3 == 1 ? 1.0f : 2.0f);
         Room room(10, 9, cell, trial % 2 == 0 ? NavBounds::Plane::XZ : NavBounds::Plane::XY);
         room.bounds.origin = trial % 4 < 2 ? glm::vec3(0.0f) : glm::vec3(-3.0f, 7.0f, 2.0f);
-        for (int w = 0; w < 25; ++w) room.wall(rng.below(10), rng.below(9));
+        for (int w = 0; w < 25; ++w) {
+            const uint32_t y = rng.below(9);  // y first: see Rng
+            const uint32_t x = rng.below(10);
+            room.wall(x, y);
+        }
         const float horizon = 0.5f;
         const float maxSpeed = 4.0f * cell / horizon * rng.between(0.2f, 1.0f);  // reach of at most four cells
         for (int k = 0; k < 40; ++k) {
@@ -815,7 +826,11 @@ static void testThePoolSizeDoesNotMatter() {
     const std::vector<Person> people = crowd(rng, 700, 25.0f);  // eleven groups
     Room room(60, 60, 1.0f);
     room.bounds.origin = {-30.0f, 0.0f, -30.0f};
-    for (int w = 0; w < 300; ++w) room.wall(rng.below(60), rng.below(60));
+    for (int w = 0; w < 300; ++w) {
+        const uint32_t y = rng.below(60);  // y first: see Rng
+        const uint32_t x = rng.below(60);
+        room.wall(x, y);
+    }
     const auto run = [&people, &room](float speedOfOne) {
         CrowdStore store;
         store.Clear();
@@ -841,11 +856,17 @@ static void testThePoolSizeDoesNotMatter() {
     }
 }
 
-// Sixteen units in a walled field for a long time, going to new places.
+// Sixteen units in a walled field for a long time, going to new places. `nudge` is added to what unit 5 prefers, on both axes, from tick 3
+// to the end: the control of the comparison. One tick is not enough. A velocity that the solve has decided by walls and neighbours does not
+// move with what was preferred, and about two in five single-tick nudges along x changed nothing in this run.
 static uint64_t soak(int ticks, float nudge, int* outOfBounds, int* tooFast) {
     Rng rng(8);
     Room room(14, 14, 1.0f);
-    for (int w = 0; w < 24; ++w) room.wall(2 + rng.below(10), 2 + rng.below(10));
+    for (int w = 0; w < 24; ++w) {
+        const uint32_t y = 2 + rng.below(10);  // y first: see Rng
+        const uint32_t x = 2 + rng.below(10);
+        room.wall(x, y);
+    }
     CrowdStore store;
     struct Walker {
         glm::vec2 position{0.0f}, velocity{0.0f}, goal{0.0f};
@@ -869,7 +890,7 @@ static uint64_t soak(int ticks, float nudge, int* outOfBounds, int* tooFast) {
             const glm::vec2 way = w.goal - w.position;
             const float d = len(way);
             glm::vec2 preferred = d > 0.3f ? way * (3.0f / d) : glm::vec2(0.0f);
-            if (i == 5 && tick == 3) preferred.x += nudge;
+            if (i == 5 && tick >= 3) preferred += glm::vec2(nudge);
             store.Add(i + 1, w.position, w.velocity, preferred, 0.3f, 3.0f, &room.map);
         }
         store.Solve(room.bounds, dt);
