@@ -90,9 +90,14 @@ public:
     // The model matrices (the joint's place in the mesh's space) of `count` joints of a simulated animator, as of its last tick,
     // sampling only them and their parents. Simulation-safe: the same bits on every machine and in a headless run, so a tick may
     // act on the answer. JointOverrideComponent is presentation and is not applied. Answers `count`, or 0 (writing nothing) when
-    // the entity has no simulated animator or rig, or a joint index is past it.
+    // the entity has no simulated animator or rig, or a joint index is past it. A ragdoll's joints are where RagdollSystem::ModelPose
+    // puts them.
     static std::size_t JointModelMatrices(entt::registry& registry, entt::entity entity, const std::uint32_t* joints, std::size_t count,
                                           glm::mat4* out);
+
+    // The same for what the animator alone gives, a ragdoll left aside: what a partial or blending ragdoll mixes with (HP8).
+    static std::size_t AnimatedModelMatrices(entt::registry& registry, entt::entity entity, const std::uint32_t* joints, std::size_t count,
+                                             glm::mat4* out);
 
     // The world matrix of the joint of that name (the first of the name, as SocketSystem::FindJoint), from the entity's transform as
     // the tick has it. Nothing where JointModelMatrices answers 0 or the rig has no such joint.

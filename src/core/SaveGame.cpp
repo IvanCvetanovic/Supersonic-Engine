@@ -718,7 +718,8 @@ public:
         const auto* states = std::as_const(registry).storage<RagdollStateComponent>();
         if (states == nullptr || states->empty()) return;
         for (auto [character, state, animator] : registry.view<const RagdollStateComponent, AnimatorComponent>().each()) {
-            if (animator.playing == state.wasPlaying) continue;
+            // A partial or blending one did not stop it.
+            if (!state.anchors.empty() || state.blendSeconds > 0.0f || animator.playing == state.wasPlaying) continue;
             m_changed.emplace_back(character, animator.playing);
             animator.playing = state.wasPlaying;
         }

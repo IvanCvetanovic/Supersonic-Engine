@@ -12,6 +12,7 @@
 #include "core/PathFollowerSystem.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
@@ -302,6 +303,11 @@ std::optional<RootMotion::Motion> motionOf(entt::registry& registry, AnimationLi
     if (fromGraph && !component.fromGraph) {
         warnOnce(component, "An animator a graph drives gives no root motion unless the component reads the graph (FromGraph).");
         return std::nullopt;
+    }
+    // A character blending into a whole ragdoll plays on, and is not walked: its body is the ragdoll's, as with the animator stopped.
+    if (const auto* ragdoll = registry.try_get<RagdollStateComponent>(entity);
+        ragdoll != nullptr && ragdoll->blendSeconds > 0.0f && ragdoll->anchors.empty()) {
+        return nothing;
     }
     const auto* mesh = registry.try_get<MeshComponent>(entity);
     if (mesh == nullptr || library == nullptr) return std::nullopt;

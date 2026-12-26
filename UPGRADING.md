@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A ragdoll can be partial, and blended into from the animation    the commit that carries this entry, 26 December 2026
+Level:      Compile (only additions) and Data (a new optional part of a Runtime checkpoint)
+Changed:    New `RagdollActivation::from` (a joint: bodies only at and below it, a limb or the upper body; the bones they hang from are kinematic anchors the animation moves) and `RagdollActivation::blendSeconds` (the pose read goes from the animation to the bodies over that long while a simulated animator plays on). New `RagdollSystem::Drive` (the tick calls it in its `physics` step before the solver), `RagdollSystem::IsPartial`, `SimAnimationSystem::AnimatedModelMatrices`, and `RagdollStateComponent::anchors`, `blendSeconds`, `blendFor`. A partial ragdoll is never frozen (`Freeze` answers false; the cap and a switched-off character let it go), an activation with no `from` replaces it, and a zone hit pushes one of its bones only where the bone's collider reaches the point. An activation without the two new fields is bit for bit what it was. Deactivate gives back only an animator the ragdoll itself stopped.
+Affects:    No game until it sets one of the two: no hash, picture, recording or saved scene moves. A Runtime checkpoint of a partial or blending ragdoll has a `RagdollMixes` list, which an engine before this one does not read. A game that builds `RagdollStateComponent` with positional braces sees new members after `links`.
+To do:      Nothing. To use them: a partial one needs a `simulated` animator (8l) or none; a blend needs a `simulated` animator (without one it switches at once, said once in the log). A physics loop of a game's own that calls `RagdollSystem::Tick` must call `Drive` before the solver for partial ragdolls to follow.
+Fallout:    none for existing ragdolls.
+Migrator:   none.
+Switch:     leave `from` empty and `blendSeconds` 0 (the defaults).
+Verified:   not run against a game (no game sources here); `test_ragdoll`'s partial and blend cases (seen to fail first), `test_checkpoint`, `test_simdriver`, `test_determinism`, `test_orderindependence`, `test_savegame` (its own skip), the headless replay pins.
+
 ### A sphere can be asked which hit zones it reaches    the commit that carries this entry, 26 December 2026
 Level:      Compile (only additions)
 Changed:    New `HitboxSystem::OverlapSphereHitboxes(registry, centre, radius, filter, out)` and `HitboxSystem::Overlap(shapes, centre, radius, filter, out)` (any snapshot, the history's too), with `HitboxOverlap`: every zone within `radius` (a touch counts), one entry a zone, with the nearest point of the zone, its distance from the centre (0 inside) and the direction out, ordered by distance, then stable id, then zone index. For an explosion's damage.

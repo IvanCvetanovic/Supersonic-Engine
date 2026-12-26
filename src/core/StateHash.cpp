@@ -1127,6 +1127,20 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
             for (size_t i = 0; i < state->frozenPose.size(); ++i) {
                 matrix([&] { return "RagdollState.frozenPose[" + std::to_string(i) + "]"; }, state->frozenPose[i]);
             }
+            // Only a partial or a blending one has these, so that a whole ragdoll hashes as it did.
+            if (!state->anchors.empty()) {
+                chain.u64("RagdollState.anchors.count", state->anchors.size());
+                for (std::size_t i = 0; i < state->anchors.size(); ++i) {
+                    const RagdollLink& link = state->anchors[i];
+                    chain.u32([&] { return "RagdollState.anchors[" + std::to_string(i) + "].joint"; }, link.joint);
+                    chain.u64([&] { return "RagdollState.anchors[" + std::to_string(i) + "].body"; }, identityOf(link.body));
+                    matrix([&] { return "RagdollState.anchors[" + std::to_string(i) + "].bind"; }, link.bind);
+                }
+            }
+            if (state->blendSeconds > 0.0f) {
+                chain.f32("RagdollState.blendSeconds", state->blendSeconds);
+                chain.f32("RagdollState.blendFor", state->blendFor);
+            }
         }
 
         // Addition, so the order entities are visited in cannot change the

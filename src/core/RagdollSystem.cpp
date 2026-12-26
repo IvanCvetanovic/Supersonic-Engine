@@ -31,7 +31,13 @@ constexpr float kLimitMargin = 0.02f;
 // The registry context's note that a frame-clock animator's pose was not read, so that it is said once.
 struct RagdollWarnings {
     bool frameAnimator{false};
+    bool blendNeedsSimulated{false};
 };
+
+RagdollWarnings& warningsOf(entt::registry& registry) {
+    if (auto* found = registry.ctx().find<RagdollWarnings>()) return *found;
+    return registry.ctx().emplace<RagdollWarnings>();
+}
 
 AnimationLibrary* libraryOf(entt::registry& registry) {
     AnimationLibrary* const* published = registry.ctx().find<AnimationLibrary*>();
@@ -84,6 +90,126 @@ std::vector<entt::entity> bodiesOf(entt::registry& registry, entt::entity charac
         if (bone.owner == character) bodies.push_back(body);
     }
     return bodies;
+}
+
+// Every joint as the animator alone has it; false without a simulated one.
+bool animationOf(entt::registry& registry, entt::entity character, std::size_t count, std::vector<glm::mat4>& out) {
+    std::vector<std::uint32_t> all(count);
+    std::iota(all.begin(), all.end(), 0u);
+    out.assign(count, glm::mat4(1.0f));
+    return SimAnimationSystem::AnimatedModelMatrices(registry, character, all.data(), count, out.data()) == count;
+}
+
+// What a partial ragdoll's other joints follow and its anchors are moved to: the animation, else the pose it spawned in.
+std::vector<glm::mat4> followedPose(entt::registry& registry, entt::entity character, const Skeleton& skeleton,
+                                    const RagdollStateComponent& state) {
+    std::vector<glm::mat4> pose;
+    if (animationOf(registry, character, skeleton.joints.size(), pose)) return pose;
+    for (std::size_t i = 0; i < skeleton.joints.size(); ++i) {
+        const int parent = skeleton.joints[i].parent;
+        pose[i] = parent >= 0 ? pose[static_cast<std::size_t>(parent)] * state.rest[i] : state.rest[i];
+    }
+    return pose;
+}
+
+// The pose of a whole ragdoll: a bone's joint follows its body, every other joint hangs from its parent as at the spawn.
+std::vector<glm::mat4> limpPose(entt::registry& registry, const Skeleton& skeleton, const RagdollStateComponent& state,
+                                const glm::mat4& toModel) {
+    const std::size_t count = skeleton.joints.size();
+    std::vector<glm::mat4> pose(count, glm::mat4(1.0f));
+    std::vector<std::uint8_t> placed(count, 0);
+    for (const RagdollLink& link : state.links) {
+        if (link.joint >= count || !registry.valid(link.body)) continue;
+        const auto* body = registry.try_get<TransformComponent>(link.body);
+        if (body == nullptr) continue;
+        pose[link.joint] = toModel * body->getModelMatrix() * link.bind;
+        placed[link.joint] = 1;
+    }
+    // Above the first bone, rigid with it.
+    if (!state.links.empty() && state.links.front().joint < count && placed[state.links.front().joint] != 0) {
+        const std::uint32_t root = state.links.front().joint;
+        for (int up = skeleton.joints[root].parent; up >= 0; up = skeleton.joints[static_cast<std::size_t>(up)].parent) {
+            const std::size_t at = static_cast<std::size_t>(up);
+            if (placed[at] != 0) continue;
+            pose[at] = pose[root] * state.rest[at];
+            placed[at] = 1;
+        }
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        if (placed[i] != 0) continue;
+        const int parent = skeleton.joints[i].parent;
+        pose[i] = parent >= 0 ? pose[static_cast<std::size_t>(parent)] * state.rest[i] : state.rest[i];
+    }
+    return pose;
+}
+
+// The pose of a partial one: the followed pose, with each simulated joint turned as its body is where the followed pose has it under its parent, and everything
+// below carried along. So a limb never comes off what it hangs from, and a joint outside it is the followed pose's to the bit.
+std::vector<glm::mat4> partlyLimpPose(entt::registry& registry, const Skeleton& skeleton, const RagdollStateComponent& state,
+                                      const glm::mat4& toModel, const std::vector<glm::mat4>& followed) {
+    const std::size_t count = skeleton.joints.size();
+    std::vector<const RagdollLink*> linked(count, nullptr);
+    for (const RagdollLink& link : state.links) {
+        if (link.joint < count && registry.valid(link.body) && registry.all_of<TransformComponent>(link.body)) linked[link.joint] = &link;
+    }
+    std::vector<glm::mat4> pose = followed;
+    std::vector<std::uint8_t> moved(count, 0);
+    for (std::size_t i = 0; i < count; ++i) {
+        const int parent = skeleton.joints[i].parent;
+        const bool carried = parent >= 0 && moved[static_cast<std::size_t>(parent)] != 0;
+        if (!carried && linked[i] == nullptr) continue;
+        moved[i] = 1;
+        glm::mat4 joint = followed[i];
+        if (parent >= 0) {
+            const std::size_t at = static_cast<std::size_t>(parent);
+            joint = pose[at] * (inverseOr(followed[at]) * followed[i]);
+        }
+        if (linked[i] != nullptr) {
+            const glm::mat3 turn = Ragdoll::RotationOf(toModel * registry.get<TransformComponent>(linked[i]->body).getModelMatrix() * linked[i]->bind);
+            for (int c = 0; c < 3; ++c) joint[c] = glm::vec4(turn[c] * glm::length(glm::vec3(joint[c])), 0.0f);
+        }
+        pose[i] = joint;
+    }
+    return pose;
+}
+
+// The pose whose every joint, in its parent's frame, is `from`'s moved `weight` of the way to `to`'s. Turns go the shortest way as a normalised straight mix:
+// the tick reads this, and it takes no libm.
+std::vector<glm::mat4> mixedPose(const Skeleton& skeleton, const std::vector<glm::mat4>& from, const std::vector<glm::mat4>& to, float weight) {
+    const auto scaleOf = [](const glm::mat4& m) {
+        glm::vec3 scale(glm::length(glm::vec3(m[0])), glm::length(glm::vec3(m[1])), glm::length(glm::vec3(m[2])));
+        if (glm::determinant(glm::mat3(m)) < 0.0f) scale.z = -scale.z;
+        return scale;
+    };
+    std::vector<glm::mat4> pose(skeleton.joints.size(), glm::mat4(1.0f));
+    for (std::size_t i = 0; i < pose.size(); ++i) {
+        const int parent = skeleton.joints[i].parent;
+        glm::mat4 a = from[i];
+        glm::mat4 b = to[i];
+        if (parent >= 0) {
+            a = inverseOr(from[static_cast<std::size_t>(parent)]) * a;
+            b = inverseOr(to[static_cast<std::size_t>(parent)]) * b;
+        }
+        const glm::quat first = glm::quat_cast(Ragdoll::RotationOf(a));
+        glm::quat second = glm::quat_cast(Ragdoll::RotationOf(b));
+        if (glm::dot(first, second) < 0.0f) second = -second;
+        const glm::mat3 turn = glm::mat3_cast(glm::normalize(first * (1.0f - weight) + second * weight));
+        const glm::vec3 scale = scaleOf(a) * (1.0f - weight) + scaleOf(b) * weight;
+        glm::mat4 local(1.0f);
+        for (int c = 0; c < 3; ++c) local[c] = glm::vec4(turn[c] * scale[c], 0.0f);
+        local[3] = glm::vec4(glm::vec3(a[3]) * (1.0f - weight) + glm::vec3(b[3]) * weight, 1.0f);
+        pose[i] = parent >= 0 ? pose[static_cast<std::size_t>(parent)] * local : local;
+    }
+    return pose;
+}
+
+// A blend is over: the animator of a whole ragdoll stops, as it would have at once.
+void endBlend(entt::registry& registry, entt::entity character, RagdollStateComponent& state) {
+    if (state.anchors.empty()) {
+        if (auto* animator = registry.try_get<AnimatorComponent>(character)) animator->playing = false;
+    }
+    state.blendSeconds = 0.0f;
+    state.blendFor = 0.0f;
 }
 
 std::uint64_t fnv1a(const std::string& text) {
@@ -159,7 +285,10 @@ std::string RagdollLibrary::ErrorOf(const std::string& path) const {
 // ---- the ragdolls ----------------------------------------------------------------------------------------------------------------
 
 bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, const RagdollActivation& activation) {
-    if (!registry.valid(character) || registry.all_of<RagdollStateComponent>(character)) return false;
+    if (!registry.valid(character)) return false;
+    // A partial ragdoll gives way to a whole one, which spawns in the pose it showed (the joints read below); anything else is one already.
+    const bool replacing = IsPartial(registry, character) && activation.from.empty();
+    if (registry.all_of<RagdollStateComponent>(character) && !replacing) return false;
     const auto* mesh = registry.try_get<MeshComponent>(character);
     AnimationLibrary* library = libraryOf(registry);
     if (!registry.all_of<TransformComponent>(character) || mesh == nullptr || library == nullptr) return false;
@@ -202,10 +331,58 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
         }
     }
 
+    // What each bone is made: a simulated body, an anchor (a bone a simulated one hangs from and that is not simulated) or nothing.
+    constexpr std::uint8_t kNone = 0, kSimulated = 1, kAnchor = 2;
+    std::vector<std::uint8_t> made(boneCount, kSimulated);
+    if (!activation.from.empty()) {
+        const auto keyed = std::find(keys.begin(), keys.end(), activation.from);
+        const int from = keyed != keys.end() ? static_cast<int>(keyed - keys.begin()) : SocketSystem::FindJoint(*skeleton, activation.from);
+        if (from < 0) {
+            SUPERSONIC_LOG_WARN("Ragdoll") << "No ragdoll for " << mesh->filePath << ": it has no joint '" << activation.from << "'.";
+            return false;
+        }
+        bool any = false;
+        for (std::size_t i = 0; i < boneCount; ++i) {
+            int up = static_cast<int>(joints[i]);
+            while (up >= 0 && up != from) up = skeleton->joints[static_cast<std::size_t>(up)].parent;
+            made[i] = up == from ? kSimulated : kNone;
+            any = any || up == from;
+        }
+        if (!any) {
+            SUPERSONIC_LOG_WARN("Ragdoll") << "No ragdoll for " << mesh->filePath << ": no bone is at or below '" << activation.from << "'.";
+            return false;
+        }
+        for (std::size_t i = 0; i < boneCount; ++i) {
+            if (made[i] == kSimulated && parents[i] >= 0 && made[static_cast<std::size_t>(parents[i])] == kNone) {
+                made[static_cast<std::size_t>(parents[i])] = kAnchor;
+            }
+        }
+    }
+    const bool partial = std::any_of(made.begin(), made.end(), [](std::uint8_t what) { return what != kSimulated; });
+    const std::size_t bodyCount = boneCount - static_cast<std::size_t>(std::count(made.begin(), made.end(), kNone));
+
+    const auto* playing = registry.try_get<AnimatorComponent>(character);
+    const bool simulatedAnimator = playing != nullptr && playing->simulated;
+    if (partial && playing != nullptr && !simulatedAnimator) {
+        SUPERSONIC_LOG_WARN("Ragdoll") << "No partial ragdoll for " << mesh->filePath
+                                       << ": the rest of it would follow a frame-clock animator, whose pose the tick does not read. Mark the animator simulated.";
+        return false;
+    }
+    float blendSeconds = 0.0f;
+    if (activation.blendSeconds > 0.0f && std::isfinite(activation.blendSeconds)) {
+        if (simulatedAnimator) {
+            blendSeconds = activation.blendSeconds;
+        } else if (RagdollWarnings& warnings = warningsOf(registry); !warnings.blendNeedsSimulated) {
+            warnings.blendNeedsSimulated = true;
+            SUPERSONIC_LOG_WARN("Ragdoll") << "A ragdoll of " << mesh->filePath
+                                           << " is not blended into: there is no simulated animator to leave. It switches at once.";
+        }
+    }
+
     const RagdollSettings* settings = registry.ctx().find<RagdollSettings>();
     const std::size_t cap = settings != nullptr ? settings->maxBodies : RagdollSettings{}.maxBodies;
-    if (boneCount > cap) {
-        SUPERSONIC_LOG_WARN("Ragdoll") << "No ragdoll for " << mesh->filePath << ": " << boneCount << " bodies are more than the cap of " << cap << ".";
+    if (bodyCount > cap) {
+        SUPERSONIC_LOG_WARN("Ragdoll") << "No ragdoll for " << mesh->filePath << ": " << bodyCount << " bodies are more than the cap of " << cap << ".";
         return false;
     }
     if (!activation.pose.empty() && activation.pose.size() != jointCount) {
@@ -225,10 +402,9 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
             pose = rest;
             const auto* animator = registry.try_get<AnimatorComponent>(character);
             if (animator != nullptr && animator->playing) {
-                RagdollWarnings* warnings = registry.ctx().find<RagdollWarnings>();
-                if (warnings == nullptr) warnings = &registry.ctx().emplace<RagdollWarnings>();
-                if (!warnings->frameAnimator) {
-                    warnings->frameAnimator = true;
+                RagdollWarnings& warnings = warningsOf(registry);
+                if (!warnings.frameAnimator) {
+                    warnings.frameAnimator = true;
                     SUPERSONIC_LOG_WARN("Ragdoll") << "A ragdoll of " << mesh->filePath
                                                    << " starts in the rest pose: a frame-clock animator's pose is not read. Mark the animator "
                                                       "simulated, or give the pose.";
@@ -237,8 +413,10 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
         }
     }
 
-    // Room under the cap: the oldest are frozen first.
-    if (BodyCount(registry) + boneCount > cap) {
+    if (replacing) Deactivate(registry, character);
+
+    // Room under the cap: the oldest are frozen first, a partial one let go.
+    if (BodyCount(registry) + bodyCount > cap) {
         std::vector<std::pair<std::uint64_t, entt::entity>> live;
         for (const auto [entity, state] : registry.view<RagdollStateComponent>().each()) {
             if (!state.frozen) live.emplace_back(state.serial, entity);
@@ -247,8 +425,12 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
             return a.first != b.first ? a.first < b.first : EntityIds::Before(registry, a.second, b.second);
         });
         for (const auto& [serial, entity] : live) {
-            if (BodyCount(registry) + boneCount <= cap) break;
-            Freeze(registry, entity);
+            if (BodyCount(registry) + bodyCount <= cap) break;
+            if (IsPartial(registry, entity)) {
+                Deactivate(registry, entity);
+            } else {
+                Freeze(registry, entity);
+            }
         }
     }
 
@@ -274,6 +456,8 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
     const glm::mat3 acrossZ(glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
     const glm::mat3 acrossX(glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
     for (std::size_t i = 0; i < boneCount; ++i) {
+        if (made[i] == kNone) continue;
+        const bool anchor = made[i] == kAnchor;
         const RagdollBone& bone = definition->bones[i];
         const glm::mat4 jointWorld = world * pose[joints[i]];
         const glm::mat3 shape = glm::mat3_cast(bone.rotation);
@@ -296,12 +480,14 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
         auto& rigid = registry.emplace<RigidBodyComponent>(body);
         rigid.mass = bone.mass;
         rigid.velocity = velocity;
+        rigid.isKinematic = anchor;  // moved by Drive, where the animation has its joint; it has no collider
         rigid.linearDamping = 0.05f;
         rigid.angularDamping = 0.8f;
         rigid.integrateAfterSolve = true;  // moved by what the joints and contacts left it: the joints stay far closer together
         rigid.friction = 0.7f;
         rigid.restitution = 0.0f;
-        if (bone.shape == RagdollShape::Capsule) {
+        if (anchor) {
+        } else if (bone.shape == RagdollShape::Capsule) {
             auto& capsule = registry.emplace<CapsuleColliderComponent>(body);
             capsule.radius = bone.radius * scale;
             capsule.height = bone.height * scale;
@@ -314,7 +500,7 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
             box.collidesWith = authored.collidesWith;
         }
         // What a shot or a step meets on a bone is the character's (HP14). A rigid body's friction and restitution are its own, so the surface is all this says.
-        if (const SurfaceId surface = PhysicsSystem::SurfaceOf(registry, character); surface != kDefaultSurface) {
+        if (const SurfaceId surface = PhysicsSystem::SurfaceOf(registry, character); !anchor && surface != kDefaultSurface) {
             registry.emplace<PhysicsMaterialComponent>(body).surface = surface;
         }
         registry.emplace<TagComponent>(body).tag = name + " ragdoll " + bone.joint;
@@ -326,7 +512,7 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
     std::vector<int> depth(boneCount, 0);
     for (std::size_t i = 0; i < boneCount; ++i) {
         const int p = parents[i];
-        if (p < 0) continue;
+        if (p < 0 || made[i] != kSimulated) continue;
         const std::size_t parent = static_cast<std::size_t>(p);
         depth[i] = depth[parent] + 1;
         const RagdollBone& bone = definition->bones[i];
@@ -363,49 +549,60 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
 
     // Limbs do not collide with each other, nor any with the character.
     for (std::size_t i = 0; i < boneCount; ++i) {
+        if (made[i] != kSimulated) continue;
         if (!authored.selfCollide) {
-            for (std::size_t j = i + 1; j < boneCount; ++j) PhysicsSystem::IgnoreCollision(registry, bodies[i], bodies[j]);
+            for (std::size_t j = i + 1; j < boneCount; ++j) {
+                if (made[j] == kSimulated) PhysicsSystem::IgnoreCollision(registry, bodies[i], bodies[j]);
+            }
         }
         PhysicsSystem::IgnoreCollision(registry, bodies[i], character);
     }
 
+    // The first simulated bone, parents first: what an impulse with no point pushes.
+    const std::size_t first = static_cast<std::size_t>(std::find(made.begin(), made.end(), kSimulated) - made.begin());
+
     if (glm::length(activation.impulse) > 0.0f) {
         if (activation.impulsePoint) {
-            std::size_t nearest = 0;
+            std::size_t nearest = first;
             float best = 0.0f;
-            for (std::size_t i = 0; i < boneCount; ++i) {
+            for (std::size_t i = first; i < boneCount; ++i) {
+                if (made[i] != kSimulated) continue;
                 const glm::vec3 away = centres[i] - *activation.impulsePoint;
                 const float distance = glm::dot(away, away);
-                if (i == 0 || distance < best) {
+                if (i == first || distance < best) {
                     nearest = i;
                     best = distance;
                 }
             }
             PhysicsSystem::AddImpulseAtPoint(registry, bodies[nearest], activation.impulse, *activation.impulsePoint);
         } else {
-            PhysicsSystem::AddImpulse(registry, bodies[0], activation.impulse);
+            PhysicsSystem::AddImpulse(registry, bodies[first], activation.impulse);
         }
     }
 
     RagdollStateComponent state;
     for (const auto [entity, other] : registry.view<RagdollStateComponent>().each()) state.serial = std::max(state.serial, other.serial);
     ++state.serial;
+    state.blendSeconds = blendSeconds;
     if (auto* animator = registry.try_get<AnimatorComponent>(character)) {
         state.wasPlaying = animator->playing;
-        animator->playing = false;
+        if (!partial && !(blendSeconds > 0.0f)) animator->playing = false;
     }
-    state.links.resize(boneCount);
     for (std::size_t i = 0; i < boneCount; ++i) {
-        state.links[i].joint = joints[i];
-        state.links[i].body = bodies[i];
-        state.links[i].bind = inverseOr(registry.get<TransformComponent>(bodies[i]).getModelMatrix()) * world * pose[joints[i]];
+        if (made[i] == kNone) continue;
+        RagdollLink link;
+        link.joint = joints[i];
+        link.body = bodies[i];
+        link.bind = inverseOr(registry.get<TransformComponent>(bodies[i]).getModelMatrix()) * world * pose[joints[i]];
+        (made[i] == kAnchor ? state.anchors : state.links).push_back(link);
     }
     state.rest.resize(jointCount);
     for (std::size_t i = 0; i < jointCount; ++i) {
         const int parent = skeleton->joints[i].parent;
         state.rest[i] = parent >= 0 ? inverseOr(pose[static_cast<std::size_t>(parent)]) * pose[i] : pose[i];
     }
-    for (int up = skeleton->joints[joints[0]].parent; up >= 0; up = skeleton->joints[static_cast<std::size_t>(up)].parent) {
+    // A whole one hangs what is above its first bone from that bone; a partial one has no body there to hang it from.
+    for (int up = partial ? -1 : skeleton->joints[joints[0]].parent; up >= 0; up = skeleton->joints[static_cast<std::size_t>(up)].parent) {
         state.rest[static_cast<std::size_t>(up)] = inverseOr(pose[joints[0]]) * pose[static_cast<std::size_t>(up)];
     }
     registry.emplace<RagdollStateComponent>(character, std::move(state));
@@ -431,31 +628,17 @@ bool RagdollSystem::ModelPose(entt::registry& registry, entt::entity character, 
         return true;
     }
 
-    const std::size_t count = skeleton.joints.size();
     const glm::mat4 toModel = inverseOr(TransformSystem::CurrentWorldMatrix(registry, character));
-    std::vector<glm::mat4> pose(count, glm::mat4(1.0f));
-    std::vector<std::uint8_t> placed(count, 0);
-    for (const RagdollLink& link : state->links) {
-        if (link.joint >= count || !registry.valid(link.body)) continue;
-        const auto* body = registry.try_get<TransformComponent>(link.body);
-        if (body == nullptr) continue;
-        pose[link.joint] = toModel * body->getModelMatrix() * link.bind;
-        placed[link.joint] = 1;
-    }
-    // Above the first bone, rigid with it.
-    if (!state->links.empty() && state->links.front().joint < count && placed[state->links.front().joint] != 0) {
-        const std::uint32_t root = state->links.front().joint;
-        for (int up = skeleton.joints[root].parent; up >= 0; up = skeleton.joints[static_cast<std::size_t>(up)].parent) {
-            const std::size_t at = static_cast<std::size_t>(up);
-            if (placed[at] != 0) continue;
-            pose[at] = pose[root] * state->rest[at];
-            placed[at] = 1;
+    const bool partial = !state->anchors.empty();
+    const bool blending = state->blendSeconds > 0.0f;
+    std::vector<glm::mat4> followed;
+    if (partial) followed = followedPose(registry, character, skeleton, *state);
+    std::vector<glm::mat4> pose = partial ? partlyLimpPose(registry, skeleton, *state, toModel, followed) : limpPose(registry, skeleton, *state, toModel);
+    if (blending) {
+        // The animation turning into that. One that has lost its animator has nothing to turn from.
+        if (partial || animationOf(registry, character, skeleton.joints.size(), followed)) {
+            pose = mixedPose(skeleton, followed, pose, std::min(1.0f, state->blendFor / state->blendSeconds));
         }
-    }
-    for (std::size_t i = 0; i < count; ++i) {
-        if (placed[i] != 0) continue;
-        const int parent = skeleton.joints[i].parent;
-        pose[i] = parent >= 0 ? pose[static_cast<std::size_t>(parent)] * state->rest[i] : state->rest[i];
     }
     out = std::move(pose);
     return true;
@@ -463,20 +646,24 @@ bool RagdollSystem::ModelPose(entt::registry& registry, entt::entity character, 
 
 bool RagdollSystem::Deactivate(entt::registry& registry, entt::entity character) {
     if (!registry.valid(character) || !registry.all_of<RagdollStateComponent>(character)) return false;
-    const bool wasPlaying = registry.get<RagdollStateComponent>(character).wasPlaying;
+    // Only an animator the ragdoll stopped is given back: a partial or a blending one played on, and is the game's.
+    const RagdollStateComponent& state = registry.get<RagdollStateComponent>(character);
+    const bool stopped = state.anchors.empty() && !(state.blendSeconds > 0.0f);
+    const bool wasPlaying = state.wasPlaying;
     destroyBodies(registry, bodiesOf(registry, character));
     registry.remove<RagdollStateComponent>(character);
-    if (auto* animator = registry.try_get<AnimatorComponent>(character)) animator->playing = wasPlaying;
+    if (auto* animator = registry.try_get<AnimatorComponent>(character); animator != nullptr && stopped) animator->playing = wasPlaying;
     return true;
 }
 
 bool RagdollSystem::Freeze(entt::registry& registry, entt::entity character) {
     if (!registry.valid(character)) return false;
     auto* state = registry.try_get<RagdollStateComponent>(character);
-    if (state == nullptr || state->frozen) return false;
+    if (state == nullptr || state->frozen || !state->anchors.empty()) return false;
     std::vector<glm::mat4> pose;
     // A rig that has changed under it has no pose to keep: the bind pose, as an identity palette shows it.
     if (!ModelPose(registry, character, pose)) pose.clear();
+    if (state->blendSeconds > 0.0f) endBlend(registry, character, *state);
     state->frozenPose = std::move(pose);
     state->frozen = true;
     state->asleepFor = 0.0f;
@@ -487,6 +674,40 @@ bool RagdollSystem::Freeze(entt::registry& registry, entt::entity character) {
 
 bool RagdollSystem::IsRagdoll(const entt::registry& registry, entt::entity entity) {
     return registry.valid(entity) && registry.all_of<RagdollStateComponent>(entity);
+}
+
+bool RagdollSystem::IsPartial(const entt::registry& registry, entt::entity entity) {
+    const auto* state = registry.valid(entity) ? registry.try_get<RagdollStateComponent>(entity) : nullptr;
+    return state != nullptr && !state->anchors.empty();
+}
+
+void RagdollSystem::Drive(entt::registry& registry, float tickSeconds) {
+    const auto* states = std::as_const(registry).storage<RagdollStateComponent>();
+    if (states == nullptr || states->empty()) return;
+    AnimationLibrary* library = libraryOf(registry);
+    if (library == nullptr) return;
+    for (const auto [character, state] : registry.view<RagdollStateComponent>().each()) {
+        if (state.frozen || state.anchors.empty() || !Activation::IsActive(registry, character)) continue;
+        const auto* mesh = registry.try_get<MeshComponent>(character);
+        const Skeleton* skeleton = mesh != nullptr ? library->GetSkeleton(library->Acquire(mesh->filePath)) : nullptr;
+        if (skeleton == nullptr || skeleton->joints.size() != state.rest.size() || !registry.all_of<TransformComponent>(character)) continue;
+        const std::vector<glm::mat4> pose = followedPose(registry, character, *skeleton, state);
+        const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, character);
+        for (const RagdollLink& link : state.anchors) {
+            if (link.joint >= pose.size() || !registry.valid(link.body)) continue;
+            auto* transform = registry.try_get<TransformComponent>(link.body);
+            if (transform == nullptr) continue;
+            const glm::mat4 target = world * pose[link.joint] * inverseOr(link.bind);
+            const glm::mat3 turn = Ragdoll::RotationOf(target);
+            // The turn as a velocity for the joints' solve: twice the vector part of the step's quaternion, which is the angle for a small step.
+            glm::quat step = glm::quat_cast(turn) * glm::conjugate(glm::quat_cast(Ragdoll::RotationOf(transform->getModelMatrix())));
+            if (step.w < 0.0f) step = -step;
+            if (!PhysicsSystem::MoveKinematic(registry, link.body, glm::vec3(target[3]), tickSeconds)) continue;
+            transform->rotation = TransformComponent::EulerFromRotation(turn);
+            registry.get<RigidBodyComponent>(link.body).angularVelocity =
+                tickSeconds > 0.0f ? glm::vec3(step.x, step.y, step.z) * (2.0f / tickSeconds) : glm::vec3(0.0f);
+        }
+    }
 }
 
 std::size_t RagdollSystem::BodyCount(const entt::registry& registry) {
@@ -549,12 +770,19 @@ void RagdollSystem::Tick(entt::registry& registry, float tickSeconds) {
     destroyBodies(registry, std::move(gone));
 
     std::vector<entt::entity> due;
+    std::vector<entt::entity> letGo;  // partial ones, which are not frozen
     for (const auto [character, state] : registry.view<RagdollStateComponent>().each()) {
         if (state.frozen) continue;
         if (!Activation::IsActive(registry, character)) {  // its bodies would go on falling and colliding unseen
-            due.push_back(character);
+            (state.anchors.empty() ? due : letGo).push_back(character);
             continue;
         }
+        if (state.blendSeconds > 0.0f) {
+            state.blendFor += tickSeconds;
+            // Half a tick of slack, so that adding ticks up does not leave a blend one tick short of its length.
+            if (state.blendFor + 0.5f * tickSeconds >= state.blendSeconds) endBlend(registry, character, state);
+        }
+        if (!state.anchors.empty()) continue;  // neither put to sleep nor frozen
         const auto* authored = registry.try_get<RagdollComponent>(character);
         const RagdollComponent settings = authored != nullptr ? *authored : RagdollComponent{};
         rest(registry, state, settings.restDistance, tickSeconds);
@@ -569,6 +797,8 @@ void RagdollSystem::Tick(entt::registry& registry, float tickSeconds) {
     }
     std::sort(due.begin(), due.end(), [&](entt::entity a, entt::entity b) { return EntityIds::Before(registry, a, b); });
     for (const entt::entity character : due) Freeze(registry, character);
+    std::sort(letGo.begin(), letGo.end(), [&](entt::entity a, entt::entity b) { return EntityIds::Before(registry, a, b); });
+    for (const entt::entity character : letGo) Deactivate(registry, character);
 }
 
 } // namespace Supersonic

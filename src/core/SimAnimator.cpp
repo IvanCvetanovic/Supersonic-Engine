@@ -301,6 +301,12 @@ std::size_t SimAnimationSystem::JointModelMatrices(entt::registry& registry, ent
         for (std::size_t i = 0; i < count; ++i) out[i] = model[joints[i]];
         return count;
     }
+    return AnimatedModelMatrices(registry, entity, joints, count, out);
+}
+
+std::size_t SimAnimationSystem::AnimatedModelMatrices(entt::registry& registry, entt::entity entity, const std::uint32_t* joints,
+                                                      std::size_t count, glm::mat4* out) {
+    if (joints == nullptr || out == nullptr || count == 0 || !registry.valid(entity)) return 0;
     const auto* animator = registry.try_get<AnimatorComponent>(entity);
     const auto* mesh = registry.try_get<MeshComponent>(entity);
     AnimationLibrary* library = libraryOf(registry);

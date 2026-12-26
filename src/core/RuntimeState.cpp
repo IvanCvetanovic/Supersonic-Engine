@@ -417,6 +417,13 @@ struct RootMotionRun {
     glm::vec3 givenVelocity{0.0f};
 };
 
+// What a partial or blending ragdoll (HP8) holds beyond a whole one.
+struct RagdollMix {
+    float blendSeconds{0.0f};
+    float blendFor{0.0f};
+    std::vector<RagdollLink> anchors;
+};
+
 struct Block {
     std::vector<entt::entity> packed;
     std::uint32_t alive{0};
@@ -444,6 +451,7 @@ struct Block {
     Records<RootMotionRun> rootMotions;
     Records<RagdollStateComponent> ragdolls;
     Records<RagdollBoneComponent> ragdollBones;
+    Records<RagdollMix> ragdollMixes;
 
     std::uint64_t tick{0};
     std::uint64_t heldTicks{0};
@@ -863,6 +871,31 @@ void writeComponents(const entt::registry& registry, Out& out) {
         }
         out.end();
     }
+    // Written only when a ragdoll is partial or blending, so that a checkpoint of whole ones is the text it was.
+    {
+        const auto view = registry.view<const RagdollStateComponent>();
+        const auto mixed = [](const RagdollStateComponent& state) { return !state.anchors.empty() || state.blendSeconds > 0.0f; };
+        if (std::any_of(view.begin(), view.end(), [&](entt::entity e) { return mixed(view.get<const RagdollStateComponent>(e)); })) {
+            out.begin("RagdollMixes");
+            for (auto [e, state] : view.each()) {
+                if (!mixed(state)) continue;
+                out.where = "a ragdoll";
+                out.open();
+                out.entity(e);
+                out.f(state.blendSeconds);
+                out.f(state.blendFor);
+                out.integer(static_cast<long long>(state.anchors.size()));
+                for (const RagdollLink& link : state.anchors) {
+                    out.integer(link.joint);
+                    out.entity(link.body);
+                    out.m4(link.bind);
+                }
+                out.close();
+            }
+            out.end();
+        }
+    }
+
     if (const auto view = registry.view<const RagdollBoneComponent>(); view.size() != 0) {
         out.begin("RagdollBones");
         for (auto [e, bone] : view.each()) {
@@ -1567,6 +1600,22 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                      bone.joint = in.u32();
                      out.ragdollBones.emplace_back(e, bone);
                  })) &&
+           (!block.Has("RagdollMixes") ||
+            each("RagdollMixes",
+                 [&](In& in, entt::entity e) {
+                     RagdollMix mix;
+                     mix.blendSeconds = in.f();
+                     mix.blendFor = in.f();
+                     const std::uint32_t anchors = in.u32();
+                     for (std::uint32_t i = 0; i < anchors && in.ok(); ++i) {
+                         RagdollLink link;
+                         link.joint = in.u32();
+                         link.body = in.entity();
+                         link.bind = in.m4();
+                         mix.anchors.push_back(link);
+                     }
+                     out.ragdollMixes.emplace_back(e, std::move(mix));
+                 })) &&
            (!block.Has("RootMotions") || each("RootMotions",
                                               [&](In& in, entt::entity e) {
                                                   RootMotionRun run;
@@ -2128,6 +2177,13 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
         }
     }
     for (const auto& [e, state] : block.ragdolls) registry.emplace_or_replace<RagdollStateComponent>(e, state);
+    for (const auto& [e, mix] : block.ragdollMixes) {
+        if (auto* state = registry.try_get<RagdollStateComponent>(e)) {
+            state->blendSeconds = mix.blendSeconds;
+            state->blendFor = mix.blendFor;
+            state->anchors = mix.anchors;
+        }
+    }
     for (const auto& [e, bone] : block.ragdollBones) registry.emplace_or_replace<RagdollBoneComponent>(e, bone);
     for (const auto& [e, run] : block.rootMotions) {
         if (auto* motion = registry.try_get<RootMotionComponent>(e)) {

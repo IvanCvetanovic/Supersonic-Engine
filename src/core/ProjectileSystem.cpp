@@ -233,15 +233,28 @@ ZoneHit firstZone(const std::vector<HitShape>& zones, const glm::vec3& from, con
     return best;
 }
 
+// How far from its centre a ragdoll bone's collider reaches; less than nothing for a body with none (a partial ragdoll's anchor).
+float reachOf(const entt::registry& registry, entt::entity body) {
+    if (const auto* capsule = registry.try_get<CapsuleColliderComponent>(body)) return 0.5f * capsule->height + capsule->radius;
+    if (const auto* box = registry.try_get<BoxColliderComponent>(body)) return 0.5f * glm::length(box->size);
+    return -1.0f;
+}
+
 // What a zone hit pushes: the character, or while it is a ragdoll the bone nearest the point (the rule of RagdollActivation::impulsePoint), its zones standing in for
-// its bones. Among equals the one EntityIds::Before calls first.
+// its bones. A partial ragdoll is pushed only where it was hit: a bone whose collider reaches the point, else the character as without one. Among equals the one
+// EntityIds::Before calls first.
 entt::entity pushedBy(const entt::registry& registry, entt::entity character, const glm::vec3& point) {
+    const bool partial = RagdollSystem::IsPartial(registry, character);
     entt::entity nearest = character;
     float best = 0.0f;
     for (const auto [body, bone, transform] : registry.view<const RagdollBoneComponent, const TransformComponent>().each()) {
         if (bone.owner != character) continue;
         const glm::vec3 away = transform.position - point;
         const float distance = glm::dot(away, away);
+        if (partial) {
+            const float reach = reachOf(registry, body);
+            if (reach < 0.0f || distance > reach * reach) continue;
+        }
         if (nearest == character || distance < best || (distance == best && EntityIds::Before(registry, body, nearest))) {
             nearest = body;
             best = distance;
