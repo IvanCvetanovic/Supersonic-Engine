@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-137%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-140%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -343,8 +343,8 @@ as clicks and loads its first level. What that took, all of it under
   that RenderDoc, Nsight and AGI show "Shadow cascade 2", "Scene", "Bloom and composite" and "ImGui" instead of a flat list; it is
   off by default because asking an instance for the extension is the one thing here that reaches a shipped phone's instance
   creation (it is on whenever the validation layers are, which want it). A run with neither prints and draws what it always did.
-- **The physics world, drawn** (`DebugDraw.hpp`; `--debug-draw colliders,joints,contacts,hitboxes|all`, and View > Debug Draw in the editor; off by
-  default, and in no scene and no hash). Every collider ENTITY is outlined as the solver collides with it (the colour says level
+- **The physics world, drawn** (`DebugDraw.hpp`; `--debug-draw colliders,joints,contacts,hitboxes,ai|all`, and View > Debug Draw in the editor; off by
+  default, and in no scene and no hash; `ai` draws what the unit AI's agents are doing, 12j). Every collider ENTITY is outlined as the solver collides with it (the colour says level
   geometry, awake, asleep, kinematic or trigger), joints show their anchors, a hinge its axis, limits and current angle, a
   Distance joint its strain, and the last tick's contacts are arrows along their normals. It draws through opaque geometry by
   default, into a second list of the world-space shape buffer drawn with the depth test off (`WorldShapes` also gained sphere,
@@ -666,7 +666,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-137 suites, each a plain executable with no test framework behind it —
+140 suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -870,6 +870,9 @@ verified by a screenshot of geometry it never touched.
 | `test_vision` | Visibility and fog of war (HS12): the line of sight against NavGrid's on walled maps and a brute force on random height maps, slopes, crests, walls, a building looking out of itself, symmetry, the disc and counters, the pinned picture; the store (who enters and leaves sight, turns, blockers, the counters against a recomputation, the hash, saves, loads), terrain as ground, and the fog presentation (hidden units, the fog picture, the overlay mesh) |
 | `test_minimap` | The minimap (HS13, `core/Minimap.hpp`): the world and picture mapping on XZ and XY (corners, which way is up, letterbox, every pixel round trips) and the click through where the picture is drawn; the composed picture against one written by hand (layers, dots, outlines clipped to the map, the letterbox); terrain colours and slope shading, and the baked map against the heights a pick reads; unit dots with the fog's hiding, the fog layer, the camera's outline on the plane and the terrain, a click turned into a camera focus and back, and where the image is drawn against what the UI hit tests; nothing moves the state hash |
 | `test_mousecursors` | Custom mouse cursors (HS21, `core/MouseCursors.hpp`, `core/CursorDriver.hpp`): what is refused as a cursor and that a refusal changes nothing, the named table and its serial numbers, the scaling for a screen's content scale (whole factors pixel for pixel, others premultiplied), the four command cursors, the plan (hardware, software, or the system's arrow), the driver against a fake platform (each cursor made once, a failure falling back to drawing, nothing left alive) and `WindowControl`'s members. No window and no device |
+| `test_ai` | Unit AI (HS8, `core/AiBrain.hpp`): the brain files (a behaviour tree or a state machine with a typed blackboard) read with every refusal naming its line, and the fingerprint that changes with anything a run depends on; the game's leaf registry; agents by stable id, the think schedule (phase, cap, longest waiting first, nobody starved at 5,000) and the typed blackboards; every tree node and the state machine against hand-written traces, the running nodes staying a path; what a leaf may touch (the spatial index, its own random stream, commands to `OrderSystem`), a leaf removed and registered again, a brain loaded again; the state as canonical bytes (every truncation and byte change refused or carried exactly) and in the state hash; a runtime checkpoint and a recorded run through `SimulationHost`; a pinned 50,000-tick run of 32 units |
+| `test_aidebug` | AI debugging (HS9, `core/AiTrace.hpp`, `core/AiDebug.hpp`, `editor/AiDebugPanel.hpp`): the history of the watched agents, think by think (tree nodes, reactive aborts, state transitions and hooks, blackboard changes from both sides, commands), the ring, its forgetting on a reload or restore; the dump text and file; the overlay's lines, the labels and the panel on a headless ImGui frame; a run with all of it on hashes as one with it off and a recording replays while watched, with controls; nothing allocates with nothing watched |
+| `test_animbudget` | The crowd's animation budget (HS14, `core/AnimationBudget.hpp`): clips found once per rig and name; identical poses sampled once and gathered into one palette slot, with the unbudgeted pose as the oracle; quantised phases and their spread; level of detail by the last frame's view and distance, holding poses and bounds; posing on the job system, byte for byte the serial one; controls for each |
 
 Every suite is a regression test for a bug that actually happened. The header
 comment on each one says which.

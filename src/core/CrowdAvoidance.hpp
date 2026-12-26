@@ -91,6 +91,9 @@ public:
     void Solve(const NavBounds& bounds, float dt);
 
     glm::vec2 Velocity(size_t slot) const { return m_results[slot]; }
+    // What the unit was added with: its key, and the velocity it wanted before it was changed. For a debug view (card HS9).
+    uint64_t Key(size_t slot) const { return m_keys[slot]; }
+    glm::vec2 Preferred(size_t slot) const { return m_preferred[slot]; }
     // The last Solve did not solve it: idle, with every neighbour idle and none overlapping it. Its velocity is zero and it gives way to nobody.
     bool Skipped(size_t slot) const { return m_skipped[slot] != 0; }
     // The slots of the neighbours the last Solve gave it, nearest first.

@@ -382,6 +382,23 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: the real SupersonicApp with a small AI world published, the AI Debugger panel open and (with --debug-draw ai) the overlay (card HS9),
+# for a scripted screenshot or a person's eyes; test_aidebug holds what a suite can. Needs a window and a device like the hosts above.
+add_executable(ai_debug_host ai_debug_host.cpp)
+target_link_libraries(ai_debug_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(ai_debug_host PRIVATE /W4)
+else()
+    target_compile_options(ai_debug_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(ai_debug_host PRIVATE /WX)
+    else()
+        target_compile_options(ai_debug_host PRIVATE -Werror)
+    endif()
+endif()
+
 # NOT a suite: a host that runs the real SupersonicApp in edit mode with the editor's COLLIDER TOOL on and one of four colliders it adds
 # selected (card S22b), so that a scripted run (--hidden --frames N --screenshot-ui) shows the tool through ImGui's own Vulkan backend. The
 # tool's arithmetic and its ImGui layer are held by test_collideredit; whether it draws on the real window is not something a suite can see.
@@ -735,6 +752,11 @@ set_tests_properties(test_fixturescenes PROPERTIES WORKING_DIRECTORY "${SUPERSON
 # do not run beside each other.
 set_tests_properties(test_gltf test_assetprefetch test_device test_packaging PROPERTIES RESOURCE_LOCK gltf_cache)
 
+# The folder the test binaries are in is shared too: test_packaging writes probe libraries there (a `GameScripts` of another platform's extension among them, to see it shipped), and test_simdriver lists the
+# names beginning with `GameScripts` there before and after a headless host loads the plugin. Under `ctest -j` a probe made between the two listings failed test_simdriver ("the folder holds exactly what it
+# did"), so the two do not run beside each other. APPEND, so that test_packaging keeps its lock above.
+set_property(TEST test_packaging test_simdriver APPEND PROPERTY RESOURCE_LOCK test_binary_folder)
+
 # A host test of the Android report's wording, which is Java. Not an add_engine_test: it has no .cpp, links nothing and
 # compiles nothing in this build. ReportText.java has no android import, so tests/java/run_java_test.cmake compiles it
 # and tests/java/ReportTextTest.java with a JDK's javac and runs them with java.
@@ -895,5 +917,34 @@ if (SUPERSONIC_WERROR)
         target_compile_options(cursor_host PRIVATE /WX)
     else()
         target_compile_options(cursor_host PRIVATE -Werror)
+    endif()
+endif()
+
+# Unit AI: brains, behaviour trees, state machines, the think schedule (HS8, core/AiBrain.hpp and core/AiWorld.hpp). CPU only, no device.
+# WORKING_DIRECTORY: it loads tests/fixtures/ai/guard.aibrain, and its replay and checkpoint cases the built-in input bindings from the repository.
+add_engine_test(test_ai)
+set_tests_properties(test_ai PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# AI debugging (HS9): the think history, its text, the overlay, the panel and the proof that none of it moves the simulation. CPU only.
+add_engine_test(test_aidebug)
+
+# The crowd's animation budget (HS14, core/AnimationBudget.hpp): clip slots, shared and quantised poses, level of detail and parallel posing, each held against the unbudgeted pose. CPU only, no device.
+add_engine_test(test_animbudget)
+# WORKING_DIRECTORY: its rig-reload case loads assets/models/bender.gltf.
+set_tests_properties(test_animbudget PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+# NOT a suite: a host that runs the real SupersonicApp as a packaged game on tests/smoke/anim_budget.scene with the crowd's animation budget (card HS14) set from the
+# environment, so that tools/verify-anim-budget.sh can hold that sharing, parallel posing and holding the units out of view draw the unbudgeted picture.
+add_executable(anim_budget_host anim_budget_host.cpp)
+target_link_libraries(anim_budget_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(anim_budget_host PRIVATE /W4)
+else()
+    target_compile_options(anim_budget_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(anim_budget_host PRIVATE /WX)
+    else()
+        target_compile_options(anim_budget_host PRIVATE -Werror)
     endif()
 endif()

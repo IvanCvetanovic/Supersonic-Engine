@@ -586,6 +586,7 @@ void EditorLayer::buildGameView(entt::registry& registry) {
         UIInput::PublishNavigationInput(registry, true);
 
         UISystem::Render(registry, gameRect, uiPointer(true), uiKeyboard(true), uiViewProj);
+        DrawAiLabels(registry, uiViewProj, gameRect, *ImGui::GetWindowDrawList());   // the AI debug draw's labels (--debug-draw ai)
     }
 
     ImGui::End();
@@ -802,6 +803,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                     ImGui::MenuItem("Joints", nullptr, &debugDraw->joints);
                     ImGui::MenuItem("Contacts (last tick)", nullptr, &debugDraw->contacts);
                     ImGui::MenuItem("Hit zones", nullptr, &debugDraw->hitboxes);
+                    ImGui::MenuItem("AI agents", nullptr, &debugDraw->ai);
                     ImGui::Separator();
                     ImGui::MenuItem("Through geometry", nullptr, &debugDraw->throughGeometry);
                     ImGui::MenuItem("Mesh collider tree leaves", nullptr, &debugDraw->meshBvh);
@@ -824,6 +826,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             if (ImGui::MenuItem("Texture Import", nullptr, m_textureImportPanel.IsOpen())) {
                 if (m_textureImportPanel.IsOpen()) m_textureImportPanel.Close();
                 else SetStatus("Click a texture in the Content Browser to edit its import settings.");
+            }
+            if (ImGui::MenuItem("AI Debugger", nullptr, m_aiDebugPanel.IsOpen())) {
+                if (m_aiDebugPanel.IsOpen()) m_aiDebugPanel.Close();
+                else m_aiDebugPanel.Open();
             }
             ImGui::MenuItem("ImGui Demo Window", nullptr, &m_showDemoWindow);
             ImGui::EndMenu();
@@ -1106,6 +1112,12 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         bool inputMapError = false;
         if (const std::string said = m_inputMapPanel.OnImGuiRender(inputMapError); !said.empty()) SetStatus(said, inputMapError);
     }
+    {
+        // The AI Debugger (card HS9): it reads the registry and follows the hierarchy's selection.
+        bool aiError = false;
+        m_aiDebugPanel.Follow(registry, m_hierarchyPanel.GetSelectedEntity());
+        if (const std::string said = m_aiDebugPanel.OnImGuiRender(registry, aiError); !said.empty()) SetStatus(said, aiError);
+    }
 
     // A texture clicked in the browser opens in the Texture Import panel (S15), which writes the .meta beside it on Apply.
     if (const std::string texture = m_contentBrowserPanel.ConsumeTextureClick(); !texture.empty()) {
@@ -1289,6 +1301,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                          // while typing must not lose half a name.
                          uiKeyboard(m_viewportFocused),
                          uiViewProj);
+        DrawAiLabels(registry, uiViewProj, gameRect, *ImGui::GetWindowDrawList());
 
         // The collider tool (card S22b), when it is the viewport's tool: it draws the selected collider and runs its handles BEFORE the
         // click below is acted on, because a click on a handle is the start of a drag and never a pick. Play shows the outline and no

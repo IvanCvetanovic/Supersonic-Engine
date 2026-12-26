@@ -92,6 +92,46 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A crowd may share poses (HS14)    the commits that carry this entry, 26 December 2026
+Level:      Additive: opt-in
+Changed:    `core/AnimationBudget.hpp` adds `AnimationBudget`, a settings object a game puts in the registry's context (`AnimationBudget::Get(registry).sharePoses = true`). With `sharePoses`, animated units whose pose is the same function of (rig, clip, time) are sampled once and take ONE slice of the joint palette; `SkinnedMeshComponent` gained `poseGroup` (derived, not saved). A unit that is blending, on the tick, driven by a graph, turned by a joint override or solved by IK is never shared, and a unit whose matrices are written over after the pose pass keeps a slot of its own. A registry without the object is posed and gathered as before. With `phaseBuckets = B`, a playing unit is SAMPLED at the start of the bucket (of B in the clip's length) its phase is in, so units a few frames apart share too, and `spreadPhases` moves each looping unit by a whole number of buckets chosen by its stable id so a crowd does not march in step (the unit keeps the offset while it cross-fades, into or out of a clip played once included, is paused, or is turned by an override or IK, so it never pops to another point of its loop; a unit on the tick or driven by a graph is not moved); the clock (and so events, sounds and cross-fades) is not touched. `parallel` samples and composes the plain units on the job system (byte for byte the serial result; off while any entity has IK or foot IK, or with no job system). `AnimationSystem::BucketedTime` is the rule. A level of detail (`offscreenInterval`, `tiers`) poses a unit the last frame's camera did not see, or a far one, every Nth frame or not again; it keeps its matrices and posed bounds meanwhile, and its clock runs all the same; a change of rig, clip, graph or graph state, a cross-fade and the end of a clip or state played once are posed whatever its turn. The renderer publishes `AnimationView` in the registry's context while such a budget is there; without one (a headless run) every unit is posed. `SkinnedMeshComponent` also gained `posedBoundsMin/Max`, `posedBoundsValid` and `poseStamp`, derived and not saved.
+Affects:    Nothing unless asked. A game with skinned scenes that turns sharing on draws the same picture and uses fewer "Skinned matrices"; with buckets or spread the pictures DIFFER (a pose a fraction of a bucket behind, or elsewhere in the loop, and a spread unit's footstep sounds out of step with its legs); with a level of detail a unit out of view may hold its pose (also in a shadow it casts into view, and in a socketed prop it carries), and `SocketSystem::JointWorld` answers the held pose, so gameplay must pose from the tick (HP5), never from a drawn pose or `AnimatorComponent::time`; a layer that reads `SkinnedMeshComponent::paletteBase` sees one number for several units.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     off by default; `sharePoses = false`.
+Verified:   `test_animbudget` (each shared unit against the same unit posed alone, the bucket rule against the clip sampled at the bucket's start) and `tools/verify-anim-budget.sh` (through the real app on lavapipe: shared, threaded and held draw the unbudgeted picture byte for byte, quantised phases do not). No game suite run.
+
+### A clip is looked up by name once per rig (HS14)    the commit that carries this entry, 26 December 2026
+Level:      Additive: a function and three derived fields
+Changed:    `AnimationSystem::ResolveClip(library, skin, name)` answers as `AnimationLibrary::FindClip` does and keeps the answer in the skin (`SkinnedMeshComponent::clipSlot`, `clipSlotSkeleton`, `clipSlotGeneration`, derived and not saved), so that `Advance` and `EvaluatePoses` no longer search a rig's clips by name every frame for every unit.
+Affects:    Nothing: the clip chosen is the one that was chosen, and a reload of the rig is seen (the generation is part of the slot).
+To do:      Nothing. A game that writes a `SkinnedMeshComponent` field by field leaves the new ones at their defaults.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_animbudget`, `test_blending`, `test_skeletal`. No game suite run.
+
+### Seeing what an AI agent is thinking: trace, overlay and editor panel (HS9)    the commits that carry this entry, 26 December 2026
+Level:      Additive: debug tooling; a menu entry and a `--debug-draw` word
+Changed:    `core/AiTrace.hpp` and `AiWorld::Trace()` keep a history of watched agents; `AiWorld` gained `Inspect`, `BrainData`, `BrainName` and `Published`. `core/AiDebug.hpp` writes an agent or every history as text, draws an overlay and makes labels. `--debug-draw` takes `ai` (and `all` includes it), a `--frames` run with it prints an "AI lines" row in its `[DebugDraw]` block, and the editor has View > Debug Draw > AI agents and Window > AI Debugger. `DebugDrawSettings` (`ai`), `DebugDrawStats` (`aiLines`, in `TotalLines`), `DebugDrawPalette` (seven colours) and `LaunchOptions` (`debugDrawAi`) gained members at their ends; `CrowdStore` gained `Key(slot)` and `Preferred(slot)`.
+Affects:    Nothing unless asked: no component, no file format, no tick step, no plugin ABI, and none of it is hashed or saved. A script that reads the `[DebugDraw]` block of an `--debug-draw all` run sees one more row, whose value is 0 without a published AI world.
+To do:      Nothing. To see agents, a game publishes its `AiWorld` (`AiWorld::Publish`) as the hash already asks.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     `--debug-draw ai`, the two menu entries; off by default.
+Verified:   `test_aidebug`, `test_launchoptions`, `test_debugdraw`. No game suite run.
+
+### Unit AI: brain files, a leaf registry and a think schedule (HS8)    the commits that carry this entry, 26 December 2026
+Level:      Additive: two new headers and an asset type
+Changed:    `core/AiBrain.hpp` reads a `.aibrain` JSON file (a behaviour tree or a state machine with a typed blackboard and a think period) and refuses a bad one naming its line; `AiLeafRegistry` holds a game's leaves, plain C++ functions, by name. `core/AiWorld.hpp` is the running half a game owns: `Add` makes an entity an agent of a brain (with a think period of its own, or the brain's, which it follows when the brain is loaded again), and `Update`, once a tick, lets every agent that is due think, on its own phase, up to a cap with a carry-over queue, with a typed blackboard each. A tree has `Sequence`, `Selector` (each with `Reactive`), `Parallel`, `Inverter`, `Repeater`, `Cooldown`, `Wait`, `Condition` and `Action`; a state machine enters, updates and exits with at most one transition a think. A leaf is handed an `AiContext`: its own position and another's, who is near (from the `SpatialIndex` the game passes to `Update`), its own random stream (S8) and `Issue`, which appends a `Command` for itself to the vector the game passes on to `OrderSystem::Update`. A game that wants the agents in the state hash and in Runtime saves calls `AiWorld::RegisterContributor(name)` once and `AiWorld::Publish(registry, name, &world)`, and `Clear`s the world when it replaces its scene. A Runtime checkpoint written with a brain that has changed since is restored all the same (contributors are read after the restore), with no agents in the AI and an error in the log; a game that wants to play on adds them again.
+Affects:    Nothing: no component, no file format of an existing asset, no tick step and no plugin ABI.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_ai`. No game suite run.
+
 ### The app shows the game's cursor (HS21)    the commit that carries this entry, 26 December 2026
 Level:      Additive for a game that uses no cursor: nothing is asked of the window system and no log line changes.
 Changed:    `SupersonicApp` shows `WindowControl`'s cursor over the game view (the editor's Game panel, the whole window of a packaged game), while the window has the focus and the pointer is neither held by the editor, Hidden nor Locked: as a hardware cursor on the desktop, else drawn over the picture (Android, iOS, a platform refusal, `SetSoftwareCursor`). New `src/platform/PointerCursor.hpp`; `InputPolling::ApplyCursorMode` and `ApplyCursorShapeOwnership` take a defaulted flag each.

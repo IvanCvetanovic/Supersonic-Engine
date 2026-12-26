@@ -18,6 +18,7 @@
 #include "editor/InspectorPanel.hpp"
 #include "editor/EmitterInspector.hpp"
 #include "editor/ContentBrowserPanel.hpp"
+#include "editor/AiDebugPanel.hpp"
 #include "editor/InputMapPanel.hpp"
 #include "editor/ExportDialog.hpp"
 #include "editor/TextureImportPanel.hpp"
@@ -180,6 +181,7 @@ public:
     void SetAssetWatcher(AssetWatcher* watcher) { m_inputMapPanel.SetAssetWatcher(watcher); }
     void NotifyAssetChanged(const std::string& path) { m_inputMapPanel.OnFileChanged(path); }
     InputMapPanel& GetInputMapPanel() { return m_inputMapPanel; }
+    AiDebugPanel& GetAiDebugPanel() { return m_aiDebugPanel; }
 
     // S15: what the Texture Import panel does with a texture it has just rewritten the settings of: the app's asset-reload function.
     void SetAssetReloadHook(TextureImportPanel::ReloadHook hook) { m_textureImportPanel.SetReloadHook(std::move(hook)); }
@@ -271,6 +273,7 @@ private:
     ContentBrowserPanel m_contentBrowserPanel;
     InputMapPanel m_inputMapPanel;
     TextureImportPanel m_textureImportPanel;
+    AiDebugPanel m_aiDebugPanel;
 
     bool m_gameMode{false};
     bool m_viewGrid{true};

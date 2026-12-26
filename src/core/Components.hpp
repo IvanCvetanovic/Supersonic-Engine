@@ -2251,6 +2251,33 @@ struct SkinnedMeshComponent {
     glm::vec3 bindBoundsMax{0.0f};
     bool bindBoundsCaptured{false};
 
+    // Which clip of the rig the animator's name was last found at (HS14, AnimationSystem::ResolveClip), so that a name is searched once and not every frame.
+    // Taken only when the rig, its generation and the clip's name still match.
+    int32_t clipSlot{-1};
+    uint32_t clipSlotSkeleton{0xFFFFFFFFu};
+    uint32_t clipSlotGeneration{0};
+
+    // The pose group of the last pose pass (HS14, AnimationBudget::sharePoses): units with one number have one pose and GatherPalettes gives them one slot; 0 is a unit
+    // on its own, which is every unit of a registry without a budget.
+    uint32_t poseGroup{0};
+
+    // The posed box of the last posing (put back over the bind box while a level of detail holds the unit) and what that posing was of, so that a unit whose turn it
+    // is not can keep it (AnimationBudget, HS14). Written by the pose pass and derived from it.
+    glm::vec3 posedBoundsMin{0.0f};
+    glm::vec3 posedBoundsMax{0.0f};
+    bool posedBoundsValid{false};
+    struct PoseStamp {
+        uint32_t skeleton{0xFFFFFFFFu};   // none: never posed under a budget
+        uint32_t generation{0};
+        int32_t clip{-1};                 // -1: a graph's pose
+        uint32_t timeBits{0};             // the time it was sampled at
+        bool shareable{false};            // another unit of the same clip and time has this very pose
+        bool settled{false};              // not in the middle of a cross-fade
+        uint64_t graph{0};                // a graph's pose: which graph, states and fades it was of
+        uint32_t offset{0};               // the buckets the clip was moved by (AnimationBudget::spreadPhases)
+        uint32_t fromOffset{0};           // and, in a cross-fade, the side it comes from
+    } poseStamp;
+
     bool valid() const { return skeletonID != 0xFFFFFFFFu && !jointMatrices.empty(); }
 };
 

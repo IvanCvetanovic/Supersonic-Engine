@@ -11,6 +11,7 @@
 #include "core/EnvironmentSettings.hpp"
 #include "core/Log.hpp"
 
+#include "core/AnimationBudget.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/Lod.hpp"
 #include "core/RenderSystem.hpp"
@@ -2284,6 +2285,11 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // Which mesh each unit with levels of detail is drawn with this frame (HK3), chosen once from the camera: before the palette and both
     // gathers, which read it.
     Lod::Update(registry, glm::vec3(ubo.cameraPosition));
+
+    // What this frame saw, for the next frame's pose pass (HS14): published only when a crowd's budget has a level of detail to judge by it.
+    if (const AnimationBudget* budget = registry.ctx().find<AnimationBudget>(); budget != nullptr && budget->LevelsOfDetail()) {
+        registry.ctx().insert_or_assign<AnimationView>(AnimationView{projMatrix * viewMatrix, glm::vec3(ubo.cameraPosition)});
+    }
 
     // Joint palettes for this frame. Must happen before recording, because the
     // per-draw push constant carries the offset this writes.

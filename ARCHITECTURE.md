@@ -1063,7 +1063,7 @@ is that while ANY skin animates every one of the eighteen passes records again, 
 caster's own matrices into the passes that hold it would fix that, and is not built (HK1 step 5, card HK1).
 
 The palette itself is one storage buffer per frame in flight, sized at construction from `GameManifest::skinPaletteMatrices` (8,192 by
-default, clamped by the device; `core/SkinPalette.hpp`), and `AnimationSystem::GatherPalettes` packs every active skin back to back in registry
+default, clamped by the device; `core/SkinPalette.hpp`), and `AnimationSystem::GatherPalettes` packs every active skin (one slice for a shared pose group, 8w) back to back in registry
 order. When they do not all fit, the skins whose posed bounds meet the camera's frustum are served first and the rest fill what is left, in
 registry order both times: by membership of the view and never by distance, so a base moves only when a skin crosses the frustum (a moved base
 re-records the passes holding it). A skin with no room draws in its bind pose, is counted (`Stats::skinnedDropped`, the `Skinned dropped`
@@ -1097,7 +1097,7 @@ Three places, in this order in a frame:
 
 What stays level 0's: the bounds culled (a level that is larger than its unit is culled by the unit's box, so levels should fill the same box), picking, physics and the cascade fit, and the entity's material. A level's own surface colours apply as a multi-surface mesh's do; a single-surface level takes the entity's material and its textures.
 
-A far level marked `unskinned` is also given no room in the joint palette (`AnimationSystem::GatherPalettes` skips it: -1, not counted as dropped, not part of the demand that lets the camera choose), so a distant crowd stops competing with the units on screen. The level file's vertices are drawn as loaded, placed by the entity's transform: a static mesh looks as exported, while a skinned glTF is drawn with its raw vertices, not its rest pose, so author such a level without a skin. Its pose is still EVALUATED every frame; not evaluating it is backlog item HS14.
+A far level marked `unskinned` is also given no room in the joint palette (`AnimationSystem::GatherPalettes` skips it: -1, not counted as dropped, not part of the demand that lets the camera choose), so a distant crowd stops competing with the units on screen. The level file's vertices are drawn as loaded, placed by the entity's transform: a static mesh looks as exported, while a skinned glTF is drawn with its raw vertices, not its rest pose, so author such a level without a skin. Its pose is still evaluated every frame unless an animation budget holds it (8w).
 
 There is no cross-fade, no simplifier and no per-section choice: a level is authored, and it pops where the distance says.
 
@@ -3829,7 +3829,7 @@ Nothing showed what the solver was colliding with. A crate that would not fall, 
 never fired were all "the physics is wrong", and the shape, and where it was, had to be inferred from motion. `core/DebugDraw`
 draws it, into the world-space shape buffer (`core/WorldShapes.hpp`) once a frame, just before the renderer consumes it.
 
-**Opt-in, and nowhere the simulation can see.** `--debug-draw colliders,joints,contacts,hitboxes|all` (the fourth is HP7's hit zones, 8m), a `DebugDrawSettings` object in the
+**Opt-in, and nowhere the simulation can see.** `--debug-draw colliders,joints,contacts,hitboxes,ai|all` (the fourth is HP7's hit zones, 8m; the fifth the unit AI's agents, 12j), a `DebugDrawSettings` object in the
 registry's context (the editor's View > Debug Draw menu is bound to it), and nothing else: it is not a component, not a
 `RenderSettings` field (written into scenes: a scene must not be able to ship with debug lines on) and not a `PhysicsSettings`
 field (read by `StateHash`: the hash must not see a view option). The context survives a scene load. The emitter only READS the
@@ -5937,6 +5937,20 @@ Command cursors (move, attack, build, blocked) or any picture as the pointer, ov
 | Held by | `test_mousecursors` (table, scaling, plan, driver against a fake platform, `WindowControl`'s members); `tools/verify-cursor-host.sh`, which reads what the X server shows and what the picture holds under Xvfb |
 | Not built | Animated cursors, cursor sets per resolution, the script ABI, an inspector or scene field, per-monitor art, the window icon, a second window |
 
+### 8w. A crowd's animation budget (HS14)
+
+A game that fields hundreds of skinned units puts an `AnimationBudget` (`core/AnimationBudget.hpp`) in the registry's context. Without it, or with a default one, `AnimationSystem::EvaluatePoses` and `GatherPalettes` behave exactly as before. It is presentation: nothing of it is saved, hashed, or read by a tick, and **gameplay never reads `AnimatorComponent::time` or the drawn pose** (hit zones and `SimAnimationSystem::JointWorld` pose from the tick's clock, 8l).
+
+| | |
+|---|---|
+| Clips | Every frame's passes find a clip by the slot kept on the skin (`ResolveClip`): a name is searched once per rig and generation. Always on; the answer is `FindClip`'s |
+| Sharing | `sharePoses`: units whose pose is the same function of (rig, clip, sample time) are sampled once; the others copy the matrices, and `GatherPalettes` gives the group one `paletteBase`, checked byte for byte so a unit written over after the pass keeps its own slot. A group that does not fit the palette drops each member (`skinnedDropped`), and counts once when the camera chooses whom to serve (HK1). Never shared: a blending, ticked, graph, overridden or IK unit |
+| Phases | `phaseBuckets`: a playing shareable unit is SAMPLED at the start of its phase's bucket (`BucketedTime`); `spreadPhases` adds whole buckets to a looping one by its stable id, and the unit keeps that offset in every state it is drawn in (cross-fading, paused, turned by an override, solved by IK), or it would pop to another point of its loop on the way in and out (a cross-fade's old clip keeps the offset it was last drawn with, so a walk into a clip played once does not pop either); a tick's or a graph's unit is not moved. The clock is untouched, so events, sounds and cross-fades are on time, and a spread unit's footstep is out of step with its legs |
+| Level of detail | A unit's interval is the slower of `offscreenInterval` (last frame's camera did not see its posed bounds, or it is invisible) and that of the farthest `tiers` distance it is beyond; 0 holds. A held unit keeps its matrices and posed bounds. It is posed anyway when never posed, on a change of rig or clip, while cross-fading, and once when a clip played once ends; a graph's unit likewise on a change of graph or of a layer's state, while a layer cross-fades and once when a state played once ends (a blend parameter alone waits its turn). The renderer publishes `AnimationView` while such a budget is there; a run with no renderer poses everyone |
+| Parallel | `parallel`: plain clip units are sampled and composed by `JobSystem::Dispatch`, one writer each, from pointers resolved on the calling thread; the followers copy after. Byte for byte the serial result. Off while any entity has IK or foot IK (a solver reads other units' drawn joints through a socket) and without a job system |
+| Held by | `test_animbudget` (each answer against the unbudgeted pose of the same unit), `tools/verify-anim-budget.sh` (the picture through the real app: shared, threaded and held draw the unbudgeted frame, quantised does not) |
+| Not built | Vertex-animation textures (they need a shader), sharing between graph units or across rigs, a shadow-aware view test (a unit whose shadow alone is in view may hold), gating of `SocketSystem` work |
+
 ### 9. Game runtime and packaging
 
 #### The manifest
@@ -7030,6 +7044,36 @@ The determinism rule is the grid's: integers once past the heightfield read, no 
 **State.** `Publish(registry, name, &store)` and `FormationStore::RegisterContributor(name)` put the groups in the state hash and in runtime checkpoints (`Encode`/`Decode`, version 1, strictly read). A gameplay save and a scene do not carry them, `FormationSettings` are not state, and a game that replaces its scene calls `Clear`. A restored run resumes bit for bit with straight and path movement; where the leader goes down a flow field the game rebuilds the fields before the first tick (12d). A tick is about n log n in a group's members, plus its path searches; only a small group's slot assignment is quadratic. A group has at most 1024 members.
 
 **Not in it.** A final facing, a leash that slows the leader for stragglers, per-role slots, formations of formations, combat, a built-in order, a script ABI block.
+
+### 12i. Unit AI: brain files, a leaf registry and a think schedule (HS8)
+
+`core/AiBrain.hpp` and `core/AiWorld.hpp`. A brain is a text JSON file (`.aibrain`) that says which leaves run and when: a behaviour tree (`"Tree"`) or a state machine (`"States"`), a typed blackboard (`Int`, `Float`, `Id`, `Vec3`) and a think `Period`. The leaves are the game's C++ functions, registered by name in an `AiLeafRegistry` (conditions and actions); the engine has none. An `AiWorld` the game owns holds the agents, keyed by stable entity id, and their blackboards in one arena a brain. It adds no component and nothing in the engine calls it: a game calls `Update(registry, inputs)` from its layer's `OnFixedUpdate` before `OrderSystem::Update`, then movement.
+
+**The file.** Strictly read: a key that is not known, a duplicate, a wrong type or a number out of range is refused with `brain:line: message` and nothing is loaded. A brain that names a leaf the registry lacks is refused. Nodes: `Sequence`, `Selector`, `Parallel` (`Need`), `Inverter`, `Repeater` (`Times`), `Cooldown`, `Wait` (`Ticks`), `Condition` and `Action` (`Leaf`, `Args` of numbers, `Keys` of blackboard names). A state has `Enter`, `Update`, `Exit` actions and `Transitions` (`To`, `AfterTicks`, `When` of conditions, each possibly `Not`). Limits are in `AiBrain.hpp`.
+
+**Who thinks.** An agent comes due on the tick that matches its id's phase (`tick % period == id % period`), so a period spreads the work without a counter. With `maxThinksPerTick` set, the longest waiting are taken first, by id among those of one tick, and the rest stay due; those chosen run in ascending id order. So the schedule is a function of the state, never of the machine or of the order the agents were added. An agent whose entity is gone is removed; a switched-off one waits.
+
+**Trees.** A node's status is kept per agent. A composite resumes at the child it left running, unless it is `Reactive`, which starts again at its first child and resets the one it abandons; a guard is re-asked only when the sequence that holds it is reactive too. `Cooldown`, `Wait` and `Repeater` keep tick numbers, never time. A leaf that answers anything but `Running` or `Success` failed. `NodeStatus(id, node)` is the trace of the last think. **State machines** take at most one transition a think, the first in file order whose ticks have passed and whose conditions all hold.
+
+**What a leaf is handed** (`AiContext`): its own id and blackboard, the tick, the arguments, positions, the spatial index (7s), its own random stream (`ai`, salted by the entity, so agents never share draws) and `Issue`, which appends a command for its own unit (12f) to the vector the game passes to `OrderSystem::Update`. It has no registry and no way to reach another agent's blackboard.
+
+**State.** The tick, the command count and, per agent, its brain, period (and whether it was given one of its own), due tick, state, node statuses, memos and blackboard. `Encode`/`Decode` (version 1, strict, atomic; a brain is matched by name and fingerprint, so `Decode` refuses bytes written with a changed file) feed the runtime checkpoint and, field by field, the state hash, through `Publish(registry, name, &world)` and `AiWorld::RegisterContributor(name)`. Brains, settings and the leaf registry are not state: the game loads them the same way every run. A contributor is read in the first tick after a restore, so `SaveGame::Restore` accepts a checkpoint whose brain changed since it was written: the world is restored, the AI comes back with no agents and the failure is logged, and the game adds its agents again if it wants to play on. A gameplay save and a scene carry no AI, and a game that replaces its scene calls `Clear`. Loading a brain again restarts its agents and keeps the blackboard values whose key name and type are unchanged; an agent added with period 0 takes the new brain's `Period`, and one added with a period of its own keeps it.
+
+**Not in it.** Perception, utility scoring, planning, a visual editor, leaves from the plugin or script ABI, halt callbacks, any-state transitions, shared sub-trees and a component. The debugger is 12j.
+
+### 12j. Seeing what an agent is thinking: the trace, the overlay and the panel (HS9)
+
+`core/AiTrace.hpp`, `core/AiDebug.hpp`, `editor/AiDebugPanel.hpp`. Everything here reads; none of it is state.
+
+**The trace.** `AiWorld::Trace().Watch(id, thinks)` keeps a ring of the agent's last thinks (240 unless said), one record a think: the AI world's tick and the run tick (so that a line names a tick of a replay: after `run` ticks the world is the one that think left), the answer, the state, and in order what happened: a tree node asked with its answer, a running child a reactive composite abandoned, a transition taken, refused or too early, a state's enter, update and exit; then the blackboard values set by the game since the last kept think and written by this one; then the commands issued. The world writes the record into one scratch buffer as it thinks and swaps it into the ring, so a full ring allocates nothing and no pointer into a ring is held while a leaf runs. With nothing watched a think costs one branch and allocates nothing. `Clear` and a successful `Decode` empty the histories and keep the watches; loading a brain again empties its agents' histories, whose node numbers meant the old file, and so does adding an agent again (how a game switches its brain). Nothing of it is in `Encode`, the state hash or a checkpoint, and no leaf can read it.
+
+**As text.** `AiDebug::Describe` is one agent now (its tree with each node's answer, or its states with the current one marked, and its blackboard). `AiDebug::Dump` is every watched agent's history, for a bug report, and `WriteDump` writes it whole or not at all (`core/AtomicFile`) and says so in the log under `Ai`. There is no launch option: a game or the panel writes it.
+
+**In the world.** `DebugDrawSettings::ai` (`--debug-draw ai`, View > Debug Draw > AI agents) makes `DebugDraw::Emit` call `AiDebug::Emit`: for each watched agent of every published world, or every agent when none is watched, a cross; a `NavAgentComponent`'s way to where it is going and a ring there; a line to every entity a blackboard `Id` names and a cross at every `Vec3` changed from its default; its velocity and, with the game's `CrowdStore` given, the velocity it wanted before the crowd changed it; and a perception cone when the brain has a `Float` key `perception.range` (a whole angle in `perception.angle`, else a circle), aimed along its heading. `AiDebug::Settings` in the registry's context picks the plane (XZ unless said), the key names, the crowd and the sizes. Watched agents also get a label over the picture (`AiDebug::CollectLabels`, drawn with ImGui): a list of points and strings, not `UITextComponent` entities, which would be in the state hash. A world that is not published (`AiWorld::Publish`) is not drawn.
+
+**The panel** (Window > AI Debugger) lists the published worlds and their agents with a "trace" box each, shows the chosen agent's `Describe` and last thinks, follows the hierarchy's selection, and writes the dump. It changes only what is traced.
+
+`test_aidebug` holds the records against hand-written traces, the text, the lines, the labels, the panel on a headless ImGui frame, and that a run with all of it on has the state hash and the AI bytes of one with it off, a recording replaying while watched, with controls: one changed value and a label made as an entity both move the hash.
 
 ## Logging and assertions
 
