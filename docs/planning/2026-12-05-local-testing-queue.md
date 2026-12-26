@@ -1572,6 +1572,10 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS2: a script block for the index | As built: none, and no ABI minor taken. Other way: calls to build it and query it from a hot-reloaded script. | [HS2](2026-11-27-plan/cards/HS2.md) |
 | HP8: a dead character's own collider | As built: `Activate` leaves it on, so the standing capsule blocks movement, rays and projectiles without hit zones until the game removes it, makes it a trigger or takes it off every layer (a dynamic character made kinematic too, or it falls). Other way: `Activate` switches it off and `Deactivate` restores it. | [HP8](2026-11-27-plan/cards/HP8.md) |
 | HP8: a limb in the floor | As built: `RagdollSettings::keepLimbsOutOfLevel`, off, so no existing ragdoll run changes. Other way: on by default, which moves the pinned yard digest of HS18's harness and any recording of a ragdoll. | [HP8](2026-11-27-plan/cards/HP8.md) |
+| HS20: is a highlight its own component, or an edit of the authored overrides? | As built: its own runtime component laid over the draw; nothing a game saved is written. Other way: write the overrides and put them back, which a save or a Play taken in between would keep. | [HS20](2026-11-27-plan/cards/HS20.md) |
+| HS20: is a draw with a game's surface shader highlighted? | As built: no, its numbers are the game's (the ring and the bar still mark the unit). Other way: a documented parameter the surface shader reads. | [HS20](2026-11-27-plan/cards/HS20.md) |
+| HS20: what is the health bar made of? | As built: two HUD quads a frame, no entity; hidden with the HUD. Other way: UI entities the game owns, which are in the state hash and every save. | [HS20](2026-11-27-plan/cards/HS20.md) |
+| HS20: who owns the highlighted set? | As built: one caller states the whole set each time (`Highlights::Apply`). Other way: add and remove per system, with a count for each. | [HS20](2026-11-27-plan/cards/HS20.md) |
 
 ## 6. What the cloud already ran
 
@@ -4350,3 +4354,12 @@ Card: [HS2.md](2026-11-27-plan/cards/HS2.md). `PhysicsQueryIndex` files every co
 |---|---|---|---|---|
 | [ ] | PC | agent | BK.HS2.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_queryindex`, `test_heightfield`, `test_queries`, `test_shapecast`, `test_raycast` | No warning, 0 failures; `test_queryindex` 84 checks and `test_heightfield` 240. A difference between the index and the walk is a finding to report with the scene number the suite names |
 | [ ] | PC and a laptop | agent | BK.HS2.02: build with `-DSUPERSONIC_BUILD_BENCHMARKS=ON`, Release, and run `build/tools/bench/broadphase_bench` on each machine with nothing else running | Exit 0 and `answers equal bit for bit` for both scenes. Record the step, the sweep's share and the walk and index times in the card; a sweep over half of the step there is a reason to look at the persistent sweep again |
+
+#### HS20, selection highlight, stage 1 (branch `cloud/bk-hs20`)
+
+Card: [HS20.md](2026-11-27-plan/cards/HS20.md). A tint and glow over selected and hovered units, a ring and a health bar. No shipped scene or game uses it; `tests/highlight_host.cpp` shows it.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS20.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_highlight`, `test_selection`, `test_checkpoint` | No warning, 0 failures; `test_highlight` 155 checks |
+| [ ] | both laptops | person | BK.HS20.02: `highlight_host` as a packaged game (a copy beside a `game.manifest` saying `"Game": true`), `--scene assets/scenes/MainScene.scene --frames 1800 --window 1280x720`; once more with `SUPERSONIC_HIGHLIGHT_HOST_OFF=1` | Of the four boxes in front, two have a steady green glow, a ring and a bar, one pulses yellow with a ring and a bar, the fourth and the rest of the scene look as they do with the variable set. Say whether the three read at a glance under the real exposure and bloom |
