@@ -1,4 +1,4 @@
-From d286eaaa6951c8c3d4441afd053aa99734308e66 Mon Sep 17 00:00:00 2001
+From da25c19069daa9a91dcc9dd10ccc28f040505467 Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Sat, 26 Dec 2026 16:15:57 +0000
 Subject: [PATCH 3/6] A finishing composite: tone maps, vignette, grain, dither
@@ -84,10 +84,10 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  create mode 100644 third_party/tonemapping/three-tonemapping_pars_fragment.glsl.js
 
 diff --git a/AGENTS.md b/AGENTS.md
-index bdebf6a..97fe528 100644
+index 7de08c1..26592f1 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -715,7 +715,7 @@ tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (
+@@ -722,7 +722,7 @@ tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (
  tools/check.sh headless       # the window-less run held by real processes, NO display needed (one control, (b) of the two-process leg, opens a window where it can: NOT CHECKED without one, a failure under SUPERSONIC_REQUIRE_DISPLAY=1): the four pins and K9 to K12 through SupersonicHeadless, two processes beside one plugin, the exit-code table, the link check (about fifteen seconds with the tree built)
  tools/check.sh device         # the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
  tools/check.sh validation     # the same, and a rendered scene, with the validation layers PROVEN on
@@ -96,7 +96,7 @@ index bdebf6a..97fe528 100644
  tools/check.sh speed          # the four speed scenes: [Counts] and [Sim] held exactly to tools/speed/counts.json; ms only warned about
  tools/check.sh bench          # physics_bench's four checksums (stacks, queries, chains, triggers), audio_bench's one and skin_bench's, held to the recorded ones, with controls that must fail; no display needed
  tools/check.sh net            # two and three PROCESSES of tests/net_peer_host over real UDP on 127.0.0.1 (S26, round 3: tools/verify-net-udp.sh): the hash of every tick of MainScene equal (the plain pair also equal to the pinned oracle's trail), plain and behind a wifi LinkSimulator that is shown to have damaged datagrams, and the negative control that must differ at its tick; no display and no GPU; NOT CHECKED (77) with no UDP socket or none that carries a datagram, in any pair, a failure under SUPERSONIC_REQUIRE_NET=1
-@@ -1001,7 +1001,7 @@ so run it before pushing a change to the renderer.
+@@ -1008,7 +1008,7 @@ so run it before pushing a change to the renderer.
  
  `AllPasses` and `MainScene` have one casting sun, two casting points, no environment, no spot, no probe, no cut-out
  and no 2D light, so a picture gate over them says nothing about the shader paths an edit to `shader.frag` or
@@ -105,7 +105,7 @@ index bdebf6a..97fe528 100644
  each with what it covers and how to see the feature change the picture), and `tools/fixtures.py` renders them and the
  two reference scenes with the capture path every script here uses (`--hidden --fixed-step --frames N --window WxH
  --scene S --screenshot P`), **as a packaged game**: it copies the engine beside a `game.manifest` and runs the copy from
-@@ -1348,7 +1348,7 @@ built-in scripts only.
+@@ -1368,7 +1368,7 @@ built-in scripts only.
  
  ## Shaders
  
@@ -115,10 +115,10 @@ index bdebf6a..97fe528 100644
  
  ```bash
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index ff71a11..72192c6 100644
+index 07543f2..1f999dc 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -1124,8 +1124,9 @@ There is no cross-fade, no simplifier and no per-section choice: a level is auth
+@@ -1125,8 +1125,9 @@ There is no cross-fade, no simplifier and no per-section choice: a level is auth
  
  There is exactly **one** sRGB encode in the chain. It used to happen at the end of
  `shader.frag`, which was correct while that shader produced the final image; it
@@ -130,7 +130,7 @@ index ff71a11..72192c6 100644
  
  `shader.frag` writes linear radiance, unbounded and un-encoded. It has to: the
  bright pass thresholds at `kThreshold`, which is 1.0, so tone mapping before it
-@@ -1284,6 +1285,23 @@ bytes it is pushed), from which the descriptor pool, the sets, the pipeline layo
+@@ -1285,6 +1286,23 @@ bytes it is pushed), from which the descriptor pool, the sets, the pipeline layo
  and the pipelines are all made. A pass that is added is a row there and a name in the
  plan, and a pass that needs more than the 16 bytes pushes them from its own row.
  
@@ -154,7 +154,7 @@ index ff71a11..72192c6 100644
  **Transparency, and where its alpha stops mattering.** A material marked
  transparent is diverted out of the opaque walk and drawn afterwards, sorted back
  to front, through a pipeline with blending on and depth writes off. Particles
-@@ -6366,7 +6384,7 @@ folder outranks the baked root because the root is an absolute path on the
+@@ -6392,7 +6410,7 @@ folder outranks the baked root because the root is an absolute path on the
  machine that built the game; a packaged copy has to ignore it.
  
  It moves the directory rather than resolving each path against a root because
@@ -163,7 +163,7 @@ index ff71a11..72192c6 100644
  in two renderers, the pipeline cache, the scene and prefab folders, the asset
  database's scan, every path inside a scene — and a game passes relative paths of
  its own. One move keeps all of them agreeing; a root applied per call site is a
-@@ -7478,7 +7496,7 @@ layout built from two draws in one list differed between them; `test_speed` pins
+@@ -7503,7 +7521,7 @@ layout built from two draws in one list differed between them; `test_speed` pins
  
  ### The shader build path: one compiler, a lock, and what a cloud session may do
  
@@ -173,7 +173,7 @@ index ff71a11..72192c6 100644
  were made by, reaches players unseen. Three things hold that line (`AGENTS.md`, "Shaders", has the commands).
  
 diff --git a/README.md b/README.md
-index 91eb7dd..2d30f81 100644
+index d0e3200..dd64243 100644
 --- a/README.md
 +++ b/README.md
 @@ -64,7 +64,7 @@ code quietly contradicts.
@@ -185,7 +185,7 @@ index 91eb7dd..2d30f81 100644
  | **Transparency** | A blended pass after the opaque one and after the sky, sorted back to front, with depth writes off — per-material, mixed, added or premultiplied, and particles ride the same pipeline |
  | **Alpha cutout** | A per-material alpha threshold discarded before shading, so foliage and grates keep a hard edge and stay opaque instead of sorting against themselves in the blend pass — and it reaches the shadow too: a leaf casts its holes, on a second depth pipeline that culls neither face, while a blended surface casts nothing rather than a rectangle |
  | **Sky and fog** | A procedural gradient sky drawn as a fullscreen triangle where nothing else claimed the depth, and exponential-squared distance fog, which a height falloff can lay in the hollows as mist, both authored per scene |
-@@ -779,7 +779,7 @@ verified by a screenshot of geometry it never touched.
+@@ -780,7 +780,7 @@ verified by a screenshot of geometry it never touched.
  | `test_uicanvas` | Canvas layout, anchoring, rect resolution, and a stack landing where one element of its size would at scales other than 1, on its own and through the layout pass with a nested stack. S14 adds the pure widget rules: the skin state order, the slider's parts, the clamp and the snap, the keyboard step, a press on the track and on the handle, the snap while dragging, the vertical slider, the radio group, and the same under a scale. A held drag reads the pointer only when it moved, so a layout that moves under a still pointer, and a value written meanwhile, stand. |
  | `test_uiinput` | UI hit testing, press and release routing. Also the key a click is recorded under: a button's stable id, or 2^62 plus its index when it has none. Also a text field's Enter handed to one tick like a click (`submitPending`, `submittedThisTick`), dropped when nothing ticks, and never heard by a replayed tick. S14 adds the pre-tick pointer-ownership pass in the order the app really runs a frame (a tap on a button is not the game's on the tick of the press, a touch that jumps is judged where it landed, a drag that began on UI stays the UI's, a decorative panel does not block, a disabled, hidden or clipped element, the early out), a toggle's click and its one-tick change, a radio group telling both members, a slider's drag that leaves it, the owner pass, the three registry-side writers, `uiv`'s values handed to a tick and a replayed tick's edges, and a script's UI scale moving where a button is drawn and where a click lands together. The review pass adds the order a full event queue keeps (the lowest keys, whatever order the pools hold the widgets in), the press fold lasting the rest of its frame's ticks and not the next frame, and the fixture's scale slider held under a still pointer with a script that sets the scale from it. |
  | `test_uinav` | Focus navigation with pad and keyboard, opt-in (S14): the nearest element in a direction over a column, a row, a grid and a stagger (the sideways offset counted double, ties, wrap), the first focus, the press that only shows the ring, accept and step by kind, the highest layer owning navigation, a focus that hides or is destroyed or survives a scene change, the pointer hiding the ring, a text field suspending it, an accept that is a click a tick reads and a recording keeps, and what the six named actions publish |
@@ -194,7 +194,7 @@ index 91eb7dd..2d30f81 100644
  | `test_audiowake` | When an Android app's sound stops and starts (`src/platform/AudioWake.hpp`): the order an API 33 emulator logged for a minimise and return (no wake at RESUME or INIT_WINDOW, exactly one at GAINED_FOCUS), a phone that never sends the focus woken a second after the resume, a pause cancelling that, one suspend per pause, a focus that arrives before its window, and focus arriving after the fallback asking for one fresh stream. Policy only: whether the sound is HEARD needs a device |
  | `test_audiostreamkeeper` | What to do with the output stream (`core/AudioStreamKeeper.hpp`), against a fake that records calls and scripts failures: suspend closes, resume opens a new stream and never reuses one, a repeated resume and a resume over a running stream open nothing, a failed open retried at 1, 2, 4, 8, 16, 30, 30 seconds, a disconnected stream reopened, nothing opening while suspended, and a stream that dies at once not reopened every frame |
  | `test_mixer` | Voice mixing: volume, summing, clamping rather than wrapping (and counting what it cuts), looping, pitch and sample-rate conversion, panning, mono and 8-bit clips; the duck rule and the master limiter against closed-form gains (card HK17): a delayed speech line, the hold, two rules on one target, the ceiling against NaN and overflow, the release ending at exactly 1.0, the same bits in any block split, and nothing set being bit for bit the mixer without them; and the voice core (S10): 128-frame ramps that do not depend on how a backend chunks its blocks, volume groups with Master, the id-ordered sum, the finish flag set in the block that renders a one-shot's last frame, virtual voices whose cursor matches an audible twin's to the bit, a single voice bit-identical to the pre-S10 mixer against a frozen copy of its loop, a thread that mixes while another changes everything, and the voice cap: the order voices are taken from (lowest priority, then quietest by volume times group times Master, then oldest), a newcomer refused rather than cutting a louder one, a silent voice made audible later not taken from, a loop silenced and brought back with the cursor of an uncapped twin and the sound of a mixer that never had it, the best-ranked held voice coming back first, the 256-voice ceiling, and a taken one-shot fading out over 128 frames |
-@@ -852,8 +852,8 @@ verified by a screenshot of geometry it never touched.
+@@ -853,8 +853,8 @@ verified by a screenshot of geometry it never touched.
  | `test_collideredit` | The editor's Collider tool (card S22b) without needing a window: the world description of a box, a sphere and a capsule under rotation, non-uniform scale and parenting (`core/ColliderGeometry.hpp`); the handles on it (faces, a 2D view's corners, a radius, a capsule's two ends), dropped when their axis points along the view, when they are behind the camera or when the axis has no length; a face drag moves ONE face by the distance the mouse moved and the opposite face stays within 1e-4, through a perspective and an orthographic camera, a sphere's radius follows the solver's largest-column rule and starts where it was grabbed, a capsule's height is the TOTAL and its other cap stays put, its radius is measured across the view, a drag whose ray is parallel to the axis writes nothing and makes no NaN, a clamp at 0.01 moves the centre by what the size did, a snap rounds the distance, a drag after the collider changed kind writes nothing; the projection (the round trip with `Raycast::ScreenPointToRay`, and a segment clipped at the camera, from either end, where a point behind the eye would mirror) and the rectangle clip; Fit to mesh bounds (a Quad's zero depth, the 2D view leaving the depth alone) and Reset center; the outline's line counts; sixty `ApplyDrag` calls and one `EditHistory` step restoring the size and centre to the bit; THE CLAIM that the outline is the shape the solver collides with (every vertex of the outline of a box, a sphere and a capsule, solid and as a trigger, over random transforms and parents, is on the described surface, and a trigger probe 0.01 outside it touches nothing in a real `PhysicsSystem::Update` and one 0.01 inside touches), and that this tool's outline and the debug view's lie on one surface. The second half drives `editor/ColliderGizmo.cpp` through a headless ImGui context: the colours of what is drawn (Good, Warn, TextDim, a shadowed collider dimmed), nothing off the viewport or mirrored with the camera inside a trigger, a handle lit and owning the pointer on hover and not when a panel has it, a drag through ImGui's events, Ctrl rounding to 0.25, a drag ended by a new selection or Play or a deleted entity, one step on the real undo stack; and `editor/ViewportTool.hpp`'s decisions (the keys, whether a click picks, what a pick may look at) |
  | `test_speed` | What the simulation did, counted, never timed. `SimCounts` (`src/core/SimCounts.hpp`), a context object the physics step, the transform pass, animation, particles and scripts fill only when somebody put one there: a hand-counted scene gives the counts a hand count gives (colliders by kind, broad-phase pairs, contact points, a joint, a trigger overlap), a step with nothing to solve and a step of zero delta report what they knew and nothing, gauges assign while flows sum and `Reset` clears, nothing is written when nobody asked and 120 steps leave the same bits in every body either way. And the report text of a `--frames` run, which is pure now (`src/core/RunReport.hpp`): the `[Profiler]` and `[Counts]` wording and the rule that leaves out a row that was zero all run, the new `Dropped draws` row, the `[Sim]` block and the `[Gpu]` block, each held against a literal string; the GPU timestamp ticks masked to the counter's valid bits (a wrapped 36-bit counter gives the small difference), and the ring that says which query slot holds which frame, never twice and never an unwritten one. And the four speed scenes (`tests/SpeedScenes.hpp`: 10,000 cubes, 1,000 physics bodies in settling stacks, 300 animated characters, a 2D level of 2,048 lit sprites with 48 lights and 64 shadow strips), each stepped for its own number of frames with no Vulkan and held to the exact `SimCounts` in `tools/speed/counts.json` (and to what each scene is for: a palette that fits, no light or strip dropped, some stacks asleep and most not), the comparator proved able to fail by moving every number of the cpu section, as a run writes it, by one (each failure naming the scene, the field and the file's number exactly), the scene builders held to a draw order the source names (GCC and Clang evaluate an argument list in opposite orders, so a layout that took two random numbers in one expression differed between them), the ten-material variant of the cubes held to its claim, and in an optimised build without a sanitizer an allocation ceiling per system keyed by toolchain (after the counter itself is shown able to see: it must rise across an allocation made on purpose and have seen the physics step's own); it prints its own wall time and skips the heavy scenes, saying so, in a build without `NDEBUG`. `tools/speed.py` and `tools/check.sh speed` run the same scenes in the engine ([AGENTS.md](AGENTS.md))|
  | `test_simdriver` | The characterisation of the OLD tick loop that HU17 moves out of `SupersonicApp::Run` (created before any `src/` change; the driver's own cases joined it in C3, and the later stages' join them). `LegacyFrame`, a frozen verbatim transcription of the old frame (the input discard, `SyncScene`, the pacer and the twenty steps of the tick, both of its `break`s, the stall guard, `InterpolationSystem::Apply`, the layers' `OnUpdate`, both transform passes, the scene-load apply and the click discard, with `stepRecording` and the recording's final checkpoint), acting on its own copies, which reproduces by itself what the REAL app recorded: MainScene's four pinned checkpoints (H6, unit form), the parented world at one tick a frame and at two to three (K9, K10: the same tick hashes differently at the two cadences, finding H1, pinned and not repaired) and the interpolated worlds (K11a, K11b, K12: the final checkpoint of an interpolated world is a hash of the drawn pose, H3); the `RefreshingFrame` control, a variant that refreshes the world matrices before every tick, which must differ from it on the parented world at both frame cadences and agree on MainScene, or the world is blind and the case fails; its replay half (K15's replay run past its end, K18a's and K18b's rewritten checkpoints with only the first divergence kept, the last checkpoint's, K16a's H7), its scene-load half (K22: a load asked on the first of two owed ticks) and its stall guard (a replay of 120 ticks paused at tick 40: "stalled at tick 40"), each against the real app's values, with its header saying which transcribed lines no world of the suite reaches; `LegacyFrameDelta`, the frame-delta arithmetic of `Run` copied verbatim, which `ComputeFrameDelta` (`core/FrameTiming.hpp`, C2) is held to bit for bit in all three fields over 10,000 generated frames (four clocks that have run for 0 s, about two minutes, an hour and a million seconds, free-running and at the two fixed steps 1/60 and 0.04) and in the corners the stream reaches by chance (the clamp's boundary, a NaN or negative step, a clock that went backwards); the two corpus fixtures (`tests/smoke/driver_parented.scene`: a parent away from the origin, rotated and moved every tick by `OscillatorScript`, a static child collider under it, a ball that starts in contact with the child's tilted top so that the matrix the first tick reads decides whether it is touching, a live model matrix that differs between tick 1 and tick 2 of a 0.04 frame; `driver_hull.scene`: a ball onto a static glTF hull loaded inside a tick) each failing by name unless it holds what it claims and the ball touches what it is for; and SOURCE-TEXT cases (spelling and order, never meaning, edited by every commit that moves a statement) on what `Run` hands its phases (`Run`'s one call of `ComputeFrameDelta` and the one `rawDelta` that the perf sample and the limiter's work seconds both read, the input discard's expression, the pacer's `BeginFrame`, the stall guard's `--frames`, the click discard's expression, the three constants the transcription copies, two of them read from `core/SimulationClock.hpp` since C1 and the third from `core/FrameTiming.hpp` since C2) and on the order of the twenty-six markers of `SimulationDriver::Simulate` (the tick's twenty steps with `input-latch` counted as its two statements, and the frame's five around them) and of the eighteen phase calls of `Run` around its one call of it (twenty-one until C4 lifted three into the driver), two transform passes and one `Apply`. THE DRIVER (C3, `core/SimulationDriver.hpp`: the tick, moved out of `Run`): `SimulationDriver::Simulate` is held to the frozen `LegacyFrame` world by world, each run once through the transcription and once through the driver in the frame `Run` has around it, and compared in everything observable (the trace layer's `T` and `F` lines, a clock probe's columns, the owners' state after every frame, the recording written byte for byte, the replay's verdict): MainScene at one, one and a half and two ticks a frame and at 0.04 and 0.10, the parented world and the interpolated ones (H1, H3, H1 x H3), a hit-stop, a counted and an indefinite hold, a paused game, time scales of 2, 0.5 and 0, a 20 Hz, a 30 Hz and a 9 Hz tick (the 30 Hz scene holds a contact on every tick, so it is also run in edit mode and with a load asked for), a layer that edits the tick length, a clock step of 0 and a 240 Hz tick, a scene that opts in to sorted contact exits and one that switches them off, a frame handed what the clamp threw away, the editor's Step on a paused game (at a frame as long as the tick and at 144 Hz) and its edit mode, a hull collider loaded inside a tick, a scene load asked for by a tick, a replay past its end, rewritten checkpoints, H7, a replay at another cadence and the stall guard; the driver alone reproduces the six pins the real app recorded (K1, K9, K10, K11a, K11b, K12); and one case each for what only a driver can show: the tick's steps in the app's order (physics and the sprite flipbooks before the layer, the tracker as of the previous tick for a layer and as of this one for a script, an event reaching the next tick, a script's destroy applied inside the tick, the queue closed after it), the input latches (an edge reaches one tick, a frame with no tick keeps it for the next, recorded in the tick that read it and handed back to the same one, nothing standing for `OnUpdate` after a replayed tick), a scene replaced before the first tick, the tracker seeing one tick's contacts however many a frame ran, a held tick telling the tracker nothing started and nothing stopped (an Enter, a Stay and an Exit each delivered once whatever holds there are), the scene's choice of exit order reaching the tracker on every tick, a replay that runs out abandoning the tick, a load asked for by a tick ending the frame's ticks, the tick length read once a frame, the tick length deciding the solver's steps (a 240 Hz tick runs one, a 20 Hz tick three, a step that is not above zero falls back to the default), the parent matrix the physics reads (H1), the paused flag of a frame whose block did not run, the stall guard to the frame, the sinks fed on every tick and not by a held one (the flipbooks stand still through a hold too), and nothing read before it is written (the driver and the session built in storage filled with 0xA5 and with 0x00). THE FRAME'S OTHER PHASES (C4): `PreSimulate`, `Interpolate`, `UpdateLayers`, `ResolveWorldTransforms`, `ApplyPendingSceneLoad` and `CloseFrameInput` are the driver's, each lifted out of `Run` at the statement where it stood, and the suite's `appFrame` is `Run`'s wiring around them (one call per phase, with the editor's gates and edit-mode clears) for the worlds that need an editor operand; the equal-run worlds gain four click worlds (a click made after the ticks is kept, dropped while the game is paused, dropped when a menu resumed the game in the frame it paused it, and dropped when a Stop was requested between the tick and the click discard) and the frame state gains the pending clicks; and one case each for what a phase does: the discard (an edge made while nothing was going to consume it is not handed to the first tick, and is when nothing discarded it), a scene replaced last frame announced before the first tick (and `Simulate` alone announcing nothing), a scene load (nothing pending does nothing; a load that worked clears the tracker and the held list, calls the hook once with the result and only then resets the pacer; a failed one keeps both, still calls the hook and still resets the pacer; the load's message logged at its level in the app's category; a new scene; a hook that is read when it is CALLED, so an editor layer made after the driver is still told), the click discard and the tracker's republish (each operand, the state the frame began with, an Enter), the layers' `OnUpdate` handed the frame's delta, two transform passes a frame and a loaded scene's cache by the end of its frame, H3 (the hash taken in a tick is the plain world's, the hash after the frame is of the drawn pose) and H1 x H3 (a child under an interpolated parent reads the drawn pose of the last frame, and its ball ends up elsewhere). RUNFRAME (C4, the headless composite, `SimulationDriver::RunFrame`): 53 of the 62 equal-run worlds are run through it as well, against the same frozen transcription (a replay world against the transcription run with nobody watching, which is what RunFrame says); the 9 that vary an editor operand it fixes (a frame handed clamped time, the editor's Step, a Stop between the tick and the click discard, edit mode, live input staged between frames) go through `appFrame` only; the cases about the frame's order (the announcement before the first tick, two transform passes and a loaded scene's cache, H3, H1 x H3) run through both frames; the virtual view is published after the first transform pass and before the load (tick 1 of frame 1 sees none, the camera of a scene loaded in a frame has its authored aspect until the next frame) and nothing is published for a driver whose view was never set; `PublishVirtualViewport` makes the editor's two writes; RunFrame feeds the devices the rest snapshot, drops what a paused game will not consume and keeps what a running one will, republishes the tracker's pointer only after the load, and feeds a delta that is NaN, infinite or negative as a frame of 0 seconds (logged once; a long finite one is fed whole, for the pacer to cap), each beside a control handed 0, to the bit; and a SOURCE-TEXT case requires the phase calls of `Run` and of `RunFrame` equal, modulo the omissions the contract lists (the ten that are statements of `Run`, the sprite uv apply among them, each checked to be in `Run` and not in `RunFrame`, and `UIInput::Update`, which the editor's `BuildUI` calls, checked absent from `RunFrame` and present in the UI pass), printing both lists when they differ, and reads the brace depth of every phase call (in `Run`, `Simulate`, `Interpolate` and `UpdateLayers` stand inside the editor's two gates and the other five outside them, so edit mode, an editor Pause and a scrub still make the load, the click discard and both transform passes; in `RunFrame` every call stands at the top of its body), with a second case on the operands RunFrame hands each phase. THE SHARED STARTUP (C5: `SimulationDriver::PublishContext`, `LoadStartupWorld` in `core/StartupWorld.hpp` and `ScriptPluginPath` in `core/ScriptPluginPath.hpp`, moved word for word out of the app's constructor): every one of the 62 equal-run worlds now STARTS through `PublishContext` and `LoadStartupWorld`, the app's own text, and is held to the oracle's hand-written start (`Scenario::start`, untouched); and one case each for what only these functions can show: `PublishContext` publishes the tracker and the scene manager and nothing else, the frame's close republishes the tracker alone and never the manager, `LoadStartupWorld` returns what the load and `Play` returned (a game with no scene, MainScene and the parented world at checkpoint 0 of the pin the unmodified app recorded with Stop restoring that world, the control that ids attached after the load give another hash, a scene that is not there with the start carrying on to Play, Play's own answer, both pointers still published after the load), `ScriptPluginPath` (beside the executable, then Release before Debug under the working directory, then the bare name: two checks in every tree, its working-directory legs run only where no plugin is beside the test binary and print NOT CHECKED where one is), and a SOURCE-TEXT case on the constructor (its calls in the app's order, `LoadStartupWorld` a statement whose answer nothing reads, none of the moved statements left in `SupersonicApp.cpp`, and the moved texts in their new files, statement by statement). It needs no device, no window and no Vulkan loader (`readelf` shows none) And the headless host (HU17, C6), in process with no window and no device: the four pinned recordings reproduced by `RunHeadless` (MainScene always, the three that run the sample plugin where one sits beside the test), both corrupted-checkpoint controls (the last checkpoint, and tick 60 with 120 behind it), the top of the loop (a replay with no `--frames` ends at frame 180 and not 181), the interpolated worlds recorded headless holding the checkpoints the windowed app recorded for K11a and K11b and H7 pinned (the same recording run to `--frames 240` diverges at its final checkpoint), a `--frames` prefix, every refusal (exit 2, one `[Headless]` line, no result line), the input away and the window unfocused, the context contract (the two pointers present, every renderer pointer absent), the virtual view, the same world twice in a process, a second host with the same bindings sharing them and one with others refused before it touches `Input` (and `RunHeadless` beside a live host the same), two peers fed by queues taking turns by frame under three schedules with each trail the solo run's and a swap control that must differ (MainScene, and SignalDemo's events and group), a pressed key shown to reach no host's tick, a host refused or failed beside a live one taking nothing of its plugin world, the quit latch and the plugin's scripts as measured limits (the host that loaded the plugin takes them when it goes), what a refused tick has already latched as a measured limit, and `FeedTick` as the one place a tick is fed (source text), exceptions from `OnAttach` and from a tick, `short`, `stalled`, `RunFrames` and `RunUntil` against the quit latch, the script ABI's animation block absent (with the animation system's sync as the control), a hull collider loaded with no job pool and with four workers (one dispatch group: it holds that the load works, and `test_meshgen` holds that a pool changes no tangent byte), the plugin written beside nothing (the two plugin cases need `GameScripts` beside the test binary, which the build copies there: without it they say NOT CHECKED and the suite ends SKIPPED, exit 77, never a pass), the layers detaching while the world is still whole, a layer whose `OnDetach` throws (exit 2, `fatal`, no result line, and no `std::terminate`), a disabled script nobody registered (not refused: the app is silent about it), a step the parser would refuse (refused by the host), a quit latched before the run (it ends it `short`: `RunHeadless` resets nothing), a game manifest starting its own scene (the asset root anchored once and said once), a recording that cannot be written when the run ends (exit 2, no result line), and the default input bindings present after the constructor; and source-text cases for the host's constructor order and absences, its destructor, `PushLayer`, its member order, `RunHeadless`'s loop and handler order, the app's refusal as its constructor's first statement, and the end-of-replay rule's one site. Also that the scene's solver rate (`StepHz`) splits the tick into the solver steps the settings say, in the driver and in the headless host, bit for bit against a registry stepped by the solver alone; since S1 a layer reads this tick's contact events (the tracker stands above the layers), held by one named exception to the frozen oracle that compares the tracker column of the trace one tick earlier, by a load asked for on a tick with a pair touching (the layer that asks reads that tick's events and the new scene's first tick reads none of the old scene's), and by a world whose state hash reads every field of every contact event, run at four frame steps through both frames and pinned (recorded with GCC and Clang); the approach memory's window is a time, so the driver tells the tracker the tick's length. S14 adds the `UI_VALUE_CHANGED` event delivered the tick after the change (and to a replay on the same ticks), the emit statement's place in the driver's source, and the app's six hot-reload watches of a skin, a toggle and a slider's pictures S18: the tween step runs once a tick after the flipbooks and before the layers and stands still in a held tick, the tick's sprite events are this tick's and a held tick has none, and the tween step sits inside the sprites block (held in the driver's text).. S19 step 2: the tick's `clock` step counts the run's tick beside the scene's and the input phase, the stall guard and the host's tick count read the run's (source-text markers, and the 8f table with them), `ApplyPendingSceneLoad` tells the recording session of a load that succeeded, and a two-scene run (MainScene, then a layer's request opens another at run tick 40) is recorded and replayed headless through the real driver: version 3 with its `load` line, checkpoints at 0, 60 and 100, a corrupted one after the load caught at its tick, a world that never loads or loads ten ticks early diverging at the load in words, and a `--frames` prefix that ends before or after the load reproducing, and a prepared level (X4, step 5): the same load recorded with the decode cache off, inline, on two workers with decoders that sleep and with decoders that fail is the same recording byte for byte, a replay in each mode and a replay of the control across the modes reproduce, and a layer that asks `Progress` and `IsPrepared` from inside a tick is never told a number. S26 round 2's review pass: a real host fed by a `QueuedInputProvider` through six stall histories (refused ticks, frames of other lengths, bursts) hashes every tick of `MainScene` exactly as the unstalled run does, while the two limits lockstep has are measured and held as such: H1 (`driver_parented` gives another trail in 6 of 6 histories) and H3 (an interpolated world's hash after the last frame differs) |
@@ -243,13 +243,13 @@ index 85bb0a3..afcf554 100644
  
  `third_party/dr_libs/dr_mp3.h` is the decoder behind `AudioClip::LoadMp3` on
 diff --git a/UPGRADING.md b/UPGRADING.md
-index 1713587..12d668b 100644
+index 8caaef4..0a1ec86 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
-@@ -92,6 +92,18 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
- the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
- cards landing on the joined engine, newest group first.
- 
+@@ -151,6 +151,18 @@ Fallout:    none.
+ Migrator:   none.
+ Switch:     do not use it.
+ Verified:   not run against a game (no game sources here); `test_highlight`; `test_gpupass` (`testAHighlightOnASpriteStopsAtWhite`, lavapipe); `tests/highlight_host.cpp` under Xvfb on lavapipe (the pictures with and without it differ only at the highlighted units, their rings and their bars). Not seen on a real GPU.
 +### A finishing composite: tone-map operators, exact sRGB, vignette, grain, aberration, dithering (S21)    the commit that carries this entry, 26 December 2026
 +
 +Level: Additive, Build.
@@ -829,10 +829,10 @@ index 77c457c..1dc9128 100644
      //
      // How far from the camera the sun's cascades reach, in world units (a fragment past it is lit as if nothing stood between
 diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
-index 345c3ca..0fdf6c7 100644
+index bb3fbb0..e0df269 100644
 --- a/src/core/SceneSerializer.cpp
 +++ b/src/core/SceneSerializer.cpp
-@@ -282,6 +282,32 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
+@@ -283,6 +283,32 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
              file << ", \"FogBaseHeight\": " << rendering.fogBaseHeight
                   << ", \"FogHeightFalloff\": " << rendering.fogHeightFalloff;
          }
@@ -865,7 +865,7 @@ index 345c3ca..0fdf6c7 100644
          file << " },\n";
      }
  
-@@ -594,6 +620,19 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
+@@ -596,6 +622,19 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
          rendering.quantize = node["Quantize"].AsString("None") == "Rgb565"
                                   ? RenderSettings::OutputQuantize::Rgb565
                                   : RenderSettings::OutputQuantize::None;
@@ -886,7 +886,7 @@ index 345c3ca..0fdf6c7 100644
      registry.ctx().insert_or_assign<RenderSettings>(std::move(rendering));
  }
 diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
-index d963da7..e2e8776 100644
+index eed50c5..1b3acce 100644
 --- a/src/core/SupersonicApp.cpp
 +++ b/src/core/SupersonicApp.cpp
 @@ -61,6 +61,7 @@
@@ -897,7 +897,7 @@ index d963da7..e2e8776 100644
  #include "core/TimeControl.hpp"
  #include "core/TouchControls.hpp"
  #include "core/PhysicsSettings.hpp"
-@@ -2308,20 +2309,9 @@ void SupersonicApp::Run() {
+@@ -2316,20 +2317,9 @@ void SupersonicApp::Run() {
          // are rebuilt whenever the viewport resizes, so a value written once
          // would be lost the first time the panel edge is dragged.
          if (auto* bloom = m_editorLayer->GetOffscreen().GetBloom()) {
@@ -1289,7 +1289,7 @@ index 9dc8517..339fe8c 100644
  
  } // namespace Supersonic
 diff --git a/src/renderer/VulkanRenderer.cpp b/src/renderer/VulkanRenderer.cpp
-index 88f6009..b62ab85 100644
+index e3a2bf4..8de0b55 100644
 --- a/src/renderer/VulkanRenderer.cpp
 +++ b/src/renderer/VulkanRenderer.cpp
 @@ -2230,11 +2230,12 @@ void beginRenderTexture(vk::CommandBuffer cmd, const VulkanOffscreen& target, co
@@ -1440,7 +1440,7 @@ index 0000000..c4fe9dc
 +  ]
 +}
 diff --git a/tests/fixtures/fixtures.json b/tests/fixtures/fixtures.json
-index 959d7eb..43cce52 100644
+index 46619ff..f993ed7 100644
 --- a/tests/fixtures/fixtures.json
 +++ b/tests/fixtures/fixtures.json
 @@ -1,7 +1,7 @@
@@ -1450,7 +1450,7 @@ index 959d7eb..43cce52 100644
 -    "Each entry is rendered by tools/fixtures.py as a packaged game (it copies the engine beside a game.manifest) with --hidden --fixed-step --frames N --window WxH --scene S, so the picture is the scene's own at exactly the window's size: 640x360 for the seventeen fixtures, 1280x720 for the two references (the size of the 11 November comparison, whose pictures were the editor's viewport panel and are not comparable with these).",
 +    "Each entry is rendered by tools/fixtures.py as a packaged game (it copies the engine beside a game.manifest) with --hidden --fixed-step --frames N --window WxH --scene S, so the picture is the scene's own at exactly the window's size: 640x360 for the eighteen fixtures, 1280x720 for the two references (the size of the 11 November comparison, whose pictures were the editor's viewport panel and are not comparable with these).",
      "A fixture lives under tests/fixtures/, never assets/, which a packaged game copies. It has no RigidBody, Script or ParticleEmitter, so a solver or particle-RNG change cannot move it: only AllPasses and MainScene carry those.",
-     "The pictures are captured as a game because the editor's viewport capture, which this catalogue first used, is not a picture of the scene: it drew one lit drawable cream whatever its material, the others translucent with the editor's grid showing through, and its size followed the editor's layout and imgui.ini. A fixture used to carry a Decoy cube as the third-from-last drawable to take the cream; as a game that artefact does not appear and the decoys are gone. Cream or translucent objects in a fixture's picture now mean the engine moved, not the capture path (docs/planning/2026-11-28-f13-local-handoff.md).",
+     "The pictures are captured as a game because the editor's viewport capture, which this catalogue first used, is not a picture of the scene: its size follows the editor's layout and imgui.ini, and the editor draws its own grid into it. The cream drawable and the translucent ones it also showed were not the viewport's: a --frames run that is not a packaged game checks itself half way, and that check made two materials half transparent and one emissive from frame N/2 on, which a run that takes a picture no longer does (tools/verify-capture-scene.sh). A fixture used to carry a Decoy cube as the third-from-last drawable to take the emissive material; a game never did the rewrite, and the decoys are gone. Cream or translucent objects in a fixture's picture now mean the engine moved, not the capture path (docs/planning/2026-11-28-f13-local-handoff.md).",
      "flips: each entry is a set of edits that takes the covered feature out of the scene (or turns it round), and the picture it renders must differ from the fixture's own. `tools/fixtures.py selftest` renders every flip. An edit names an entity by Tag (no `entity` means the scene header) and a dotted path; a `manifest` edit changes keys of the game.manifest the engine is run with instead.",
 @@ -87,6 +87,17 @@
       "shows": "The engine's three sample surface shaders (HK9): a floor of surface_lava (molten, veined, dimmed by the fog with distance), a blue surface_hologram sphere with scanlines and a bright rim, alpha blended, and a violet surface_shield sphere pulsing additively round a stock grey cube. Needs their compiled .spv in assets/shaders; on a compact scene set all three are drawn with the stock shader, so this picture differs there by design.",
@@ -1545,10 +1545,10 @@ index 2ffa37a..3a5805d 100644
  
  void testEveryEntryLoadsAndIsWhatItSays(const std::vector<Entry>& entries) {
 diff --git a/tests/test_gpupass.cpp b/tests/test_gpupass.cpp
-index 69486bc..3e07e9a 100644
+index f6c7b1d..7f4d200 100644
 --- a/tests/test_gpupass.cpp
 +++ b/tests/test_gpupass.cpp
-@@ -102,6 +102,7 @@
+@@ -103,6 +103,7 @@
  #include <functional>
  #include <limits>
  #include <memory>
@@ -1556,7 +1556,7 @@ index 69486bc..3e07e9a 100644
  #include <string>
  #include <vector>
  
-@@ -1938,10 +1939,270 @@ void testTheChainRecordsThePassesOfItsPlan(DeviceFixture& f) {
+@@ -1939,10 +1940,270 @@ void testTheChainRecordsThePassesOfItsPlan(DeviceFixture& f) {
      settings = {};
      settings.intensity = 0.0f;
      CHECK_MSG(passesOf(settings) == alone, "and so does a bloom of exactly nothing");
@@ -1827,7 +1827,7 @@ index 69486bc..3e07e9a 100644
  // An edge through the middle of a pixel, drawn at four samples: the scene's resolve averages the radiance BEFORE the composite tone maps it, so a half covered
  // pixel of a white surface is the tone map of 0.5 (155), not the mean of two tone mapped samples (93).
  void testAHalfCoveredEdgeIsResolvedBeforeTheToneMap(DeviceFixture& f) {
-@@ -5489,6 +5750,40 @@ void testATargetSeesNoTargetAndSurvivesAResize(DeviceFixture& f) {
+@@ -5600,6 +5861,40 @@ void testATargetSeesNoTargetAndSurvivesAResize(DeviceFixture& f) {
  }
  
  // The composited picture: what a screen overlay quad and a HUD image show. A quad or a UI command drawing it is enough to have it drawn.
@@ -1868,7 +1868,7 @@ index 69486bc..3e07e9a 100644
  void testAPictureReachesTheOverlayAndTheHud(DeviceFixture& f) {
      FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, true);   // the window can be read back, for the HUD's picture
      entt::registry& registry = h.Registry();
-@@ -5756,6 +6051,10 @@ int main() {
+@@ -5869,6 +6164,10 @@ int main() {
          guarded("bloom against its twin", [&] { testTheBloomChainAddsWhatTheTwinSays(f); });
          guarded("resolve before the tone map", [&] { testAHalfCoveredEdgeIsResolvedBeforeTheToneMap(f); });
          guarded("passes of the plan", [&] { testTheChainRecordsThePassesOfItsPlan(f); });
@@ -2155,10 +2155,10 @@ index 538e8fe..4138668 100644
      testThePlacementDecidesWhereTheOverlayIsDrawn();
      testTheWindowRectIsWhereThePictureIsShown();
 diff --git a/tests/test_serialize.cpp b/tests/test_serialize.cpp
-index ef9b16e..0d8e6d8 100644
+index 34e62e5..ecccf1a 100644
 --- a/tests/test_serialize.cpp
 +++ b/tests/test_serialize.cpp
-@@ -3076,6 +3076,75 @@ static void testTheHeightFogKeysAreWrittenOnlyWithAFalloffAndAnOldFileReadsNone(
+@@ -3084,6 +3084,75 @@ static void testTheHeightFogKeysAreWrittenOnlyWithAFalloffAndAnOldFileReadsNone(
      CHECK_EQ(stale.ctx().get<RenderSettings>().fogHeightFalloff, 0.0f);
  }
  
@@ -2234,7 +2234,7 @@ index ef9b16e..0d8e6d8 100644
  static void testA2DLightSurvivesARoundTripUnderItsOwnKey() {
      // A 2D light is its own component under its own key. Saved as a "Light" it
      // would come back a PBR point light, lit by the froxel grid and lighting
-@@ -5954,6 +6023,7 @@ static void runTests() {
+@@ -5962,6 +6031,7 @@ static void runTests() {
      testTheEncodingSurvivesARoundTripAsWordsWrittenOnlyWhenChosen();
      testTheShadowSettingsAreWrittenOnlyWhenChosenAndAnOldFileReadsTheDefaults();
      testTheHeightFogKeysAreWrittenOnlyWithAFalloffAndAnOldFileReadsNone();
@@ -3265,10 +3265,10 @@ index 0000000..26b24c9
 +vec3 CustomToneMapping( vec3 color ) { return color; }
 +`;
 diff --git a/tools/check.sh b/tools/check.sh
-index 53b54ba..ad8cc0f 100755
+index 9ec44a9..a66d8ab 100755
 --- a/tools/check.sh
 +++ b/tools/check.sh
-@@ -104,7 +104,7 @@
+@@ -105,7 +105,7 @@
  # validation is AUTO, which is Debug only, so "validation clean" said by frames or device
  # is vacuous: nothing was looking. See check_validation below for what it runs and why.
  #
@@ -3277,7 +3277,7 @@ index 53b54ba..ad8cc0f 100755
  # AllPasses and MainScene do not (an environment, a probe, a spot, a lone non-casting sun, a cut-out, a skinned caster, two
  # Light2D scenes, the DisplayEncoded sprite shape the live games render) plus those two, each rendered TWICE (the pictures
  # must be byte for byte equal, with equal [Counts]) and then compared with the md5 recorded for this GPU. The engine runs as a
-@@ -119,7 +119,7 @@
+@@ -120,7 +120,7 @@
  # a skewed imgui.ini does not move a picture) run first. Not in the default set: it launches the engine about eighty
  # times. Measured on the cloud box (lavapipe under Xvfb, JOBS=2, layers on, the trees already built): 4 minutes 28 seconds for the
  # selftest and the check together on a shared box (load average 5.7), MainScene's 120 frames at 1280x720 the slowest picture
@@ -3287,7 +3287,7 @@ index 53b54ba..ad8cc0f 100755
  # speed is tools/speed.py over a tree of its own (Release, -DSUPERSONIC_BUILD_BENCHMARKS=ON, the suites and the script plugin
  # OFF): the Release tree builds no benchmark, and speed_bench is what writes the scenes the engine is run against. Its controls
 diff --git a/tools/fixtures.py b/tools/fixtures.py
-index 4732eb3..d0b5bd9 100755
+index 8424b45..f4ddb07 100755
 --- a/tools/fixtures.py
 +++ b/tools/fixtures.py
 @@ -4,7 +4,7 @@
