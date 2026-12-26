@@ -3,11 +3,13 @@
 
 #include "TestHarness.hpp"
 
+#include "core/AiDebug.hpp"
 #include "core/AiTrace.hpp"
 #include "core/AiWorld.hpp"
 #include "core/Commands.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/Log.hpp"
 #include "core/SimulationClock.hpp"
 
 #include <entt/entt.hpp>
@@ -15,6 +17,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -385,6 +390,153 @@ void testPublishedWorlds() {
     CHECK(AiWorld::Published(registry).size() == 1);
 }
 
+
+// ---- the text -----------------------------------------------------------------------------------------------------------------------------------
+
+AiStatus writeValues(AiContext& c) {
+    c.SetFloat(c.Key("speed"), 1.5f);
+    c.SetId(c.Key("enemy"), 77);
+    c.SetVec3(c.Key("goal"), glm::vec3(1.0f, -2.0f, 0.25f));
+    return AiStatus::Success;
+}
+
+void testDescribeAndDumpOfATree() {
+    AiLeafRegistry leaves;
+    registerLeaves(leaves);
+    AiWorld world(leaves);
+    loads(world, "t", kTree);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry);
+    CHECK(world.Add(registry, unit, "t"));
+    const uint64_t id = idOf(registry, unit);
+    const std::string n = std::to_string(id);
+    SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
+    CHECK(AiDebug::Describe(world, id + 1).empty());
+    CHECK(world.Trace().Watch(id));
+    clock.runTick = 1;
+    world.Update(registry);
+    CHECK(world.SetInt(id, world.Key("go"), 1));
+    clock.runTick = 2;
+    world.Update(registry);
+
+    CHECK_TEXT(AiDebug::Describe(world, id),
+               "agent " + n + " brain t, tree, status Running, period 1\n"
+               "  0 Selector reactive [Running]\n"
+               "    1 Sequence reactive [Running]\n"
+               "      3 Condition wants [Success]\n"
+               "      4 Action count [Running]\n"
+               "    2 Action wander [Idle]\n"
+               "blackboard\n"
+               "  go Int 1\n"
+               "  n Int 2\n");
+    const std::string dump =
+        "# Supersonic AI trace 1\n"
+        "world w\n"
+        "agent " + n + " brain t thinks 2\n"
+        "think tick 0 run 1 status Running\n"
+        "  node 0 Selector Running\n"
+        "  node 1 Sequence Failure\n"
+        "  node 3 Condition wants Failure\n"
+        "  node 2 Action wander Running\n"
+        "think tick 1 run 2 status Running\n"
+        "  node 0 Selector Running\n"
+        "  node 1 Sequence Running\n"
+        "  node 3 Condition wants Success\n"
+        "  node 4 Action count Running\n"
+        "  abandoned 2 Action wander\n"
+        "  set go Int 0 -> 1\n"
+        "  wrote n Int 3 -> 2\n";
+    CHECK_TEXT(AiDebug::Dump(world, "w"), dump);
+
+    // Through the registry: the published name heads it, and an unpublished world is not in it.
+    CHECK_TEXT(AiDebug::Dump(registry), "# Supersonic AI trace 1\n");
+    AiWorld::Publish(registry, "w", &world);
+    CHECK_TEXT(AiDebug::Dump(registry), dump);
+    AiWorld::Publish(registry, "w", nullptr);
+}
+
+void testDescribeAndDumpOfAStateMachine() {
+    AiLeafRegistry leaves;
+    registerLeaves(leaves);
+    AiWorld world(leaves);
+    loads(world, "s", kStates);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry);
+    CHECK(world.Add(registry, unit, "s"));
+    const uint64_t id = idOf(registry, unit);
+    const std::string n = std::to_string(id);
+    CHECK(world.Trace().Watch(id));
+    world.Update(registry);
+    CHECK(world.SetInt(id, world.Key("go"), 1));
+    world.Update(registry);
+    world.Update(registry);
+    CHECK_TEXT(AiDebug::Describe(world, id),
+               "agent " + n + " brain s, states, status Running, period 1\n"
+               "    Idle\n"
+               "  > Act (since tick 2)\n"
+               "blackboard\n"
+               "  go Int 1\n");
+    CHECK_TEXT(AiDebug::Dump(world),
+               "# Supersonic AI trace 1\n"
+               "world \n"
+               "agent " + n + " brain s thinks 3\n"
+               "think tick 0 run 0 status Running state Idle\n"
+               "  update Idle Running\n"
+               "think tick 1 run 0 status Running state Idle\n"
+               "  transition 0 Idle -> Act too early\n"
+               "  update Idle Running\n"
+               "  set go Int 0 -> 1\n"
+               "think tick 2 run 0 status Running state Idle -> Act\n"
+               "  transition 0 Idle -> Act taken\n"
+               "  enter Act Success\n"
+               "  update Act Running\n");
+    world.Update(registry);
+    CHECK(AiDebug::Dump(world).find("  transition 0 Act -> Idle refused\n") != std::string::npos);
+}
+
+void testTheValuesAndCommandsAsText() {
+    AiLeafRegistry leaves;
+    registerLeaves(leaves);
+    CHECK(leaves.RegisterAction("write", writeValues));
+    AiWorld world(leaves);
+    loads(world, "v", R"({"Version": 1,
+ "Blackboard": [ {"Key": "speed", "Type": "Float"}, {"Key": "enemy", "Type": "Id"}, {"Key": "goal", "Type": "Vec3"} ],
+ "Tree": {"Type": "Sequence", "Children": [ {"Type": "Action", "Leaf": "write"}, {"Type": "Action", "Leaf": "order"} ]}})");
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry);
+    CHECK(world.Add(registry, unit, "v"));
+    const uint64_t id = idOf(registry, unit);
+    CHECK(world.Trace().Watch(id));
+    std::vector<Command> commands;
+    AiInputs inputs;
+    inputs.commands = &commands;
+    world.Update(registry, inputs);
+    const std::string dump = AiDebug::Dump(world);
+    CHECK_MSG(dump.find("  wrote speed Float 0 -> 1.5\n  wrote enemy Id 0 -> 77\n  wrote goal Vec3 (0 0 0) -> (1 -2 0.25)\n") != std::string::npos, dump);
+    CHECK_MSG(dump.find("  issued Move point 3 0 4 target 7 flags 0 units " + std::to_string(id) + "\n") != std::string::npos, dump);
+    const std::string now = AiDebug::Describe(world, id);
+    CHECK_MSG(now.find("blackboard\n  speed Float 1.5\n  enemy Id 77\n  goal Vec3 (1 -2 0.25)\n") != std::string::npos, now);
+}
+
+void testTheDumpFile() {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "ss_hs9_aidebug";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    const std::string path = (folder / "trace.txt").string();
+    const std::string text = "# Supersonic AI trace 1\nworld w\n";
+    CHECK(AiDebug::WriteDump(path, text));
+    std::ifstream in(path, std::ios::binary);
+    const std::string read((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK_TEXT(read, text);   // as written, newlines and all
+    // Control: nowhere to write it. Refused, and the log says so under Ai.
+    const std::string nowhere = (folder / "no-such-folder" / "trace.txt").string();
+    CHECK(!AiDebug::WriteDump(nowhere, text));
+    bool said = false;
+    for (const Log::Entry& entry : Log::Snapshot()) said = said || (entry.category == "Ai" && entry.level == Log::Level::Warning);
+    CHECK(said);
+    std::filesystem::remove_all(folder);
+}
+
 } // namespace
 
 static void runTests() {
@@ -397,6 +549,10 @@ static void runTests() {
     testAReplacedBrainForgetsAndARestoreStartsOver();
     testInspectShowsAnAgent();
     testPublishedWorlds();
+    testDescribeAndDumpOfATree();
+    testDescribeAndDumpOfAStateMachine();
+    testTheValuesAndCommandsAsText();
+    testTheDumpFile();
 }
 
 TEST_MAIN("test_aidebug", 1)
