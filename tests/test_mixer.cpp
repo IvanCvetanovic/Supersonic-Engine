@@ -448,6 +448,51 @@ static void testANonNumberSampleDoesNotReachTheOutput() {
     CHECK_MSG(pcm[0] == 0, "a NaN sample is silent in the integer output too");
 }
 
+static void testANonNumberSampleDoesNotStayInAMuffledVoice() {
+    // A low-pass carries its last output into the next frame, so one NaN or infinity would stay in it for as long as the voice is
+    // muffled, and the final stage, which makes a NaN silence, would then silence every OTHER voice at those frames too.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    constexpr size_t kLoop = 256, kFrames = 4 * kLoop;
+    const auto floats = [](const std::vector<float>& samples) {
+        AudioClip clip;
+        clip.channels = 1;
+        clip.sampleRate = 48000;
+        clip.bitsPerSample = 32;
+        clip.pcm.resize(samples.size() * sizeof(float));
+        std::memcpy(clip.pcm.data(), samples.data(), clip.pcm.size());
+        return clip;
+    };
+    const AudioClip clean = floats(std::vector<float>(kLoop, 0.25f));
+    for (const float bad : {nan, inf, -inf}) {
+        std::vector<float> samples(kLoop, 0.25f);
+        samples[10] = bad;
+        const AudioClip broken = floats(samples);
+        AudioMixer mixer(48000, 2);
+        AudioPlayParams muffledLoop;
+        muffledLoop.loop = true;
+        muffledLoop.lowPassHz = 800.0f;
+        CHECK(mixer.Add(broken, muffledLoop) != AudioMixer::kInvalidVoice);
+        CHECK(mixer.Add(clean, true, 1.0f, 1.0f) != AudioMixer::kInvalidVoice);
+        const std::vector<float> out = render(mixer, kFrames, {128, 7}, 2);
+        const std::string what = "a sample of " + std::to_string(bad);
+        const float centred = 0.25f * std::sqrt(0.5f);   // the clean voice alone, on either side
+        size_t silent = 0;
+        bool realNumbers = true;
+        for (const float v : out) {
+            realNumbers = realNumbers && std::isfinite(v);
+            if (v < centred - 1e-3f) ++silent;   // the muffled voice is never below 0
+        }
+        CHECK_MSG(realNumbers, what + ": every output sample is a number");
+        CHECK_MSG(silent == 0, what + ": the clean voice is heard at every frame; it was missing at " + std::to_string(silent) +
+                                   " of " + std::to_string(out.size()));
+        // Frame 250 of the second loop, long after the bad sample at frame 10 of it: both voices at their clip's level.
+        const size_t late = 2 * (kLoop + 250);
+        CHECK_MSG(test::nearly(out[late], 2.0f * centred, 1e-3f) && test::nearly(out[late + 1], 2.0f * centred, 1e-3f),
+                  what + ": and the muffled one is back to the level of its clip, in both channels: " + std::to_string(out[late]));
+    }
+}
+
 static void testANonNumberParameterDoesNotPoisonTheVoice() {
     // A game computes a voice's volume from a distance and its pitch from a
     // speed, and either is NaN on the frame something upstream divided by zero.
@@ -3151,10 +3196,11 @@ static void testEachOutputChannelHasItsOwnState() {
     CHECK_MSG(leftHeard && rightSilent, "a sound on one side only stays on one side: the two channels share no state");
 }
 
-// A retarget moves the coefficient in a straight line over kRampFrames frames, from where it is, and nothing steps. The reference below is a
-// second, plainer filter.
+// A retarget moves the coefficient in a straight line over kRampFrames frames, from where it is, and nothing steps: a new cutoff, and opening
+// the voice again (which the distance rule does when a source comes back inside its reference distance). The reference below is a second,
+// plainer filter, which is not run at all once the coefficient has reached 1.
 static void testANewCutoffIsRampedAndNothingSteps() {
-    std::vector<float> samples(2000);
+    std::vector<float> samples(3000);
     for (size_t i = 0; i < samples.size(); ++i) samples[i] = static_cast<float>(0.8 * std::sin(kTwoPi * 500.0 * static_cast<double>(i) / 48000.0));
     const AudioClip tone = floatClip(samples);
     AudioMixer mixer(48000, 1);
@@ -3163,23 +3209,36 @@ static void testANewCutoffIsRampedAndNothingSteps() {
     mixer.SetVoiceLowPass(voice, 300.0f);
     const std::vector<float> after = render(mixer, 1000, {77, 500}, 1);
     out.insert(out.end(), after.begin(), after.end());
+    mixer.SetVoiceLowPass(voice, 0.0f);
+    const std::vector<float> opened = render(mixer, 500, {33, 200}, 1);
+    out.insert(out.end(), opened.begin(), opened.end());
 
     const float a0 = lowPassA(4000.0), a1 = lowPassA(300.0);
     float z = samples[0];
     double worst = 0.0;
     bool stepped = false;
-    for (size_t n = 0; n < 2000; ++n) {
+    // The coefficient of a ramp that began at frame `from`, at frame n.
+    const auto ramp = [](float before, float to, size_t n, size_t from) {
+        const size_t p = n - from;
+        return p >= AudioMixer::kRampFrames ? to : before + (to - before) * (static_cast<float>(p) * (1.0f / 128.0f));
+    };
+    for (size_t n = 0; n < out.size(); ++n) {
         float a = a0;
-        if (n >= 1000) {
-            const size_t p = n - 1000;
-            a = p >= AudioMixer::kRampFrames ? a1 : a0 + (a1 - a0) * (static_cast<float>(p) * (1.0f / 128.0f));
+        if (n >= 2000) {
+            a = ramp(a1, 1.0f, n, 2000);
+        } else if (n >= 1000) {
+            a = ramp(a0, a1, n, 1000);
         }
-        z += a * (samples[n] - z);
+        if (a < 1.0f) {
+            z += a * (samples[n] - z);
+        } else {
+            z = samples[n];
+        }
         worst = std::max(worst, std::abs(static_cast<double>(out[n]) - z));
         // The bound a one-pole keeps: no output step is longer than a times the whole swing of the input.
         if (n > 0 && std::abs(out[n] - out[n - 1]) > a * 1.6f + 1e-6f) stepped = true;
     }
-    CHECK_MSG(worst < 1e-6, "the coefficient moves linearly over 128 frames: off by " + std::to_string(worst));
+    CHECK_MSG(worst < 1e-6, "the coefficient moves linearly over 128 frames, to 300 Hz and open again: off by " + std::to_string(worst));
     CHECK_MSG(!stepped, "no output step exceeds what the coefficient allows");
 }
 
@@ -3361,6 +3420,7 @@ static void runTests() {
     testEightBitClipsAreUnsigned();
     testEmptyClipIsRejected();
     testANonNumberSampleDoesNotReachTheOutput();
+    testANonNumberSampleDoesNotStayInAMuffledVoice();
     testANonNumberParameterDoesNotPoisonTheVoice();
     testNumberOrReplacesOnlyANaN();
     testANonLoopingVoiceIsFinishedInTheBlockThatRendersItsLastFrame();

@@ -122,6 +122,26 @@ Migrator:   none.
 Switch:     none: it follows the limit.
 Verified:   not run against a game (no game sources here); `test_input` (the record: added, emptied, never takes away, a code reported down not held again, a press in the last limited wait kept when the limit goes off, out-of-range codes ignored).
 
+### A full joint palette counts every camera that draws (HK1)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only when the joint palette overflows), additive Compile (two defaulted last arguments on `AnimationSystem::GatherPalettes`, `priorityLayers` and `others`; `AnimationSystem.hpp` now includes `core/AnimationBudget.hpp`)
+Changed:    When the skins do not all fit, a unit only a second camera sees (an overlay, or a camera drawing into a picture that something shows) is now served first, with those the main camera sees; before, it ranked with the units nobody sees and could stand in the bind pose while an unseen one moved. A camera counts for the layers of its `renderLayerMask` only, the main one too, so a unit inside the main frustum on a layer the main camera does not draw no longer outranks a drawn one. When everything fits, the assignment is what it was.
+Affects:    Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) uses a skinned mesh.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_device` (a palette too small for both: a unit seen by an overlay, and by a picture on screen, is served first; the controls are no camera, an overlay that does not draw its layer and a picture nothing shows), `test_skeletal`; no game suite run.
+
+### A broken sample no longer stays in a muffled voice (HK18)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only a muffled voice whose 32-bit float clip holds a NaN or an infinity)
+Changed:    The low-pass kept the NaN in its state for as long as the voice was filtered, and the final stage, which makes a NaN silence, then silenced every other voice at those frames too: one bad sample in a far looping sound (`LowPassAtMaxHz`) could silence the whole output. The filter now starts from nothing after a bad sample, so only that voice's sample is lost, and it is not counted in `AudioStats::nanSamples` (it never reaches the sum).
+Affects:    A game with a float WAV that holds such a sample and a muffled voice on it. No shipped asset is known to.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_mixer` (a muffled looped clip holding a NaN, an infinity and a negative infinity beside a clean voice, which is heard at every frame); no game suite run.
+
 ### A switch that keeps a ragdoll's limb out of the floor, off (HP8)    the commit that carries this entry, 26 December 2026
 Level:      Compile (only additions)
 Changed:    New `RagdollSettings::keepLimbsOutOfLevel` (registry context), false. A ragdoll's soft swing limit can turn a limb into the floor, where its joint pulls it back after every contact correction, so it can rest several centimetres inside the floor. With the switch on, a bone that is in a static or kinematic collider by more than the solver's slop, on a surface that faces up against gravity (within about 45 degrees: a floor, not a wall), on a joint past its swing cone by more than about a degree, is not pulled back into it by that joint: the other end takes the share. It does not act on walls, the world ground plane, other dynamic bodies, or joints inside their cone.

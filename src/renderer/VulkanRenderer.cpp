@@ -2529,18 +2529,33 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     m_renderStats = RenderSystem::Stats{};
     m_renderStats.shadowPasses = ShadowSettings::PassCount(m_shadowBudget);
 
-    // What the camera sees: the draw list is culled by it below, and the palette favours it when the skins do not all fit (HK1).
+    // What the camera sees: the draw list is culled by it below, and the palette favours it, with the frame's other cameras, when the skins do
+    // not all fit (HK1).
     const Frustum cameraFrustum = Frustum::FromMatrix(projMatrix * viewMatrix);
 
     // Which mesh each unit with levels of detail is drawn with this frame (HK3), chosen once from the camera: before the palette and both
     // gathers, which read it.
     Lod::Update(registry, glm::vec3(ubo.cameraPosition));
 
+    // HP3: the render textures this frame draws, made and bound before anything asks for a material set, each with view resources of its own as an overlay has.
+    // Planned before the palette, which favours what any camera of this frame draws.
+    const std::size_t overlayCountAsked = std::min(overlays.size(), CameraViews::kMaxOverlayViews);
+    std::vector<CameraComponent> shownCameras;
+    const std::vector<RenderTextureView> renderViews = planRenderTextures(registry, offscreen, camera, overlays.first(overlayCountAsked), ubo, drawData, shownCameras);
+
+    // The cameras that draw this frame beside the main one: the overlays (HP2) and those of the pictures something shows (HP3).
+    std::vector<AnimationView::Also> otherViews;
+    const auto also = [&otherViews](const CameraComponent& other) {
+        otherViews.push_back({other.getProjectionMatrix() * other.getViewMatrix(), other.position, other.renderLayerMask});
+    };
+    std::for_each(overlays.begin(), overlays.begin() + static_cast<std::ptrdiff_t>(overlayCountAsked), also);
+    std::for_each(shownCameras.begin(), shownCameras.end(), also);
+
     // Joint palettes for this frame. Must happen before recording, because the
     // per-draw push constant carries the offset this writes.
     uint32_t skinnedDropped = 0;
     const uint32_t paletteCount = AnimationSystem::GatherPalettes(registry, m_paletteScratch, m_paletteCapacity,
-                                                                  &skinnedDropped, &cameraFrustum);
+                                                                  &skinnedDropped, &cameraFrustum, camera.renderLayerMask, otherViews);
     if (paletteCount > 0) {
         m_jointPaletteBuffers[m_currentFrame]->UploadData(
             m_paletteScratch.data(), sizeof(glm::mat4) * paletteCount);
@@ -2669,20 +2684,9 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     m_uniformBuffers[m_currentFrame]->UploadData(&ubo, sizeof(ubo));
     m_lastSceneUniforms = ubo;
 
-    // HP3: the render textures this frame draws, made and bound before anything asks for a material set, each with view resources of its own as an overlay has.
-    const std::size_t overlayCountAsked = std::min(overlays.size(), CameraViews::kMaxOverlayViews);
-    std::vector<CameraComponent> shownCameras;
-    const std::vector<RenderTextureView> renderViews = planRenderTextures(registry, offscreen, camera, overlays.first(overlayCountAsked), ubo, drawData, shownCameras);
-
     // What this frame sees, for the next frame's pose pass (HS14): published only when a crowd's budget has a level of detail to judge by it.
     if (const AnimationBudget* budget = registry.ctx().find<AnimationBudget>(); budget != nullptr && budget->LevelsOfDetail()) {
-        AnimationView view{projMatrix * viewMatrix, glm::vec3(ubo.cameraPosition)};
-        const auto also = [&view](const CameraComponent& other) {
-            view.also.push_back({other.getProjectionMatrix() * other.getViewMatrix(), other.position, other.renderLayerMask});
-        };
-        std::for_each(overlays.begin(), overlays.begin() + static_cast<std::ptrdiff_t>(overlayCountAsked), also);
-        std::for_each(shownCameras.begin(), shownCameras.end(), also);
-        registry.ctx().insert_or_assign<AnimationView>(std::move(view));
+        registry.ctx().insert_or_assign<AnimationView>(AnimationView{projMatrix * viewMatrix, glm::vec3(ubo.cameraPosition), std::move(otherViews)});
     }
 
     // HP2: each view drawn over this one, its own UBO, froxels and set, made before anything binds them.

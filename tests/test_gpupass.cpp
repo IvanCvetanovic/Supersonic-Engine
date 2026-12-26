@@ -2751,17 +2751,25 @@ void testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(DeviceFixtur
 // Controls: with no bias the decal is gone at the gap; a material that is not blended ignores the flag; a nearer opaque quad still
 // hides a biased decal (the bias removes a tie, it does not see through geometry); and on a tilted plane the bias reaches half a
 // pixel of the surface's own depth slope, which the constant alone does not (the slope term).
-void testTheGroundBiasRemovesATieAtAnyDistance(FrameHarness& h) {
+// A material with a surface shader of its own (HK9) is drawn by that shader's own blended pipelines, so the same is asked of them.
+void testTheGroundBiasRemovesATieAtAnyDistance(DeviceFixture& f, FrameHarness& h) {
     using BlendMode = MaterialComponent::BlendMode;
     const glm::vec3 groundColor(0.2f, 0.6f, 0.2f);
     const glm::vec3 decalColor(0.9f, 0.1f, 0.2f);
     const glm::vec3 blockerColor(0.1f, 0.2f, 0.9f);
     constexpr float kAlpha = 0.5f;
+    // The surface shader (tests/SpirvFixtures.hpp) writes (surfaceParams[0].r, world seconds, real seconds, 1): kOwnColor, with the clock below.
+    const glm::vec3 kOwnColor(0.2f, 0.4f, 0.6f);
+    const std::string dir = scratchFile("surface-bias", "").string();
+    fs::create_directories(dir);
+    const std::string shader = dir + "/own.spv";
+    SpirvFixtures::write(shader, SpirvFixtures::fragment(static_cast<uint32_t>(offsetof(UniformBufferObject, surfaceClock))).bytes());
 
     struct Decal {
         bool transparent{true};
         BlendMode blend{BlendMode::Alpha};
         bool bias{false};
+        bool own{false};  // drawn with the surface shader
     };
     struct Shot {
         float cameraZ{10.0f};
@@ -2781,6 +2789,13 @@ void testTheGroundBiasRemovesATieAtAnyDistance(FrameHarness& h) {
         material.transparent = decal.transparent;
         material.blend = decal.blend;
         material.groundBias = decal.bias;
+        if (decal.own) {
+            material.surfaceShaderPath = shader;
+            material.surfaceParams[0] = glm::vec4(kOwnColor.x);
+            SurfaceClock& clock = SurfaceClock::Get(h.Registry());
+            clock = SurfaceClock{};
+            clock.Advance(kOwnColor.y, kOwnColor.z);
+        }
         place(addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f), material), -gap, shot.tilt);
         if (blocker) place(addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(0.5f), flatColor(blockerColor)), 2.0f, 0.0f);
         CameraComponent camera = sceneCamera();
@@ -2828,6 +2843,18 @@ void testTheGroundBiasRemovesATieAtAnyDistance(FrameHarness& h) {
         const Image8 hidden = render(shot, gap, biased, true);
         CHECK_MSG(reads(hidden, blockerColor), label + ": and a nearer opaque quad still hides a biased decal: " +
                                                    describePixel(hidden, 32, 32));
+
+        // A compact scene set offers no surface shaders, and there the draw is the stock one.
+        if (f.device->UsesCompactSceneSet()) return;
+        for (const BlendMode blend : {BlendMode::Alpha, BlendMode::Additive, BlendMode::Premultiplied}) {
+            const std::string what = label + ", a surface shader, blend " + std::to_string(static_cast<int>(blend)) + ": ";
+            const glm::vec3 want = blend == BlendMode::Additive ? kOwnColor + groundColor : kOwnColor;
+            const Image8 own = render(shot, gap, Decal{true, blend, true, true}, false);
+            CHECK_MSG(reads(own, want), what + "biased, the shader's colour over the ground: " + describePixel(own, 32, 32));
+            CHECK_EQ(h.Renderer().GetRenderStats().surfaceFallbacks, 0u);
+            const Image8 control = render(shot, gap, Decal{true, blend, false, true}, false);
+            CHECK_MSG(reads(control, groundColor), what + "CONTROL unbiased, the ground: " + describePixel(control, 32, 32));
+        }
     };
 
     check(Shot{10.0f, 0.0f}, "10 units away");
@@ -2843,6 +2870,11 @@ void testTheGroundBiasRemovesATieAtAnyDistance(FrameHarness& h) {
     CHECK_MSG(reads(gone, groundColor), "half a pixel of slope behind, unbiased: the ground: " + describePixel(gone, 32, 32));
     const Image8 reached = render(slope, halfPixel, biased, false);
     CHECK_MSG(reads(reached, mixed), "and the biased decal reaches it by its slope factor: " + describePixel(reached, 32, 32));
+    if (!f.device->UsesCompactSceneSet()) {
+        const Image8 own = render(slope, halfPixel, Decal{true, BlendMode::Alpha, true, true}, false);
+        CHECK_MSG(reads(own, kOwnColor), "as does one with a surface shader: " + describePixel(own, 32, 32));
+    }
+    fs::remove_all(dir);
 }
 
 // --- textured particles (HK14) --------------------------------------------------------------------------------------------------------
@@ -4975,7 +5007,6 @@ int main() {
             guarded("shape overlay", [&] { testAnOverlayLineShowsThroughGeometryAndADepthTestedLineDoesNot(h); });
             guarded("view model", [&] { testAViewModelIsDrawnOverTheWorldAfterADepthClear(h); });
             guarded("biased pipelines", [&] { testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(h); });
-            guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(h); });
             guarded("textured particle", [&] { testATexturedParticleIsAQuadFacingTheCamera(h); });
             guarded("beam", [&] { testABeamIsAQuadFromItsTailToItsHead(f, h); });
             guarded("effect light", [&] { testAnEffectsLightLightsTheScene(f, h); });
@@ -4985,6 +5016,8 @@ int main() {
             guarded("particle atlas", [&] { testAParticleAtlasPlaysOverItsLife(h); });
             guarded("particle blend", [&] { testABlendedParticleMeetsTheBackgroundAsItsModeSays(h); });
             guarded("surface shaders", [&] { testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(f, h); });
+            // After the surface shaders, whose test counts the pipelines built for them: this one builds its own.
+            guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(f, h); });
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
             guarded("sun shadow reach", [&] { testTheSunsShadowReachesAsFarAsTheSceneSays(f, h); });

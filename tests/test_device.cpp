@@ -2412,6 +2412,69 @@ static void testASkinCrowdFitsTheBudgetAndDrawsPastTheFirstThousandMatrices(Devi
     }
 }
 
+// HK1. When the palette is too small, the skins ANY camera of the frame draws are served first: the main view's, an overlay camera's (HP2) and that of a
+// picture something shows (HP3). The skin nobody sees was made last, so registry order serves it first and it takes all but one matrix of the room.
+static void testAFullPaletteServesEveryCameraThatDraws(DeviceFixture& f) {
+    Supersonic::test::FrameHarness harness(f, 64, 64, vk::SampleCountFlagBits::e1, true, 64, false, nullptr, nullptr, 1024);
+    entt::registry& registry = harness.Registry();
+
+    // A two-joint model a hundred units to the right of the main view.
+    const entt::entity unit = registry.create();
+    registry.emplace<TransformComponent>(unit).position = glm::vec3(100.0f, 0.0f, 0.0f);
+    registry.emplace<MeshComponent>(unit).filePath = "assets/models/bender.gltf";
+    registry.emplace<MaterialComponent>(unit).unlit = true;
+    registry.emplace<RenderableComponent>(unit);
+    registry.emplace<SkinnedMeshComponent>(unit).jointMatrices.assign(2, glm::mat4(1.0f));
+    // Nothing to draw: it only asks for its matrices.
+    registry.emplace<SkinnedMeshComponent>(registry.create()).jointMatrices.assign(1023, glm::mat4(1.0f));
+
+    CameraComponent camera;
+    camera.aspect = 1.0f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 100.0f;
+    camera.position = glm::vec3(0.0f, 1.0f, 10.0f);
+    camera.front = glm::vec3(0.0f, 0.0f, -1.0f);
+    camera.up = glm::vec3(0.0f, 1.0f, 0.0f);
+    camera.right = glm::vec3(1.0f, 0.0f, 0.0f);
+    CameraComponent other = camera;
+    other.position = glm::vec3(100.0f, 1.0f, 10.0f);
+    other.clearMode = CameraClearMode::DepthOnly;
+
+    const auto base = [&](const std::vector<CameraComponent>& overlays) {
+        harness.Render(camera, overlays, 1);
+        return registry.get<SkinnedMeshComponent>(unit).paletteBase;
+    };
+    const RenderSystem::Stats& stats = harness.Renderer().GetRenderStats();
+
+    CHECK_MSG(base({}) == -1 && stats.skinnedDropped == 1, "CONTROL: nothing draws it, so registry order leaves it out");
+    CHECK_MSG(base({other}) == 0 && stats.skinnedDropped == 1, "an overlay camera draws it, so it is served first and the unseen one is left out");
+    CameraComponent blind = other;
+    blind.renderLayerMask = 2u;
+    CHECK_MSG(base({blind}) == -1, "CONTROL: an overlay that does not draw its layer does not see it");
+    registry.get<RenderableComponent>(unit).renderLayers = 2u;
+    CHECK_MSG(base({blind}) == 0, "and one that does, does: the unit is on its layer alone");
+    registry.get<RenderableComponent>(unit).renderLayers = 1u;
+
+    // A portrait: a camera drawing into a picture, which counts while something on screen shows it.
+    const entt::entity portrait = registry.create();
+    CameraComponent& lens = registry.emplace<CameraComponent>(portrait, other);
+    lens.targetTexture = "portrait";
+    lens.targetWidth = 16;
+    lens.targetHeight = 16;
+    lens.clearMode = CameraClearMode::Colour;
+    CHECK_MSG(base({}) == -1, "CONTROL: nothing on screen shows the picture");
+    const entt::entity screen = registry.create();
+    registry.emplace<TransformComponent>(screen);
+    registry.emplace<MeshComponent>(screen).primitiveType = "Quad";
+    MaterialComponent& shown = registry.emplace<MaterialComponent>(screen);
+    shown.unlit = true;
+    shown.albedoTexturePath = "rt:portrait";
+    registry.emplace<RenderableComponent>(screen);
+    base({});   // the first frame makes the picture
+    CHECK_MSG(base({}) == 0 && stats.skinnedDropped == 1, "a picture on screen draws it, so it is served first");
+    f.device->GetDevice().waitIdle();
+}
+
 // HU13. A trim lets go of the pictures and models nothing names and reads each again, under the same id, on its next use. The oracle for the memory is
 // VMA's own count of what is allocated, which the registries' figures must account for to the byte; for "the same picture" it is the image read back.
 static void testUnusedTexturesAndMeshesAreLetGoAndComeBackUnderTheSameIds(DeviceFixture& f) {
@@ -2626,6 +2689,7 @@ int main() {
     testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(*fixture);
     testALevelOfDetailIsResolvedAndBothGathersDrawTheMeshForTheDistance(*fixture);
     testASkinCrowdFitsTheBudgetAndDrawsPastTheFirstThousandMatrices(*fixture);
+    testAFullPaletteServesEveryCameraThatDraws(*fixture);
     testUnusedTexturesAndMeshesAreLetGoAndComeBackUnderTheSameIds(*fixture);
     testTheMemoryFiguresAreTheAllocatorsAndTheDrivers(*fixture);
 

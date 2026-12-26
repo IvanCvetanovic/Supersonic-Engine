@@ -1215,7 +1215,9 @@ uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
                                          std::vector<glm::mat4>& outPalette,
                                          uint32_t capacity,
                                          uint32_t* dropped,
-                                         const Frustum* priority) {
+                                         const Frustum* priority,
+                                         uint32_t priorityLayers,
+                                         std::span<const AnimationView::Also> others) {
     outPalette.clear();
     uint32_t written = 0;
     uint32_t leftOut = 0;
@@ -1279,9 +1281,9 @@ uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
         written += count;
     };
 
-    // Is there a choice to make? Only when a view is given and the skins that would be served do not all fit (HK1).
+    // Is there a choice to make? Only when a camera is given and the skins that would be served do not all fit (HK1).
     bool choose = false;
-    if (priority != nullptr) {
+    if (priority != nullptr || !others.empty()) {
         uint64_t demand = 0;
         std::vector<bool> counted;
         for (auto entity : view) {
@@ -1301,9 +1303,11 @@ uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
     if (!choose) {
         for (auto entity : view) serve(entity);
     } else {
-        // Posed bounds, as the draw culls them. A skin the camera cannot see is served after every skin it can, in the same order,
-        // and by membership only, so that a base moves only when a skin crosses the frustum. One that cannot be drawn (hidden,
+        // Posed bounds, as the draw culls them. A skin no camera can see is served after every skin one can, in the same order,
+        // and by membership only, so that a base moves only when a skin crosses a frustum. One that cannot be drawn (hidden,
         // switched off, or without a renderable or a transform) is in the second pass too.
+        std::vector<Frustum> otherFrustums;
+        for (const AnimationView::Also& other : others) otherFrustums.push_back(Frustum::FromMatrix(other.viewProjection));
         const auto onScreen = [&](entt::entity entity) {
             const auto* renderable = registry.try_get<RenderableComponent>(entity);
             const auto* world = registry.try_get<WorldTransformComponent>(entity);
@@ -1311,7 +1315,14 @@ uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
             if (anyInactive && !Activation::IsActive(registry, entity)) return false;
             glm::vec3 worldMin, worldMax;
             Frustum::TransformAABB(world->matrix, renderable->localBoundsMin, renderable->localBoundsMax, worldMin, worldMax);
-            return priority->IntersectsAABB(worldMin, worldMax);
+            const auto draws = [&](const Frustum& frustum, uint32_t layers) {
+                return (renderable->renderLayers & layers) != 0u && frustum.IntersectsAABB(worldMin, worldMax);
+            };
+            if (priority != nullptr && draws(*priority, priorityLayers)) return true;
+            for (std::size_t i = 0; i < others.size(); ++i) {
+                if (draws(otherFrustums[i], others[i].layerMask)) return true;
+            }
+            return false;
         };
         for (auto entity : view) {
             if (onScreen(entity)) serve(entity);
