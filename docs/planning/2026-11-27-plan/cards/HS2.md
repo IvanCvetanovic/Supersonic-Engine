@@ -71,7 +71,7 @@ The reconstructed proxies find the pairs the step counted (8 and 8, 337 and 337)
 - Terrain is a candidate of every query (its bounds are not a superset of its surface).
 
 ## Not built
-Incremental updates of the grid, a 3D grid, a persistent broadphase, a static proxy cache, threads, a script block, a distance-sorted overlap (`RaycastAll` is already sorted).
+Incremental updates of the grid, a 3D grid, a persistent broadphase, a static proxy cache, threads, a script block, a distance-sorted overlap (`RaycastAll` is already sorted). Of the row's step 5 (counters for S28 and S1), nothing new: a step's collider count and its broad-phase pairs are counted already (`SimCounts::colliders`, `broadphasePairs`), the persistent sweep the other counters were for is not built, and only the index's own `LastStats` counts a query's candidates. No query or sweep counter reaches the run report (`[Sim]`, which `tools/speed` holds exactly).
 
 ## As built (26 December 2026)
 
