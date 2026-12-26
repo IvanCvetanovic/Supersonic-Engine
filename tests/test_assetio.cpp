@@ -970,4 +970,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("assetio", 1420)
+TEST_MAIN("assetio", 1440)
