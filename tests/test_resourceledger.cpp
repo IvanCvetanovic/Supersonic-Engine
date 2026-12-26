@@ -3,12 +3,23 @@
 
 #include "TestHarness.hpp"
 #include "core/ResourceLedger.hpp"
+#include "core/ResourceCensus.hpp"
+
+#include "core/Activation.hpp"
+#include "core/Beam.hpp"
+#include "core/Components.hpp"
+#include "core/Decals.hpp"
+#include "core/EffectsWorld.hpp"
+#include "core/ScreenOverlay.hpp"
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
 using namespace Supersonic;
+namespace fs = std::filesystem;
 
 namespace {
 
@@ -211,12 +222,113 @@ void testTheLedgerCollectsTheNamesAndTrimsThroughItsSources() {
     CHECK(ResourceLedger::NextUseStamp() > first);
 }
 
+fs::path scratch() {
+    const fs::path dir = fs::temp_directory_path() / "supersonic_resourceledger";
+    fs::create_directories(dir);
+    return dir;
+}
+
+uint32_t idCount(const std::unordered_map<uint32_t, uint32_t>& map, uint32_t id) {
+    const auto it = map.find(id);
+    return it == map.end() ? 0 : it->second;
+}
+
+uint32_t pathCount(const std::unordered_map<std::string, uint32_t>& map, const std::string& path) {
+    const auto it = map.find(path);
+    return it == map.end() ? 0 : it->second;
+}
+
+void testTheCensusNamesEveryHolder() {
+    const std::string cue = (scratch() / "c.cue").generic_string();
+    std::ofstream(cue) << "{\"Clips\": [\"sfx/from_cue.wav\"]}";
+
+    entt::registry registry;
+    const entt::entity drawn = registry.create();
+    RenderableComponent& renderable = registry.emplace<RenderableComponent>(drawn);
+    renderable.albedoTextureID = 5;
+    renderable.normalTextureID = 6;
+    renderable.ormTextureID = 7;
+    renderable.overlayTextureID = 8;
+    renderable.glossTextureID = 9;
+    renderable.meshID = 3;
+    MaterialComponent& material = registry.emplace<MaterialComponent>(drawn);
+    material.albedoTexturePath = "art/a.png";
+    material.overlayTexturePath = "./art/o.png";   // the Bulk tier, written another way
+    registry.emplace<MeshComponent>(drawn).filePath = "models/m.glb";
+    LodStateComponent& lodState = registry.emplace<LodStateComponent>(drawn);
+    lodState.levels.push_back({10.0f, 12, false});
+    registry.emplace<LodComponent>(drawn).levels.push_back({"models/far.glb", 20.0f});
+
+    const entt::entity effects = registry.create();
+    ParticleEmitterComponent& emitter = registry.emplace<ParticleEmitterComponent>(effects);
+    emitter.textureID = 10;
+    emitter.quadMeshID = 4;
+    emitter.texturePath = "art/p.png";
+    BeamComponent& beam = registry.emplace<BeamComponent>(effects);
+    beam.textureID = 11;
+    beam.quadMeshID = 4;
+
+    const entt::entity speaker = registry.create();
+    AudioSourceComponent& source = registry.emplace<AudioSourceComponent>(speaker);
+    source.soundFile = "sfx/s.wav";
+    source.cue = cue;
+    registry.emplace<UIImageComponent>(speaker).path = "ui/i.png";
+
+    // A switched-off entity still holds what it names: it may be switched on again.
+    const entt::entity off = registry.create();
+    registry.emplace<RenderableComponent>(off).albedoTextureID = 15;
+    Activation::SetActive(registry, off, false);
+
+    DecalSpawn spawn;
+    spawn.size = 1.0f;
+    CHECK(DecalPool::For(registry).Spawn(registry, spawn));
+    DecalPool& decals = DecalPool::For(registry);
+    CHECK_EQ(decals.Looks().size(), size_t{1});
+    decals.quadMeshID = 4;
+    decals.Looks().front().albedoTextureID = 13;
+
+    entt::registry& effectsRegistry = EffectsWorld::For(registry).Registry();
+    const entt::entity spark = effectsRegistry.create();
+    effectsRegistry.emplace<ParticleEmitterComponent>(spark).textureID = 14;
+    effectsRegistry.get<ParticleEmitterComponent>(spark).texturePath = "fx/q.png";
+
+    ScreenOverlay overlay;
+    ScreenOverlay::Quad quad;
+    quad.texture = "overlay/v.png";
+    overlay.Add(quad);
+    registry.ctx().insert_or_assign<ScreenOverlay*>(&overlay);
+
+    const ResourceReferences references = ResourceCensus::Collect(registry);
+    for (const uint32_t id : {5u, 6u, 7u, 8u, 9u, 10u, 11u, 13u, 14u, 15u}) CHECK_MSG(idCount(references.textureIds, id) == 1, std::to_string(id));
+    CHECK_EQ(idCount(references.meshIds, 3), 1u);
+    CHECK_EQ(idCount(references.meshIds, 12), 1u);
+    CHECK_EQ(idCount(references.meshIds, 4), 3u);   // the emitter, the beam and the decals' quad
+    for (const char* path : {"art/a.png", "art/o.png", "art/p.png", "fx/q.png", "overlay/v.png"}) CHECK_MSG(pathCount(references.texturePaths, path) == 1, path);
+    CHECK_EQ(pathCount(references.meshPaths, "models/m.glb"), 1u);
+    CHECK_EQ(pathCount(references.meshPaths, "models/far.glb"), 1u);
+    CHECK_EQ(pathCount(references.imagePaths, "ui/i.png"), 1u);
+    CHECK_EQ(pathCount(references.clipPaths, "sfx/s.wav"), 1u);
+    CHECK_EQ(pathCount(references.clipPaths, "sfx/from_cue.wav"), 1u);
+
+    // The control: what is destroyed holds nothing. A census that answered from a cache, or counted everything it ever saw, fails here.
+    registry.destroy(drawn);
+    registry.destroy(speaker);
+    const ResourceReferences after = ResourceCensus::Collect(registry);
+    CHECK_EQ(idCount(after.textureIds, 5), 0u);
+    CHECK_EQ(idCount(after.meshIds, 3), 0u);
+    CHECK_EQ(pathCount(after.texturePaths, "art/a.png"), 0u);
+    CHECK_EQ(pathCount(after.meshPaths, "models/m.glb"), 0u);
+    CHECK_EQ(pathCount(after.clipPaths, "sfx/s.wav"), 0u);
+    CHECK_EQ(idCount(after.textureIds, 10), 1u);
+}
+
 void runTests() {
     testThePlanTakesTheLeastRecentlyUsedUntilThePoolIsWithinBudget();
     testThePlanNeverTakesWhatIsNamedOrCannotBeReadAgain();
     testTheTwoPoolsHaveTheirOwnBudgets();
     testAMeshesTexturesStayUntilTheMeshGoes();
     testTheLedgerCollectsTheNamesAndTrimsThroughItsSources();
+    testTheCensusNamesEveryHolder();
 }
 
 }  // namespace
