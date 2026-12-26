@@ -460,7 +460,7 @@ public:
     // hull's nearest piece), APPENDED to `out` in ascending order of (distance, gather index)
     // - a strict total order, so the result is the same on every machine and library - and
     // cut to the nearest `maxHits` when that is non-zero. The gather index is the position in
-    // the solver's own walk (boxes, capsules, spheres, hulls, then terrain; an entity with
+    // the solver's own walk (boxes, capsules, spheres, hulls, terrain, tile maps, meshes, compounds; an entity with
     // several colliders once, as the solver gathers it), which is deterministic for a given
     // registry history and is not history-independent: two registries that reached the same
     // scene by different creation orders can order a TIE differently, unless the scene sets

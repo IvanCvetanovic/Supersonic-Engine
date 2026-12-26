@@ -1348,7 +1348,8 @@ void testTheWakingPassWalksByStableId() {
     CHECK(!farSleeperWoke(History::Natural, false));   // the control: the newest joint is looked at first, before its partner woke
 }
 
-// The Exits of a tick: the ball leaves five statics at once, or two of them are destroyed under it.
+// The Exits of a tick: the ball leaves five statics at once, or two of them are destroyed under it. The statics are in one place, so their bounds start at one x and
+// the contacts come by id (testContactExitsFollowTheContacts holds the other case).
 struct ExitScenario {
     Scenario scenario;
     std::shared_ptr<std::vector<uint64_t>> exits{std::make_shared<std::vector<uint64_t>>()};
@@ -1425,6 +1426,72 @@ void testARestoredTrackerReportsItsExitsById() {
     const ExitScenario resumed = exitScenario(false);
     runFromSlot(resumed.scenario, folder, sg::SnapshotMode::Runtime, 1);
     CHECK_MSG(*resumed.exits == idsUpTo(kStatics), "restored exits came as " + listed(*resumed.exits));
+}
+
+// Exits come in the order their pairs' contacts came the tick before, which is the sweep's (along x, then gather order), not the ids': a floor and three crates on it at
+// x = 4, 0 and -4 (ids 2, 3, 4), lifted off after tick 2, leave the floor in the order 4, 3, 2 in every history.
+std::vector<uint64_t> floorExits(History history, const Configure& configure) {
+    Scenario scenario;
+    scenario.name = "floor exits";
+    scenario.ticks = 4;
+    scenario.world.add({place({0.0f, -0.5f, 0.0f}), boxed({20.0f, 1.0f, 2.0f})});
+    for (const float x : {4.0f, 0.0f, -4.0f}) scenario.world.add({place({x, 0.45f, 0.0f}), body(1.0f), boxed({1.0f, 1.0f, 1.0f})});
+    auto ids = std::make_shared<std::map<entt::entity, uint64_t>>();
+    auto exits = std::make_shared<std::vector<uint64_t>>();
+    scenario.drive = [ids, exits](entt::registry& registry, uint64_t tick, std::string&) {
+        const entt::entity floor = EntityIds::Find(registry, 1);
+        for (const auto [entity, component] : registry.view<const IdComponent>().each()) ids->emplace(entity, component.value);
+        if (auto* const* tracker = registry.ctx().find<ContactTracker*>(); tracker != nullptr) {
+            if (const auto* events = (*tracker)->For(floor)) {
+                for (const ContactTracker::Event& event : *events) {
+                    if (event.phase == ContactTracker::Phase::Exit) exits->push_back(ids->at(event.other));
+                }
+            }
+        }
+        if (tick != 2) return;
+        for (const EntityIds::Id id : {2u, 3u, 4u}) registry.get<TransformComponent>(EntityIds::Find(registry, id)).position.y = 20.0f;
+    };
+    run(scenario, history, configure);
+    return *exits;
+}
+
+void testContactExitsFollowTheContacts() {
+    for (const History history : {History::Natural, History::Shuffled, History::Churned}) {
+        const std::vector<uint64_t> exits = floorExits(history, kQueriesOnly);
+        CHECK_MSG((exits == std::vector<uint64_t>{4, 3, 2}), "exits came as " + listed(exits));
+    }
+}
+
+// Ties and lists of the queries go by kind first and by id within a kind (the kinds in the order the solver gathers them: a box before a sphere, whatever their ids).
+void testQueriesListKindByKind() {
+    for (const History history : {History::Natural, History::Shuffled, History::Churned}) {
+        Scenario scenario;
+        scenario.name = "mixed kinds";
+        scenario.ticks = 1;
+        for (const bool boxKind : {false, true, false, true}) {   // ids 1 to 4: sphere, box, sphere, box, all with their top at y = 0.5
+            scenario.world.add({place({0.0f, 0.0f, 0.0f}), boxKind ? boxed({2.0f, 1.0f, 2.0f}) : ball(0.5f)});
+        }
+        auto overlap = std::make_shared<std::vector<uint64_t>>();
+        auto rayAll = std::make_shared<std::vector<uint64_t>>();
+        auto nearest = std::make_shared<uint64_t>(0);
+        scenario.drive = [overlap, rayAll, nearest](entt::registry& registry, uint64_t, std::string&) {
+            const glm::vec3 origin(0.0f, 5.0f, 0.0f);
+            const glm::vec3 down(0.0f, -1.0f, 0.0f);
+            const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(registry, origin, down, 20.0f);
+            if (hit.hit) *nearest = EntityIds::Of(registry, hit.entity);
+            std::vector<PhysicsSystem::RayHit> all;
+            PhysicsSystem::RaycastAll(registry, origin, down, 20.0f, QueryFilter{}, all);
+            for (const PhysicsSystem::RayHit& one : all) rayAll->push_back(EntityIds::Of(registry, one.entity));
+            std::vector<entt::entity> near;
+            PhysicsSystem::OverlapSphere(registry, {0.0f, 0.0f, 0.0f}, 0.4f, near);
+            for (const entt::entity entity : near) overlap->push_back(EntityIds::Of(registry, entity));
+        };
+        run(scenario, history, kQueriesOnly);
+        const std::vector<uint64_t> expected{2, 4, 1, 3};
+        CHECK_MSG(*overlap == expected, "OverlapSphere listed " + listed(*overlap));
+        CHECK_MSG(*rayAll == expected, "RaycastAll listed " + listed(*rayAll));
+        CHECK_MSG(*nearest == 2u, "a tie went to " + std::to_string(*nearest));
+    }
 }
 
 // What ran, in the order it ran.
@@ -1561,6 +1628,8 @@ static void runTests() {
     testJointsOfOneSolveOrderSolveByStableId();
     testTheWakingPassWalksByStableId();
     testContactExitsComeByStableId();
+    testContactExitsFollowTheContacts();
+    testQueriesListKindByKind();
     testARestoredTrackerReportsItsExitsById();
     testScriptsRunByStableId();
     testAFullSpriteEventListDropsByStableId();

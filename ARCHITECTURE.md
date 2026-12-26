@@ -4444,7 +4444,7 @@ ticks. Two switches in `PhysicsSettings`, both off, both written to a scene's `"
 (`core/CanonicalOrder.hpp`, one `Walk` that is the view's own iterators when off and a sorted copy of them when on). With both off no order changes: every pinned value, checksum and recording is what it was.
 
 - **`canonicalOrder`**: the solver's gather (one walk a collider kind, the kinds in the order they always were), the joint list (so joints of one `solveOrder` solve by id) and the joint waking pass; the eight walks of
-  the queries and `TerrainPick`'s (so a tie goes to the lowest id and a list comes out by id); the contact **Exits**, which come in the order the pairs were seen the tick before (the solver's, so by id), whatever
+  the queries and `TerrainPick`'s (kind by kind and by id within a kind: a tie goes to the first kind gathered, a box before a capsule, sphere, hull, terrain, tile map, mesh or compound, and then to the lowest id of that kind, and a list comes out the same way; a `TerrainPick` tie is between terrains, so to the lowest id); the contact **Exits**, which come in the order their contacts came the tick before (the broad phase's sweep along x, by id only where two bounds start at one x, and so not by id), whatever
   `sortedContactExits` says (it sorts by handle, which is history too), destroyed partners included; what a full sprite event list drops (the highest ids); and a tie between cameras in `FindPrimaryCamera` (of one priority, or with none primary), which the camera rigs and a script's camera calls act on in the tick (the lowest id).
 - **`canonicalScriptOrder`**: the order scripts run in, so which script draws first from a shared stream, reserves the next spawn's id or writes a velocity does not depend on the pool.
 

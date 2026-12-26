@@ -143,8 +143,9 @@ public:
     bool SortedExits() const { return m_sortedExits; }
 
     // Whether Exit events come out in the order their pairs were first seen the tick before (card HS18), which is the order the contacts came in: the
-    // solver's, and so stable ids when PhysicsSettings::canonicalOrder is on, which the driver applies with this. It wins over SetSortedExits (that order is
-    // the handles', which are history). A configuration, like SetSortedExits: kept by Clear().
+    // broad phase's sweep along x with the gather order breaking a tie, and the gather order is by stable id when PhysicsSettings::canonicalOrder is on, which
+    // the driver applies with this. So it does not depend on history, and it is not id order. It wins over SetSortedExits (that order is the handles', which are
+    // history). A configuration, like SetSortedExits: kept by Clear().
     void SetCanonicalExits(bool canonical) { m_canonicalExits = canonical; }
 
     const std::vector<Event>* For(entt::entity entity) const;
