@@ -44,8 +44,9 @@ StrategyCameraInput StrategyCameraSystem::ReadInput(entt::registry& registry, co
     if (viewport != nullptr) {
         input.viewSize = viewport->Size();
         input.pointer = viewport->ToLocal(Input::MousePosition());
-        // The pointer is the game's and on its view (not on a panel or a HUD element). A confined pointer is the game's wherever in the window it is.
-        input.pointerInView = focused && !locked && viewport->pointerOverGame && (input.pointerConfined || viewport->Contains(Input::MousePosition()));
+        // The pointer is the game's and on its view (not on a panel, a HUD element or an on-screen control). A confined pointer is the game's wherever in the window it is.
+        input.pointerInView = focused && !locked && !Input::PointerWithheld() && viewport->pointerOverGame &&
+                              (input.pointerConfined || viewport->Contains(Input::MousePosition()));
     }
     if (input.pointerInView) input.notches = Input::Scroll();
 

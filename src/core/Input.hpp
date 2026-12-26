@@ -722,6 +722,7 @@ public:
     // at most 1 (a diagonal of two full keys is 0.7, not 1.4). Recorded, so safe in a tick.
     static glm::vec2 GetVector(const std::string& xAxis, const std::string& yAxis);
 
+    // In a tick, and so in a recording, PointerAway() while PointerWithheld().
     static glm::vec2 MousePosition();
     static glm::vec2 MouseDelta();
     static float Scroll();
@@ -935,6 +936,9 @@ public:
     static bool ContactClaimed(int id);
     // Is the contact that is the pointer a claimed one? A UI must not press with it.
     static bool PointerClaimed();
+    // Is the pointer's place a claimed finger's: PointerClaimed, and after that finger has lifted until the pointer moves or is pressed again (a touch screen leaves
+    // it where the finger was). A frame still reads the place (MousePosition); a tick is told there is none, and a camera that edge-scrolls asks.
+    static bool PointerWithheld();
 
     static int ContactCount();
 

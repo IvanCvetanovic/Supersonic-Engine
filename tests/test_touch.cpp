@@ -7,6 +7,9 @@
 #include "TestHarness.hpp"
 
 #include "core/Application.hpp"
+#include "core/CameraRig3D.hpp"
+#include "core/CameraRig3DSystem.hpp"
+#include "core/StrategyCameraSystem.hpp"
 #include "core/EngineLayer.hpp"
 #include "core/Input.hpp"
 #include "core/InputMap.hpp"
@@ -1324,6 +1327,95 @@ void testTheOwnershipPassLeavesAClaimedFingerToTheGame() {
     CHECK(overGame(true));
 }
 
+// ---- The cameras ------------------------------------------------------------------------------------------------------------------------------------
+
+// A thumb pushed past a stick to the edge of the view is the stick's and not a pointer at the edge: neither camera edge-scrolls, while it is down or after it has
+// lifted there (a touch screen leaves the pointer where the finger was) until the pointer moves or is pressed again.
+void testAThumbAtTheEdgeDoesNotScrollTheCameras() {
+    quietInput();
+    struct Cameras {
+        entt::registry registry;
+        entt::entity lens{entt::null}, rig{entt::null};
+        StrategyCameraSettings settings;
+        StrategyCameraState state;
+        Cameras() {
+            registry.ctx().insert_or_assign(ViewportInfo{{{0.0f, 0.0f}, {1920.0f, 1080.0f}}, true});
+            const entt::entity stick = registry.create();
+            auto& widget = registry.emplace<UIVirtualStickComponent>(stick);
+            widget.axisX = "Look";   // not the cameras' pan axes: the edge alone is being asked
+            widget.axisY.clear();
+            const entt::entity camera = registry.create();
+            auto& component = registry.emplace<CameraComponent>(camera);
+            component.isPrimary = true;
+            component.position = {0.0f, 50.0f, 0.0f};
+            component.updateCameraVectors();
+            registry.emplace<TransformComponent>(camera);
+            rig = registry.create();
+            registry.emplace<TransformComponent>(rig);
+            auto& rts = registry.emplace<CameraRig3DComponent>(rig);
+            rts.mode = CameraRigMode::Rts;
+            rts.damping = 0.0f;
+            rts.collision = false;
+            lens = registry.create();   // the strategy camera's own, which no rig drives
+            auto& strategy = registry.emplace<CameraComponent>(lens);
+            strategy.position = {0.0f, 20.0f, 0.0f};
+            strategy.updateCameraVectors();
+            settings.panXAxis.clear();
+            settings.panYAxis.clear();
+        }
+        glm::vec3 pivot() { return registry.get<CameraRig3DComponent>(rig).state.pivot; }
+        // A frame as the app runs one (poll, widgets), then a tick (the rig) and the layer's strategy camera. Returns what the tick was handed.
+        Input::TickInput frame(const RawInputState& devices, bool* strategyInView = nullptr) {
+            Input::Update(devices);
+            TouchControls::UpdateFromInput(registry, glm::vec4(0.0f), true);
+            Input::BeginTickInput();
+            CameraRig3DSystem::Update(registry, 1.0f / 60.0f);
+            const Input::TickInput handed = Input::CaptureTickInput();
+            Input::EndReplayedTick();
+            const bool inView = StrategyCameraSystem::ReadInput(registry, registry.get<CameraComponent>(lens), state, settings).pointerInView;
+            if (strategyInView != nullptr) *strategyInView = inView;
+            return handed;
+        }
+    } cameras;
+
+    const auto pointer = [](const glm::vec2& at) {
+        RawInputState devices;
+        devices.mousePosition = at;
+        return devices;
+    };
+    const glm::vec2 edge{3.0f, 880.0f};
+    bool inView = true;
+    cameras.frame(pointer({900.0f, 500.0f}));
+    cameras.frame(phone({RawContact{1, kStickAt}}), &inView);
+    CHECK(Input::PointerClaimed() && !inView);
+    const glm::vec3 still = cameras.pivot();
+
+    Input::TickInput handed = cameras.frame(phone({RawContact{1, edge}}), &inView);
+    CHECK_MSG(!inView, "the strategy camera takes the stick's thumb for a pointer at the edge");
+    CHECK_MSG(cameras.pivot() == still, "the camera rig pans under the stick's thumb");
+    CHECK(handed.mousePosition == Input::PointerAway());   // what a recording keeps, so a replay's tick does not pan either
+    CHECK(Input::MousePosition() == edge);                 // a frame's reader still has the finger (a cursor drawn under it)
+
+    cameras.frame(pointer(edge));                          // lifted: still listed this frame
+    handed = cameras.frame(pointer(edge), &inView);        // and gone
+    handed = cameras.frame(pointer(edge), &inView);
+    CHECK(!Input::PointerClaimed());
+    CHECK_MSG(!inView && cameras.pivot() == still && handed.mousePosition == Input::PointerAway(), "the lifted thumb leaves a pointer at the edge");
+
+    // CONTROL: the pointer moved is the game's again, and at the edge it pans both cameras.
+    handed = cameras.frame(pointer(edge + glm::vec2(0.0f, -10.0f)), &inView);
+    CHECK(inView && !(cameras.pivot() == still) && handed.mousePosition == edge + glm::vec2(0.0f, -10.0f));
+
+    // And so is a press where the thumb left it (a new finger on the world, not on a widget).
+    cameras.frame(phone({RawContact{1, kStickAt}}));
+    cameras.frame(phone({RawContact{1, edge}}));
+    cameras.frame(pointer(edge));
+    cameras.frame(pointer(edge));
+    const glm::vec3 lifted = cameras.pivot();
+    handed = cameras.frame(phone({RawContact{2, edge}}), &inView);
+    CHECK(inView && !(cameras.pivot() == lifted) && handed.mousePosition == edge);
+}
+
 // ---- The editor's sections ------------------------------------------------------------------------------------------------------------------------
 
 struct InspectorFrames {
@@ -1738,6 +1830,7 @@ void runTests() {
     testWidgetsAreDrawnWhereAFingerFindsThem();
     testAHudButtonUnderAClaimedFingerDoesNotPress();
     testTheOwnershipPassLeavesAClaimedFingerToTheGame();
+    testAThumbAtTheEdgeDoesNotScrollTheCameras();
     testTheInspectorShowsTheWidgets();
     testTheOffsetFromACentreIsPlacesInverse();
     testAnEditedWidgetFollowsItsFinger();

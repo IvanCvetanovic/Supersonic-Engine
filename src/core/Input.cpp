@@ -71,6 +71,9 @@ bool g_frameDiscarded = false;
 // The contacts the source has claimed, and which of them is the pointer (-1: none).
 std::vector<int> g_claims;
 int g_pointerClaim = -1;
+// The pointer is still where a claimed finger left it: set when that claim ends, cleared when the pointer moves or is pressed.
+bool g_pointerLeft = false;
+glm::vec2 g_pointerLeftAt{0.0f};
 
 // Edges that have happened but no tick has consumed yet, and the set the tick
 // currently running is allowed to see. Two sets rather than one because a frame
@@ -382,7 +385,11 @@ void pruneClaims() {
         const Contact* contact = findContact(id);
         return contact == nullptr || contact->phase == ContactPhase::Began;
     });
-    if (g_pointerClaim >= 0 && !claimedContact(g_pointerClaim)) g_pointerClaim = -1;
+    if (g_pointerClaim >= 0 && !claimedContact(g_pointerClaim)) {
+        g_pointerClaim = -1;
+        g_pointerLeft = true;
+        g_pointerLeftAt = g_current.mousePosition;
+    }
 }
 
 void rebuildVisibleContacts() {
@@ -521,6 +528,7 @@ void Input::ClearBindings() {
     g_virtualAxisNames.clear();
     g_claims.clear();
     g_pointerClaim = -1;
+    g_pointerLeft = false;
     g_framePress.clear();
     g_frameRelease.clear();
     g_pendingPress.clear();
@@ -602,6 +610,8 @@ const std::vector<Contact>& Input::DeviceContacts() { return g_contacts; }
 bool Input::ContactClaimed(int id) { return claimedContact(id); }
 
 bool Input::PointerClaimed() { return g_pointerClaim >= 0; }
+
+bool Input::PointerWithheld() { return g_pointerClaim >= 0 || g_pointerLeft; }
 
 bool Input::HasVirtualInput(VirtualSource source) {
     const VirtualState& state = g_virtual[static_cast<int>(source)];
@@ -1155,6 +1165,7 @@ void Input::Update(const RawInputState& devices) {
 
     rebuildContacts();
     pruneClaims();
+    if (g_pointerLeft && (g_current.mouseButtons[MouseButton::Left] || g_current.mousePosition != g_pointerLeftAt)) g_pointerLeft = false;
     takeSaidInTick();
     rebuildVisibleContacts();
     maskClaimedPointer();
@@ -1383,7 +1394,10 @@ glm::vec2 Input::GetVector(const std::string& xAxis, const std::string& yAxis) {
 // the pointer is during a tick has to be told where it was, not where whoever
 // is watching the replay happens to be holding their mouse.
 glm::vec2 Input::MousePosition() {
-    return g_replayingTick ? g_replayMousePosition : g_current.mousePosition;
+    if (g_replayingTick) return g_replayMousePosition;
+    // A live tick, and so the recording made of it, has no pointer where a widget's finger is (HU14): a camera does not scroll to a thumb at the view's edge.
+    if (g_inTick && PointerWithheld()) return PointerAway();
+    return g_current.mousePosition;
 }
 
 // The one query whose replayed answer differs from its live one for a reason
