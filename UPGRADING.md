@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A sphere can be asked which hit zones it reaches    the commit that carries this entry, 26 December 2026
+Level:      Compile (only additions)
+Changed:    New `HitboxSystem::OverlapSphereHitboxes(registry, centre, radius, filter, out)` and `HitboxSystem::Overlap(shapes, centre, radius, filter, out)` (any snapshot, the history's too), with `HitboxOverlap`: every zone within `radius` (a touch counts), one entry a zone, with the nearest point of the zone, its distance from the centre (0 inside) and the direction out, ordered by distance, then stable id, then zone index. For an explosion's damage.
+Affects:    No game until it calls them: nothing else changed, and no hash, picture or file moved.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game (no game sources here); `test_hitboxes` (the new cases seen to fail against a stub first).
+
 ### Root motion can come from an animation graph    the commit that carries this entry, 26 December 2026
 Level:      Compile (only additions) and Data (a new scene key, only for a component that turns it on)
 Changed:    New `RootMotionComponent::fromGraph` (scene key `"FromGraph"`, off; the Inspector's From Graph). On, the root motion of a `simulated` animator that an `AnimationGraphComponent` drives is read from the graph: every clip the tick's step advanced, mixed as the pose is (blend space samples, a cross-fade, an override layer by its weight and its mask on the root joint; an additive layer gives none), and those clips are posed in place. `AnimationGraphSystem::Pose` takes a new last argument (a per-sample filter, default none), `AnimationGraphSystem::Travel` and `AnimationGraphComponent::moved` (runtime only) are new. Off, a graph-driven animator gives no motion, as before; the one log line for that now says to set FromGraph.

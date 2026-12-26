@@ -85,6 +85,19 @@ struct HitboxHit {
     SurfaceId surface{kDefaultSurface};   // the entity's (PhysicsSystem::SurfaceOf)
 };
 
+// A zone a sphere reached (an explosion's question).
+struct HitboxOverlap {
+    entt::entity entity{entt::null};
+    std::uint32_t hitbox{kNoHitbox};      // the zone's index in its set
+    std::uint32_t group{0};
+    float damage{1.0f};
+    glm::vec3 point{0.0f};                // the point of the zone nearest the sphere's centre; the centre itself when it is inside
+    glm::vec3 normal{0.0f, 1.0f, 0.0f};   // out of the zone toward the centre; +Y for a centre inside
+    float distance{0.0f};                 // from the centre to `point`, for a falloff
+    bool inside{false};
+    SurfaceId surface{kDefaultSurface};
+};
+
 // The ticks the history keeps.
 inline constexpr std::size_t kHitboxHistoryTicks = 64;
 
@@ -123,7 +136,7 @@ private:
 // finite, or a frame with a collapsed or non-finite axis.
 //
 // THE ORDER OF HITS: distance, then EntityIds::Before, then the zone's index in its set. Of a QueryFilter a zone reads `layerMask`,
-// `ignore` (that entity, and everything under it) and `hitFromInside`; the rest means nothing to a zone.
+// `ignore` (that entity, and everything under it) and, for a ray, `hitFromInside`; the rest means nothing to a zone.
 class HitboxSystem {
 public:
     // One entity's zones, appended in index order. Answers how many.
@@ -146,6 +159,16 @@ public:
                                      const QueryFilter& filter = {});
     static void RaycastHitboxesAll(entt::registry& registry, const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
                                    const QueryFilter& filter, std::vector<HitboxHit>& out);
+
+    // Every zone of the list that reaches within `radius` of `centre` (a touch counts), appended to `out` by distance and then by the
+    // list's order: one entry a zone, so a game that hurts a character once takes its first. A centre that is not finite, or a radius that
+    // is not above 0, finds nothing; +infinity reaches everything. Of the filter, `ignore` is that entity alone.
+    static void Overlap(const std::vector<HitShape>& shapes, const glm::vec3& centre, float radius, const QueryFilter& filter,
+                        std::vector<HitboxOverlap>& out);
+
+    // The same, against the zones as they are now.
+    static void OverlapSphereHitboxes(entt::registry& registry, const glm::vec3& centre, float radius, const QueryFilter& filter,
+                                      std::vector<HitboxOverlap>& out);
 
     // One capsule per bone of a skeleton, from each parent joint to its child in the bind pose, bound to the parent: radius a fifth of the
     // bone's length, group 0, multiplier 1. A bone of no length, or from a joint a zone could not name, gets none. A head is a leaf joint and
