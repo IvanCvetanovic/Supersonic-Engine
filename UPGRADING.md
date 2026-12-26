@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The built-in sphere is the same bits on every C runtime (HP11)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (Windows, and any other C runtime that rounds sin or cos differently from glibc). Nothing moves on Linux for the built-in sphere.
+Changed:    `ModelLoader::GenerateSphere` took its vertices from the C runtime's `sin` and `cos`. A hull or triangle-mesh collider of the "Sphere" primitive is built from them, and a mesh collider's content hash is in the state hash, so two platforms could collide against different shapes. The vertices now come from `DetMath`, with one value kept at glibc's (sin of 2 pi / 31), so the 32 by 32 sphere is what Linux has always built.
+Affects:    A game with a `MeshCollider` or `ConvexHullCollider` whose source is the "Sphere" primitive, on Windows, macOS or Android: the collider, and the drawn sphere, may differ from before in a float's last bit. A game that calls `GenerateSphere` itself with other ring or sector counts gets `DetMath`'s values on Linux too.
+To do:      Re-record a replay or a stored hash made outside Linux with such a collider. Nothing otherwise.
+Fallout:    none here: no pinned value moved, and `test_meshgen` now pins the sphere's bits.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshgen`, also with `sinf`, `cosf` and `sincosf` preloaded one float high (it failed before the change and passes after), `test_meshcollider`, `test_convexhull`, `test_statebreakdown`, `test_physics`, `test_determinism`, `test_replay`. No game suite run; MSVC not run.
+
 ### A finger on a stick or button is no pointer at the view's edge (HU14, HS19, HU18)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (only a scene with on-screen controls, or a game that claims the pointer's contact) and Compile (additive).
 Changed:    The strategy camera and the RTS camera rig took a claimed finger's position for the pointer, so a thumb pushed to the edge of the screen scrolled the camera, and went on scrolling after it lifted there. While the pointer is a claimed finger, and afterwards until it moves or is pressed again, `Input::MousePosition` in a tick (and so in a recording) is `PointerAway()` and the strategy camera's edge scroll, wheel, and drag do not start (`Input::PointerWithheld`, new). Outside a tick `MousePosition` still says where the finger is.

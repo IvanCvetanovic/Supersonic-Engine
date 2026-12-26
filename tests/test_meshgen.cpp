@@ -9,11 +9,14 @@
 #include "TestHarness.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "core/ModelLoader.hpp"
+#include "core/CollisionSource.hpp"
 #include "core/TerrainGenerator.hpp"
 #include "core/JobSystem.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -54,6 +57,28 @@ static void testSphereRejectsDegenerateParameters() {
     CHECK(ModelLoader::GenerateSphere(0.5f, 16, 16, mesh));
     CHECK(indicesInRange(mesh));
     CHECK_MSG(mesh.indices.size() % 3 == 0, "index count must be a whole number of triangles");
+}
+
+// The "Sphere" primitive is collision geometry too: hull and triangle-mesh colliders are built from these points, and a mesh collider's
+// content hash is in the state hash. So they are the same bits on every C runtime, each of which may round sin and cos in its own way.
+// The number is the FNV-1a of every point's bits and every index, as GCC on glibc has built the sphere all along.
+static void testTheCollisionSphereIsTheSameBitsEverywhere() {
+    std::vector<glm::vec3> points;
+    std::vector<uint32_t> indices;
+    CHECK(LoadCollisionPoints("test_meshgen", "Sphere", "", points, indices));
+    CHECK_EQ(points.size(), size_t{32 * 32});
+    CHECK_EQ(indices.size(), size_t{31 * 31 * 6});
+    uint64_t hash = 1469598103934665603ull;
+    const auto take = [&hash](uint32_t word) { hash = (hash ^ word) * 1099511628211ull; };
+    for (const glm::vec3& p : points) {
+        for (int axis = 0; axis < 3; ++axis) {
+            uint32_t bits = 0;
+            std::memcpy(&bits, &p[axis], sizeof(bits));
+            take(bits);
+        }
+    }
+    for (const uint32_t index : indices) take(index);
+    CHECK_EQ(hash, uint64_t{3265594571983752994ull});
 }
 
 // Geometric normal of a triangle, which must agree with the stored vertex
@@ -752,6 +777,7 @@ static void runTests() {
     testAFileWithOneMaterialIsOneSection();
     testCube();
     testSphereRejectsDegenerateParameters();
+    testTheCollisionSphereIsTheSameBitsEverywhere();
     testQuadIsFlatAndWhite();
     testBoxIsTheCubeInWhite();
     testQuadFacesTheViewerAndIsTheSizeAsked();

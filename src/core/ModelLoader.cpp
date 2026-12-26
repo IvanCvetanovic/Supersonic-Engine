@@ -1,4 +1,5 @@
 #include "core/ModelLoader.hpp"
+#include "core/DetMath.hpp"
 #include "core/Log.hpp"
 
 #include <algorithm>
@@ -13,6 +14,12 @@ namespace Supersonic {
 namespace {
 
 constexpr float kPi = 3.14159265359f;
+
+// GenerateSphere's sine. The sphere is collision geometry as well as a picture (CollisionSource builds hull and triangle-mesh colliders from
+// it), so its vertices must not depend on the C runtime, each of which may round sin and cos its own way: they are DetMath's. For the 32 by
+// 32 sphere the engine builds, DetMath gives glibc's bits at every argument but one, 2 pi / 31, whose sine lies almost midway between two
+// floats. glibc rounds it up and DetMath down; the value colliders have been built with on Linux is kept.
+float sphereSin(float x) { return x == 0x1.9f1878p-3f ? 0x1.9c4266p-3f : DetMath::sin(x); }
 
 // An OBJ face vertex references position/uv/normal by independent indices, so
 // a unique combination is what becomes a unique vertex in the buffer.
@@ -58,9 +65,9 @@ bool ModelLoader::GenerateSphere(float radius, uint32_t rings, uint32_t sectors,
     out.vertices.reserve(static_cast<size_t>(rings) * sectors);
     for (uint32_t r = 0; r < rings; ++r) {
         for (uint32_t s = 0; s < sectors; ++s) {
-            const float y = std::sin(-kPi / 2.0f + kPi * r * R);
-            const float x = std::cos(2.0f * kPi * s * S) * std::sin(kPi * r * R);
-            const float z = std::sin(2.0f * kPi * s * S) * std::sin(kPi * r * R);
+            const float y = sphereSin(-kPi / 2.0f + kPi * r * R);
+            const float x = DetMath::cos(2.0f * kPi * s * S) * sphereSin(kPi * r * R);
+            const float z = sphereSin(2.0f * kPi * s * S) * sphereSin(kPi * r * R);
 
             Vertex vertex{};
             vertex.pos = glm::vec3(x * radius, y * radius, z * radius);
