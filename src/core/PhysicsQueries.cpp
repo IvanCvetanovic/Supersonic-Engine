@@ -35,6 +35,7 @@
 #include "core/CompoundCollider.hpp"
 #include "core/Components.hpp"
 #include "core/ConvexDecomposition.hpp"
+#include "core/CanonicalOrder.hpp"
 #include "core/ConvexHullCache.hpp"
 #include "core/FloatOrdering.hpp"
 #include "core/Heightfield.hpp"
@@ -443,6 +444,10 @@ bool rayHitsTileGrid(const QueryShape& shape, const glm::vec3& origin, const glm
 template <typename Wanted, typename Visit>
 void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
     QueryShapeMemo& memo = QueryShapeMemo::For(registry);
+    // The walks below are the solver's gather walks, and in the same order (card HS18): the view's own, or stable ids when the scene asks, so that a tie and the
+    // order of a list do not depend on how the registry came to hold what it holds.
+    const bool canonical = CanonicalOrder::Physics(registry);
+    const auto walk = [&](auto view) { return CanonicalOrder::Walk(registry, std::move(view), canonical); };
 
     // An inactive collider is not in the world, so a ray, an overlap, a point query, a shape cast and a grounding check do not see it
     // (card S5). It is read ONCE for the whole walk, so a world that switches nothing off pays one branch here, and the test is made
@@ -501,19 +506,19 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
         visit(shape);
     };
 
-    for (auto entity : registry.view<BoxColliderComponent>()) {
+    for (auto entity : walk(registry.view<BoxColliderComponent>())) {
         const auto& box = registry.get<BoxColliderComponent>(entity);
         collect(entity, QueryShape::Kind::Box, box.size * 0.5f, box.isTrigger, box.center,
                 box.layer, box.collidesWith, nullptr);
     }
-    for (auto entity : registry.view<CapsuleColliderComponent>()) {
+    for (auto entity : walk(registry.view<CapsuleColliderComponent>())) {
         if (registry.all_of<BoxColliderComponent>(entity)) continue;
         const auto& capsule = registry.get<CapsuleColliderComponent>(entity);
         collect(entity, QueryShape::Kind::Capsule,
                 glm::vec3(capsule.radius, capsule.height * 0.5f, capsule.radius),
                 capsule.isTrigger, capsule.center, capsule.layer, capsule.collidesWith, nullptr);
     }
-    for (auto entity : registry.view<SphereColliderComponent>()) {
+    for (auto entity : walk(registry.view<SphereColliderComponent>())) {
         // Matching the solver, in the same order: an entity with more than one
         // collider is gathered once, or a query would report it against itself.
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent>(entity)) continue;
@@ -524,7 +529,7 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
 
     // Hulls. They were missing from the queries altogether until the Magic Portals spike found a body at rest on
     // one that IsGrounded said was standing on nothing; a hull is solid to the narrowphase, so it is solid here.
-    for (auto entity : registry.view<ConvexHullColliderComponent>()) {
+    for (auto entity : walk(registry.view<ConvexHullColliderComponent>())) {
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent,
                             HeightfieldColliderComponent>(entity)) {
             continue;
@@ -546,7 +551,7 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
     // the cache for as long as the query runs.
     HeightfieldCache::For(registry).Trim();
 
-    for (auto entity : registry.view<HeightfieldColliderComponent>()) {
+    for (auto entity : walk(registry.view<HeightfieldColliderComponent>())) {
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent,
                             SphereColliderComponent>(entity)) continue;
         if (inactive(entity)) continue;
@@ -597,7 +602,7 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
 
     // Tile maps last (S35), as the solver gathers them: an entity with any other collider is that and not a map. The bounds are the grid the narrowphase works in (the
     // world box of the uniform-scale frame), which IS a superset of what a query asks about, so the walks may reject on them, unlike terrain's.
-    for (auto entity : registry.view<TilemapColliderComponent>()) {
+    for (auto entity : walk(registry.view<TilemapColliderComponent>())) {
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
                             HeightfieldColliderComponent>(entity)) continue;
         if (inactive(entity)) continue;
@@ -645,7 +650,7 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
     // Triangle meshes last (HP11), as the solver gathers them.
     auto meshes = registry.view<MeshColliderComponent>();
     if (!meshes.empty()) MeshColliderCache::For(registry).Trim();
-    for (auto entity : meshes) {
+    for (auto entity : walk(meshes)) {
         MeshColliderCache& cache = MeshColliderCache::For(registry);
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
                             HeightfieldColliderComponent, TilemapColliderComponent>(entity)) continue;
@@ -681,7 +686,7 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
     }
 
     // Compound colliders last (HP12), as the solver gathers them: one shape per part, in the order of the parts. No memo: its slot is one per entity.
-    for (auto entity : registry.view<CompoundColliderComponent>()) {
+    for (auto entity : walk(registry.view<CompoundColliderComponent>())) {
         if (!CompoundCollider::Active(registry, entity) || inactive(entity)) continue;
         const auto* transform = registry.try_get<TransformComponent>(entity);
         if (!transform) continue;

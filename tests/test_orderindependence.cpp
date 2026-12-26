@@ -1107,6 +1107,24 @@ void testEachColliderKindIsGatheredByStableId() {
     }
 }
 
+void testEachQueryWalkIsByStableId() {
+    const std::vector<uint64_t> expected = idsUpTo(kStatics);
+    for (const Kind kind : kKinds) {
+        const std::string name = kKindNames[static_cast<std::size_t>(kind)];
+        for (const History history : {History::Natural, History::Shuffled, History::Churned}) {
+            const Seen seen = probeKind(kind, history, kQueriesOnly);
+            CHECK_MSG(seen.overlap == expected, name + ": OverlapSphere listed " + listed(seen.overlap));
+            CHECK_MSG(seen.rayAll == expected, name + ": RaycastAll listed " + listed(seen.rayAll));
+            CHECK_MSG(seen.cast == expected, name + ": ShapeCastAll listed " + listed(seen.cast));
+            CHECK_MSG(seen.ray == 1u, name + ": a tie went to " + std::to_string(seen.ray));
+        }
+    }
+    // The control: with the switch off the walk is the view's, and the natural history lists the newest first.
+    const Seen off = probeKind(Kind::Box, History::Natural, {});
+    CHECK(off.overlap != expected);
+    CHECK(off.ray != 1u);
+}
+
 // Joints of one solveOrder solve in the order they are walked. The same two joints solved in id order by solveOrder instead are the oracle.
 std::vector<glm::vec3> hubRun(History history, bool canonical, bool ordered) {
     Scenario scenario;
@@ -1196,6 +1214,7 @@ static void runTests() {
     testNoSwitchIsTheEngineAsItWas();
     testAHistoryIsSeenWithoutTheSwitches();
     testEachColliderKindIsGatheredByStableId();
+    testEachQueryWalkIsByStableId();
     testJointsOfOneSolveOrderSolveByStableId();
     testTheWakingPassWalksByStableId();
 }

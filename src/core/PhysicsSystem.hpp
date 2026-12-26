@@ -463,7 +463,8 @@ public:
     // the solver's own walk (boxes, capsules, spheres, hulls, then terrain; an entity with
     // several colliders once, as the solver gathers it), which is deterministic for a given
     // registry history and is not history-independent: two registries that reached the same
-    // scene by different creation orders can order a TIE differently. Distances never are.
+    // scene by different creation orders can order a TIE differently, unless the scene sets
+    // PhysicsSettings::canonicalOrder (HS18), which walks each kind by stable id. Distances never are.
     // includeTriggers adds trigger volumes, flagged in RayHit::isTrigger; hitFromInside =
     // false drops an enclosing solid. With approximateShapes the shapes are the old ones and
     // the ordering and the one-hit-per-entity rule are these.
