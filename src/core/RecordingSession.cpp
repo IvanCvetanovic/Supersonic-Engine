@@ -108,6 +108,8 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
                                                                     : kDefaultGameTick;
 
         m_input = std::make_unique<RecordingInputProvider>(*m_recording);
+        m_recorded = nullptr;
+        m_countedTicks = 0;
         m_recordLimit = m_askedRecordLimit == 0 || m_askedRecordLimit > InputRecording::kMaxTicks ? InputRecording::kMaxTicks : m_askedRecordLimit;
         m_widgetLevels = 0;
         m_recordingClosed = false;
@@ -301,13 +303,23 @@ bool RecordingSession::ReplayExhausted(uint64_t tick) const {
 // The recording's limits, looked at before a tick is taken: the ticks it keeps, and the widget levels as the reader counts them (one per widget per tick, which is what the
 // provider is about to capture). At either it takes no more and the run is handed to the devices; what is kept is written by Finish.
 bool RecordingSession::closeRecordingAtItsLimit(const entt::registry& registry) {
-    const uint64_t widgets = registry.view<const UIToggleComponent>().size() + registry.view<const UISliderComponent>().size();
+    // A tick a provider refused is asked again (SetRecordableInputProvider): its widgets are counted once.
+    const uint64_t widgets = m_recording->ticks.size() < m_countedTicks
+                                 ? 0
+                                 : registry.view<const UIToggleComponent>().size() + registry.view<const UISliderComponent>().size();
     if (m_recording->ticks.size() < m_recordLimit && m_widgetLevels + widgets <= m_maxWidgetLevels) {
         m_widgetLevels += widgets;
+        m_countedTicks = m_recording->ticks.size() + 1;
         return false;
     }
     m_recordingClosed = true;
-    m_input = std::make_unique<LiveInputProvider>();
+    // A run fed by a provider goes on being fed by it; a captured one goes on reading the devices.
+    if (m_recorded != nullptr) {
+        m_input = m_recorded->Release();
+        m_recorded = nullptr;
+    } else {
+        m_input = std::make_unique<LiveInputProvider>();
+    }
     // No checkpoint at the end of what is kept: one taken here, at the top of a tick, would be compared after a replay's last frame, which is not the same moment
     // (a drawn pose, contacts not yet cleared). The periodic checkpoints before it are what a replay holds the file to. The data the run had read by now is the file's.
     if (const DataAssetRegistry* data = DataAssetRegistry::Find(registry)) {
@@ -394,6 +406,21 @@ bool RecordingSession::SetInputProvider(std::unique_ptr<TickInputProvider> provi
     // A recording and a replay own theirs: the file one writes and the file the other reads are what their provider captured and fed.
     if (!provider || m_recording || m_replay) return false;
     m_input = std::move(provider);
+    m_providerInstalled = true;
+    return true;
+}
+
+bool RecordingSession::SetRecordableInputProvider(std::unique_ptr<TickInputProvider> provider) {
+    if (!provider || m_replay) return false;
+    if (!m_recording) return SetInputProvider(std::move(provider));
+    if (!provider->Recordable()) return false;
+    if (m_recordingClosed) {
+        m_input = std::move(provider);
+    } else {
+        auto recorded = std::make_unique<RecordedInputProvider>(*m_recording, std::move(provider));
+        m_recorded = recorded.get();
+        m_input = std::move(recorded);
+    }
     m_providerInstalled = true;
     return true;
 }

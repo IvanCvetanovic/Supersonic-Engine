@@ -82,6 +82,7 @@ bool QueuedInputProvider::BeginTick(entt::registry& registry, uint64_t runTick) 
         return false;
     }
     FeedTick(registry, found->second);
+    m_last = std::move(found->second);   // the entry goes with the floor below
     ++m_handed;
     // The tick has run, and nothing at or below it can be handed again, so nothing there is kept: a queue that is behind the run holds only what it can still use.
     AdvanceFloor(runTick == UINT64_MAX ? runTick : runTick + 1);
@@ -95,6 +96,31 @@ void QueuedInputProvider::AdvanceFloor(uint64_t floor) {
 
 const char* QueuedInputProvider::Kind() const {
     return "queued";
+}
+
+RecordedInputProvider::RecordedInputProvider(InputRecording& recording, std::unique_ptr<TickInputProvider> inner)
+    : m_recording(recording), m_inner(std::move(inner)), m_kind(std::string("recording ") + m_inner->Kind()) {
+    for (const Input::TickInput& tick : m_recording.ticks) {
+        for (const auto& [name, value] : tick.axes) m_axes.insert(name);
+    }
+}
+
+bool RecordedInputProvider::BeginTick(entt::registry& registry, uint64_t runTick) {
+    if (!m_inner->BeginTick(registry, runTick)) {
+        // RecordingSession::Step takes a checkpoint before it asks; this one is of a tick that did not run.
+        if (!m_recording.checkpoints.empty() && m_recording.checkpoints.back().tick == runTick) m_recording.checkpoints.pop_back();
+        return false;
+    }
+    const Input::TickInput* const handed = m_inner->LastHanded();
+    Input::TickInput written = handed != nullptr ? *handed : Input::TickInput{};
+    std::set<std::string> named;
+    for (const auto& [name, value] : written.axes) named.insert(name);
+    for (const std::string& name : m_axes) {
+        if (named.count(name) == 0) written.axes.emplace_back(name, 0.0f);
+    }
+    m_axes.insert(named.begin(), named.end());
+    m_recording.ticks.push_back(std::move(written));
+    return true;
 }
 
 } // namespace Supersonic

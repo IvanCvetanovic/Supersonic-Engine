@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A networked (lockstep) run can be recorded to a replay (S26)    the commit that carries this entry, 26 December 2026
+Level:      Additive: a game that wants it calls another function.
+Changed:    `RecordingSession::SetRecordableInputProvider` (new) puts a queue in as `SetInputProvider` does, and on a session that is RECORDING it wraps it in `RecordedInputProvider` (`core/TickInputProvider.hpp`), which writes down the `TickInput` the queue fed for each tick; the file replays with no network. `TickInputProvider` gains two virtuals with defaults, `Recordable()` (false) and `LastHanded()` (null); `QueuedInputProvider` answers both. An axis the file has named and a fed tick does not is written as 0, and a tick the queue refused leaves no tick and no checkpoint. A recording at its limit goes on with the queue. `tests/net_peer_host.cpp` uses the new call.
+Affects:    Nothing that calls `SetInputProvider`: it still refuses a recording.
+To do:      A networked game that runs with `--record` installs its queue with `SetRecordableInputProvider`, and in a `--replay` run (where it answers false) starts no network session. A turn session (`TurnSession::Provider`) is not recordable this way: its orders travel beside the input, and its command log is its replay.
+Fallout:    none: no file of a run that is not networked changed, and the pinned checkpoints are what they were.
+Migrator:   none.
+Switch:     the call.
+Verified:   `test_replay`, `test_netproof` (one peer of a run over a bad link records, and a lone host replaying the file has that peer's hash at every tick), `test_simdriver`, `test_turnsession`, `tools/verify-net-udp.sh`, `tools/verify-replay.sh --headless` (MainScene, TimeStutter). No game suite run; no second machine.
+
 ### `SceneManager::Prepare` bakes the next level's sky and probe ahead (S21, X4)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour for a game that calls `Prepare` on a scene with an HDRI or a probe; Compile (additive).
 Changed:    `Prepare` now also asks for the two cubemaps of the scene's `hdriPath` and of the first reflection probe that is on and names a file (`EnvironmentBake::kProbeSlots`), baked in a job by the new `PrefetchKind::Environment` (`AssetPrefetch::RequestEnvironment`, `TakeEnvironment`, `EnvironmentKey`, `SetEnvironmentCacheFolder`; `PrefetchDecoders::environment`; `EnvironmentBake::kProbeSizes`). The renderer adopts a finished bake instead of making one, in both loading modes; in background mode a request waits for a bake still running rather than starting a second. `PrepareProgress` counts the bakes, so `IsPrepared` answers true once they are over too; the swap does not wait for them. The app gives the cache the renderer's `cache/ibl` folder.

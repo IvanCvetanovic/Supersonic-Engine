@@ -120,6 +120,10 @@ public:
     // recording or replaying (those two own their provider and the file it reads or writes) and for a null provider. The other order is refused too: SetUp, asked to record or to replay on a
     // session that was handed a provider, logs an error and returns false, and keeps the provider (one that asks for neither is a plain run and touches nothing).
     bool SetInputProvider(std::unique_ptr<TickInputProvider> provider);
+    // The same for a game whose networked run may also be recorded (--record). A plain run is SetInputProvider. A recording takes a provider that says Recordable (the queue does) and
+    // writes down what it hands each tick (RecordedInputProvider), so the file replays with no network; false, and the recording keeps its own, for one that does not. A replay refuses.
+    // A recording that has reached its limit takes the provider as a plain run does.
+    bool SetRecordableInputProvider(std::unique_ptr<TickInputProvider> provider);
     const char* InputKind() const;
 
     bool Recording() const { return m_recording != nullptr; }
@@ -161,12 +165,16 @@ private:
     uint64_t m_recordLimit{InputRecording::kMaxTicks};
     uint64_t m_maxWidgetLevels{InputRecording::kMaxWidgetLevels};
     uint64_t m_widgetLevels{0};
+    // One past the last recorded tick whose widgets m_widgetLevels holds.
+    size_t m_countedTicks{0};
     bool m_recordingClosed{false};
     // True when the recording has just stopped at one of its limits (or counts the tick about to be taken and returns false).
     bool closeRecordingAtItsLimit(const entt::registry& registry);
     bool save(const std::string& recordPath) const;
     // Who hands each tick its input. Live until SetUp makes a recording or a replay, or SetInputProvider installs another. The two files above are borrowed by theirs.
     std::unique_ptr<TickInputProvider> m_input{std::make_unique<LiveInputProvider>()};
+    // m_input, when it is a provider being recorded: what the limit unwraps.
+    RecordedInputProvider* m_recorded{nullptr};
     // SetInputProvider put one in, which a later SetUp to record or replay would silently replace.
     bool m_providerInstalled{false};
 

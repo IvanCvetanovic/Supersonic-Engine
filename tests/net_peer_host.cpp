@@ -194,7 +194,8 @@ private:
 void attachPeer(PeerState& s, SimulationHost& host) {
     auto queue = std::make_unique<QueuedInputProvider>();
     QueuedInputProvider* const sink = queue.get();
-    if (!host.Session().SetInputProvider(std::move(queue))) throw std::runtime_error("the host would not take a queue for its input");
+    // The recordable form, so that a game that copies this can run with --record; a plain run is the same either way. (A --replay run answers false, and starts no session.)
+    if (!host.Session().SetRecordableInputProvider(std::move(queue))) throw std::runtime_error("the host would not take a queue for its input");
 
     const uint64_t timeout = s.timeoutMicros;
     HandshakeConfig config;
