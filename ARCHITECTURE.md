@@ -3829,7 +3829,7 @@ Nothing showed what the solver was colliding with. A crate that would not fall, 
 never fired were all "the physics is wrong", and the shape, and where it was, had to be inferred from motion. `core/DebugDraw`
 draws it, into the world-space shape buffer (`core/WorldShapes.hpp`) once a frame, just before the renderer consumes it.
 
-**Opt-in, and nowhere the simulation can see.** `--debug-draw colliders,joints,contacts,hitboxes|all` (the fourth is HP7's hit zones, 8m), a `DebugDrawSettings` object in the
+**Opt-in, and nowhere the simulation can see.** `--debug-draw colliders,joints,contacts,hitboxes,ai|all` (the fourth is HP7's hit zones, 8m; the fifth the unit AI's agents, 12j), a `DebugDrawSettings` object in the
 registry's context (the editor's View > Debug Draw menu is bound to it), and nothing else: it is not a component, not a
 `RenderSettings` field (written into scenes: a scene must not be able to ship with debug lines on) and not a `PhysicsSettings`
 field (read by `StateHash`: the hash must not see a view option). The context survives a scene load. The emitter only READS the
@@ -6983,7 +6983,21 @@ The determinism rule is the grid's: integers once past the heightfield read, no 
 
 **State.** The tick, the command count and, per agent, its brain, period, due tick, state, node statuses, memos and blackboard. `Encode`/`Decode` (version 1, strict, atomic; a brain is matched by name and fingerprint, so a changed file refuses the checkpoint) feed the runtime checkpoint and, field by field, the state hash, through `Publish(registry, name, &world)` and `AiWorld::RegisterContributor(name)`. Brains, settings and the leaf registry are not state: the game loads them the same way every run. A gameplay save and a scene carry no AI, and a game that replaces its scene calls `Clear`. Loading a brain again restarts its agents and keeps the blackboard values whose key name and type are unchanged.
 
-**Not in it.** Perception, utility scoring, planning, a visual editor, leaves from the plugin or script ABI, halt callbacks, any-state transitions, shared sub-trees, a component, and a debugger (HS9).
+**Not in it.** Perception, utility scoring, planning, a visual editor, leaves from the plugin or script ABI, halt callbacks, any-state transitions, shared sub-trees and a component. The debugger is 12j.
+
+### 12j. Seeing what an agent is thinking: the trace, the overlay and the panel (HS9)
+
+`core/AiTrace.hpp`, `core/AiDebug.hpp`, `editor/AiDebugPanel.hpp`. Everything here reads; none of it is state.
+
+**The trace.** `AiWorld::Trace().Watch(id, thinks)` keeps a ring of the agent's last thinks (240 unless said), one record a think: the AI world's tick and the run tick (so that a line names a tick of a replay: after `run` ticks the world is the one that think left), the answer, the state, and in order what happened: a tree node asked with its answer, a running child a reactive composite abandoned, a transition taken, refused or too early, a state's enter, update and exit; then the blackboard values set by the game since the last kept think and written by this one; then the commands issued. The world writes the record into one scratch buffer as it thinks and swaps it into the ring, so a full ring allocates nothing and no pointer into a ring is held while a leaf runs. With nothing watched a think costs one branch and allocates nothing. `Clear` and a successful `Decode` empty the histories and keep the watches; loading a brain again empties its agents' histories, whose node numbers meant the old file. Nothing of it is in `Encode`, the state hash or a checkpoint, and no leaf can read it.
+
+**As text.** `AiDebug::Describe` is one agent now (its tree with each node's answer, or its states with the current one marked, and its blackboard). `AiDebug::Dump` is every watched agent's history, for a bug report, and `WriteDump` writes it whole or not at all (`core/AtomicFile`) and says so in the log under `Ai`. There is no launch option: a game or the panel writes it.
+
+**In the world.** `DebugDrawSettings::ai` (`--debug-draw ai`, View > Debug Draw > AI agents) makes `DebugDraw::Emit` call `AiDebug::Emit`: for each watched agent of every published world, or every agent when none is watched, a cross; a `NavAgentComponent`'s way to where it is going and a ring there; a line to every entity a blackboard `Id` names and a cross at every `Vec3` changed from its default; its velocity and, with the game's `CrowdStore` given, the velocity it wanted before the crowd changed it; and a perception cone when the brain has a `Float` key `perception.range` (a whole angle in `perception.angle`, else a circle), aimed along its heading. `AiDebug::Settings` in the registry's context picks the plane (XZ unless said), the key names, the crowd and the sizes. Watched agents also get a label over the picture (`AiDebug::CollectLabels`, drawn with ImGui): a list of points and strings, not `UITextComponent` entities, which would be in the state hash. A world that is not published (`AiWorld::Publish`) is not drawn.
+
+**The panel** (Window > AI Debugger) lists the published worlds and their agents with a "trace" box each, shows the chosen agent's `Describe` and last thinks, follows the hierarchy's selection, and writes the dump. It changes only what is traced.
+
+`test_aidebug` holds the records against hand-written traces, the text, the lines, the labels, the panel on a headless ImGui frame, and that a run with all of it on has the state hash and the AI bytes of one with it off, a recording replaying while watched, with controls: one changed value and a label made as an entity both move the hash.
 
 ## Logging and assertions
 
