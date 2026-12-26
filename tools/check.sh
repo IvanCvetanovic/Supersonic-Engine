@@ -52,6 +52,7 @@
 #                                 and the app's background loading of environments (S21 A2: tools/verify-background-environment.sh: a watched run keeps what it
 #                                 baked and the next reads it from the cache, a reproducible one keeps nothing, with controls)
 #                                 and the animation budget's picture (HS14: tools/verify-anim-budget.sh: shared, threaded and held poses draw what no budget draws, quantised ones do not)
+#                                 and a picture from the editor is of the scene (tools/verify-capture-scene.sh: the half-way self-check rewrites no material in a run that takes one)
 #   tools/check.sh package        the engine's own project packaged by `SupersonicEngine --package` in a scratch copy (S33, tools/verify-package.sh): refusals that write
 #                                 nothing, one JSON line whose file count is the manifest's, licenses/ there, two packages byte for byte equal, the packaged game run
 #                                 from an empty folder (NOT CHECKED without a display, a FAILURE under SUPERSONIC_REQUIRE_DISPLAY=1), with controls that must fail
@@ -881,6 +882,16 @@ check_frames() {
     build_release_tree
     have_a_display "frames" || return 0
     bash tools/verify-frames.sh --exe "$BUILD_ROOT/release/SupersonicEngine"
+    # And a picture from the editor is of the scene as it is: the --frames self-check rewrites materials half way through, and must leave them alone in a run that takes a
+    # picture (one cube was drawn cream and two objects translucent in every such capture). It still rewrites them in a run that takes none, which is what validates them.
+    local captured=0
+    bash tools/verify-capture-scene.sh --exe "$BUILD_ROOT/release/SupersonicEngine" || captured=$?
+    case "$captured" in
+        0)  ;;
+        77) echo "frames: a picture from the editor is NOT CHECKED (above). This is not a pass."
+            if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
+        *)  return "$captured" ;;
+    esac
     # Card S5: a switched-off subtree draws exactly what the scene without it draws, and (the control) the subtree switched on does not.
     bash tools/verify-activation.sh --exe "$BUILD_ROOT/release/SupersonicEngine"
     # And a start that cannot succeed must exit with its error, not hang: it needs the same display.

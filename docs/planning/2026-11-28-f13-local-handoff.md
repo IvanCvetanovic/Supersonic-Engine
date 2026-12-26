@@ -193,10 +193,11 @@ not there. Since `9c144d2` the tool captures as a game, the six `Decoy` cubes ar
 class of finding about the editor's capture is out of the baselines. (`probe_box`'s decoy had also been drawn over the
 outside metal sphere, because the camera looks along it; it is gone with the rest.)
 
-**What this does not settle, and is not F13's:** *why* the editor's viewport does it (one drawable's per-instance
-record read wrongly after the first resize is a hypothesis, nothing was read from the GPU); whether it happens in the
-editor on a real GPU; and whether a game that resizes its window shows it (a hidden capture never resizes, so none of
-the above says). Those are the owner's to take on or leave; the fixtures no longer depend on the answer.
+**Settled on 26 December 2026** (it was left open here: why the editor's viewport did it, whether a real GPU does, and whether a game that resizes can):
+it was none of the viewport, the resize or the driver. A `--frames` run that is not a packaged game checks itself at frame N/2, and that check made two
+materials half transparent and one emissive (the cream cube); the blended objects cast no shadow and the grid is drawn over them. A short run's half-way frame
+is where the viewport first resizes (frame 2 of 4), which is why it read as the resize. A run that takes a picture now leaves the materials alone (`tools/verify-capture-scene.sh`), and a
+game never did the rewrite.
 
 ## The expectations, written down first
 
@@ -297,18 +298,18 @@ model (`skinned_caster`); a pool of light on normal-mapped tiles (`light2d_sprit
 with a pale highlight (`light2d_standup_gloss`); overlapping Alpha, Additive and Premultiplied quads on a flat blue
 background (`sprites_displayencoded`). **There is no decoy cube any more, and no object should be cream or translucent**
 (the `spot_shadow` sphere has a shadow ring, the pillar and cube have theirs; no grid shows through anything): a person
-finding one is looking at a finding about the engine or the GPU, not the capture path. **The question the first pass left
-open, for the laptop's GPU:** is the editor's viewport capture wrong there as well? Run the editor capture of
-`spot_shadow` once and look at it beside the game picture (the editor path is the engine run with no `game.manifest` beside
+finding one is looking at a finding about the engine or the GPU, not the capture path. **The editor capture, once.** Run the editor capture of
+`spot_shadow` and look at it beside the game picture (the editor path is the engine run with no `game.manifest` beside
 it, from the repository root, which the tool no longer does):
 
 ```powershell
 C:\path\to\build\Release\SupersonicEngine.exe --hidden --fixed-step --frames 12 --window 1280x720 --scene tests/fixtures/spot_shadow.scene --screenshot C:\fx\editor-view.png
 ```
 
-**Expect nothing in particular: that is the question.** On lavapipe that picture is 755x389 with a cream cube, a translucent
-pillar and the grid through everything, and the game picture is none of those. Report which of them the laptop shows. (It
-rewrites `imgui.ini` in the repository root: it is gitignored, move yours aside first if you want it back.)
+**Expect** (on an engine with `tools/verify-capture-scene.sh`): opaque objects, every shadow, and the editor's grid around them,
+755x389 on lavapipe. At the commits this handoff verifies the picture has a cream cube, translucent objects and the grid
+through them, which is the engine's own half-way self-check ("Settled on 26 December 2026" above), not a finding about
+the GPU. (It rewrites `imgui.ini` in the repository root: it is gitignored, move yours aside first if you want it back.)
 
 ### L6: the cross-GPU diff (needs both laptops' folders)
 
@@ -349,8 +350,8 @@ A line that is not `identical` here is a finding: the renderer is not repeatable
 ### L8: the record
 
 Write down: the machines (Rule 6); the Python version; the device line of each `record`; the sizes of the pictures;
-whether Release and Debug md5s matched on each GPU; the selftest counts; the cross-GPU lines of L6 verbatim; which of the
-editor viewport's artefacts (cream cube, translucent pillar, the grid through objects) L5 showed on each GPU; the commands you ran, verbatim, and which of them the machine rather than the code
+whether Release and Debug md5s matched on each GPU; the selftest counts; the cross-GPU lines of L6 verbatim; what the
+editor capture of L5 showed on each GPU; the commands you ran, verbatim, and which of them the machine rather than the code
 prevented.
 
 ## Owner decisions this document does not make
@@ -359,10 +360,8 @@ prevented.
   cloud's baseline gates nothing on a laptop until it records; that is intended.
 - **Commit fixture PNGs?** Default: no (md5s only: PNGs churn on every Mesa update and bloat the repository).
 - **Should `tools/check.sh fixtures` join the pre-push hook?** The card says no: it needs a second tree and several minutes (4 minutes 28 seconds measured, 4 minutes 3 seconds before the pictures were game-sized).
-- **The editor viewport's drawing.** One lit drawable cream, the others translucent with the grid through them, from the
-  viewport's first resize: an editor defect on lavapipe that the fixtures no longer touch (they capture as a game), found
-  because the first pass's baselines had it in them. Whether to investigate it, and whether a game that resizes its window
-  can show it, is the owner's; nothing in `src/` was touched.
+- **The editor viewport's drawing** (one lit drawable cream, the others translucent with the grid through them): closed, see
+  "Settled on 26 December 2026" above. It was the engine's self-check in a run that took a picture.
 - **The references moved capture path.** `AllPasses` and `MainScene` are now game pictures, so the 11 November md5s are
   history, not a standing comparison. Whether a gate on the editor's picture is wanted as well is the owner's (`verify-frames.sh`
   still captures the editor and compares two runs of one binary).

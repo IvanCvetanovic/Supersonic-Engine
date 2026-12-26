@@ -7383,10 +7383,9 @@ declines to claim:
   is even looked at, and a run in the validation tree must say its layers loaded.
 - The picture is a game's: the tool copies the engine beside a `game.manifest` and runs it
   as a packaged game, so a capture is the scene at exactly the window's size. The editor's
-  viewport panel is not a picture of the scene (its size follows the editor's layout and
-  `imgui.ini`, and on lavapipe it draws one lit drawable cream and the rest translucent
-  with the editor's grid through them), and a baseline of it would gate the editor's
-  layout as much as the renderer.
+  viewport panel is not: its size follows the editor's layout and `imgui.ini`, and the
+  editor draws its own grid into it, so a baseline of it would gate the editor's layout as
+  much as the renderer.
 - What it is for is `diff`: the same fixtures rendered by the engine before an edit and by
   the engine after it, on one machine. **The rule: every change that can move a pixel records
   the `tools/fixtures.py diff` of the old and the new build in its commit message** (identical

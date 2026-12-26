@@ -394,6 +394,11 @@ struct LaunchOptions {
     // from the frame that first asks, as it always did, and so does a --hidden capture; neither reads the disk cache of baked environments.
     bool loadsEnvironmentsInBackground() const { return !reproducible() && wantsPrefetch(); }
 
+    // Whether a --frames run rewrites materials half way through (SupersonicApp's mid-run self-check: two made half transparent, one emissive), so that the
+    // blended and bright passes are drawn under validation whatever the scene holds. A run that was asked for a picture does not: the picture is of the
+    // scene as it is. (A packaged game's run never does, whatever this says: the app asks the manifest first.)
+    bool restylesMaterialsForSelfCheck() const { return maxFrames != 0 && screenshotPath.empty() && screenshotUiPath.empty(); }
+
     static LaunchOptions Parse(int argc, const char* const* argv);
     static const char* Usage();
 };
