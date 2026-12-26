@@ -9,6 +9,7 @@
 #include "core/CameraRig3D.hpp"
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
+#include "core/EcsUtils.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Input.hpp"
 #include "core/PathFollowerSystem.hpp"
@@ -26,17 +27,6 @@ constexpr float kHalfPi = 1.5707963267948966f;
 bool finite(float v) { return std::isfinite(v); }
 bool finite(const glm::vec3& v) { return finite(v.x) && finite(v.y) && finite(v.z); }
 bool finite(const CameraRigPose& p) { return finite(p.position) && finite(p.yaw) && finite(p.pitch) && finite(p.fov) && finite(p.orthoHeight); }
-
-entt::entity primaryCamera(const entt::registry& registry) {
-    entt::entity fallback = entt::null;
-    const bool anyInactive = Activation::Any(registry);
-    for (const entt::entity entity : registry.view<const CameraComponent>()) {
-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
-        if (registry.get<CameraComponent>(entity).isPrimary) return entity;
-        if (fallback == entt::null) fallback = entity;
-    }
-    return fallback;
-}
 
 // What the rig looks at: its `target` reference, else its own entity unless that is the camera it drives.
 entt::entity targetOf(const entt::registry& registry, entt::entity rigEntity, const CameraRig3DComponent& rig, entt::entity camera) {
@@ -616,7 +606,7 @@ entt::entity CameraRig3DSystem::CameraOf(const entt::registry& registry, entt::e
         return camera != entt::null && registry.all_of<CameraComponent>(camera) ? camera : entt::null;
     }
     if (registry.all_of<CameraComponent>(rig)) return rig;
-    return primaryCamera(registry);
+    return FindPrimaryCamera(registry);
 }
 
 entt::entity CameraRig3DSystem::LiveRig(const entt::registry& registry, entt::entity camera) {

@@ -269,6 +269,15 @@ struct TransformComponent {
 
 };
 
+// What a camera does to what is already in the frame before it draws (HP2). The camera the scene is drawn through (FindPrimaryCamera) ignores it. Any other active, enabled
+// camera whose mode is not Colour is drawn OVER the main one (core/CameraViews.hpp): DepthOnly clears the depth first, so that what it draws is never cut off by the world
+// (a weapon in first person); None keeps it, so that it depth-tests against the world. A camera left at Colour is not drawn: it is a camera the scene may switch to.
+enum class CameraClearMode : uint8_t { Colour = 0, DepthOnly = 1, None = 2 };
+
+// Which layers a camera draws, and which layers a renderable is on (HP2): bit sets, 32 of them, with no names. A renderable is drawn by a camera when the two share a bit.
+inline constexpr uint32_t kAllRenderLayers = 0xFFFFFFFFu;
+inline constexpr uint32_t kDefaultRenderLayer = 1u;
+
 struct CameraComponent {
     // Which projection this camera builds.
     //
@@ -322,6 +331,16 @@ struct CameraComponent {
     // and a silent change to that would be a worse bug than the one being fixed.
     // A game turns it off in the inspector and the scene carries the answer.
     bool flyControlsEnabled{true};
+
+    // HP2. All four default to what every camera did before they existed.
+    //
+    // A disabled camera is not the main camera and is not drawn over it, as though it were not there (it is still an entity: a script or a game turns it on again).
+    bool enabled{true};
+    // Among primary cameras the highest is the main one (a tie keeps the order it always had); overlay cameras are drawn lowest first.
+    int32_t priority{0};
+    // The layers this camera draws (RenderableComponent::renderLayers).
+    uint32_t renderLayerMask{kAllRenderLayers};
+    CameraClearMode clearMode{CameraClearMode::Colour};
 
     glm::mat4 getViewMatrix() const {
         return glm::lookAt(position, position + front, up);
@@ -1374,6 +1393,10 @@ struct RenderableComponent {
     // Added to the origin's y before the comparison, in world units. A sprite's
     // origin is the centre of its quad; the line it stands on is below it.
     float ySortOffset{0.0f};
+
+    // HP2: the layers this is on, a bit set. Bit 0 by default, which every camera's default mask draws. A camera whose mask shares no bit with it does not draw it;
+    // the shadow it casts is not filtered (castsShadow is the switch for that).
+    uint32_t renderLayers{kDefaultRenderLayer};
 };
 
 // The entity's NAME, and the only one it has: a display string the hierarchy panel draws and a

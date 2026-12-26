@@ -452,7 +452,15 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             << (camera->flyControlsEnabled ? "true" : "false") << ",\n";
         // aspect is not persisted: it is recomputed from the viewport panel
         // every frame, so a stored value would be wrong on any other layout.
-        out << indent << "  \"IsPrimary\": " << (camera->isPrimary ? "true" : "false") << "\n";
+        out << indent << "  \"IsPrimary\": " << (camera->isPrimary ? "true" : "false");
+        // HP2: each written only when it is not the default, so a camera that sets none of them is the object it always was, byte for byte.
+        if (!camera->enabled) out << ",\n" << indent << "  \"Enabled\": false";
+        if (camera->priority != 0) out << ",\n" << indent << "  \"Priority\": " << camera->priority;
+        if (camera->renderLayerMask != kAllRenderLayers) out << ",\n" << indent << "  \"RenderLayerMask\": " << camera->renderLayerMask;
+        if (camera->clearMode != CameraClearMode::Colour) {
+            out << ",\n" << indent << "  \"ClearMode\": \"" << (camera->clearMode == CameraClearMode::DepthOnly ? "DepthOnly" : "None") << "\"";
+        }
+        out << "\n";
         out << indent << "},\n";
     }
 
@@ -1572,6 +1580,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (renderable->sortLayer != 0) out << ", \"SortLayer\": " << renderable->sortLayer;
         if (renderable->ySort) out << ", \"YSort\": true";
         if (renderable->ySortOffset != 0.0f) out << ", \"YSortOffset\": " << jsonSafe(renderable->ySortOffset, "RenderableComponent.ySortOffset");
+        if (renderable->renderLayers != kDefaultRenderLayer) out << ", \"RenderLayers\": " << renderable->renderLayers;
         out << " },\n";
     }
 
@@ -1779,6 +1788,13 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         // turn every camera in every existing scene to stone with no error
         // message anywhere.
         camera.flyControlsEnabled = c["FlyControls"].AsBool(true);
+
+        // HP2. Absent is the default, which is every scene written before these existed; a clear mode this build does not know is Colour, so it draws no overlay.
+        camera.enabled = c["Enabled"].AsBool(true);
+        camera.priority = asI32(c["Priority"].AsNumber(0.0));
+        camera.renderLayerMask = asU32(c["RenderLayerMask"].AsNumber(kAllRenderLayers));
+        const std::string clear = c["ClearMode"].AsString("Colour");
+        camera.clearMode = clear == "DepthOnly" ? CameraClearMode::DepthOnly : clear == "None" ? CameraClearMode::None : CameraClearMode::Colour;
         camera.updateCameraVectors();
     }
 
@@ -2866,6 +2882,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             renderable.ySort = node["Renderable"]["YSort"].AsBool(false);
             const float offset = node["Renderable"]["YSortOffset"].AsFloat(0.0f);
             renderable.ySortOffset = std::isfinite(offset) ? offset : 0.0f;
+            // HP2: a bit set, so asU32 (a negative number is the pattern of its bits, as for a collision mask).
+            renderable.renderLayers = asU32(node["Renderable"]["RenderLayers"].AsNumber(kDefaultRenderLayer));
         }
     }
 }

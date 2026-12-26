@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Cameras have `enabled`, `priority`, a layer mask and a clear mode; renderables have layers (HP2)    the commit that carries this entry, 26 December 2026
+Level:      Data, Behaviour
+Changed:    `CameraComponent` gets `enabled` (true), `priority` (0), `renderLayerMask` (all) and `clearMode` (`Colour`, `DepthOnly`, `None`; `Colour`); `RenderableComponent` gets `renderLayers` (bit 0). A scene writes `Enabled`, `Priority`, `RenderLayerMask`, `ClearMode` and `RenderLayers` only when they are not the default. `FindPrimaryCamera` (now taking a const registry) skips disabled cameras, takes the primary of the highest priority (of equal ones the same as before) and, with no primary, prefers a camera whose clear mode is `Colour`. The 3D camera rig uses the same function. `core/CameraViews.hpp` names the cameras drawn over the main one; nothing draws them yet and nothing filters by layer yet (the next entries).
+Affects:    A scene that uses none of the new keys is read and written byte for byte as before, and picks the camera it picked. A game that compares a serialised scene it wrote with a new value sees the new keys.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     leave the fields at their defaults.
+Verified:   `test_cameraviews`, `test_activation`, `test_serialize`, `test_undo`, the camera suites; no game run.
+
 ### The inspector has a Ragdoll section, and `Ragdoll::SaveGenerated` (HP8)    the commit that carries this entry, 25 December 2026
 Level:      Additive
 Changed:    The inspector lists a `RagdollComponent` (Add Component > Ragdoll): the definition path, a button that writes the generated definition beside the model (`<model>.ragdoll`, never over a file that is there) and the fields; an entity that is a ragdoll says so. `Ragdoll::SaveGenerated` is what the button calls.

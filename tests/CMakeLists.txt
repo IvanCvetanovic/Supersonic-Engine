@@ -840,3 +840,6 @@ add_engine_test(test_compound)
 # HP8: ragdolls and the cone-twist joint they are made of. The joint's arithmetic and solver, the definition made from a skeleton, the spawner
 # and its cap, the pose write-back and what carries it.
 add_engine_test(test_ragdoll)
+
+# HP2: a second camera view: which camera is the main one and which are drawn over it, the composed view, layers, the codec and undo, the camera list. What the views draw is test_gpupass's.
+add_engine_test(test_cameraviews)
