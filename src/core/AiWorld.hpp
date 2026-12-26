@@ -146,8 +146,8 @@ public:
 
     // ---- agents --------------------------------------------------------------------------------------------------------------------------
 
-    // The entity, as an agent of `brain`: it gets a stable id if it has none. `period` 0 is the brain's. An entity that already is an agent
-    // starts again. False for a dead entity, an unknown brain, or while updating.
+    // The entity, as an agent of `brain`: it gets a stable id if it has none. `period` 0 is the brain's, and follows the brain's when it is loaded again. An entity that
+    // already is an agent starts again. False for a dead entity, an unknown brain, or while updating.
     bool Add(entt::registry& registry, entt::entity entity, std::string_view brain, uint32_t period = 0);
     bool Remove(uint64_t id);
     bool Has(uint64_t id) const { return find(id) != nullptr; }
@@ -234,6 +234,7 @@ private:
         uint16_t brain{0};
         uint32_t slot{0};
         uint32_t period{1};
+        bool ownPeriod{false};  // added with a period of its own; else it is the brain's, and follows it when it is loaded again
         uint64_t due{0};        // 0: not waiting; else the tick it came due, plus 1
         uint64_t enteredAt{0};  // a state machine: the tick its state was entered
         uint16_t state{0};

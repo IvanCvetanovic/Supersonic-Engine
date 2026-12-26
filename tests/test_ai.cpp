@@ -1093,6 +1093,56 @@ void testABrainLoadedAgainStartsItsAgentsOverAndKeepsWhatItCan() {
     CHECK(g_thinks.size() == 1);
 }
 
+// A brain loaded again with another period: the agents that took the brain's take the new one, those given one of their own keep it (even the same number as the
+// brain's), and a checkpoint remembers which is which.
+void testABrainLoadedAgainTakesItsNewPeriod() {
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("record", recordThink));
+    const auto brain = [](int period) {
+        return "{\"Version\": 1, \"Period\": " + std::to_string(period) + ", \"Tree\": {\"Type\": \"Action\", \"Leaf\": \"record\"}}";
+    };
+    AiWorld world(leaves);
+    CHECK(loads(world, "a", brain(10)));
+    entt::registry registry;
+    const entt::entity theirs = makeUnit(registry);
+    const entt::entity own = makeUnit(registry);
+    const entt::entity same = makeUnit(registry);
+    CHECK(world.Add(registry, theirs, "a"));
+    CHECK(world.Add(registry, own, "a", 7));
+    CHECK(world.Add(registry, same, "a", 10));
+    const auto periods = [&](const AiWorld& w) {
+        std::vector<uint32_t> out;
+        for (const entt::entity e : {theirs, own, same}) {
+            AiAgentView view;
+            CHECK(w.Inspect(idOf(registry, e), view));
+            out.push_back(view.period);
+        }
+        return out;
+    };
+    const std::string saved = world.Encode();
+    CHECK(periods(world) == (std::vector<uint32_t>{10, 7, 10}));
+
+    CHECK(loads(world, "a", brain(1)));
+    CHECK(periods(world) == (std::vector<uint32_t>{1, 7, 10}));
+    g_thinks.clear();
+    for (int tick = 0; tick < 20; ++tick) world.Update(registry);
+    size_t mine = 0;
+    for (const Think& t : g_thinks) mine += t.self == idOf(registry, theirs) ? 1u : 0u;
+    CHECK_MSG(mine == 20, "the agent of the brain's period thought " + std::to_string(mine) + " times in 20 ticks");
+
+    // Restored from a checkpoint of the old period, then the brain loaded again: the same.
+    AiWorld restored(leaves);
+    CHECK(loads(restored, "a", brain(10)));
+    CHECK(restored.Decode(saved) && restored.Encode() == saved);
+    CHECK(loads(restored, "a", brain(1)));
+    CHECK(periods(restored) == (std::vector<uint32_t>{1, 7, 10}));
+
+    // Added again without a period it takes the brain's again, and follows it.
+    CHECK(world.Add(registry, own, "a"));
+    CHECK(loads(world, "a", brain(3)));
+    CHECK(periods(world) == (std::vector<uint32_t>{3, 3, 10}));
+}
+
 AiWorld* g_meddled = nullptr;
 entt::registry* g_meddledRegistry = nullptr;
 entt::entity g_bystander = entt::null;
@@ -1729,6 +1779,7 @@ static void runTests() {
     testALeafIssuesCommandsForItsOwnUnit();
     testALeafThatLeavesStopsItsBrainUntilItIsBack();
     testABrainLoadedAgainStartsItsAgentsOverAndKeepsWhatItCan();
+    testABrainLoadedAgainTakesItsNewPeriod();
     testTheWorldCannotBeChangedWhileItThinks();
     testTheBytesCarryEveryAgent();
     testBytesThatAreNotOursChangeNothing();

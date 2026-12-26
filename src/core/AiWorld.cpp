@@ -33,6 +33,8 @@ uint64_t asId(const AiCell& c) { return static_cast<uint64_t>(c[0]) | (static_ca
 glm::vec3 asVec3(const AiCell& c) { return glm::vec3(std::bit_cast<float>(c[0]), std::bit_cast<float>(c[1]), std::bit_cast<float>(c[2])); }
 
 constexpr uint8_t kBytesVersion = 1;
+// Set in an agent's encoded period when it was added with a period of its own, which a brain loaded again leaves alone.
+constexpr uint32_t kOwnPeriod = 0x80000000u;
 
 // The state's two readers: the bytes of a checkpoint and the state hash's named writes.
 struct BytesSink {
@@ -282,6 +284,7 @@ void AiWorld::replaceBrain(size_t index, Brain brain) {
                 fresh.values[agent.slot * fresh.keys.size() + k] = old.values[oldSlot * old.keys.size() + o];
             }
         }
+        if (!agent.ownPeriod) agent.period = fresh.data.period;
         start(agent);
         m_trace.Forget(agent.id);
     }
@@ -335,6 +338,7 @@ bool AiWorld::Add(entt::registry& registry, entt::entity entity, std::string_vie
     agent.id = id;
     agent.brain = static_cast<uint16_t>(index);
     agent.slot = takeSlot(chosen);
+    agent.ownPeriod = period != 0;
     agent.period = period != 0 ? period : chosen.data.period;
     start(agent);
     const auto at = std::lower_bound(m_agents.begin(), m_agents.end(), agent.id, [](const Agent& a, uint64_t wanted) { return a.id < wanted; });
@@ -664,7 +668,7 @@ void AiWorld::walk(Sink& sink) const {
         const Brain& brain = m_brains[agent.brain];
         sink.u64("agent.id", agent.id, agent.id);
         sink.u32("agent.brain", agent.id, place[agent.brain]);
-        sink.u32("agent.period", agent.id, agent.period);
+        sink.u32("agent.period", agent.id, agent.period | (agent.ownPeriod ? kOwnPeriod : 0u));
         sink.u64("agent.due", agent.id, agent.due);
         sink.u8("agent.status", agent.id, agent.status);
         sink.u8("agent.entered", agent.id, agent.entered ? 1 : 0);
@@ -724,7 +728,9 @@ bool AiWorld::Decode(const std::string& bytes) {
         Agent& agent = record.agent;
         agent.id = r.u64();
         const uint32_t place = r.u32();
-        agent.period = r.u32();
+        const uint32_t period = r.u32();
+        agent.ownPeriod = (period & kOwnPeriod) != 0;
+        agent.period = period & ~kOwnPeriod;
         agent.due = r.u64();
         agent.status = r.u8();
         const uint8_t entered = r.u8();
