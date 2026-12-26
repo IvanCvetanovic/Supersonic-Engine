@@ -26,6 +26,9 @@
 #include "core/Components.hpp"
 #include "core/HotReloadEngine.hpp"
 #include "core/Log.hpp"
+#include "core/PersistOnLoad.hpp"
+#include "core/SceneManager.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptPluginApi.h"
 #include "core/ScriptRegistry.hpp"
@@ -386,6 +389,96 @@ static void testASwappedPluginIsTheOneThatRunsAndTheScriptStateCrossesTheSwap() 
 
     for (int pass = 0; pass < 2; ++pass) ScriptEngine::Update(registry, 1.0f / 60.0f);
     CHECK_MSG(goneWarnings() == warnedBefore + 1, "the script the new build lacks is said to be missing once (" + std::to_string(goneWarnings() - warnedBefore) + " warnings)");
+}
+
+// The level a Switch loads: one entity running the swap script.
+static std::string swapLevelFile(const char* name) {
+    const std::string path = (scratch() / name).string();
+    entt::registry level;
+    const entt::entity fresh = level.create();
+    level.emplace<TagComponent>(fresh, "Fresh");
+    level.emplace<TransformComponent>(fresh);
+    level.emplace<ScriptComponent>(fresh).scriptName = "HotReloadSwapScript";
+    return SceneSerializer::Serialize(level, path).ok ? path : std::string{};
+}
+
+static entt::entity taggedEntity(const entt::registry& registry, const char* tag) {
+    for (const auto [entity, component] : registry.view<const TagComponent>().each()) {
+        if (component.tag == tag) return entity;
+    }
+    return entt::null;
+}
+
+static void testAReloadAndASwitchCarryAKeptScriptsStateAndBindTheNewLevelsScripts() {
+    // S19 with S30: a level changes as a Switch (the player stays) while the script plugin is hot reloaded. A script is looked up by name each pass and its state
+    // lives on the component, so a kept entity goes on with its count, and an entity the new level brought runs whatever build is loaded, in either order.
+    const std::string plugin = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_SWAP_A, "switch_trip_plugin.so");
+    const std::string next = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_SWAP_B, "switch_trip_next.so");
+    const std::string level = swapLevelFile("switch_level.scene");
+    CHECK_MSG(!plugin.empty() && !next.empty() && !level.empty(), "the test plugins and the level file were made");
+    if (plugin.empty() || next.empty() || level.empty()) return;
+
+    HotReloadEngine engine;
+    engine.WatchPlugin(plugin);
+    CHECK_MSG(engine.IsLoaded(), "the first build loads: " + engine.GetStatus());
+
+    entt::registry registry;
+    const entt::entity kept = registry.create();
+    registry.emplace<TagComponent>(kept, "Kept");
+    registry.emplace<TransformComponent>(kept);
+    registry.emplace<PersistOnLoadComponent>(kept);
+    registry.emplace<ScriptComponent>(kept).scriptName = "HotReloadSwapScript";
+    const entt::entity left = registry.create();
+    registry.emplace<TagComponent>(left, "Left");
+    registry.emplace<TransformComponent>(left);
+    registry.emplace<ScriptComponent>(left).scriptName = "HotReloadSwapScript";
+
+    const auto countOf = [&](entt::entity entity) { return registry.get<TransformComponent>(entity).position.x; };
+    const auto buildOf = [&](entt::entity entity) { return registry.get<TransformComponent>(entity).position.y; };
+    const auto pass = [&]() { ScriptEngine::Update(registry, 1.0f / 60.0f); };
+
+    pass();
+    pass();
+    CHECK_MSG(countOf(kept) == 2.0f && countOf(left) == 2.0f, "the premise: both count in the first level");
+
+    SceneManager scenes;
+    SerializationResult result;
+    const auto switchTo = [&](const char* when) {
+        scenes.RequestLoad(level, LoadMode::Switch);
+        CHECK_MSG(scenes.ApplyPending(registry, result) && result.ok, std::string("the Switch ") + when + " applies: " + result.message);
+    };
+
+    // The Switch, then the reload.
+    switchTo("before the reload");
+    CHECK_MSG(registry.valid(kept) && !registry.valid(left), "the kept entity stays and the other goes");
+    const entt::entity fresh = taggedEntity(registry, "Fresh");
+    CHECK_MSG(fresh != entt::null, "the new level's entity is there");
+    if (fresh == entt::null) return;
+    pass();
+    CHECK_MSG(countOf(kept) == 3.0f && buildOf(kept) == 1.0f, "the kept script goes on counting across the Switch");
+    CHECK_MSG(countOf(fresh) == 1.0f && buildOf(fresh) == 1.0f, "the new level's script starts at its own zero, in the loaded build");
+
+    std::error_code ec;
+    fs::copy_file(next, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test can overwrite the watched file");
+    fs::last_write_time(plugin, fs::file_time_type::clock::now() + std::chrono::seconds(30), ec);
+    for (int frame = 0; frame < 50 && engine.GetReloadCount() < 2; ++frame) engine.Poll();
+    CHECK_MSG(engine.GetReloadCount() == 2, "the changed file was loaded after the Switch: " + engine.GetStatus());
+
+    pass();
+    CHECK_MSG(countOf(kept) == 103.0f && buildOf(kept) == 2.0f, "the kept script runs the new build and keeps its three");
+    CHECK_MSG(countOf(fresh) == 101.0f && buildOf(fresh) == 2.0f, "and so does the new level's one, with its own one");
+
+    // The reload, then another Switch: what is kept goes on, and a level loaded after a reload binds to the build that is loaded.
+    switchTo("after the reload");
+    CHECK_MSG(registry.valid(kept) && !registry.valid(fresh), "the kept entity stays through a second Switch and the last level's entity goes");
+    const entt::entity second = taggedEntity(registry, "Fresh");
+    CHECK_MSG(second != entt::null, "the new level's entity is there again");
+    if (second == entt::null) return;
+    pass();
+    CHECK_MSG(countOf(kept) == 203.0f && buildOf(kept) == 2.0f, "the kept script still runs the new build");
+    CHECK_MSG(countOf(second) == 100.0f && buildOf(second) == 2.0f, "and the level loaded after the reload runs it from its own zero");
+    std::remove(level.c_str());
 }
 
 // PLUGIN IDENTITY (S30): every load says which file was opened by its bytes, so two machines, or a recording and its replay, can be held against each other.
@@ -860,6 +953,7 @@ static void runTests() {
     testAPluginWithoutAMinorOrWithANewerOneIsRefused();
     testAPluginOfThisVersionLoadsAndItsScriptSeesTheLayoutItWasBuiltWith();
     testASwappedPluginIsTheOneThatRunsAndTheScriptStateCrossesTheSwap();
+    testAReloadAndASwitchCarryAKeptScriptsStateAndBindTheNewLevelsScripts();
     testEveryLoadSaysWhichFileWasOpenedByItsBytes();
     testARefusedReloadLeavesTheRunningPluginAlone();
     testABrokenPluginIsTriedOnceAndNotEveryOtherFrame();
@@ -877,6 +971,6 @@ static void runTests() {
     testWatchingSweepsTheCopiesADeadProcessLeftAndNothingElse();
 }
 
-// The floor is the count (180, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
+// The floor is the count (197, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
 // of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_hotreload", 180)
+TEST_MAIN("test_hotreload", 197)

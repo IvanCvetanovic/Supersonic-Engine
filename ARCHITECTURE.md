@@ -1940,6 +1940,17 @@ booleans. GLFW delivers characters through a callback, so `InputPolling`
 accumulates them and drains them into `RawInputState` — after which they are an
 ordinary field a test fills in by hand, exactly like every other.
 
+**A press shorter than a frame, while a frame limit is in force.** `Poll` reads levels, so a key or mouse button that goes down and
+up again between two polls was never seen, and a limit (`SetFrameRateLimit`, `--max-fps`) makes the gap between polls long on
+purpose. `InputPolling` therefore also installs GLFW's key and mouse-button callbacks, which record presses only (`PressLatch`,
+`core/Input.hpp`), and while a limit is in force `Poll` marks what they recorded as down in that one snapshot: the next one shows
+it up, and it counts for the mouse's contact too. A key or button the last snapshot reported down is not marked again, so its
+release is not delayed; a second tap of it before that poll is not seen. The pointer's position is the one at the poll, and pads are read as they are. With
+no limit the record is emptied and not added (the first poll after a limit is turned off still adds it, since the app turns it off
+before it pumps the events of the last limited wait), so every recording made without a limit is what it was; a recording made
+with one holds what the ticks were handed. GLFW's sticky modes would remember such a press as well, but report every release one poll
+late, and ImGui's backend reads `glfwGetKey` inside its callbacks. The phones' backends deliver events and always reported it.
+
 `InputPolling::InstallCallbacks` runs **before** the renderer, because the
 renderer initialises ImGui's GLFW backend and that backend keeps whatever
 callback it displaces and calls it first. Installed before it, both get every
@@ -3211,7 +3222,19 @@ all**, so a body sliding on it keeps its horizontal speed indefinitely unless
 linear damping takes it, and it is not a collider, so it reports no contact, has
 no material, and no trigger or script ever hears about it. A rigid body with no
 collider is treated as a unit cube for this test, and at unit scale comes to rest
-with its origin half a unit above the plane.
+with its origin half a unit above the plane. So, by default, is a capsule, a hull, a
+static mesh, a terrain and a tile map: only a box and a sphere are measured as
+themselves, and their collider's `center` offset is not read here.
+
+**`PhysicsSettings::groundPlaneUsesShapes`** (scene key `GroundPlaneUsesShapes`, off)
+measures every collider as the solver collides it: the box, sphere and capsule with
+their `center` offset (a capsule's lower end less its radius), a hull and a static mesh
+at their lowest vertex, a terrain and a tile map at the lowest corner of their bounds,
+and, where an entity has several, the one the solver takes (`ColliderGeometry::KindOf`).
+A body with no collider, or one whose asset did not load, is still the unit cube; a
+compound is measured as before. It is a switch and not a fix in place because it moves
+every baseline with such a body on a plane: it is written to a scene only when on, and
+folded into the hash's `physics.switches` byte only when on.
 
 `PhysicsSystem::IsGrounded` asks the same setting before counting the plane as
 solid. The two live in different files (the clamp in `src/core/PhysicsSystem.cpp`'s
@@ -4814,7 +4837,7 @@ shape:
 | `SetPreferredRefreshRate(rate)` | opt-in, where the platform chooses the rate for the app: Android asks the activity for the display mode of that rate at the current resolution (`preferredDisplayModeId`) and, from API 30, sets the surface's frame rate, again on every new surface. The desktop takes it and does nothing (fullscreen's rate is its mode's) |
 | `SetCursorVisible(bool)` | the same request as `Input::SetCursorMode(CursorMode::Hidden)`, made through it — see §6b |
 | `SetPresentPreference(p)` | how frames reach the screen: `Auto` (today: Mailbox where the surface offers it, else FIFO), `Vsync`, `Adaptive`, `Uncapped`. The swapchain is rebuilt once, by the path a resize takes, and only when `p` differs from the preference it was built with; a request equal to what is in force costs nothing, so a settings row may ask every frame (alternating two every frame would rebuild every frame and draw none: the frame a rebuild happens in is not drawn) |
-| `SetFrameRateLimit(hz)` | 0 (none, the default) or 15 to 1000, else refused with an error and nothing latched. Held by a sleep at the END of the iteration (after `DrawFrame`, never inside a tick); ignored under `--fixed-step` except a command line's `--max-fps` |
+| `SetFrameRateLimit(hz)` | 0 (none, the default) or 15 to 1000, else refused with an error and nothing latched. Held by a sleep at the END of the iteration (after `DrawFrame`, never inside a tick); ignored under `--fixed-step` except a command line's `--max-fps`. While a limit is in force a press that falls between two polls is reported for one frame (6c) |
 | `RequestedPresentPreference()`, `FrameRateLimit()` | what a game asked for last (or the start's), as asked |
 | `PresentModeInForce()`, `PresentModesOffered()` | what the swapchain was built with and every mode the surface lists, empty until the app reports the first swapchain and reported again whenever it is rebuilt; for a menu that greys a row out |
 

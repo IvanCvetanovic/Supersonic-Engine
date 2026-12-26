@@ -1245,7 +1245,7 @@ static void testAFailedLoadIsForgottenWhenARunBeginsAndWhenItEnds() {
 // The card listed eight interactions and the closing commit's table of tests named none of them. Each case below holds one claim by BEHAVIOUR, through the
 // system that owns it, and each was shown to have teeth by a mutant of the code it reads (docs/planning/2026-12-19-s19-mutants/): they pass on the code as it
 // stands because the claims were true; they are here so that a change that makes one false fails something. The eighth, hot reload of `GameScripts` across a
-// Switch, is NOT held by any case: `test_hotreload` never loads a scene, and the claim is in the hand-off (L8) for a machine that can run it.
+// Switch, is not held here: `test_hotreload` holds the engine's half with its own two test plugins, and the hand-off (L8) holds the real `GameScripts`.
 
 namespace {
 

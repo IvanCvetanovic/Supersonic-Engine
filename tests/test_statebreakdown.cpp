@@ -668,6 +668,7 @@ std::vector<Mutation> mutations() {
     add("physics", {"physics.switches"}, [physics](World& w) { physics(w).sortedContactExits = true; });
     add("physics", {"physics.switches"}, [physics](World& w) { physics(w).canonicalOrder = true; });
     add("physics", {"physics.switches"}, [physics](World& w) { physics(w).canonicalScriptOrder = true; });
+    add("physics", {"physics.switches"}, [physics](World& w) { physics(w).groundPlaneUsesShapes = true; });
     // The ragdoll switch (HP8) changes what the solver computes, so it is part of what a tick is, though it is a game's setting and not the scene's.
     add("physics", {"physics.ragdollKeepsLimbsOut"}, [](World& w) { w.registry.ctx().emplace<RagdollSettings>().keepLimbsOutOfLevel = true; });
     const auto solver = [&](const std::string& field, std::function<void(SolverSettings&)> change) {

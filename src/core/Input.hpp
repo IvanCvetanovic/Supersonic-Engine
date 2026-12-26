@@ -199,6 +199,73 @@ struct RawInputState {
     int contactCount{0};
 };
 
+// KEYS AND BUTTONS THAT WENT DOWN BETWEEN TWO SNAPSHOTS.
+//
+// A snapshot holds the levels at the moment it is taken, so a press and release that both land
+// between two of them - a touchpad tap in a long frame - is no press at all. A frame-rate limit
+// (WindowControl::SetFrameRateLimit, --max-fps) makes the frames long on purpose. The polling
+// layer's callbacks record what went down here, and while a limit is in force it is added to the
+// snapshot: down for that one frame, up in the next, which is what the phones' backends do with
+// their events. The first snapshot after the limit goes off still adds it, its events being from
+// the last limited frame. Keys and mouse buttons only; a pad is read as it is.
+//
+// A record of presses only, and it adds nothing for a code the last snapshot reported down, so a
+// release is not delayed: a key let go, tapped and let go again between two polls reads up at the
+// second, and that tap is not seen as a press.
+struct PressLatch {
+    bool keys[Key::Last + 1]{};
+    bool mouseButtons[MouseButton::Count]{};
+    // What the last drained snapshot reported down.
+    bool reportedKeys[Key::Last + 1]{};
+    bool reportedMouseButtons[MouseButton::Count]{};
+    // Whether a frame limit is in force, and whether it went off since the last drain.
+    bool keeping{false};
+    bool owed{false};
+
+    // A code outside the range is ignored: GLFW reports a key it has no name for as -1.
+    void PressKey(int key) {
+        if (key >= 0 && key <= Key::Last) keys[key] = true;
+    }
+    void PressMouseButton(int button) {
+        if (button >= 0 && button < MouseButton::Count) mouseButtons[button] = true;
+    }
+
+    // A limit turned on or off. The app turns it off before it pumps the events, so what was pressed during the last limited
+    // frame's wait is recorded after this and the next drain still adds it.
+    void SetKeeping(bool keep) {
+        // What was recorded while nothing was reading it belongs to a frame that has gone.
+        if (keep && !keeping && !owed) Clear();
+        if (!keep && keeping) owed = true;
+        keeping = keep;
+    }
+
+    // Marks down in `state` whatever was recorded and was up in the last snapshot; takes nothing away from it.
+    void AddTo(RawInputState& state) const {
+        for (int key = 0; key <= Key::Last; ++key) {
+            state.keys[key] = state.keys[key] || (keys[key] && !reportedKeys[key]);
+        }
+        for (int button = 0; button < MouseButton::Count; ++button) {
+            state.mouseButtons[button] = state.mouseButtons[button] || (mouseButtons[button] && !reportedMouseButtons[button]);
+        }
+    }
+    // Forgets what was recorded, not what the last snapshot reported.
+    void Clear() {
+        for (bool& pressed : keys) pressed = false;
+        for (bool& pressed : mouseButtons) pressed = false;
+    }
+
+    // The end of one poll: the record is added to the snapshot if a limit wants it, and emptied either
+    // way, being of the time since the last poll and no longer. Here rather than in the poll, so that
+    // the order - added, then emptied - is one a suite can hold.
+    void Drain(RawInputState& state) {
+        if (keeping || owed) AddTo(state);
+        owed = false;
+        for (int key = 0; key <= Key::Last; ++key) reportedKeys[key] = state.keys[key];
+        for (int button = 0; button < MouseButton::Count; ++button) reportedMouseButtons[button] = state.mouseButtons[button];
+        Clear();
+    }
+};
+
 // What a contact is doing, which only a pair of frames can say.
 enum class ContactPhase {
     // Down this frame and not last. Its delta is zero - there is nothing to

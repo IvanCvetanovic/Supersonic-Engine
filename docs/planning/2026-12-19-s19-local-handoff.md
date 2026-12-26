@@ -71,7 +71,7 @@ What changes for the person verifying: **a Switch re-roots a kept entity at the 
 a re-root that cannot keep a shear logs one Warning (so a `[SceneSwitch] ... was sheared` line in a game's log is this, not a failure); the editor's second Play after a failed load starts with no failure on record (L9);
 the replay file's `load` line cannot say a path it could not read back; the id rule is "the counter is never put back", not "ids are not reissued". **The counts above moved:** `test_scenemanager` 307 to 531, `test_replay` 2638 to 2647,
 `test_simdriver` 2019 to 2060 with the plugin (2005 to 2046 with none beside the binary: the floor). **No pin, recording, corpus trace or checkpoint moved** (the replay pins and the corpus were run again at the pass's tip: see the card).
-The eighth claim of the card's interaction list, that `test_hotreload` holds hot reload across a Switch, was never true: it is L8 below.
+The eighth claim of the card's interaction list, that `test_hotreload` holds hot reload across a Switch, was not true when it was written: it is L8 below (which says what holds it now).
 
 ## What the cloud could not implement or test
 
@@ -198,7 +198,7 @@ a reason to change the code on the spot.
 
 ### L8: Hot reload of `GameScripts` across a Switch (Windows, and one laptop)
 
-The card said `test_hotreload` held this and it does not (that suite never loads a scene, and it ends Skipped as root on the cloud box). The claim is that the scripts of a KEPT entity are bound by name, as at any time, so a reload after a Switch (or across one) swaps their code and keeps their state.
+The card said `test_hotreload` held this and at the review pass it did not (that suite loaded no scene then; it ends Skipped as root on the cloud box). The claim is that the scripts of a KEPT entity are bound by name, as at any time, so a reload after a Switch (or across one) swaps their code and keeps their state. Since then `test_hotreload` holds it on Linux with its two test plugins (a Switch and a reload in either order), and no change to the engine was needed; this step stays for the real `GameScripts` on Windows.
 Copy `assets/scenes/LevelSwitchSwitch.scene` to a path of your own and add `"PersistOnLoad": true` to the entity that holds `LevelSwitchScript` (the conductor), so the plugin script is on a kept entity; open the copy in the editor and press Play. After the level change (about
 three quarters of a second), rebuild the plugin twice:
 

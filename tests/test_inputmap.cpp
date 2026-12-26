@@ -1513,6 +1513,8 @@ static void testARemovedNameLeavesNoEdgeInThePendingSetsOrTheTicksLatches() {
 }
 
 static void testTheControlsFileHasNoPlaceWhenTheGameHasNoUsableName() {
+    // SUPERSONIC_USER_DATA moves every player folder (S20), so a developer's own would answer for the platform's root below.
+    ::test::ScopedUnsetEnv ambient("SUPERSONIC_USER_DATA");
     // A title with nothing usable in it has no user-data folder, and "no place" is the empty path: a file called controls.inputmap in whatever folder the game was
     // started from is the answer this must never give.
     CHECK_MSG(ControlOverridesPath("").empty(), "no title, no place");
