@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-133%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-134%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -666,7 +666,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-133 suites, each a plain executable with no test framework behind it —
+134 suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -866,6 +866,7 @@ verified by a screenshot of geometry it never touched.
 | `test_selection` | Selection (HS11): the sorted set of stable ids and the ten control groups (never mints an id, prunes the destroyed and switched off, empties when a scene is replaced and keeps through an additive load); click, box and same-type picks over the spatial index against a brute force with its own projection; the gesture machine over scripted contacts (tap, double tap, hold, drag, two fingers, cancel) and from raw input; the ring, order-line and marquee pictures, the HUD marquee as `UISystem` draws it, left to right and right to left |
 | `test_vision` | Visibility and fog of war (HS12): the line of sight against NavGrid's on walled maps and a brute force on random height maps, slopes, crests, walls, a building looking out of itself, symmetry, the disc and counters, the pinned picture; the store (who enters and leaves sight, turns, blockers, the counters against a recomputation, the hash, saves, loads), terrain as ground, and the fog presentation (hidden units, the fog picture, the overlay mesh) |
 | `test_minimap` | The minimap (HS13, `core/Minimap.hpp`): the world and picture mapping on XZ and XY (corners, which way is up, letterbox, every pixel round trips) and the click through where the picture is drawn; the composed picture against one written by hand (layers, dots, outlines clipped to the map, the letterbox); terrain colours and slope shading, and the baked map against the heights a pick reads; unit dots with the fog's hiding, the fog layer, the camera's outline on the plane and the terrain, a click turned into a camera focus and back, and where the image is drawn against what the UI hit tests; nothing moves the state hash |
+| `test_mousecursors` | Custom mouse cursors (HS21, `core/MouseCursors.hpp`, `core/CursorDriver.hpp`): what is refused as a cursor and that a refusal changes nothing, the named table and its serial numbers, the scaling for a screen's content scale (whole factors pixel for pixel, others premultiplied), the four command cursors, the plan (hardware, software, or the system's arrow), the driver against a fake platform (each cursor made once, a failure falling back to drawing, nothing left alive) and `WindowControl`'s members. No window and no device |
 
 Every suite is a regression test for a bug that actually happened. The header
 comment on each one says which.

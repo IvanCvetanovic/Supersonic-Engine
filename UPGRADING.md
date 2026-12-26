@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Cursor images, a named table and their scaling (HS21)    the commit that carries this entry, 26 December 2026
+Level:      Additive: new types and functions
+Changed:    `core/MouseCursors.hpp`: `CursorImage` (RGBA8 and a hotspot, sides of at most 128), `MouseCursors` (at most 64 named cursors and one without a name), and `ScaleCursor` with the factors a screen's content scale asks for.
+Affects:    Nothing that does not include it.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_mousecursors`. No game suite run.
+
 ### The minimap read from the world: units, fog, camera, clicks (HS13)    the commit that carries this entry, 26 December 2026
 Level:      Additive: new functions
 Changed:    `MinimapScene` (`core/MinimapScene.hpp`): `UnitDots` from a spatial index (a team's unseen units left out), `FogLayer`, `CameraOnGround` and `CameraOnTerrain` (the view's outline), `ImageRect` (where the HUD draws the minimap, not for one in a stack or under a clipping panel) and `PickPoint` (a click to a world point with the terrain's height).

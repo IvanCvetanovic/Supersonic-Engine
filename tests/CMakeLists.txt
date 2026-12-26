@@ -850,6 +850,9 @@ add_engine_test(test_selection)
 add_engine_test(test_vision)
 # The minimap (HS13, core/Minimap.hpp, core/MinimapScene.hpp): the mapping and the picker, the composed picture, the terrain colouring and what is read from the registry. CPU only, no device.
 add_engine_test(test_minimap)
+# Custom mouse cursors (HS21, core/MouseCursors.hpp, core/CursorDriver.hpp): the named table and the scaling, the command cursors' art, the plan and the driver against a
+# fake platform, and WindowControl's members. CPU only, no window and no device.
+add_engine_test(test_mousecursors)
 
 # NOT a suite: the host of HS13's minimap (card HS13, Local): the real app with a minimap on the HUD, for the eyes and the composition and upload times a software device cannot
 # give. A click on the minimap in a shown window moves the camera.
