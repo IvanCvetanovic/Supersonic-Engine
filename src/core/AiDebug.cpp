@@ -364,6 +364,16 @@ std::string Dump(const entt::registry& registry) {
     return out.str();
 }
 
+std::string History(const AiWorld& source, uint64_t id, size_t last) {
+    std::ostringstream out = text();
+    const size_t kept = source.Trace().Thinks(id);
+    for (size_t i = kept > last ? kept - last : 0; i < kept; ++i) {
+        const AiTraceThink& t = *source.Trace().Think(id, i);
+        if (const AiBrain* brain = source.BrainData(t.brain)) think(out, *brain, t);
+    }
+    return out.str();
+}
+
 bool WriteDump(const std::string& path, const std::string& contents) {
     AtomicFile file(path, true);   // binary: the same bytes on every desktop
     if (file.IsOpen()) file.Stream() << contents;

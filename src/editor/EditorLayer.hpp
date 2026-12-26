@@ -18,6 +18,7 @@
 #include "editor/InspectorPanel.hpp"
 #include "editor/EmitterInspector.hpp"
 #include "editor/ContentBrowserPanel.hpp"
+#include "editor/AiDebugPanel.hpp"
 #include "editor/InputMapPanel.hpp"
 #include "editor/ExportDialog.hpp"
 #include "editor/TextureImportPanel.hpp"
@@ -271,6 +272,7 @@ private:
     ContentBrowserPanel m_contentBrowserPanel;
     InputMapPanel m_inputMapPanel;
     TextureImportPanel m_textureImportPanel;
+    AiDebugPanel m_aiDebugPanel;
 
     bool m_gameMode{false};
     bool m_viewGrid{true};

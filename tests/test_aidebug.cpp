@@ -8,6 +8,8 @@
 #include "core/DebugDraw.hpp"
 #include "core/NavAgentSystem.hpp"
 #include "core/SpatialIndex.hpp"
+#include "core/StateHash.hpp"
+#include "editor/AiDebugPanel.hpp"
 #include "core/WorldShapes.hpp"
 #include "core/AiTrace.hpp"
 #include "core/AiWorld.hpp"
@@ -19,6 +21,8 @@
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <imgui.h>
 
 #include <algorithm>
 #include <cmath>
@@ -830,6 +834,144 @@ void testTheLabels() {
     }
 }
 
+
+// ---- the panel ----------------------------------------------------------------------------------------------------------------------------------
+
+struct HeadlessImGui {
+    HeadlessImGui() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 2000.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~HeadlessImGui() { ImGui::DestroyContext(); }
+    HeadlessImGui(const HeadlessImGui&) = delete;
+    HeadlessImGui& operator=(const HeadlessImGui&) = delete;
+};
+
+int drawnVertices() {
+    int total = 0;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int n = 0; n < data->CmdListsCount; ++n) total += data->CmdLists[n]->VtxBuffer.Size;
+    return total;
+}
+
+size_t storages(const entt::registry& registry) {
+    size_t n = 0;
+    for (auto&& storage : registry.storage()) {
+        (void)storage;
+        ++n;
+    }
+    return n;
+}
+
+void testThePanelReadsAndWatches() {
+    Scene s;
+    s.registry.emplace<TagComponent>(s.unit).tag = "scout";
+    const entt::entity other = makeUnit(s.registry, 5.0f, 5.0f);
+    CHECK(s.world.Add(s.registry, other, "t"));
+    const uint64_t otherId = idOf(s.registry, other);
+    s.world.Update(s.registry);
+
+    AiDebugPanel panel;
+    CHECK(!panel.IsOpen());
+    panel.Open();
+    CHECK(panel.IsOpen());
+    HeadlessImGui imgui;
+    bool isError = false;
+    const auto draw = [&] {
+        for (int i = 0; i < 3; ++i) {
+            ImGui::NewFrame();
+            const std::string said = panel.OnImGuiRender(s.registry, isError);
+            ImGui::Render();
+            CHECK_MSG(said.empty() && !isError, said);
+        }
+        return drawnVertices();
+    };
+    const int listOnly = draw();
+    CHECK(listOnly > 100);
+
+    panel.Follow(s.registry, s.unit);
+    CHECK(panel.World() == "w" && panel.Agent() == s.id);
+    const int chosen = draw();
+    CHECK_MSG(chosen > listOnly + 400, std::to_string(listOnly) + " " + std::to_string(chosen));   // the tree and the blackboard
+
+    // The panel's own choice stands while the hierarchy's selection stays; a new selection of a non-agent leaves it.
+    panel.Select("w", otherId);
+    panel.Follow(s.registry, s.unit);
+    CHECK(panel.Agent() == otherId);
+    panel.Follow(s.registry, makeUnit(s.registry));
+    CHECK(panel.Agent() == otherId);
+    panel.Follow(s.registry, s.unit);
+    CHECK(panel.Agent() == s.id);
+
+    CHECK(!panel.Watch(s.registry, "w", 999, true));
+    CHECK(!panel.Watch(s.registry, "none", s.id, true));
+    CHECK(!s.world.Trace().Watching(s.id));
+    CHECK(panel.Watch(s.registry, "w", s.id, true));
+    CHECK(s.world.Trace().Watching(s.id));
+    s.world.Update(s.registry);
+    s.world.Update(s.registry);
+    CHECK_MSG(draw() > chosen + 200, "its recent thinks are listed");
+    CHECK(!AiDebug::History(s.world, s.id, 1).empty() && AiDebug::History(s.world, s.id, 1).find("think tick 2 ") == 0 && AiDebug::History(s.world, otherId, 5).empty());
+
+    // Reading it moves nothing: the state, the AI bytes and the registry's pools are what they were.
+    const uint64_t hash = StateHash::Compute(s.registry);
+    const std::string bytes = s.world.Encode();
+    const size_t pools = storages(s.registry);
+    draw();
+    CHECK(StateHash::Compute(s.registry) == hash && s.world.Encode() == bytes && storages(s.registry) == pools);
+
+    // The write button.
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "ss_hs9_panel";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    const std::string path = (folder / "t.txt").string();
+    const std::string said = panel.WriteTrace(s.registry, path, isError);
+    CHECK_MSG(!isError && said.find(path) != std::string::npos, said);
+    std::ifstream in(path, std::ios::binary);
+    CHECK_TEXT(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), AiDebug::Dump(s.registry));
+    CHECK(!panel.WriteTrace(s.registry, (folder / "no" / "t.txt").string(), isError).empty() && isError);
+    std::filesystem::remove_all(folder);
+
+    CHECK(panel.Watch(s.registry, "w", s.id, false));
+    CHECK(!s.world.Trace().Watching(s.id));
+    panel.Close();
+    CHECK(!panel.IsOpen());
+}
+
+void testTheLabelsOverThePicture() {
+    Scene s;
+    s.registry.emplace<TagComponent>(s.unit).tag = "scout";
+    CHECK(s.world.Trace().Watch(s.id));
+    DebugDrawSettings& settings = s.registry.ctx().emplace<DebugDrawSettings>();
+    HeadlessImGui imgui;
+    const UIRect screen{glm::vec2(0.0f), glm::vec2(1280.0f, 720.0f)};
+    const glm::mat4 ahead = glm::ortho(-10.0f, 10.0f, -10.0f, 10.0f, -100.0f, 100.0f);
+    const glm::mat4 behind = glm::perspective(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 100.0f) *
+                             glm::lookAt(glm::vec3(0.0f, 0.0f, -10.0f), glm::vec3(0.0f, 0.0f, -20.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    const auto draw = [&](const glm::mat4& viewProj, size_t& drawn) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize(ImVec2(1280.0f, 720.0f));
+        ImGui::Begin("over", nullptr, ImGuiWindowFlags_NoDecoration);
+        drawn = DrawAiLabels(s.registry, viewProj, screen, *ImGui::GetWindowDrawList());
+        ImGui::End();
+        ImGui::Render();
+        return drawnVertices();
+    };
+    size_t drawn = 9;
+    const int off = draw(ahead, drawn);
+    CHECK(drawn == 0);   // the switch is off
+    settings.ai = true;
+    const int on = draw(ahead, drawn);
+    CHECK_MSG(drawn == 1 && on > off + 40, std::to_string(drawn) + " " + std::to_string(on - off));
+    draw(behind, drawn);
+    CHECK(drawn == 0);   // behind the camera
+}
+
 } // namespace
 
 static void runTests() {
@@ -853,6 +995,8 @@ static void runTests() {
     testAnXyWorld();
     testTheSharedDebugDraw();
     testTheLabels();
+    testThePanelReadsAndWatches();
+    testTheLabelsOverThePicture();
 }
 
 TEST_MAIN("test_aidebug", 1)

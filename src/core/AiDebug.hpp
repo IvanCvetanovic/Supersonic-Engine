@@ -10,6 +10,7 @@
 
 #include <glm/glm.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -27,6 +28,9 @@ std::string Describe(const AiWorld& world, uint64_t id);
 std::string Dump(const AiWorld& world, std::string_view label = {});
 // Every published world (AiWorld::Publish), by name.
 std::string Dump(const entt::registry& registry);
+
+// The last `last` thinks of one watched agent, as Dump writes them. "" when it has none.
+std::string History(const AiWorld& world, uint64_t id, size_t last);
 
 // Writes `text` whole or not at all (core/AtomicFile). Says where in the log (category "Ai"), or why not, and answers whether it was written.
 bool WriteDump(const std::string& path, const std::string& text);
