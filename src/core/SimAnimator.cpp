@@ -147,7 +147,9 @@ void anchor(SimAnimatorComponent& state, const AnimatorComponent& animator, floa
 void SimAnimationSystem::Hold(entt::registry& registry) {
     if (const auto* graphs = std::as_const(registry).storage<AnimationGraphComponent>(); graphs != nullptr && !graphs->empty()) {
         for (auto [entity, driven, animator] : registry.view<AnimationGraphComponent, AnimatorComponent>().each()) {
-            if (animator.simulated) driven.previous = driven.layers;
+            if (!animator.simulated) continue;
+            driven.previous = driven.layers;
+            driven.moved.clear();
         }
     }
     const auto* states = std::as_const(registry).storage<SimAnimatorComponent>();
@@ -175,6 +177,7 @@ void SimAnimationSystem::Tick(entt::registry& registry, float tickSeconds) {
             // A graph (HP13) in place of the clip: no clock of the clip's is kept, and until it moves there is nothing to draw between.
             registry.remove<SimAnimatorComponent>(entity);
             driven->previous = driven->layers;
+            driven->moved.clear();
             if (anyInactive && !Activation::IsActive(registry, entity)) continue;
             tickGraph(registry, *library, entity, animator, mesh.filePath, *driven, tickSeconds, counts, graphEvents);
             continue;
@@ -330,7 +333,14 @@ std::size_t SimAnimationSystem::JointModelMatrices(entt::registry& registry, ent
         const AnimationGraph* graph = AnimationGraphLibrary::For(registry).Acquire(driven->graphPath);
         const std::vector<AnimationClip>* clips = library->GetClips(id);
         if (graph != nullptr && clips != nullptr) {
-            AnimationGraphSystem::Pose(*graph, *skeleton, *clips, *driven, driven->layers, pose, &needed);
+            // A clip whose root moves its body (HP6) is posed in place, sample by sample.
+            AnimationGraphSystem::SampleFilter inPlace;
+            if (registry.all_of<RootMotionComponent>(entity)) {
+                inPlace = [&registry, library, entity, id](const AnimationClip& sampled, float time, std::vector<JointPose>& out) {
+                    RootMotionSystem::PoseInPlace(registry, *library, entity, id, sampled, time, out);
+                };
+            }
+            AnimationGraphSystem::Pose(*graph, *skeleton, *clips, *driven, driven->layers, pose, &needed, inPlace ? &inPlace : nullptr);
             posed = true;
         }
     } else if (clip != nullptr) {

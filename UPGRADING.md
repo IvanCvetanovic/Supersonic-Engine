@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Root motion can come from an animation graph    the commit that carries this entry, 26 December 2026
+Level:      Compile (only additions) and Data (a new scene key, only for a component that turns it on)
+Changed:    New `RootMotionComponent::fromGraph` (scene key `"FromGraph"`, off; the Inspector's From Graph). On, the root motion of a `simulated` animator that an `AnimationGraphComponent` drives is read from the graph: every clip the tick's step advanced, mixed as the pose is (blend space samples, a cross-fade, an override layer by its weight and its mask on the root joint; an additive layer gives none), and those clips are posed in place. `AnimationGraphSystem::Pose` takes a new last argument (a per-sample filter, default none), `AnimationGraphSystem::Travel` and `AnimationGraphComponent::moved` (runtime only) are new. Off, a graph-driven animator gives no motion, as before; the one log line for that now says to set FromGraph.
+Affects:    No game until it sets the switch: no hash, picture, recording or saved scene moves. A game that builds `AnimationGraphComponent` with positional braces sees a new member after `previous`.
+To do:      Nothing. To use it, set `FromGraph` on the Root Motion component of a character whose graph's clips walk in their root.
+Fallout:    a character with the switch on is moved by its graph, and is hashed with the switch, so its recordings differ from ones made without it.
+Migrator:   none.
+Switch:     `FromGraph` off (the default).
+Verified:   not run against a game (no game sources here); `test_rootmotion`'s graph cases (seen to fail with the switch ignored), `test_animgraph`, `test_checkpoint`, the headless replay pins.
+
 ### A picture taken from the editor shows the scene's own materials    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    A `--frames` run of the engine binary that is not a packaged game checks itself at frame N/2, which included making two of the scene's materials half transparent and one emissive. A run that takes a picture (`--screenshot`, `--screenshot-ui`) no longer touches materials: every such capture of 2 frames or more used to show them rewritten (one object cream, two translucent with the editor's grid through them). A run with no picture does as before.

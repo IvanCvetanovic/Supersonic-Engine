@@ -13,8 +13,10 @@
 // over the clip, unwrapped, so that a turn of 270 degrees is 270 and not -90. The value at a time is evaluated exactly (the root and
 // its parents are sampled); the table only says which turn it is on.
 //
-// WHO IS MOVED. RootMotionComponent sits on the entity whose animator plays the clip (simulated, HP5, and driven by its clip, not
-// by a graph). The body moved is `body`, else the hierarchy parent, else the entity itself: a capsule character with the model as a child
+// WHO IS MOVED. RootMotionComponent sits on the entity whose animator plays the clip (simulated, HP5). It reads the clip, or with
+// `fromGraph` the graph (HP13) that drives the animator: each clip the graph samples over the stretch of its own clock that the step moved
+// it, mixed as the pose is (a blend space's samples, a cross-fade, an override layer that reaches the root joint; an additive layer gives
+// none). The body moved is `body`, else the hierarchy parent, else the entity itself: a capsule character with the model as a child
 // is the usual shape, and the body's motion is exact for a model offset, turned or scaled under it. A character body
 // (CharacterControllerComponent) is moved by CharacterController::Move, with a built-in gravity, so walls stop it and it falls off a
 // ledge; any other body has its transform written. A body another system places is left to it, the clip still posed in place: the
@@ -102,6 +104,7 @@ struct RootMotionComponent {
                                 // (on a character body it ADDS to the gravity below: a climb or a scripted jump wants useGravity off)
     bool apply{true};           // false: the tick only answers `motion` and `turned`, and the game moves the body
     bool useGravity{true};      // a character body falls
+    bool fromGraph{false};      // the animator's graph (HP13) gives the motion; false: a graph-driven animator gives none
 
     // Running: state (hashed and checkpointed).
     float verticalSpeed{0.0f};  // along the controller's up, m/s; the gravity's, and a game writes it to jump
@@ -126,7 +129,8 @@ public:
     // A tick the world does not advance: the last tick's answers are cleared.
     static void Hold(entt::registry& registry);
 
-    // The pose in place, for an entity that has a RootMotionComponent and a simulated animator posed by `clip`; nothing for any other.
+    // The pose in place, for an entity that has a RootMotionComponent and a simulated animator posed by `clip` (its own, or with `fromGraph`
+    // one of its graph's); nothing for any other.
     // A sample that leaves out the root joint leaves out every joint under it, so a sparse one needs no more joints than it asked for.
     static void PoseInPlace(entt::registry& registry, const AnimationLibrary& library, entt::entity entity, std::uint32_t skeletonID,
                             const AnimationClip& clip, float time, std::vector<JointPose>& pose);

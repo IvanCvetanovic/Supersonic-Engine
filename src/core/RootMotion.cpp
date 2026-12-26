@@ -245,12 +245,13 @@ bool graphDriven(const entt::registry& registry, entt::entity entity) {
     return graph != nullptr && !graph->graphPath.empty();
 }
 
-// The component of an entity whose pose root motion takes its root out of: a simulated animator posed by its clip.
+// The component of an entity whose pose root motion takes its root out of: a simulated animator posed by its clip, or by its graph when
+// the component reads the graph.
 const RootMotionComponent* drives(const entt::registry& registry, entt::entity entity) {
     const auto* component = registry.try_get<RootMotionComponent>(entity);
     if (component == nullptr) return nullptr;
     const auto* animator = registry.try_get<AnimatorComponent>(entity);
-    return animator != nullptr && animator->simulated && !graphDriven(registry, entity) ? component : nullptr;
+    return animator != nullptr && animator->simulated && (component->fromGraph || !graphDriven(registry, entity)) ? component : nullptr;
 }
 
 void warnOnce(RootMotionComponent& component, const char* text) {
@@ -266,9 +267,29 @@ entt::entity bodyOf(const entt::registry& registry, entt::entity entity, const R
     return entity;
 }
 
+// The motion the graph's last step made (HP13): every clip it sampled over the stretch of its clock, mixed as the pose is. A graph that
+// cannot be read, and a step that did not happen (paused, switched off), move nothing.
+RootMotion::Motion graphMotionOf(entt::registry& registry, const AnimationLibrary& library, std::uint32_t skeletonID, const Skeleton& skeleton,
+                                 const AnimationGraphComponent& driven, std::uint32_t joint, const RootMotionComponent& component) {
+    RootMotion::Motion motion;
+    const AnimationGraph* graph = AnimationGraphLibrary::For(registry).Acquire(driven.graphPath);
+    const std::vector<AnimationClip>* clips = library.GetClips(skeletonID);
+    if (graph == nullptr || clips == nullptr || driven.moved.empty()) return motion;
+    const AnimationGraphSystem::ClipTravel travel = [&](const AnimationClip& clip, double from, double to, bool loop, float& yaw,
+                                                        glm::vec3& offset) {
+        if (!(clip.duration > 0.0f)) return;
+        const RootMotion::Track& track = trackOf(registry, library, skeletonID, skeleton, clip, joint, component);
+        const RootMotion::Motion made = RootMotion::Between(skeleton, clip, track, from, to, loop);
+        yaw = made.yaw;
+        offset = made.offset;
+    };
+    AnimationGraphSystem::Travel(*graph, skeleton, *clips, driven, joint, travel, motion.yaw, motion.offset);
+    return motion;
+}
+
 // The motion of the clip over what the last tick moved its clock, in the model's space: a motion of nothing when it did not move, and
-// no motion at all for an animator root motion does not read (none, on the frame clock, driven by a graph, a rig or joint that is not
-// there) - that one's body is the game's, and is not moved, fallen or written.
+// no motion at all for an animator root motion does not read (none, on the frame clock, driven by a graph the component does not read,
+// a rig or joint that is not there) - that one's body is the game's, and is not moved, fallen or written.
 std::optional<RootMotion::Motion> motionOf(entt::registry& registry, AnimationLibrary* library, entt::entity entity,
                                            RootMotionComponent& component) {
     const RootMotion::Motion nothing;
@@ -277,8 +298,9 @@ std::optional<RootMotion::Motion> motionOf(entt::registry& registry, AnimationLi
         warnOnce(component, "Root motion needs a simulated animator (AnimatorComponent::simulated); this entity has none.");
         return std::nullopt;
     }
-    if (graphDriven(registry, entity)) {
-        warnOnce(component, "Root motion is read from a clip; an animator a graph drives gives none.");
+    const bool fromGraph = graphDriven(registry, entity);
+    if (fromGraph && !component.fromGraph) {
+        warnOnce(component, "An animator a graph drives gives no root motion unless the component reads the graph (FromGraph).");
         return std::nullopt;
     }
     const auto* mesh = registry.try_get<MeshComponent>(entity);
@@ -290,6 +312,10 @@ std::optional<RootMotion::Motion> motionOf(entt::registry& registry, AnimationLi
     if (joint < 0) {
         warnOnce(component, "Root motion names a joint the rig does not have.");
         return std::nullopt;
+    }
+    if (fromGraph) {
+        return graphMotionOf(registry, *library, id, *skeleton, registry.get<AnimationGraphComponent>(entity),
+                             static_cast<std::uint32_t>(joint), component);
     }
     const auto* state = registry.try_get<SimAnimatorComponent>(entity);
     if (state == nullptr || state->stepSeconds == 0.0f) return nothing;

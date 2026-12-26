@@ -1044,6 +1044,8 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
                 chain.f32("RootMotion.verticalSpeed", motion->verticalSpeed);
                 // The velocity it has yet to take back, folded only when there is one, so that a body it never carried hashes as before.
                 if (motion->givenVelocity != glm::vec3(0.0f)) chain.vec3("RootMotion.givenVelocity", motion->givenVelocity);
+                // Only when set, so a component from before it hashes as it did.
+                if (motion->fromGraph) chain.u8("RootMotion.fromGraph", 1u);
             }
         }
 

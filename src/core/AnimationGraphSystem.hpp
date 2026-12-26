@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,6 +42,19 @@ struct AnimationGraphLayerState {
                             // the state went past meanwhile are still reached
 };
 
+// What one layer advanced over in the last step, for root motion (core/RootMotion.hpp): the state in front over the phases `from` to `to`,
+// and the one fading out over `oldFrom` to `oldTo`; `mix` is the front state's share at the end of the step. Runtime only, in no hash and no
+// checkpoint: a tick writes it in the step that reads it, and a tick that steps nothing leaves it empty.
+struct AnimationGraphStretch {
+    int state{-1};
+    double from{0.0};
+    double to{0.0};
+    int old{-1};  // -1: nothing is fading out
+    double oldFrom{0.0};
+    double oldTo{0.0};
+    double mix{1.0};
+};
+
 struct AnimationGraphComponent {
     std::string graphPath;  // authored
     // The values that differ from the graph's defaults (authored, and set while running), sorted by name. A trigger is here while it is
@@ -50,6 +64,7 @@ struct AnimationGraphComponent {
     // Runtime.
     std::vector<AnimationGraphLayerState> layers;    // as many as the graph's, after its first step
     std::vector<AnimationGraphLayerState> previous;  // the step before, for the picture between two ticks (presentation)
+    std::vector<AnimationGraphStretch> moved;        // what the last step advanced, a layer
     bool warnedMissing{false};
     std::uint64_t checkedClips{0};  // the graph's digest whose clip names were last looked for in the rig
 };
@@ -90,11 +105,24 @@ public:
     static void Step(const AnimationGraph& graph, const std::vector<AnimationClip>& clips, AnimationGraphComponent& component, double speed,
                      double dt, std::vector<AnimationGraphEvent>* events);
 
+    // Called on every clip pose a graph samples, before it is mixed: `clip` at `time` seconds (core/RootMotion.hpp takes the root's motion
+    // out of it).
+    using SampleFilter = std::function<void(const AnimationClip& clip, float time, std::vector<JointPose>& pose)>;
+
     // The pose at the layer states given (the component's own, or between two of them), over the whole rig; `needed` (may be null) limits
     // the sampling to the marked joints, and the others are the rest pose's.
     static void Pose(const AnimationGraph& graph, const Skeleton& skeleton, const std::vector<AnimationClip>& clips,
                      const AnimationGraphComponent& component, const std::vector<AnimationGraphLayerState>& layers, std::vector<JointPose>& out,
-                     const std::vector<std::uint8_t>* needed = nullptr);
+                     const std::vector<std::uint8_t>* needed = nullptr, const SampleFilter* filter = nullptr);
+
+    // A clip's motion over a stretch of its unwrapped clock (seconds): a turn about +Y and an offset, both zero for a clip that moves nothing.
+    using ClipTravel = std::function<void(const AnimationClip& clip, double from, double to, bool loop, float& yaw, glm::vec3& offset)>;
+
+    // The motion of joint `joint` that the last step (`component.moved`) made, mixed as the pose is for that joint: each sample of a state by
+    // its weight, a cross-fade by its share, an override layer by its weight and its mask on the joint, an additive layer not at all. False,
+    // with nothing moved, when no layer that reaches the joint played a clip.
+    static bool Travel(const AnimationGraph& graph, const Skeleton& skeleton, const std::vector<AnimationClip>& clips,
+                       const AnimationGraphComponent& component, std::size_t joint, const ClipTravel& travel, float& yaw, glm::vec3& offset);
 
     // The layer states `alpha` of the way from the previous step to the last one, for a picture drawn between two ticks: a layer whose
     // state or fade changed in that step is taken as it now is.

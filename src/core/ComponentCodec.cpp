@@ -1386,6 +1386,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (motion->vertical != defaults.vertical) fields.push_back(std::string("\"Vertical\": ") + (motion->vertical ? "true" : "false"));
         if (motion->apply != defaults.apply) fields.push_back(std::string("\"Apply\": ") + (motion->apply ? "true" : "false"));
         if (motion->useGravity != defaults.useGravity) fields.push_back(std::string("\"UseGravity\": ") + (motion->useGravity ? "true" : "false"));
+        if (motion->fromGraph != defaults.fromGraph) fields.push_back(std::string("\"FromGraph\": ") + (motion->fromGraph ? "true" : "false"));
         out << indent << "\"RootMotion\": {";
         for (size_t i = 0; i < fields.size(); ++i) out << (i > 0 ? ", " : "") << fields[i];
         out << "},\n";
@@ -2760,6 +2761,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             motion.vertical = m["Vertical"].AsBool(defaults.vertical);
             motion.apply = m["Apply"].AsBool(defaults.apply);
             motion.useGravity = m["UseGravity"].AsBool(defaults.useGravity);
+            motion.fromGraph = m["FromGraph"].AsBool(defaults.fromGraph);
         }
     }
 
