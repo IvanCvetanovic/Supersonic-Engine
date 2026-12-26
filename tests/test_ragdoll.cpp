@@ -2764,6 +2764,43 @@ void testACharactersQueriesPassThroughItsPartialRagdoll() {
     }
 }
 
+// The killing shot over a flinch with a blend: the blend turns from what was shown, so no joint jumps at the switch.
+void testAKillingShotOverABlendDoesNotJump() {
+    for (const bool midBlend : {false, true}) {
+        Town town;
+        found(town);
+        const entt::entity character = soldier(town, glm::vec3(0.0f, 0.01f, 0.0f));
+        RagdollActivation arm;
+        arm.from = "arm.L";
+        if (midBlend) arm.blendSeconds = 1.0f;  // killed half way into the flinch's own blend
+        CHECK(RagdollSystem::Activate(town.registry, character, arm));
+        tickAll(town, midBlend ? 30 : 60);
+        const std::vector<glm::mat4> before = jointsOf(town, character);
+        CHECK_MSG(jointAt(before, 8).y < 1.75f, "CONTROL: the arm has fallen from the animation's: " + std::to_string(jointAt(before, 8).y));
+
+        RagdollActivation kill;
+        kill.blendSeconds = 0.3f;
+        CHECK(RagdollSystem::Activate(town.registry, character, kill));
+        CHECK(!RagdollSystem::IsPartial(town.registry, character));
+        CHECK_EQ(town.registry.get<RagdollStateComponent>(character).blendSeconds, 0.3f);  // it is blended into
+        std::vector<glm::mat4> last = jointsOf(town, character);
+        float jumped = 0.0f;
+        for (std::size_t j = 0; j < before.size(); ++j) jumped = std::max(jumped, matrixApart(last[j], before[j]));
+        CHECK_MSG(jumped < 1.0e-4f, std::string(midBlend ? "mid blend" : "settled") + ": no joint jumps at the switch: " + std::to_string(jumped));
+
+        float step = 0.0f;
+        for (int i = 0; i < 18; ++i) {
+            tickAll(town, 1);
+            const std::vector<glm::mat4> now = jointsOf(town, character);
+            for (std::size_t j = 0; j < now.size(); ++j) step = std::max(step, glm::distance(jointAt(now, j), jointAt(last, j)));
+            last = now;
+        }
+        CHECK_MSG(step < 0.1f, "nor in a tick of the blend: " + std::to_string(step));
+        CHECK_EQ(town.registry.get<RagdollStateComponent>(character).blendSeconds, 0.0f);
+        CHECK(town.registry.get<RagdollStateComponent>(character).blendFrom.empty());
+    }
+}
+
 void testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll() {
     const fs::path folder = scratch("partial_slot");
     fs::path scene = folder / "partial.scene";
@@ -2867,6 +2904,64 @@ void testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll() {
         host.RunFrames(60);
         CHECK_EQ(host.Hash(), atEnd);
     }
+
+    // Killed over that blend: how the limb showed is state too, hashed and carried.
+    std::uint64_t killedMid = 0;
+    std::uint64_t killedEnd = 0;
+    std::size_t held = 0;
+    {
+        restProcess();
+        SimulationHost host(headlessOptions(scene));
+        clips(host);
+        host.RunFrames(2);
+        const entt::entity character = tagged(host.Registry(), "person");
+        RagdollActivation activation;
+        activation.from = "arm.L";
+        activation.blendSeconds = 0.5f;
+        CHECK(RagdollSystem::Activate(host.Registry(), character, activation));
+        host.RunFrames(10);
+        activation.from.clear();
+        CHECK(RagdollSystem::Activate(host.Registry(), character, activation));
+        host.RunFrames(5);
+        RagdollStateComponent& state = host.Registry().get<RagdollStateComponent>(character);
+        held = state.blendFrom.size();
+        CHECK_EQ(held, std::size_t{2});  // arm.L and forearm.L
+        const std::uint64_t plain = host.Hash();
+        if (!state.blendFrom.empty()) {
+            state.blendFrom[0].local[3].x += 0.01f;
+            CHECK(host.Hash() != plain);
+            state.blendFrom[0].local[3].x -= 0.01f;
+        }
+        CHECK_EQ(host.Hash(), plain);
+
+        sg::WriteOptions options;
+        options.mode = sg::SnapshotMode::Runtime;
+        options.slot.name = "checkpoint";
+        options.slot.savedAt = 1798000000.0;
+        const sg::WriteResult written = sg::Write(folder / "killed", "checkpoint", host.Registry(), options);
+        CHECK_MSG(written.ok, written.error);
+        host.RunFrames(5);
+        killedMid = host.Hash();
+        host.RunFrames(60);
+        killedEnd = host.Hash();
+    }
+    {
+        restProcess();
+        SimulationHost host(headlessOptions(scene));
+        clips(host);
+        sg::RestoreOptions options;
+        options.mode = sg::SnapshotMode::Runtime;
+        options.recover = false;
+        const sg::RestoreResult result = sg::Restore(host.Registry(), folder / "killed", "checkpoint", options);
+        CHECK_MSG(result.queued, result.error);
+        host.RunFrames(1);
+        const entt::entity character = tagged(host.Registry(), "person");
+        CHECK(RagdollSystem::IsRagdoll(host.Registry(), character) && host.Registry().get<RagdollStateComponent>(character).blendFrom.size() == held);
+        host.RunFrames(5);
+        CHECK_EQ(host.Hash(), killedMid);
+        host.RunFrames(60);
+        CHECK_EQ(host.Hash(), killedEnd);
+    }
     restProcess();
 }
 
@@ -2925,6 +3020,7 @@ static void runTests() {
     testAWalkingCorpseIsNotWalkedOnByItsRootMotion();
     testAPartialRagdollPassesThroughTheBodyItsCharacterHangsIn();
     testACharactersQueriesPassThroughItsPartialRagdoll();
+    testAKillingShotOverABlendDoesNotJump();
     testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll();
     testADeadCharactersColliderStaysUntilTheGameSwitchesItOff();
 }

@@ -422,6 +422,7 @@ struct RagdollMix {
     float blendSeconds{0.0f};
     float blendFor{0.0f};
     std::vector<RagdollLink> anchors;
+    std::vector<RagdollBlendJoint> blendFrom;
 };
 
 struct Block {
@@ -889,6 +890,11 @@ void writeComponents(const entt::registry& registry, Out& out) {
                     out.integer(link.joint);
                     out.entity(link.body);
                     out.m4(link.bind);
+                }
+                out.integer(static_cast<long long>(state.blendFrom.size()));
+                for (const RagdollBlendJoint& held : state.blendFrom) {
+                    out.integer(held.joint);
+                    out.m4(held.local);
                 }
                 out.close();
             }
@@ -1614,6 +1620,13 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                          link.bind = in.m4();
                          mix.anchors.push_back(link);
                      }
+                     const std::uint32_t blendJoints = in.u32();
+                     for (std::uint32_t i = 0; i < blendJoints && in.ok(); ++i) {
+                         RagdollBlendJoint held;
+                         held.joint = in.u32();
+                         held.local = in.m4();
+                         mix.blendFrom.push_back(held);
+                     }
                      out.ragdollMixes.emplace_back(e, std::move(mix));
                  })) &&
            (!block.Has("RootMotions") || each("RootMotions",
@@ -2182,6 +2195,7 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
             state->blendSeconds = mix.blendSeconds;
             state->blendFor = mix.blendFor;
             state->anchors = mix.anchors;
+            state->blendFrom = mix.blendFrom;
         }
     }
     for (const auto& [e, bone] : block.ragdollBones) registry.emplace_or_replace<RagdollBoneComponent>(e, bone);

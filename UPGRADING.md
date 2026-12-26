@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A blend that replaces a partial ragdoll starts from what was shown    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (partial ragdolls only, new in this batch), Data and Compile (only additions)
+Changed:    Activating a whole ragdoll with `blendSeconds` over a partial one turns the limb from how the partial one showed it; before, the first tick showed the animation's limb, so a limp arm snapped back up and then fell again. New `RagdollStateComponent::blendFrom` (`RagdollBlendJoint`: a joint and its matrix in its parent's frame), hashed while such a blend goes and carried in the `RagdollMixes` record of a Runtime checkpoint, which gains a count and the entries after the anchors.
+Affects:    No game that replaces no partial ragdoll with a blend. A Runtime checkpoint of a partial or blending ragdoll made by a build between this and the partial ragdoll entry below is not read.
+To do:      Nothing.
+Fallout:    none: no hash or recording of a ragdoll that replaces nothing moves.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game (no game sources here); `test_ragdoll`'s killing-shot case and the checkpoint of a kill over a blend (seen to fail first).
+
 ### A query that ignores a character ignores its partial ragdoll's limbs too    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (partial ragdolls only, new in this batch) and Compile (only additions)
 Changed:    `QueryFilter::ignore` also covers the bones of a partial ragdoll of the ignored entity or of anything under it (`RagdollSystem::IsPartialLimbOf`, new): every ray, sweep and overlap, `PhysicsQueryIndex` included. Before, a character's own hitscan, explosion or sight ray met its own limp limb. `ignore` still names one entity otherwise, and a whole ragdoll is met as before.

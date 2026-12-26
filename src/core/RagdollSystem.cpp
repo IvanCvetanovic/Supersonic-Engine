@@ -204,6 +204,26 @@ std::vector<glm::mat4> mixedPose(const Skeleton& skeleton, const std::vector<glm
     return pose;
 }
 
+// The animation with the joints a replaced partial ragdoll held put as it showed them, what hangs below them carried along. The rest is to the bit.
+std::vector<glm::mat4> withShown(const Skeleton& skeleton, const std::vector<glm::mat4>& followed, const std::vector<RagdollBlendJoint>& from) {
+    std::vector<glm::mat4> pose = followed;
+    std::vector<const glm::mat4*> given(skeleton.joints.size(), nullptr);
+    for (const RagdollBlendJoint& held : from) {
+        if (held.joint < given.size()) given[held.joint] = &held.local;
+    }
+    std::vector<bool> moved(skeleton.joints.size(), false);
+    for (std::size_t i = 0; i < pose.size(); ++i) {   // parents come before their children in a skeleton
+        const int parent = skeleton.joints[i].parent;
+        const bool carried = parent >= 0 && moved[static_cast<std::size_t>(parent)];
+        if (given[i] == nullptr && !carried) continue;
+        moved[i] = true;
+        const glm::mat4 local = given[i] != nullptr ? *given[i]
+                                                    : (parent >= 0 ? inverseOr(followed[static_cast<std::size_t>(parent)]) * followed[i] : followed[i]);
+        pose[i] = parent >= 0 ? pose[static_cast<std::size_t>(parent)] * local : local;
+    }
+    return pose;
+}
+
 // A blend is over: the animator of a whole ragdoll stops, as it would have at once.
 void endBlend(entt::registry& registry, entt::entity character, RagdollStateComponent& state) {
     if (state.anchors.empty()) {
@@ -211,6 +231,7 @@ void endBlend(entt::registry& registry, entt::entity character, RagdollStateComp
     }
     state.blendSeconds = 0.0f;
     state.blendFor = 0.0f;
+    state.blendFrom.clear();
 }
 
 bool hasCollider(const entt::registry& registry, entt::entity entity) {
@@ -419,6 +440,17 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
         }
     }
 
+    // A blend turns from what is shown. The animation is that, but for the limb a partial ragdoll holds: keep how its joints show, before it goes.
+    std::vector<RagdollBlendJoint> shownLimb;
+    if (replacing && blendSeconds > 0.0f) {
+        std::vector<glm::mat4> shown;
+        if (ModelPose(registry, character, *skeleton, shown)) {
+            for (const RagdollLink& link : registry.get<RagdollStateComponent>(character).links) {
+                const int parent = skeleton->joints[link.joint].parent;
+                shownLimb.push_back({link.joint, parent >= 0 ? inverseOr(shown[static_cast<std::size_t>(parent)]) * shown[link.joint] : shown[link.joint]});
+            }
+        }
+    }
     if (replacing) Deactivate(registry, character);
 
     // Room under the cap: the oldest are frozen first, a partial one let go.
@@ -592,6 +624,7 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
     for (const auto [entity, other] : registry.view<RagdollStateComponent>().each()) state.serial = std::max(state.serial, other.serial);
     ++state.serial;
     state.blendSeconds = blendSeconds;
+    state.blendFrom = std::move(shownLimb);
     if (auto* animator = registry.try_get<AnimatorComponent>(character)) {
         state.wasPlaying = animator->playing;
         if (!partial && !(blendSeconds > 0.0f)) animator->playing = false;
@@ -645,6 +678,7 @@ bool RagdollSystem::ModelPose(entt::registry& registry, entt::entity character, 
     if (blending) {
         // The animation turning into that. One that has lost its animator has nothing to turn from.
         if (partial || animationOf(registry, character, skeleton.joints.size(), followed)) {
+            if (!state->blendFrom.empty()) followed = withShown(skeleton, followed, state->blendFrom);
             pose = mixedPose(skeleton, followed, pose, std::min(1.0f, state->blendFor / state->blendSeconds));
         }
     }

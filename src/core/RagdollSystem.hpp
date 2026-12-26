@@ -4,7 +4,8 @@
 //
 // ACTIVATE takes a character (a MeshComponent with a rig, and its transform) and makes one body per bone of its definition: a capsule or a box,
 // jointed to its parent bone by a cone-twist joint. The bodies are ordinary simulation bodies, so they are hashed, replayed and checkpointed as
-// any other, and they collide with the world but not with each other or with the character. The character's animator is stopped.
+// any other, and they collide with the world but not with each other or with the character (a partial one: nor with what its character hangs in,
+// OwnColliders). The character's animator is stopped.
 //
 // THE POSE it spawns in is, in this order: the caller's recorded model matrices; the simulated animator's (HP5); the rig's rest pose. A pose the
 // frame clock has made is never read: it is not a function of the tick.
@@ -22,6 +23,7 @@
 //
 // A BLEND (RagdollActivation::blendSeconds) shows the animation turning into the bodies' pose over that long, joint by joint in each parent's
 // frame, while a simulated animator plays on. The bodies simulate from the first tick as they would without it: only the pose read is mixed.
+// One that replaces a partial ragdoll turns the limb that ragdoll held from how it showed (blendFrom), not from the animation: nothing jumps.
 
 #include "core/Components.hpp"
 #include "core/Ragdoll.hpp"
@@ -59,6 +61,12 @@ struct RagdollLink {
     glm::mat4 bind{1.0f};  // the joint in the body's frame
 };
 
+// A joint a blend turns from somewhere other than the animation: its matrix in its parent's frame (a root's: in the model's).
+struct RagdollBlendJoint {
+    std::uint32_t joint{0};
+    glm::mat4 local{1.0f};
+};
+
 // SIMULATION STATE, on the character while it is a ragdoll. Never authored.
 struct RagdollStateComponent {
     std::uint64_t serial{0};  // the order of activation; the cap freezes the lowest
@@ -72,6 +80,7 @@ struct RagdollStateComponent {
     std::vector<RagdollLink> anchors;     // a partial one: the kinematic bodies the animation moves; empty for a whole one
     float blendSeconds{0.0f};             // a blend still going; 0: none, or over
     float blendFor{0.0f};                 // and how long it has gone
+    std::vector<RagdollBlendJoint> blendFrom;  // a blend that replaced a partial one: how the limp joints showed; empty otherwise
     std::vector<glm::mat4> rest;          // every joint at the spawn, relative to its parent (above the first bone: to the first bone's)
     std::vector<glm::mat4> frozenPose;    // frozen: every joint's model matrix
 };

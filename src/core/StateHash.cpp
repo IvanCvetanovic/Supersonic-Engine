@@ -1140,6 +1140,14 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
             if (state->blendSeconds > 0.0f) {
                 chain.f32("RagdollState.blendSeconds", state->blendSeconds);
                 chain.f32("RagdollState.blendFor", state->blendFor);
+                // Only a blend that replaced a partial ragdoll has these.
+                if (!state->blendFrom.empty()) {
+                    chain.u64("RagdollState.blendFrom.count", state->blendFrom.size());
+                    for (std::size_t i = 0; i < state->blendFrom.size(); ++i) {
+                        chain.u32([&] { return "RagdollState.blendFrom[" + std::to_string(i) + "].joint"; }, state->blendFrom[i].joint);
+                        matrix([&] { return "RagdollState.blendFrom[" + std::to_string(i) + "].local"; }, state->blendFrom[i].local);
+                    }
+                }
             }
         }
 
