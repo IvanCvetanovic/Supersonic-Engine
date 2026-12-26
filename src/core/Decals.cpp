@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "core/Activation.hpp"
 #include "core/HitboxSystem.hpp"
@@ -67,6 +68,44 @@ bool carriesASkin(const entt::registry& registry, entt::entity on) {
     return false;
 }
 
+// What a component decal hangs from: the parent it names, or entt::null. `gone` for a parent that has been destroyed: the decal goes with it (the transform system would otherwise put it
+// where its own numbers say in the world).
+entt::entity anchorOf(const entt::registry& registry, entt::entity decal, bool& gone) {
+    gone = false;
+    const auto* link = registry.try_get<HierarchyComponent>(decal);
+    if (link == nullptr || link->parent == entt::null) return entt::null;
+    if (!registry.valid(link->parent)) {
+        gone = true;
+        return entt::null;
+    }
+    return link->parent;
+}
+
+// The unit Quad mesh's matrix of a component decal on an entity whose world matrix is `world`; nothing for one that cannot be drawn.
+std::optional<glm::mat4> componentPlacement(const glm::mat4& world, const DecalComponent& decal) {
+    if (!(decal.size.x > 0.0f) || !(decal.size.y > 0.0f)) return std::nullopt;
+    const glm::mat3 basis(world);
+    const glm::vec3 a = basis * (decal.axisU * decal.size.x);
+    const glm::vec3 b = basis * (decal.axisV * decal.size.y);
+    glm::vec3 n = glm::cross(a, b);
+    const float length = glm::length(n);
+    if (!(length > 0.0f) || !std::isfinite(length)) return std::nullopt;
+    n /= length;
+    if (glm::determinant(basis) < 0.0f) n = -n;   // a mirrored parent turns the winding round: the face still looks out of the surface
+    glm::mat4 model(1.0f);
+    model[0] = glm::vec4(a, 0.0f);
+    model[1] = glm::vec4(b, 0.0f);
+    model[2] = glm::vec4(n * glm::length(a), 0.0f);
+    model[3] = glm::vec4(glm::vec3(world[3]) + n * decal.offset, 1.0f);
+    if (!finite(model)) return std::nullopt;
+    return model;
+}
+
+// Whether a decal `born` on a tick is past its life now.
+bool over(const DecalComponent& decal, std::uint64_t now) {
+    return decal.born >= 0 && now >= static_cast<std::uint64_t>(decal.born) && !Decals::Fade(now - static_cast<std::uint64_t>(decal.born), decal.lifetimeTicks, decal.fadeTicks);
+}
+
 } // namespace
 
 DecalPool& DecalPool::For(entt::registry& simulation) {
@@ -97,15 +136,21 @@ void DecalPool::refresh(const entt::registry& simulation) {
 
 void DecalPool::Clear() {
     m_decals.clear();
+    m_firstSeen.clear();
     m_looks.clear();
     m_materials = MaterialLibrary{};
     m_spawned = 0;
     m_evicted = 0;
 }
 
-std::optional<std::size_t> DecalPool::lookOf(const std::string& material) {
+std::optional<std::size_t> DecalPool::findLook(const std::string& material) const {
     for (std::size_t i = 0; i < m_looks.size(); ++i)
         if (m_looks[i].material == material) return i;
+    return std::nullopt;
+}
+
+std::optional<std::size_t> DecalPool::lookOf(const std::string& material) {
+    if (const std::optional<std::size_t> found = findLook(material)) return found;
     DecalLook look;
     look.material = material;
     if (!material.empty()) {
@@ -170,11 +215,22 @@ void DecalPool::Prune(const entt::registry& simulation) {
         m_decals.erase(m_decals.begin(), m_decals.begin() + static_cast<std::ptrdiff_t>(over));
         m_evicted += over;
     }
+
+    // The DecalComponents: their materials read, and when those born at no tick of their own were first seen.
+    std::erase_if(m_firstSeen, [&](const auto& seen) { return !simulation.valid(seen.first) || !simulation.all_of<DecalComponent>(seen.first); });
+    for (const entt::entity entity : simulation.view<const DecalComponent>()) {
+        const DecalComponent& decal = simulation.get<DecalComponent>(entity);
+        lookOf(decal.materialPath);
+        if (decal.born >= 0) continue;
+        const auto [seen, fresh] = m_firstSeen.try_emplace(entity, now);
+        if (!fresh && seen->second > now) seen->second = now;   // a clock turned back
+    }
 }
 
 void DecalPool::Gather(const entt::registry& simulation, std::vector<DecalDraw>& out) const {
     out.clear();
     if (stale(simulation)) return;
+    gatherComponents(simulation, out);
     const std::uint64_t now = Decals::WorldTick(simulation);
     for (const Record& r : m_decals) {
         if (now < r.born) continue;
@@ -199,7 +255,138 @@ void DecalPool::Gather(const entt::registry& simulation, std::vector<DecalDraw>&
     }
 }
 
+void DecalPool::gatherComponents(const entt::registry& simulation, std::vector<DecalDraw>& out) const {
+    const auto view = simulation.view<const DecalComponent, const TransformComponent>();
+    std::vector<entt::entity> decals(view.begin(), view.end());
+    if (decals.empty()) return;
+    // Authored first, then what Decals::Place made oldest first, so that the newest is drawn on top; a tie by the stable id, not by where storage holds them.
+    std::sort(decals.begin(), decals.end(), [&](entt::entity a, entt::entity b) {
+        const std::uint64_t first = view.get<const DecalComponent>(a).placed;
+        const std::uint64_t second = view.get<const DecalComponent>(b).placed;
+        return first != second ? first < second : EntityIds::Before(simulation, a, b);
+    });
+    const std::uint64_t now = Decals::WorldTick(simulation);
+    for (const entt::entity entity : decals) {
+        const DecalComponent& decal = view.get<const DecalComponent>(entity);
+        bool gone = false;
+        const entt::entity anchor = anchorOf(simulation, entity, gone);
+        if (gone || !Activation::IsActive(simulation, entity) || FogHides(simulation, entity) || (anchor != entt::null && FogHides(simulation, anchor))) continue;
+        std::uint64_t born = now;
+        if (decal.born >= 0) born = static_cast<std::uint64_t>(decal.born);
+        else if (const auto seen = m_firstSeen.find(entity); seen != m_firstSeen.end()) born = seen->second;
+        const std::optional<float> alpha = Decals::Fade(now - std::min(born, now), decal.lifetimeTicks, decal.fadeTicks);
+        const std::optional<std::size_t> look = findLook(decal.materialPath);
+        if (!alpha || !look) continue;
+        const auto* resolved = simulation.try_get<WorldTransformComponent>(entity);
+        const std::optional<glm::mat4> model =
+            componentPlacement(resolved != nullptr ? resolved->matrix : TransformSystem::CurrentWorldMatrix(simulation, entity), decal);
+        if (!model) continue;
+        DecalDraw draw;
+        draw.model = *model;
+        draw.color = decal.color * m_looks[*look].asset.albedoColor;
+        draw.color.a *= *alpha;
+        draw.look = *look;
+        draw.blend = decal.blend;
+        draw.unlit = decal.unlit;
+        draw.on = anchor != entt::null ? anchor : entity;   // the render layers of what it lies on
+        out.push_back(draw);
+    }
+}
+
+bool DecalPool::Any(const entt::registry& simulation) {
+    if (const DecalPool* pool = Find(simulation); pool != nullptr && pool->Live() > 0) return true;
+    const auto* storage = simulation.storage<DecalComponent>();
+    return storage != nullptr && !storage->empty();
+}
+
 namespace Decals {
+
+entt::entity Place(entt::registry& simulation, const DecalSpawn& spawn, std::size_t capacity) {
+    if (capacity == 0) return entt::null;
+    if (spawn.on != entt::null && (!simulation.valid(spawn.on) || carriesASkin(simulation, spawn.on))) return entt::null;
+    const DecalSettings defaults;
+    const float size = spawn.size == 0.0f ? defaults.size : spawn.size;
+    if (!(size > 0.0f) || !std::isfinite(size)) return entt::null;
+    const std::optional<glm::mat4> where = Placement(spawn.point, spawn.normal, 1.0f, spawn.roll, 0.0f);   // the square's unit edges, out in the world
+    if (!where) return entt::null;
+
+    // Into the surface's space, the edges as they are: a parent scaled unevenly skews them, and the draw composes them back to a square.
+    entt::entity parent = spawn.on;
+    glm::vec3 position = spawn.point;
+    glm::vec3 axisU = glm::vec3((*where)[0]);
+    glm::vec3 axisV = glm::vec3((*where)[1]);
+    if (parent != entt::null) {
+        const glm::mat4 inverse = glm::inverse(TransformSystem::CurrentWorldMatrix(simulation, parent));
+        if (finite(inverse)) {
+            position = glm::vec3(inverse * glm::vec4(position, 1.0f));
+            axisU = glm::mat3(inverse) * axisU;
+            axisV = glm::mat3(inverse) * axisV;
+        } else {
+            parent = entt::null;   // a surface scaled to nothing cannot carry it: it stays in the world
+        }
+    }
+
+    // What Place has made, oldest first.
+    std::vector<entt::entity> made;
+    for (const entt::entity entity : simulation.view<const DecalComponent>()) {
+        if (simulation.get<DecalComponent>(entity).placed > 0) made.push_back(entity);
+    }
+    std::sort(made.begin(), made.end(), [&](entt::entity a, entt::entity b) {
+        const std::uint64_t first = simulation.get<DecalComponent>(a).placed;
+        const std::uint64_t second = simulation.get<DecalComponent>(b).placed;
+        return first != second ? first < second : EntityIds::Before(simulation, a, b);
+    });
+    const std::uint64_t serial = made.empty() ? 1 : simulation.get<DecalComponent>(made.back()).placed + 1;
+    const std::uint64_t now = WorldTick(simulation);
+
+    // The entity to take: one that is over, or whose surface is gone, else the oldest when there are as many as the capacity allows. Any past the capacity are destroyed.
+    entt::entity reuse = entt::null;
+    for (const entt::entity entity : made) {
+        bool gone = false;
+        anchorOf(simulation, entity, gone);
+        if (gone || over(simulation.get<DecalComponent>(entity), now)) {
+            reuse = entity;
+            break;
+        }
+    }
+    if (reuse == entt::null && made.size() >= capacity) reuse = made.front();
+    std::size_t count = made.size();
+    for (const entt::entity entity : made) {
+        if (count <= capacity) break;
+        if (entity == reuse) continue;
+        simulation.destroy(entity);
+        --count;
+    }
+
+    const bool fresh = reuse == entt::null;
+    const entt::entity entity = fresh ? simulation.create() : reuse;
+    TransformComponent transform{};
+    transform.position = position;
+    simulation.emplace_or_replace<TransformComponent>(entity, transform);
+    if (parent != entt::null) simulation.emplace_or_replace<HierarchyComponent>(entity, parent);
+    else simulation.remove<HierarchyComponent>(entity);
+    if (!fresh) Activation::SetActive(simulation, entity, true);
+    DecalComponent decal;
+    decal.materialPath = spawn.material;
+    decal.color = spawn.color;
+    decal.size = glm::vec2(size);
+    decal.axisU = axisU;
+    decal.axisV = axisV;
+    decal.offset = defaults.offset;
+    decal.lifetimeTicks = spawn.lifetimeTicks.value_or(defaults.lifetimeTicks);
+    decal.fadeTicks = spawn.fadeTicks.value_or(std::min(defaults.fadeTicks, decal.lifetimeTicks));
+    decal.born = static_cast<std::int64_t>(now);
+    decal.placed = serial;
+    decal.blend = spawn.blend;
+    decal.unlit = spawn.unlit;
+    simulation.emplace_or_replace<DecalComponent>(entity, std::move(decal));
+    if (fresh) EntityIds::AssignIfInUse(simulation, entity);
+    return entity;
+}
+
+bool BeyondDistance(const glm::mat4& model, const glm::vec3& eye, float maxDistance) {
+    return maxDistance > 0.0f && glm::length(glm::vec3(model[3]) - eye) > maxDistance;
+}
 
 bool SpawnForSurface(entt::registry& simulation, const SurfaceEntry& entry, const DecalSite& site) {
     if (entry.decal.empty()) return false;

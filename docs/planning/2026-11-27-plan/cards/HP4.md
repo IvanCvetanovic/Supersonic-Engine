@@ -80,3 +80,14 @@ Built on `cloud/bk-effects` in the order of the steps above: 9f4c7f0 (card), ab4
 **Looked at.** A packaged-game frame of the sample scene on lavapipe: a ringed hole in the metal wall, a dark crater in the dirt, a chipped hole in the concrete, each on its wall. Not looked at on a real GPU (z-fighting at distance and at grazing angles is BK.HP4).
 
 **Not built.** As listed above. Also: no decal material hot reload.
+
+## Added later: a decal as an entity, and distance culling
+
+The row's `DecalComponent` route and culling by distance, asked for after the card's first build. Owner decision 2 above ("no `DecalComponent` and no scene key") is thereby reversed as built; it stays the owner's to decide again, and removing the component removes the key.
+
+- **`DecalComponent`** (`core/Decals.hpp`): material, colour, size, offset, lifetime and fade in ticks, blend, unlit, `born` (-1: from the first time it is drawn) and `placed` (0: authored). The entity's transform is the pose (quad in XY, +Z out), a parent carries it, its scale multiplies the size. `axisU` and `axisV` are the quad's edges in entity space, so that a `Place` on a parent scaled unevenly and turned is exact. Scene key `Decal` (only what differs from a fresh one), inspector section and Add Component, asset-reference row for `materialPath`, `RuntimeState` storage, `StateHash` term for a placed one only.
+- **`Decals::Place`**: an entity, made on the tick, parented to what was hit, born now. Past `capacity` (256) it reuses the one that is over or orphaned, else the oldest it made (by the serial, which the scene keeps), destroys any past the capacity, and never touches an authored one. It reads no material, so what the simulation holds does not depend on a file. The pool (records) stays what gunfire uses: it costs no entity and no hash.
+- **`DecalSettings::maxDistance`**: 0 by default; `AppendDecalDraws` takes the view position now (the note above that it takes none is from the first build).
+- **Choices to check:** a destroyed parent hides the decal (it does not destroy the entity, which the presentation never does); an expired authored decal stays an entity, not drawn; a per-surface cap and a gizmo of its own are still not built.
+
+**Tests.** `test_decals` (339 checks, floor 335): drawn where the entity is and scaled with it, hidden with it and with a destroyed parent, life from the first sight or from `born`, material, `Place` riding a turned and unevenly scaled parent exactly, ring reuse (with expired and orphaned first and a smaller capacity), scene round trip and no key without one, the hash term, the cull distance. `test_gpupass`: a decal entity on a wall with and without a picture, and both kinds left out past the distance. `test_assetwatcher`: the new row. Seen to fail first against stubs; the gpupass cases against a gather and a cull switched off.

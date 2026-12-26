@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A decal can be an entity a level or a game places, and decals can be left out by distance (HP4)    the commit that carries this entry, 26 December 2026
+Level:      Compile, Data (both additive)
+Changed:    `DecalComponent` (`core/Decals.hpp`) is a decal a level or a game places: an entity whose transform is the pose, drawn as a pool decal is, saved as the scene key `Decal`. `Decals::Place` makes one on the tick (riding the entity it lies on) and reuses the one that is over, else the oldest of its own, past a capacity of 256. `DecalSettings::maxDistance` (0: off) leaves out decals farther than that from the camera, both kinds. `RenderSystem::AppendDecalDraws` takes the view position after the frustum.
+Affects:    A game that calls `RenderSystem::AppendDecalDraws` itself (none known). Scenes, saves, hashes and pictures of a game with no `DecalComponent` are as before.
+To do:      Nothing. A game calling `AppendDecalDraws` passes the camera's position.
+Fallout:    none expected. The state hash folds what a placed decal keeps (its serial, birth tick and lifetime), and only an entity `Decals::Place` made has a serial.
+Migrator:   none
+Switch:     none needed: the component and the cull are opt-in
+Verified:   not run against a game
+
 ### A picture taken from the editor shows the scene's own materials    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    A `--frames` run of the engine binary that is not a packaged game checks itself at frame N/2, which included making two of the scene's materials half transparent and one emissive. A run that takes a picture (`--screenshot`, `--screenshot-ui`) no longer touches materials: every such capture of 2 frames or more used to show them rewritten (one object cream, two translucent with the editor's grid through them). A run with no picture does as before.

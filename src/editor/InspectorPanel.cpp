@@ -3,6 +3,7 @@
 #include "core/TouchControls.hpp"
 #include "editor/AnimationGraphInspector.hpp"
 #include "core/Beam.hpp"
+#include "core/Decals.hpp"
 #include "core/EffectsWorld.hpp"
 #include "core/WeaponEffects.hpp"
 #include "core/CameraFollow.hpp"
@@ -2824,6 +2825,24 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::TextDisabled("Above 0 on a projectile: a tracer this long, back along its flight. Start and End are not used.");
         }
     }
+    if (registry.all_of<DecalComponent>(entity)) {
+        if (removableHeader<DecalComponent>("Decal", registry, entity)) {
+            auto& decal = registry.get<DecalComponent>(entity);
+            effectPath("Material##decal", "SUPERSONIC_MATERIAL", decal.materialPath);
+            ImGui::ColorEdit4("Color##decal", glm::value_ptr(decal.color), ImGuiColorEditFlags_Float);
+            ImGui::DragFloat2("Size##decal", &decal.size.x, 0.01f, 0.0f, 1000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Offset##decal", &decal.offset, 0.0005f, -1.0f, 1.0f, "%.4f", ImGuiSliderFlags_AlwaysClamp);
+            const uint32_t least = 0, most = 1000000;
+            ImGui::DragScalar("Lifetime (ticks)##decal", ImGuiDataType_U32, &decal.lifetimeTicks, 1.0f, &least, &most, "%u", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragScalar("Fade (ticks)##decal", ImGuiDataType_U32, &decal.fadeTicks, 1.0f, &least, &most, "%u", ImGuiSliderFlags_AlwaysClamp);
+            static const char* kDecalBlends[] = {"Alpha", "Premultiplied", "Additive"};
+            static const MaterialComponent::BlendMode kDecalModes[] = {MaterialComponent::BlendMode::Alpha, MaterialComponent::BlendMode::Premultiplied, MaterialComponent::BlendMode::Additive};
+            int blend = decal.blend == MaterialComponent::BlendMode::Alpha ? 0 : decal.blend == MaterialComponent::BlendMode::Premultiplied ? 1 : 2;
+            if (ImGui::Combo("Blend##decal", &blend, kDecalBlends, 3)) decal.blend = kDecalModes[blend];
+            ImGui::Checkbox("Unlit##decal", &decal.unlit);
+            ImGui::TextDisabled("A flat square in the entity's XY plane, +Z out of the surface; the entity's scale multiplies Size. A lifetime of 0 stays.");
+        }
+    }
     if (registry.all_of<WeaponFeedbackComponent>(entity)) {
         if (removableHeader<WeaponFeedbackComponent>("Weapon Feedback", registry, entity)) {
             auto& feedback = registry.get<WeaponFeedbackComponent>(entity);
@@ -4280,6 +4299,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<BeamComponent>(entity) && ImGui::MenuItem("Beam")) {
             registry.emplace<BeamComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<DecalComponent>(entity) && ImGui::MenuItem("Decal")) {
+            registry.emplace<DecalComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (registry.all_of<ProjectileComponent>(entity) && !registry.all_of<WeaponFeedbackComponent>(entity) && ImGui::MenuItem("Weapon Feedback")) {

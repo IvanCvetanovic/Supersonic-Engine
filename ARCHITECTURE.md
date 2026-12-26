@@ -5989,15 +5989,17 @@ What a shot looks and sounds like, all of it presentation: nothing here is in a 
 
 ### 8q. Decals (HP4)
 
-A bullet hole or a scorch mark is a flat quad laid on the surface it hit, not a projection. `core/Decals.hpp` keeps them as records in a pool in the registry's context: no entity, no component, nothing a state hash, save, checkpoint or recording reads, and nothing in a game that spawns none.
+A bullet hole or a scorch mark is a flat quad laid on the surface it hit, not a projection. `core/Decals.hpp` keeps what code spawns in numbers as records in a pool in the registry's context: no entity, no component, nothing a state hash, save, checkpoint or recording reads, and nothing in a game that spawns none. What a level or a game places (a poster, a target marker, a blob shadow) is an entity with a `DecalComponent`, drawn the same way.
 
 | | |
 |---|---|
 | Spawning | `DecalPool::For(registry).Spawn(registry, DecalSpawn)`: a point, the surface's normal, a side and a roll, a `.material`, a colour, how it blends, and the entity it lies on. `Decals::SpawnForSurface` takes them from a surface table entry (`decal`, `decalSize`, `decalTicks`) with a roll from the presentation stream; `SpawnForHit` does the same for a hitscan `RayHit`; `WeaponEffects::Impact` calls it for the weapon kit |
 | Bounds | At most `DecalSettings::capacity` (256), the oldest dropped. A life of `lifetimeTicks` in world ticks (`SimulationClock::tick` less what a hit stop held), fading over the last `fadeTicks`. A replaced scene empties the pool; a destroyed surface takes its decals with it, a switched-off one hides them |
+| As an entity | `DecalComponent`: a `.material`, a colour, a size (times the entity's scale), a lifetime and fade in ticks, a blend. The quad is in the entity's XY plane, +Z out of the surface, and rides its parent; a destroyed parent hides it. Authored in a level or added in the inspector, or made on the tick by `Decals::Place(registry, DecalSpawn, capacity)`, which past `capacity` (256) reuses the one that is over, else the oldest of what it made, never an authored one. Saved as the `Decal` key; the state hash counts the entity and folds what a placed one keeps (serial, birth tick, lifetime). A life with no birth tick of its own counts from when it is first drawn; nothing destroys an entity that is over |
+| Distance | `DecalSettings::maxDistance` (0: off) leaves out decals of both kinds farther than that from the camera |
 | Riding | A decal is stored in the space of the entity it lies on, from its current local transforms, and drawn with that entity's resolved (interpolated) world matrix. An entity with a skin, hit zones or an animated child takes none: a flat quad cannot follow a skin |
 | Drawing | `RenderSystem::AppendDecalDraws`: a blended quad with the depth bias of `groundBias` (HK10), in sort layer -1, first in its layer and among themselves in spawn order, culled by the frustum, lit (or not) as its spawn says, reading the reflection probe of what it lies on. A view (HP2, HP3) draws it when its `renderLayerMask` shares a bit with the render layers of what it lies on (bit 0 for one on nothing drawn). `[Counts]` has a `Decals` row when a frame drew one, counted a view at a time |
-| Not built | Projected decals (they need the scene's depth and a shader), a per-surface cap, an authored `DecalComponent` (a game authors a flat quad with `groundBias` today), a script verb, decals on skins, a skip on a headless host (a headless run makes decals and effects as a windowed one does; none is hashed) |
+| Not built | Projected decals (they need the scene's depth and a shader), a per-surface cap, a gizmo of its own (the transform gizmo places a decal entity), a script verb, decals on skins, a skip on a headless host (a headless run makes decals and effects as a windowed one does; none is hashed) |
 
 ### 8r. The strategy camera and the terrain pick (HS19)
 

@@ -67,7 +67,7 @@ void restoreHeld(entt::registry& registry, MeshRegistry& meshes, TextureRegistry
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         for (const LodStateComponent::Level& level : lod.levels) mesh(level.meshID);
     }
-    if (DecalPool* decals = DecalPool::Find(registry); decals != nullptr && decals->Live() > 0) {
+    if (DecalPool* decals = DecalPool::Find(registry); decals != nullptr && DecalPool::Any(registry)) {
         for (const DecalLook& look : decals->Looks()) {
             for (const uint32_t id : {look.albedoTextureID, look.normalTextureID, look.ormTextureID, look.overlayTextureID, look.glossTextureID}) texture(id);
         }
@@ -896,8 +896,10 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
     resolveEffects(registry, anyInactive);
     if (EffectsWorld* effects = EffectsWorld::Find(registry)) resolveEffects(effects->Registry(), Activation::Any(effects->Registry()));
 
-    // Decals (HP4): their materials' maps, decoded as a surface's are, and the unit quad they are drawn as.
-    if (DecalPool* decals = DecalPool::Find(registry); decals != nullptr && decals->Live() > 0) {
+    // Decals (HP4): their materials' maps, decoded as a surface's are, and the unit quad they are drawn as. The DecalComponents' materials are read by the pool's housekeeping.
+    if (DecalPool::Any(registry)) {
+        DecalPool* decals = &DecalPool::For(registry);
+        decals->Prune(registry);
         decals->quadMeshID = meshes.Acquire("Quad", "");
         for (DecalLook& look : decals->Looks()) {
             if (look.resolved && look.textureGeneration == textureGeneration && look.decodedColour == decodeColour) continue;
@@ -1870,14 +1872,14 @@ PushConstantData RenderSystem::DecalRecord(const DecalDraw& draw, const DecalLoo
     return push;
 }
 
-void RenderSystem::AppendDecalDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, Stats& stats,
+void RenderSystem::AppendDecalDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, const glm::vec3& viewPosition, Stats& stats,
                                     std::vector<TransparentDraw>& transparent, std::vector<PushConstantData>& records, uint32_t layerMask) {
     records.clear();
     DecalPool* pool = DecalPool::Find(registry);
     if (pool == nullptr) return;
     pool->Prune(registry);
     const GpuMesh* quad = meshes.Get(pool->quadMeshID);
-    if (pool->Live() == 0 || !quad || quad->indexCount == 0) return;
+    if (!DecalPool::Any(registry) || !quad || quad->indexCount == 0) return;
 
     static thread_local std::vector<DecalDraw> draws;
     pool->Gather(registry, draws);
@@ -1888,6 +1890,7 @@ void RenderSystem::AppendDecalDraws(entt::registry& registry, MeshRegistry& mesh
         glm::vec3 worldMin, worldMax;
         Frustum::TransformAABB(draw.model, glm::vec3(-0.5f, -0.5f, 0.0f), glm::vec3(0.5f, 0.5f, 0.0f), worldMin, worldMax);
         if (!frustum.IntersectsAABB(worldMin, worldMax)) continue;
+        if (Decals::BeyondDistance(draw.model, viewPosition, pool->settings.maxDistance)) continue;
 
         // A decal is on the render layers of what it lies on (HP2), so a view that does not draw the surface does not draw what is on it: without that an overlay
         // that cleared the depth would draw the world's decals over what it holds. One on nothing, or on something not drawn itself, is on the default layer.
@@ -2129,7 +2132,7 @@ void RenderSystem::Render(
 
     // The pool's decals join the blended list (HP4). Their records are built here and kept until the passes below have recorded them.
     static thread_local std::vector<PushConstantData> decalRecords;
-    AppendDecalDraws(registry, meshes, frustum, stats, transparent, decalRecords, layerMask);
+    AppendDecalDraws(registry, meshes, frustum, viewPosition, stats, transparent, decalRecords, layerMask);
 
     // WHAT MAKES TWO DRAWS ONE DRAW is decided by PlanPass now, over the
     // items gathered here: everything that is not per-instance has to match -

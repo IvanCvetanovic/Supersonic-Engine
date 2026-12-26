@@ -33,6 +33,7 @@
 #include "core/SpriteEvents.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/Beam.hpp"
+#include "core/Decals.hpp"
 #include "core/EffectsWorld.hpp"
 #include "core/WeaponEffects.hpp"
 #include "core/TerrainGenerator.hpp"
@@ -1541,6 +1542,56 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "\"LightPulse\": {\"Duration\": " << jsonSafe(pulse->duration, "LightPulse Duration") << "},\n";
     }
 
+    // A decal as an entity (HP4, core/Decals.hpp). Only what differs from a fresh one is written, "born" and "placed" among them, so that a level's decal is its material, colour and size.
+    if (const auto* decal = registry.try_get<DecalComponent>(entity)) {
+        const DecalComponent fresh{};
+        const char* separator = "\n";
+        const auto key = [&](const char* name) {
+            out << separator << indent << "  \"" << name << "\": ";
+            separator = ",\n";
+        };
+        const auto number = [&](const char* name, float value, float usual, const char* what) {
+            if (value == usual) return;
+            key(name);
+            out << jsonSafe(value, what);
+        };
+        out << indent << "\"Decal\": {";
+        if (!decal->materialPath.empty()) {
+            out << separator;
+            writeAssetRef(out, indent, "Material", decal->materialPath, "");
+            separator = ",\n";
+        }
+        if (decal->color != fresh.color) {
+            key("Color");
+            out << "[" << jsonSafe(decal->color.r, "Decal Color") << ", " << jsonSafe(decal->color.g, "Decal Color") << ", " << jsonSafe(decal->color.b, "Decal Color") << ", "
+                << jsonSafe(decal->color.a, "Decal Color") << "]";
+        }
+        if (decal->size != fresh.size) {
+            key("Size");
+            out << "[" << jsonSafe(decal->size.x, "Decal Size") << ", " << jsonSafe(decal->size.y, "Decal Size") << "]";
+        }
+        if (decal->axisU != fresh.axisU) {
+            key("AxisU");
+            writeVec3(out, decal->axisU, "Decal AxisU");
+        }
+        if (decal->axisV != fresh.axisV) {
+            key("AxisV");
+            writeVec3(out, decal->axisV, "Decal AxisV");
+        }
+        number("Offset", decal->offset, fresh.offset, "Decal Offset");
+        if (decal->lifetimeTicks != fresh.lifetimeTicks) { key("LifetimeTicks"); out << decal->lifetimeTicks; }
+        if (decal->fadeTicks != fresh.fadeTicks) { key("FadeTicks"); out << decal->fadeTicks; }
+        if (decal->born != fresh.born) { key("Born"); out << decal->born; }
+        if (decal->placed != fresh.placed) { key("Placed"); out << decal->placed; }
+        if (decal->blend != fresh.blend) {
+            key("Blend");
+            out << (decal->blend == MaterialComponent::BlendMode::Additive ? "\"Additive\"" : "\"Premultiplied\"");
+        }
+        if (decal->unlit != fresh.unlit) { key("Unlit"); out << (decal->unlit ? "true" : "false"); }
+        if (std::string(separator) != "\n") out << "\n" << indent;
+        out << "},\n";
+    }
+
     // A projectile's AUTHORED fields (HP1). The running state (ticks moved, pierces and bounces used, the targets passed) is not scene data: Stop, load and undo make it new, and a
     // checkpoint carries it (core/RuntimeState.cpp). Nothing for an entity without the component.
     if (const auto* projectile = registry.try_get<ProjectileComponent>(entity)) {
@@ -2925,6 +2976,31 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
     if (node.Has("LightPulse")) {
         auto& pulse = registry.emplace_or_replace<LightPulseComponent>(entity);
         pulse.duration = node["LightPulse"]["Duration"].AsFloat(LightPulseComponent{}.duration);
+    }
+
+    // A decal (HP4). A block missing a key reads as the component's own default.
+    if (node.Has("Decal")) {
+        const auto& d = node["Decal"];
+        auto& decal = registry.emplace_or_replace<DecalComponent>(entity);
+        const DecalComponent fresh{};
+        decal.materialPath = readAssetRef(d, "Material");
+        decal.color = readVec4(d["Color"], fresh.color);
+        decal.size = readVec2(d["Size"], fresh.size);
+        decal.axisU = readVec3(d["AxisU"], fresh.axisU);
+        decal.axisV = readVec3(d["AxisV"], fresh.axisV);
+        decal.offset = d["Offset"].AsFloat(fresh.offset);
+        decal.lifetimeTicks = asCount(d["LifetimeTicks"].AsNumber(fresh.lifetimeTicks));
+        decal.fadeTicks = asCount(d["FadeTicks"].AsNumber(fresh.fadeTicks));
+        // A count past what a double holds exactly is no count: read as unborn or authored.
+        const double born = d["Born"].AsNumber(-1.0);
+        decal.born = born >= 0.0 && born <= static_cast<double>(EntityIds::kMax) ? static_cast<std::int64_t>(born) : -1;
+        const double placed = d["Placed"].AsNumber(0.0);
+        decal.placed = placed >= 0.0 && placed <= static_cast<double>(EntityIds::kMax) ? static_cast<std::uint64_t>(placed) : 0;
+        const std::string blendWord = d["Blend"].AsString("Alpha");
+        decal.blend = blendWord == "Additive"        ? MaterialComponent::BlendMode::Additive
+                    : blendWord == "Premultiplied"   ? MaterialComponent::BlendMode::Premultiplied
+                                                     : MaterialComponent::BlendMode::Alpha;
+        decal.unlit = d["Unlit"].AsBool(fresh.unlit);
     }
 
     // A projectile (HP1). A count below zero is zero and one past a uint32 is the most it holds (asCount); the mask is read as bits, as a collider's is.

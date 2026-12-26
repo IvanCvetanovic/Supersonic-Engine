@@ -18,6 +18,7 @@
 #include "core/AssetWatcher.hpp"
 #include "core/Beam.hpp"
 #include "core/Components.hpp"
+#include "core/Decals.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/RenderTextures.hpp"
 #include "core/SoundCue.hpp"
@@ -45,6 +46,7 @@ namespace Supersonic {
     X(MaterialComponent, surfaceShaderPath, MaterialComponent, surfaceShaderPath, SurfaceShader, Standard, None)     \
     X(ParticleEmitterComponent, texturePath, ParticleEmitterComponent, texturePath, Texture, Standard, Color)         \
     X(BeamComponent, texturePath, BeamComponent, texturePath, Texture, Standard, Color)                               \
+    X(DecalComponent, materialPath, DecalComponent, materialPath, Material, Standard, None)                           \
     X(ConvexHullColliderComponent, sourcePath, ConvexHullColliderComponent, sourcePath, Hull, Standard, None)         \
     X(HeightfieldColliderComponent, sourcePath, HeightfieldColliderComponent, sourcePath, Heightmap, Standard, None)  \
     X(MeshColliderComponent, sourcePath, MeshColliderComponent, sourcePath, CollisionMesh, Standard, None)          \
@@ -96,6 +98,8 @@ constexpr AssetRefs::AssetRefExemption kExemptions[] = {
     {"AnimatorComponent", "activeClip", "a clip NAME inside the animator's own asset, not a file"},
     {"WeaponFeedbackComponent", "muzzlePrefab", "a prefab, which has no asset kind: the Effects world reads it by its path, as Effects::Play's caller does (HP9)"},
     {"ImpactSite", "table", "runtime: WeaponEffects::Impact's argument, copied from a surfaceTable field or set by a game's code; never serialised"},
+    {"DecalSpawn", "material", "runtime: what Decals::Place or DecalPool::Spawn is asked for; a placed DecalComponent's materialPath is the row"},
+    {"DecalLook", "material", "runtime: the path a look was read from, held by the pool and dropped with the scene"},
     {"EffectsWorld", "m_tables", "runtime: the surface tables the effects world has read, by path; reloaded through AssetReload, never serialised"},
 };
 

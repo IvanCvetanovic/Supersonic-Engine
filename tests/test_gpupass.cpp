@@ -3246,6 +3246,34 @@ void testDecalsAreDrawnOnTheirSurfaces(DeviceFixture& f, FrameHarness& h) {
     });
     CHECK_MSG(reads(textured.picture, 26, 32, wallColor) && reads(textured.picture, 37, 32, glm::vec3(0.0f, 0.0f, 1.0f)),
               "the material's picture, its clear half showing the wall: " + describePixel(textured.picture, 26, 32) + " and " + describePixel(textured.picture, 37, 32));
+
+    // A DECAL ENTITY (DecalComponent) is drawn as the pool's records are, its material's picture read by the pool's housekeeping in the sync; and both kinds are left out past the
+    // pool's cull distance.
+    const auto entityDecal = [&](const std::string& material, float maxDistance) {
+        return render([&](entt::entity, DecalPool& pool) {
+            pool.settings.maxDistance = maxDistance;
+            const entt::entity mark = h.Registry().create();
+            h.Registry().emplace<TransformComponent>(mark);
+            DecalComponent decal;
+            decal.materialPath = material;
+            decal.size = glm::vec2(1.0f);
+            decal.color = material.empty() ? opaqueRed : glm::vec4(1.0f);
+            decal.unlit = true;
+            h.Registry().emplace<DecalComponent>(mark, decal);
+        });
+    };
+    const Shot placed = entityDecal("", 0.0f);
+    CHECK_MSG(reads(placed.picture, 32, 32, decalColor) && placed.decals == 1, "a decal entity is drawn on the wall: " + describePixel(placed.picture, 32, 32));
+    const Shot pictured = entityDecal(materialPath.generic_string(), 100.0f);
+    CHECK_MSG(reads(pictured.picture, 26, 32, wallColor) && reads(pictured.picture, 37, 32, glm::vec3(0.0f, 0.0f, 1.0f)),
+              "its material's picture: " + describePixel(pictured.picture, 26, 32) + " and " + describePixel(pictured.picture, 37, 32));
+    const Shot far = entityDecal("", 0.01f);
+    CHECK_MSG(reads(far.picture, 32, 32, wallColor) && far.decals == 0, "past the cull distance it is not drawn: " + describePixel(far.picture, 32, 32));
+    const Shot farRecord = render([&](entt::entity, DecalPool& pool) {
+        pool.settings.maxDistance = 0.01f;
+        pool.Spawn(h.Registry(), square(0.0f, opaqueRed));
+    });
+    CHECK_MSG(reads(farRecord.picture, 32, 32, wallColor) && farRecord.decals == 0, "nor is a pool record: " + describePixel(farRecord.picture, 32, 32));
     std::error_code ec;
     fs::remove(picture, ec);
     fs::remove(materialPath, ec);

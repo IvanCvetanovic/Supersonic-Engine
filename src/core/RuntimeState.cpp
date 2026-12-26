@@ -13,6 +13,7 @@
 #include "core/AnimationGraphSystem.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/Beam.hpp"
+#include "core/Decals.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/CameraRig3D.hpp"
 #include "core/CameraRig3DSystem.hpp"
@@ -579,6 +580,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(BeamComponent, "Beam", Carry::Scene, ""),
         SS_STORAGE(LightPulseComponent, "LightPulse", Carry::Scene, ""),
         SS_STORAGE(WeaponFeedbackComponent, "WeaponFeedback", Carry::Scene, ""),
+        SS_STORAGE(DecalComponent, "Decal", Carry::Scene, ""),
         SS_STORAGE(CompoundColliderComponent, "CompoundCollider", Carry::Scene, ""),
         SS_STORAGE(RagdollComponent, "Ragdoll", Carry::Scene, ""),
         SS_STORAGE(RagdollStateComponent, "RagdollState", Carry::Block, ""),
