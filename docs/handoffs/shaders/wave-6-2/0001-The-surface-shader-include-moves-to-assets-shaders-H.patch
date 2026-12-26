@@ -1,0 +1,210 @@
+From 24965a34d378670ce041228fd3ae7830477d3d12 Mon Sep 17 00:00:00 2001
+From: IvanCvetanovic <icvetanovic99@gmail.com>
+Date: Sat, 26 Dec 2026 15:38:40 +0000
+Subject: [PATCH 1/6] The surface shader include moves to assets/shaders (HK9)
+
+surface_interface.glsl was written in src/renderer/surface/ because that session
+wrote nothing under assets/shaders. It moves beside scene_ubo.glsl and fog.glsl,
+where the engine's own samples (the next commit) can include it with no -I, and
+supersonic_add_surface_shader passes -I for that one folder. No job includes it,
+so no engine shader is stale. assets/shaders/fog.glsl's comment still names the
+old folder: editing it would make every job that includes it stale.
+
+Verified: test_materials 702 checks, 0 failures, against a run folder with
+scratch blobs (the committed blobs are stale after wave 6-1); with fragWorldPos
+moved to location 7 in the include it fails on the two include-against-shader.frag
+checks. tests/subproject's probe_surface.frag compiles through
+supersonic_add_surface_shader with the cloud's scratch compiler (the whole
+subproject was not built). tools/shaders.sh plan: all 18 jobs Must-not-change.
+tools/check.sh docs passes. No game suite run.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
+---
+ ARCHITECTURE.md                                        |  2 +-
+ README.md                                              |  2 +-
+ UPGRADING.md                                           | 10 ++++++++++
+ .../surface => assets/shaders}/surface_interface.glsl  |  3 ++-
+ cmake/SupersonicSurfaceShaders.cmake                   | 10 +++++-----
+ docs/planning/2026-11-27-plan/cards/HK9.md             |  4 ++--
+ src/core/Components.hpp                                |  2 +-
+ src/core/SurfaceClock.hpp                              |  2 +-
+ src/renderer/SurfaceContract.hpp                       |  2 +-
+ tests/test_materials.cpp                               |  2 +-
+ 10 files changed, 25 insertions(+), 14 deletions(-)
+ rename {src/renderer/surface => assets/shaders}/surface_interface.glsl (94%)
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 8996cd8..91c3259 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -1320,7 +1320,7 @@ blended surface) and turn Ground Bias on. `test_gpupass` holds it by a calibrate
+ no projected decal yet (stage B of HK10, after S21).
+ 
+ **A game's own surface shaders (HK9).** `MaterialComponent::surfaceShaderPath` names a compiled fragment shader (`.spv`) that draws that material's surface instead of the engine's, with the stock vertex
+-shader. The contract it is written against is `src/renderer/surface/surface_interface.glsl` (the six varyings and the record index, the scene block, the five material maps, the material's three `vec4`
++shader. The contract it is written against is `assets/shaders/surface_interface.glsl` (the six varyings and the record index, the scene block, the five material maps, the material's three `vec4`
+ `surfaceParams` in place of the record's `albedoColor`, `material` and `emissive`, the two clocks and the stock fog, which is `assets/shaders/fog.glsl` in both), and `renderer/SurfaceContract.hpp` holds its numbers; `test_materials` holds the include to
+ `shader.frag`. A shader owns every `discard` it makes; shadows are drawn from the component's own cutout and never by it. `SurfaceShaders` builds one pipeline per (path, opaque or blend equation, biased) when
+ `RenderSystem::SyncResources` first meets it (so no first draw waits), and `ScenePipelines` binds it: an opaque batch and a blended run are cut where the shader changes, never regrouped, and a draw that names
+diff --git a/README.md b/README.md
+index e298b66..34e055c 100644
+--- a/README.md
++++ b/README.md
+@@ -557,7 +557,7 @@ thing it costs is that a relative `--screenshot`, `--record` or `--replay` path
+ then resolves from the engine's root, so pass those as absolute paths.
+ 
+ **A game's own surface shaders.** A material may name a fragment shader of the game's (`MaterialComponent::surfaceShaderPath`, scene key `SurfaceShader`, with twelve numbers in `SurfaceParams`)
+-that draws its surface instead of the engine's. Write it against `surface_interface.glsl` (`src/renderer/surface/`, which says what a shader is given), and build it with the CMake function:
++that draws its surface instead of the engine's. Write it against `surface_interface.glsl` (`assets/shaders/`, which says what a shader is given), and build it with the CMake function:
+ 
+ ```cmake
+ supersonic_add_surface_shader(MyGame shaders/lava.frag ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders)
+diff --git a/UPGRADING.md b/UPGRADING.md
+index a1119ac..9c2ce71 100644
+--- a/UPGRADING.md
++++ b/UPGRADING.md
+@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
+ the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
+ cards landing on the joined engine, newest group first.
+ 
++### The surface shader include moved to `assets/shaders` (HK9)    the commit that carries this entry, 26 December 2026
++Level:      Build
++Changed:    `surface_interface.glsl` is in `assets/shaders/`, beside `scene_ubo.glsl` and `fog.glsl`, not in `src/renderer/surface/`, which is gone. `supersonic_add_surface_shader` passes `-I <engine>/assets/shaders` only. The file's text is as it was but for its own comment.
++Affects:    Only a game that compiles a surface shader by hand with `-I <engine>/src/renderer/surface`. A game that uses the CMake function is not affected, and no live game uses surface shaders.
++To do:      Pass `-I <engine>/assets/shaders` instead. No shader source changes: the `#include` is by name.
++Fallout:    none.
++Migrator:   none.
++Switch:     none.
++Verified:   `test_materials` (the include against `shader.frag` at the new path; a moved location still fails it), the probe's surface shader compiled through `supersonic_add_surface_shader` with the cloud's scratch compiler (the whole subproject was not built); no game suite run.
++
+ ### A switch that keeps a ragdoll's limb out of the floor, off (HP8)    the commit that carries this entry, 26 December 2026
+ Level:      Compile (only additions)
+ Changed:    New `RagdollSettings::keepLimbsOutOfLevel` (registry context), false. A ragdoll's soft swing limit can turn a limb into the floor, where its joint pulls it back after every contact correction, so it can rest several centimetres inside the floor. With the switch on, a bone that is in a static or kinematic collider by more than the solver's slop, on a surface that faces up against gravity (within about 45 degrees: a floor, not a wall), on a joint past its swing cone by more than about a degree, is not pulled back into it by that joint: the other end takes the share. It does not act on walls, the world ground plane, other dynamic bodies, or joints inside their cone.
+diff --git a/src/renderer/surface/surface_interface.glsl b/assets/shaders/surface_interface.glsl
+similarity index 94%
+rename from src/renderer/surface/surface_interface.glsl
+rename to assets/shaders/surface_interface.glsl
+index 9b51421..71f3f58 100644
+--- a/src/renderer/surface/surface_interface.glsl
++++ b/assets/shaders/surface_interface.glsl
+@@ -14,7 +14,8 @@
+ //   }
+ //
+ // Compile it with the CMake function supersonic_add_surface_shader, which passes
+-// -I for this folder and for assets/shaders (where scene_ubo.glsl and fog.glsl are).
++// -I for assets/shaders, this file's folder (scene_ubo.glsl and fog.glsl are beside it).
++// A sample of the engine's own that sits in assets/shaders needs no -I at all.
+ //
+ // Must match renderer/SurfaceContract.hpp and assets/shaders/shader.frag;
+ // test_materials holds it to both. A change here means every game's .spv has to
+diff --git a/cmake/SupersonicSurfaceShaders.cmake b/cmake/SupersonicSurfaceShaders.cmake
+index 6b9ca86..59a11cd 100644
+--- a/cmake/SupersonicSurfaceShaders.cmake
++++ b/cmake/SupersonicSurfaceShaders.cmake
+@@ -3,8 +3,8 @@
+ #     supersonic_add_surface_shader(<target> <source.frag> <output dir>)
+ #
+ # compiles <source.frag> into <output dir>/<name>.spv, where <name> is the source's file name without its last extension, and
+-# makes <target> depend on it. The shader is written against surface_interface.glsl (src/renderer/surface/), which it
+-# includes by name; the compiler is given -I for that folder and for the engine's assets/shaders.
++# makes <target> depend on it. The shader is written against surface_interface.glsl (assets/shaders/), which it
++# includes by name; the compiler is given -I for that folder.
+ #
+ # The compiler is the one the engine's own Shaders target found (GLSL_COMPILER: glslc or glslang), and the same pin guard
+ # applies to it (cmake/ShaderPin.cmake): with a populated assets/shaders/shaders.lock, a compiler that is not the pin writes
+@@ -47,14 +47,14 @@ function(supersonic_add_surface_shader target source outputDir)
+     set(_output "${_outDir}/${_name}.spv")
+ 
+     get_filename_component(_compilerName "${GLSL_COMPILER}" NAME_WE)
+-    set(_flags -I "${_engine}/src/renderer/surface" -I "${_engine}/assets/shaders")
++    set(_flags -I "${_engine}/assets/shaders")
+     if (_compilerName MATCHES "^glslang")
+-        set(_command "${GLSL_COMPILER}" -V "-I${_engine}/src/renderer/surface" "-I${_engine}/assets/shaders" "${_source}" -o "${_output}")
++        set(_command "${GLSL_COMPILER}" -V "-I${_engine}/assets/shaders" "${_source}" -o "${_output}")
+     else()
+         set(_command "${GLSL_COMPILER}" ${_flags} "${_source}" -o "${_output}")
+     endif()
+ 
+-    file(GLOB _includes CONFIGURE_DEPENDS "${_engine}/assets/shaders/*.glsl" "${_engine}/src/renderer/surface/*.glsl")
++    file(GLOB _includes CONFIGURE_DEPENDS "${_engine}/assets/shaders/*.glsl")
+     add_custom_command(
+         OUTPUT "${_output}"
+         COMMAND ${_command}
+diff --git a/docs/planning/2026-11-27-plan/cards/HK9.md b/docs/planning/2026-11-27-plan/cards/HK9.md
+index 7c55bd2..12b051e 100644
+--- a/docs/planning/2026-11-27-plan/cards/HK9.md
++++ b/docs/planning/2026-11-27-plan/cards/HK9.md
+@@ -6,7 +6,7 @@ Built in the cloud on 24 December 2026 on branch `cloud/w6-gather`, commits `HK9
+ 
+ ## As built
+ 
+-- **The contract (step 1).** `src/renderer/surface/surface_interface.glsl`, what a shader is written against, and `renderer/SurfaceContract.hpp`, the same numbers in C++. `test_materials` holds the include to `shader.frag` and the header by reading their text.
++- **The contract (step 1).** `assets/shaders/surface_interface.glsl` (written first under `src/renderer/surface/`), what a shader is written against, and `renderer/SurfaceContract.hpp`, the same numbers in C++. `test_materials` holds the include to `shader.frag` and the header by reading their text.
+ - **The data (step 2).** `MaterialComponent::surfaceShaderPath` and `surfaceParams[3]`, scene keys `SurfaceShader` and `SurfaceParams` written only when set, `AssetKind::SurfaceShader` (so the packager's missing-file check and the asset watcher see the path), the inspector's path box, `.spv` drag and three rows, undo, and the resource signature (only for a material that names one). `RenderSystem::BuildRecord` is public and writes the twelve numbers into the record only for a draw whose shader was built. The records of `AllPasses` and `MainScene` were pinned by `test_device` before any change and have not moved.
+ - **The clock (step 3).** `SurfaceClock` (`core/SurfaceClock.hpp`): world and real seconds, wrapped at 4096, advanced beside the animation; `UniformBufferObject::surfaceClock` at its end, uploaded every frame.
+ - **The registry and the plan (step 4).** `SurfaceShaders` (`renderer/SurfaceShaders.hpp`) builds a pipeline per (path, opaque or blend equation, biased) when the sync meets it; `ScenePipelines` binds it; `PlanPass` and `BlendRuns` cut on the shader id; the `[Counts]` row `Surface shader fallbacks`, last, with zeros added to `tools/speed/counts.json` for the four scenes (nothing else in that file moved).
+@@ -14,7 +14,7 @@ Built in the cloud on 24 December 2026 on branch `cloud/w6-gather`, commits `HK9
+ 
+ ## Where it differs from the plan
+ 
+-- The include is in `src/renderer/surface/`, not `assets/shaders`: this session wrote nothing under `assets/shaders`.
++- The include was written in `src/renderer/surface/`, because that session wrote nothing under `assets/shaders`; step 5 moved it to `assets/shaders/`, beside the samples, so that a sample needs no `-I`. `assets/shaders/fog.glsl`'s comment still names the old folder: changing it would make the blobs of every job that includes it stale, so it waits for the next change to that file.
+ - D3 taken as option A, C++ half only. The `scene_ubo.glsl` member belongs to shader batch W6-2, so `SURFACE_TIME_WORLD` and `SURFACE_TIME_REAL` do not compile until then; everything else in the include does.
+ - **The plan says an invalid module is stopped by the header check and the driver. Lavapipe does not stop a cut-off one: it segfaults inside `vkCreateGraphicsPipelines`** (a module cut at a word boundary, entry point present). So the engine checks more than the header: every instruction fits, every function is closed and every called one is there, and a fragment `main` exists. It is still not a validator. A complete module with a broken instruction (an unknown type id, an unknown pointer id, an unknown opcode) lavapipe refuses with `ErrorUnknown`, which the registry reports and counts.
+ - The registry's device test is in `test_gpupass`, which has a real render pass, not in `test_device`. Its SPIR-V is assembled by hand (`tests/SpirvFixtures.hpp`): this box has no GLSL compiler.
+diff --git a/src/core/Components.hpp b/src/core/Components.hpp
+index d06fb84..26ed835 100644
+--- a/src/core/Components.hpp
++++ b/src/core/Components.hpp
+@@ -1118,7 +1118,7 @@ struct MaterialComponent {
+     bool groundBias{false};
+ 
+     // A game's own surface shader (HK9): the path of a compiled fragment shader written against
+-    // renderer/surface/surface_interface.glsl, or empty, when the surface is drawn by the engine's own. A draw that uses it
++    // assets/shaders/surface_interface.glsl, or empty, when the surface is drawn by the engine's own. A draw that uses it
+     // carries surfaceParams in its record where a lit draw carries the colour, the material factors and the emission (the
+     // shader reads them as SURFACE_PARAM0 to 2), so the numbers above do not reach it and it owns every discard it makes;
+     // shadows are still cast with alphaCutoff. A shader that cannot be used (a bad file, the compact scene set) leaves the
+diff --git a/src/core/SurfaceClock.hpp b/src/core/SurfaceClock.hpp
+index d0b974c..01a05fa 100644
+--- a/src/core/SurfaceClock.hpp
++++ b/src/core/SurfaceClock.hpp
+@@ -7,7 +7,7 @@
+ namespace Supersonic {
+ 
+ // The time a game's surface shader can read (HK9): SURFACE_TIME_WORLD and SURFACE_TIME_REAL of
+-// renderer/surface/surface_interface.glsl, written into the scene block by the renderer.
++// assets/shaders/surface_interface.glsl, written into the scene block by the renderer.
+ //
+ // WORLD advances by the seconds the world was fed (TimeControl::worldDelta), so it stops when the game is paused,
+ // held or hit-stopped and follows the time scale. REAL advances by the frame's own seconds. Both wrap at 4096 s, so
+diff --git a/src/renderer/SurfaceContract.hpp b/src/renderer/SurfaceContract.hpp
+index 8142989..4e10077 100644
+--- a/src/renderer/SurfaceContract.hpp
++++ b/src/renderer/SurfaceContract.hpp
+@@ -1,7 +1,7 @@
+ #pragma once
+ 
+ // The numbers a game's own surface shader is written against (HK9). The GLSL
+-// half is renderer/surface/surface_interface.glsl, which a shader includes.
++// half is assets/shaders/surface_interface.glsl, which a shader includes.
+ // test_materials reads that include and shader.frag as text and holds both to
+ // these: SPIR-V reports no mismatch between a vertex stage and a fragment stage
+ // that was compiled against an older include.
+diff --git a/tests/test_materials.cpp b/tests/test_materials.cpp
+index dd73405..411dc18 100644
+--- a/tests/test_materials.cpp
++++ b/tests/test_materials.cpp
+@@ -1348,7 +1348,7 @@ static void testTheSceneBlockAndTheUniformStructAgree() {
+ 
+ static void testTheSurfaceInterfaceMatchesTheSceneShader() {
+     const std::string frag = withoutComments("assets/shaders/shader.frag");
+-    const std::string include = withoutComments("src/renderer/surface/surface_interface.glsl");
++    const std::string include = withoutComments("assets/shaders/surface_interface.glsl");
+     namespace Contract = SurfaceContract;
+ 
+     // The six varyings of the engine's vertex stage and the instance it forwards.
+-- 
+2.43.0
+

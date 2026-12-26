@@ -1,0 +1,774 @@
+From 490d238bc59c9045b05337a39a305251ac3650ee Mon Sep 17 00:00:00 2001
+From: IvanCvetanovic <icvetanovic99@gmail.com>
+Date: Sat, 26 Dec 2026 16:42:08 +0000
+Subject: [PATCH 5/6] The colour-vision setting daltonises the 3D picture
+ (HU10)
+
+The finishing composite decodes the display values, applies the
+daltonising matrix of Accessibility::ColourFilterMatrix for protanopia,
+deuteranopia or tritanopia and encodes again, after the grade and before
+the vignette, grain and dithering, in every encoding. The mode is the
+player's and travels in the spare lane of the grade's gamma; the three
+matrices are shader constants that test_screenoverlay holds to the C++.
+The HUD and the screen overlay are not filtered. A render texture's
+composited picture is, since a HUD image or an overlay quad shows it
+after the view; a surface wearing it samples the scene image and is
+filtered once, with the view. highContrast is still only stored.
+
+Held by test_screenoverlay and test_gpupass against the CPU twin, with the
+matrix transposed as the control, the filter before the vignette and the
+grain; a shader without the decode fails it.
+The fixture pictures are unchanged.
+
+No .spv is committed: the pinned compiler makes them.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
+---
+ ARCHITECTURE.md                               |  16 ++-
+ README.md                                     |   4 +-
+ UPGRADING.md                                  |  12 ++
+ assets/shaders/bloom_composite_fx.frag        |  42 ++++++-
+ docs/planning/2026-11-27-plan-tracker.md      |   2 +-
+ docs/planning/2026-11-27-plan/cards/HU10.md   |   6 +-
+ .../2026-12-05-local-testing-queue.md         |   1 +
+ src/core/Accessibility.hpp                    |  10 +-
+ src/core/SupersonicApp.cpp                    |   4 +-
+ src/renderer/BloomPass.hpp                    |  23 ++--
+ src/renderer/CompositeMath.hpp                |  13 +-
+ src/renderer/PostPlan.hpp                     |  12 +-
+ tests/FrameHarness.hpp                        |   3 +-
+ tests/test_gpupass.cpp                        | 111 ++++++++++++++++--
+ tests/test_screenoverlay.cpp                  |  77 +++++++++++-
+ 15 files changed, 288 insertions(+), 48 deletions(-)
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 9bafedc..ccd3263 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -1290,15 +1290,23 @@ bloom, running `bloom_composite_fx.frag` with 96 bytes pushed. `NeedsFinishing`
+ (`renderer/PostPlan.hpp`) picks it only when the settings ask for something the plain
+ composite cannot draw: a tone-map operator other than Reinhard (in `LinearHdr`), the
+ exact sRGB transfer (in either linear encoding), chromatic aberration, a vignette, film
+-grain, dithering (never with `Rgb565`), or a grade that is not the identity. A scene at the defaults runs the plain
++grain, dithering (never with `Rgb565`), a grade that is not the identity, or a player's
++colour-vision mode. A scene at the defaults runs the plain
+ shader, which was not edited, so its picture cannot move. The order is aberration (red
+ and blue sampled either side of the pixel, for scene and bloom alike), bloom, exposure,
+-operator, transfer, grade, vignette, grain, a 4x4 Bayer step of one 8-bit level, quantise.
++operator, transfer, grade, colour-vision filter, vignette, grain, a 4x4 Bayer step of one
++8-bit level, quantise.
+ The grade (HK6 stage A, `RenderSettings::Grade`) is per channel
+ `pow(max(gain * (c + lift * (1 - c)), 0), 1 / gamma)` and then a saturation about Rec. 709
+ luma, on the encoded value, so it is the same arithmetic in every encoding and grades a
+ `DisplayEncoded` scene's numbers as the screen shows them. It is pushed as three `vec4`
+-(`BloomPass::GradeValue`), and the shader skips it at the identity. No lookup table.
++(`BloomPass::GradeValue`), and the shader skips it at the identity. No lookup table. The
++colour-vision filter (HU10) is the player's, not the scene's: the mode travels in the spare
++lane of the grade's gamma, the three matrices are shader constants held to
++`Accessibility::ColourFilterMatrix` by `test_screenoverlay`. A render texture's composited
++picture is filtered too: a HUD image or a screen-overlay quad shows it after the view has
++been composited, so nothing would filter it later. A surface wearing the texture samples
++its scene image and is filtered once, with the view around it.
+ The operators are Narkowicz's ACES fit, Khronos PBR Neutral and AgX, copied from the
+ sources in `third_party/tonemapping`. The grain is an unsigned integer hash of the pixel
+ and a seed, so the CPU twin (`renderer/CompositeMath.hpp`, `CompositeFx`) makes the same
+@@ -6138,7 +6146,7 @@ A player's choices so a game can be read, followed and played. Every default is
+ | Hold-to-toggle | `Input::SetToggleActions`: a named action becomes a switch (a press flips it). Applied before the edges are latched, so the tick, the recording and a replay see the switched levels; a recording names the switched actions (`toggle <name>` header lines, file version 3 only when there are any). Play and Stop, `DiscardPendingTickInput` and an action leaving the map reset or undo; on a discarded frame the switched action's `WasPressed`/`WasReleased` answer for the key |
+ | Captions | `core/Captions.hpp`: a `CaptionTracks` table per clip path or file name (`{"Font": "body", "Captions": {"clip.wav": [{"At": 0, "For": 2.5, "Key": "caption.hello"}]}}`; `Font`, optional, is the face of the UI font table (S13) the lines are drawn in, else the default font), refused whole on any bad entry. `AudioSystem` writes the lines of the voices that sound into `ShownCaptions` when `captions` is on; `UISystem::Render` draws up to four bottom middle, through the string tables, also with the HUD hidden |
+ | Persistence | `PlayerSettings` has the `"Accessibility"` section, per field, and `Apply` sets only what is stated; Play's Stop puts the context's settings back |
+-| Colour vision | `Accessibility::ColourFilterMatrix(mode, daltonise)`, a 3x3 linear-RGB matrix (Machado 2009, severity 1; daltonised by error redistribution). Nothing draws with it: the composite filter that reads `colourVision` and `highContrast` is a later shader batch |
++| Colour vision | `Accessibility::ColourFilterMatrix(mode, daltonise)`, a 3x3 linear-RGB matrix (Machado 2009, severity 1; daltonised by error redistribution). The finishing composite applies the daltonising one of `colourVision` to the 3D picture (not the HUD or the screen overlay); `highContrast` is stored and drawn by nothing |
+ | Held by | `test_accessibility`. Whether captions read well and the choices feel right is the local testing queue's, BK.HU10 |
+ | Not built | The composite colour filter and contrast shader; screen readers and text-to-speech; a phone's OS text scale; an editor options panel; a script ABI block (a game's own C++ options menu uses `PlayerSettings`) |
+ 
+diff --git a/README.md b/README.md
+index f4171a5..6c4bbbc 100644
+--- a/README.md
++++ b/README.md
+@@ -779,7 +779,7 @@ verified by a screenshot of geometry it never touched.
+ | `test_uicanvas` | Canvas layout, anchoring, rect resolution, and a stack landing where one element of its size would at scales other than 1, on its own and through the layout pass with a nested stack. S14 adds the pure widget rules: the skin state order, the slider's parts, the clamp and the snap, the keyboard step, a press on the track and on the handle, the snap while dragging, the vertical slider, the radio group, and the same under a scale. A held drag reads the pointer only when it moved, so a layout that moves under a still pointer, and a value written meanwhile, stand. |
+ | `test_uiinput` | UI hit testing, press and release routing. Also the key a click is recorded under: a button's stable id, or 2^62 plus its index when it has none. Also a text field's Enter handed to one tick like a click (`submitPending`, `submittedThisTick`), dropped when nothing ticks, and never heard by a replayed tick. S14 adds the pre-tick pointer-ownership pass in the order the app really runs a frame (a tap on a button is not the game's on the tick of the press, a touch that jumps is judged where it landed, a drag that began on UI stays the UI's, a decorative panel does not block, a disabled, hidden or clipped element, the early out), a toggle's click and its one-tick change, a radio group telling both members, a slider's drag that leaves it, the owner pass, the three registry-side writers, `uiv`'s values handed to a tick and a replayed tick's edges, and a script's UI scale moving where a button is drawn and where a click lands together. The review pass adds the order a full event queue keeps (the lowest keys, whatever order the pools hold the widgets in), the press fold lasting the rest of its frame's ticks and not the next frame, and the fixture's scale slider held under a still pointer with a script that sets the scale from it. |
+ | `test_uinav` | Focus navigation with pad and keyboard, opt-in (S14): the nearest element in a direction over a column, a row, a grid and a stagger (the sideways offset counted double, ties, wrap), the first focus, the press that only shows the ring, accept and step by kind, the highest layer owning navigation, a focus that hides or is destroyed or survives a scene change, the pointer hiding the ring, a text field suspending it, an accept that is a click a tick reads and a recording keeps, and what the six named actions publish |
+-| `test_screenoverlay` | The screen overlay drawn after the tone map: where a quad lands in clip space and texture space, that order is draw order, the blend it is drawn with, and that the shader carries the same vertex table. And the composite under it: the four numbers each scene encoding sends, and that the shader's branches are numbered as the enum is. And where it is drawn (`ScreenOverlay::Placement`): which placement leaves the picture for which picture and image sizes, the viewport and scissor that put it on the window where the picture is shown (in framebuffer pixels, the scissor clamped and the viewport not), and that its pipeline blends exactly as ImGui's, read from the backend's source. And that the scene-set choice (full or compact) rides in the overlay's pipeline options, with no default, and changes nothing else about them. And the CPU twin of the post chain (`renderer/CompositeMath.hpp`: the bright pass, the blur's five weights and the composite), held to bytes worked out by hand (LinearHdr 1.0 is 186, a `DisplayEncoded` k/255 is k, a 5/6/5 level of 20 of 31 is 165, and in both linear encodings an exposure of 2 scales the scene plus the bloom) and to the constants still in `bloom_bright`, `bloom_blur` and `bloom_composite.frag`. And which passes the chain records (`renderer/PostPlan.hpp`): the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, with the composite sent no bloom to add, else the bright pass, the two blurs and the composite. And the finishing arithmetic in the same header, which `bloom_composite_fx.frag` reads but for the grade and the colour matrix: the exact sRGB transfer against the standard's values, the vignette, the chromatic aberration's offset, the grain's integer hash, the 4x4 Bayer dither, the parametric grade (with a swapped gamma and gain as the control) and a colour matrix on a display value (with its transpose as the control). And the finishing composite: which settings take it and which stay on the plain one, what it is pushed, what a render texture keeps, the three operators against values worked from their sources, its twin with nothing asked equal to the plain one's, and the shader's constants against the files in `third_party/tonemapping`. And the colour grade (HK6 stage A): its ten numbers as pushed, a number that is not finite read as the identity, the twin grading the encoded picture before the vignette, and the shader's lines against `ApplyGrade` |
++| `test_screenoverlay` | The screen overlay drawn after the tone map: where a quad lands in clip space and texture space, that order is draw order, the blend it is drawn with, and that the shader carries the same vertex table. And the composite under it: the four numbers each scene encoding sends, and that the shader's branches are numbered as the enum is. And where it is drawn (`ScreenOverlay::Placement`): which placement leaves the picture for which picture and image sizes, the viewport and scissor that put it on the window where the picture is shown (in framebuffer pixels, the scissor clamped and the viewport not), and that its pipeline blends exactly as ImGui's, read from the backend's source. And that the scene-set choice (full or compact) rides in the overlay's pipeline options, with no default, and changes nothing else about them. And the CPU twin of the post chain (`renderer/CompositeMath.hpp`: the bright pass, the blur's five weights and the composite), held to bytes worked out by hand (LinearHdr 1.0 is 186, a `DisplayEncoded` k/255 is k, a 5/6/5 level of 20 of 31 is 165, and in both linear encodings an exposure of 2 scales the scene plus the bloom) and to the constants still in `bloom_bright`, `bloom_blur` and `bloom_composite.frag`. And which passes the chain records (`renderer/PostPlan.hpp`): the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, with the composite sent no bloom to add, else the bright pass, the two blurs and the composite. And the finishing arithmetic in the same header, which `bloom_composite_fx.frag` reads but for the grade and the colour matrix: the exact sRGB transfer against the standard's values, the vignette, the chromatic aberration's offset, the grain's integer hash, the 4x4 Bayer dither, the parametric grade (with a swapped gamma and gain as the control) and a colour matrix on a display value (with its transpose as the control). And the finishing composite: which settings take it and which stay on the plain one, what it is pushed, what a render texture keeps, the three operators against values worked from their sources, its twin with nothing asked equal to the plain one's, and the shader's constants against the files in `third_party/tonemapping`. And the colour grade (HK6 stage A): its ten numbers as pushed, a number that is not finite read as the identity, the twin grading the encoded picture before the vignette, and the shader's lines against `ApplyGrade`. And the colour-vision filter (HU10): which modes take the finishing composite, the mode in gamma's spare lane, the player's mode reaching a scene with no look and a render texture's composite, and the shader's nine rows against `Accessibility::ColourFilterMatrix` |
+ | `test_audiowake` | When an Android app's sound stops and starts (`src/platform/AudioWake.hpp`): the order an API 33 emulator logged for a minimise and return (no wake at RESUME or INIT_WINDOW, exactly one at GAINED_FOCUS), a phone that never sends the focus woken a second after the resume, a pause cancelling that, one suspend per pause, a focus that arrives before its window, and focus arriving after the fallback asking for one fresh stream. Policy only: whether the sound is HEARD needs a device |
+ | `test_audiostreamkeeper` | What to do with the output stream (`core/AudioStreamKeeper.hpp`), against a fake that records calls and scripts failures: suspend closes, resume opens a new stream and never reuses one, a repeated resume and a resume over a running stream open nothing, a failed open retried at 1, 2, 4, 8, 16, 30, 30 seconds, a disconnected stream reopened, nothing opening while suspended, and a stream that dies at once not reopened every frame |
+ | `test_mixer` | Voice mixing: volume, summing, clamping rather than wrapping (and counting what it cuts), looping, pitch and sample-rate conversion, panning, mono and 8-bit clips; the duck rule and the master limiter against closed-form gains (card HK17): a delayed speech line, the hold, two rules on one target, the ceiling against NaN and overflow, the release ending at exactly 1.0, the same bits in any block split, and nothing set being bit for bit the mixer without them; and the voice core (S10): 128-frame ramps that do not depend on how a backend chunks its blocks, volume groups with Master, the id-ordered sum, the finish flag set in the block that renders a one-shot's last frame, virtual voices whose cursor matches an audible twin's to the bit, a single voice bit-identical to the pre-S10 mixer against a frozen copy of its loop, a thread that mixes while another changes everything, and the voice cap: the order voices are taken from (lowest priority, then quietest by volume times group times Master, then oldest), a newcomer refused rather than cutting a louder one, a silent voice made audible later not taken from, a loop silenced and brought back with the cursor of an uncapped twin and the sound of a mixer that never had it, the best-ranked held voice coming back first, the 256-voice ceiling, and a taken one-shot fading out over 128 frames |
+@@ -853,7 +853,7 @@ verified by a screenshot of geometry it never touched.
+ | `test_speed` | What the simulation did, counted, never timed. `SimCounts` (`src/core/SimCounts.hpp`), a context object the physics step, the transform pass, animation, particles and scripts fill only when somebody put one there: a hand-counted scene gives the counts a hand count gives (colliders by kind, broad-phase pairs, contact points, a joint, a trigger overlap), a step with nothing to solve and a step of zero delta report what they knew and nothing, gauges assign while flows sum and `Reset` clears, nothing is written when nobody asked and 120 steps leave the same bits in every body either way. And the report text of a `--frames` run, which is pure now (`src/core/RunReport.hpp`): the `[Profiler]` and `[Counts]` wording and the rule that leaves out a row that was zero all run, the new `Dropped draws` row, the `[Sim]` block and the `[Gpu]` block, each held against a literal string; the GPU timestamp ticks masked to the counter's valid bits (a wrapped 36-bit counter gives the small difference), and the ring that says which query slot holds which frame, never twice and never an unwritten one. And the four speed scenes (`tests/SpeedScenes.hpp`: 10,000 cubes, 1,000 physics bodies in settling stacks, 300 animated characters, a 2D level of 2,048 lit sprites with 48 lights and 64 shadow strips), each stepped for its own number of frames with no Vulkan and held to the exact `SimCounts` in `tools/speed/counts.json` (and to what each scene is for: a palette that fits, no light or strip dropped, some stacks asleep and most not), the comparator proved able to fail by moving every number of the cpu section, as a run writes it, by one (each failure naming the scene, the field and the file's number exactly), the scene builders held to a draw order the source names (GCC and Clang evaluate an argument list in opposite orders, so a layout that took two random numbers in one expression differed between them), the ten-material variant of the cubes held to its claim, and in an optimised build without a sanitizer an allocation ceiling per system keyed by toolchain (after the counter itself is shown able to see: it must rise across an allocation made on purpose and have seen the physics step's own); it prints its own wall time and skips the heavy scenes, saying so, in a build without `NDEBUG`. `tools/speed.py` and `tools/check.sh speed` run the same scenes in the engine ([AGENTS.md](AGENTS.md))|
+ | `test_simdriver` | The characterisation of the OLD tick loop that HU17 moves out of `SupersonicApp::Run` (created before any `src/` change; the driver's own cases joined it in C3, and the later stages' join them). `LegacyFrame`, a frozen verbatim transcription of the old frame (the input discard, `SyncScene`, the pacer and the twenty steps of the tick, both of its `break`s, the stall guard, `InterpolationSystem::Apply`, the layers' `OnUpdate`, both transform passes, the scene-load apply and the click discard, with `stepRecording` and the recording's final checkpoint), acting on its own copies, which reproduces by itself what the REAL app recorded: MainScene's four pinned checkpoints (H6, unit form), the parented world at one tick a frame and at two to three (K9, K10: the same tick hashes differently at the two cadences, finding H1, pinned and not repaired) and the interpolated worlds (K11a, K11b, K12: the final checkpoint of an interpolated world is a hash of the drawn pose, H3); the `RefreshingFrame` control, a variant that refreshes the world matrices before every tick, which must differ from it on the parented world at both frame cadences and agree on MainScene, or the world is blind and the case fails; its replay half (K15's replay run past its end, K18a's and K18b's rewritten checkpoints with only the first divergence kept, the last checkpoint's, K16a's H7), its scene-load half (K22: a load asked on the first of two owed ticks) and its stall guard (a replay of 120 ticks paused at tick 40: "stalled at tick 40"), each against the real app's values, with its header saying which transcribed lines no world of the suite reaches; `LegacyFrameDelta`, the frame-delta arithmetic of `Run` copied verbatim, which `ComputeFrameDelta` (`core/FrameTiming.hpp`, C2) is held to bit for bit in all three fields over 10,000 generated frames (four clocks that have run for 0 s, about two minutes, an hour and a million seconds, free-running and at the two fixed steps 1/60 and 0.04) and in the corners the stream reaches by chance (the clamp's boundary, a NaN or negative step, a clock that went backwards); the two corpus fixtures (`tests/smoke/driver_parented.scene`: a parent away from the origin, rotated and moved every tick by `OscillatorScript`, a static child collider under it, a ball that starts in contact with the child's tilted top so that the matrix the first tick reads decides whether it is touching, a live model matrix that differs between tick 1 and tick 2 of a 0.04 frame; `driver_hull.scene`: a ball onto a static glTF hull loaded inside a tick) each failing by name unless it holds what it claims and the ball touches what it is for; and SOURCE-TEXT cases (spelling and order, never meaning, edited by every commit that moves a statement) on what `Run` hands its phases (`Run`'s one call of `ComputeFrameDelta` and the one `rawDelta` that the perf sample and the limiter's work seconds both read, the input discard's expression, the pacer's `BeginFrame`, the stall guard's `--frames`, the click discard's expression, the three constants the transcription copies, two of them read from `core/SimulationClock.hpp` since C1 and the third from `core/FrameTiming.hpp` since C2) and on the order of the twenty-six markers of `SimulationDriver::Simulate` (the tick's twenty steps with `input-latch` counted as its two statements, and the frame's five around them) and of the eighteen phase calls of `Run` around its one call of it (twenty-one until C4 lifted three into the driver), two transform passes and one `Apply`. THE DRIVER (C3, `core/SimulationDriver.hpp`: the tick, moved out of `Run`): `SimulationDriver::Simulate` is held to the frozen `LegacyFrame` world by world, each run once through the transcription and once through the driver in the frame `Run` has around it, and compared in everything observable (the trace layer's `T` and `F` lines, a clock probe's columns, the owners' state after every frame, the recording written byte for byte, the replay's verdict): MainScene at one, one and a half and two ticks a frame and at 0.04 and 0.10, the parented world and the interpolated ones (H1, H3, H1 x H3), a hit-stop, a counted and an indefinite hold, a paused game, time scales of 2, 0.5 and 0, a 20 Hz, a 30 Hz and a 9 Hz tick (the 30 Hz scene holds a contact on every tick, so it is also run in edit mode and with a load asked for), a layer that edits the tick length, a clock step of 0 and a 240 Hz tick, a scene that opts in to sorted contact exits and one that switches them off, a frame handed what the clamp threw away, the editor's Step on a paused game (at a frame as long as the tick and at 144 Hz) and its edit mode, a hull collider loaded inside a tick, a scene load asked for by a tick, a replay past its end, rewritten checkpoints, H7, a replay at another cadence and the stall guard; the driver alone reproduces the six pins the real app recorded (K1, K9, K10, K11a, K11b, K12); and one case each for what only a driver can show: the tick's steps in the app's order (physics and the sprite flipbooks before the layer, the tracker as of the previous tick for a layer and as of this one for a script, an event reaching the next tick, a script's destroy applied inside the tick, the queue closed after it), the input latches (an edge reaches one tick, a frame with no tick keeps it for the next, recorded in the tick that read it and handed back to the same one, nothing standing for `OnUpdate` after a replayed tick), a scene replaced before the first tick, the tracker seeing one tick's contacts however many a frame ran, a held tick telling the tracker nothing started and nothing stopped (an Enter, a Stay and an Exit each delivered once whatever holds there are), the scene's choice of exit order reaching the tracker on every tick, a replay that runs out abandoning the tick, a load asked for by a tick ending the frame's ticks, the tick length read once a frame, the tick length deciding the solver's steps (a 240 Hz tick runs one, a 20 Hz tick three, a step that is not above zero falls back to the default), the parent matrix the physics reads (H1), the paused flag of a frame whose block did not run, the stall guard to the frame, the sinks fed on every tick and not by a held one (the flipbooks stand still through a hold too), and nothing read before it is written (the driver and the session built in storage filled with 0xA5 and with 0x00). THE FRAME'S OTHER PHASES (C4): `PreSimulate`, `Interpolate`, `UpdateLayers`, `ResolveWorldTransforms`, `ApplyPendingSceneLoad` and `CloseFrameInput` are the driver's, each lifted out of `Run` at the statement where it stood, and the suite's `appFrame` is `Run`'s wiring around them (one call per phase, with the editor's gates and edit-mode clears) for the worlds that need an editor operand; the equal-run worlds gain four click worlds (a click made after the ticks is kept, dropped while the game is paused, dropped when a menu resumed the game in the frame it paused it, and dropped when a Stop was requested between the tick and the click discard) and the frame state gains the pending clicks; and one case each for what a phase does: the discard (an edge made while nothing was going to consume it is not handed to the first tick, and is when nothing discarded it), a scene replaced last frame announced before the first tick (and `Simulate` alone announcing nothing), a scene load (nothing pending does nothing; a load that worked clears the tracker and the held list, calls the hook once with the result and only then resets the pacer; a failed one keeps both, still calls the hook and still resets the pacer; the load's message logged at its level in the app's category; a new scene; a hook that is read when it is CALLED, so an editor layer made after the driver is still told), the click discard and the tracker's republish (each operand, the state the frame began with, an Enter), the layers' `OnUpdate` handed the frame's delta, two transform passes a frame and a loaded scene's cache by the end of its frame, H3 (the hash taken in a tick is the plain world's, the hash after the frame is of the drawn pose) and H1 x H3 (a child under an interpolated parent reads the drawn pose of the last frame, and its ball ends up elsewhere). RUNFRAME (C4, the headless composite, `SimulationDriver::RunFrame`): 53 of the 62 equal-run worlds are run through it as well, against the same frozen transcription (a replay world against the transcription run with nobody watching, which is what RunFrame says); the 9 that vary an editor operand it fixes (a frame handed clamped time, the editor's Step, a Stop between the tick and the click discard, edit mode, live input staged between frames) go through `appFrame` only; the cases about the frame's order (the announcement before the first tick, two transform passes and a loaded scene's cache, H3, H1 x H3) run through both frames; the virtual view is published after the first transform pass and before the load (tick 1 of frame 1 sees none, the camera of a scene loaded in a frame has its authored aspect until the next frame) and nothing is published for a driver whose view was never set; `PublishVirtualViewport` makes the editor's two writes; RunFrame feeds the devices the rest snapshot, drops what a paused game will not consume and keeps what a running one will, republishes the tracker's pointer only after the load, and feeds a delta that is NaN, infinite or negative as a frame of 0 seconds (logged once; a long finite one is fed whole, for the pacer to cap), each beside a control handed 0, to the bit; and a SOURCE-TEXT case requires the phase calls of `Run` and of `RunFrame` equal, modulo the omissions the contract lists (the ten that are statements of `Run`, the sprite uv apply among them, each checked to be in `Run` and not in `RunFrame`, and `UIInput::Update`, which the editor's `BuildUI` calls, checked absent from `RunFrame` and present in the UI pass), printing both lists when they differ, and reads the brace depth of every phase call (in `Run`, `Simulate`, `Interpolate` and `UpdateLayers` stand inside the editor's two gates and the other five outside them, so edit mode, an editor Pause and a scrub still make the load, the click discard and both transform passes; in `RunFrame` every call stands at the top of its body), with a second case on the operands RunFrame hands each phase. THE SHARED STARTUP (C5: `SimulationDriver::PublishContext`, `LoadStartupWorld` in `core/StartupWorld.hpp` and `ScriptPluginPath` in `core/ScriptPluginPath.hpp`, moved word for word out of the app's constructor): every one of the 62 equal-run worlds now STARTS through `PublishContext` and `LoadStartupWorld`, the app's own text, and is held to the oracle's hand-written start (`Scenario::start`, untouched); and one case each for what only these functions can show: `PublishContext` publishes the tracker and the scene manager and nothing else, the frame's close republishes the tracker alone and never the manager, `LoadStartupWorld` returns what the load and `Play` returned (a game with no scene, MainScene and the parented world at checkpoint 0 of the pin the unmodified app recorded with Stop restoring that world, the control that ids attached after the load give another hash, a scene that is not there with the start carrying on to Play, Play's own answer, both pointers still published after the load), `ScriptPluginPath` (beside the executable, then Release before Debug under the working directory, then the bare name: two checks in every tree, its working-directory legs run only where no plugin is beside the test binary and print NOT CHECKED where one is), and a SOURCE-TEXT case on the constructor (its calls in the app's order, `LoadStartupWorld` a statement whose answer nothing reads, none of the moved statements left in `SupersonicApp.cpp`, and the moved texts in their new files, statement by statement). It needs no device, no window and no Vulkan loader (`readelf` shows none) And the headless host (HU17, C6), in process with no window and no device: the four pinned recordings reproduced by `RunHeadless` (MainScene always, the three that run the sample plugin where one sits beside the test), both corrupted-checkpoint controls (the last checkpoint, and tick 60 with 120 behind it), the top of the loop (a replay with no `--frames` ends at frame 180 and not 181), the interpolated worlds recorded headless holding the checkpoints the windowed app recorded for K11a and K11b and H7 pinned (the same recording run to `--frames 240` diverges at its final checkpoint), a `--frames` prefix, every refusal (exit 2, one `[Headless]` line, no result line), the input away and the window unfocused, the context contract (the two pointers present, every renderer pointer absent), the virtual view, the same world twice in a process, a second host with the same bindings sharing them and one with others refused before it touches `Input` (and `RunHeadless` beside a live host the same), two peers fed by queues taking turns by frame under three schedules with each trail the solo run's and a swap control that must differ (MainScene, and SignalDemo's events and group), a pressed key shown to reach no host's tick, a host refused or failed beside a live one taking nothing of its plugin world, the quit latch and the plugin's scripts as measured limits (the host that loaded the plugin takes them when it goes), what a refused tick has already latched as a measured limit, and `FeedTick` as the one place a tick is fed (source text), exceptions from `OnAttach` and from a tick, `short`, `stalled`, `RunFrames` and `RunUntil` against the quit latch, the script ABI's animation block absent (with the animation system's sync as the control), a hull collider loaded with no job pool and with four workers (one dispatch group: it holds that the load works, and `test_meshgen` holds that a pool changes no tangent byte), the plugin written beside nothing (the two plugin cases need `GameScripts` beside the test binary, which the build copies there: without it they say NOT CHECKED and the suite ends SKIPPED, exit 77, never a pass), the layers detaching while the world is still whole, a layer whose `OnDetach` throws (exit 2, `fatal`, no result line, and no `std::terminate`), a disabled script nobody registered (not refused: the app is silent about it), a step the parser would refuse (refused by the host), a quit latched before the run (it ends it `short`: `RunHeadless` resets nothing), a game manifest starting its own scene (the asset root anchored once and said once), a recording that cannot be written when the run ends (exit 2, no result line), and the default input bindings present after the constructor; and source-text cases for the host's constructor order and absences, its destructor, `PushLayer`, its member order, `RunHeadless`'s loop and handler order, the app's refusal as its constructor's first statement, and the end-of-replay rule's one site. Also that the scene's solver rate (`StepHz`) splits the tick into the solver steps the settings say, in the driver and in the headless host, bit for bit against a registry stepped by the solver alone; since S1 a layer reads this tick's contact events (the tracker stands above the layers), held by one named exception to the frozen oracle that compares the tracker column of the trace one tick earlier, by a load asked for on a tick with a pair touching (the layer that asks reads that tick's events and the new scene's first tick reads none of the old scene's), and by a world whose state hash reads every field of every contact event, run at four frame steps through both frames and pinned (recorded with GCC and Clang); the approach memory's window is a time, so the driver tells the tracker the tick's length. S14 adds the `UI_VALUE_CHANGED` event delivered the tick after the change (and to a replay on the same ticks), the emit statement's place in the driver's source, and the app's six hot-reload watches of a skin, a toggle and a slider's pictures S18: the tween step runs once a tick after the flipbooks and before the layers and stands still in a held tick, the tick's sprite events are this tick's and a held tick has none, and the tween step sits inside the sprites block (held in the driver's text).. S19 step 2: the tick's `clock` step counts the run's tick beside the scene's and the input phase, the stall guard and the host's tick count read the run's (source-text markers, and the 8f table with them), `ApplyPendingSceneLoad` tells the recording session of a load that succeeded, and a two-scene run (MainScene, then a layer's request opens another at run tick 40) is recorded and replayed headless through the real driver: version 3 with its `load` line, checkpoints at 0, 60 and 100, a corrupted one after the load caught at its tick, a world that never loads or loads ten ticks early diverging at the load in words, and a `--frames` prefix that ends before or after the load reproducing, and a prepared level (X4, step 5): the same load recorded with the decode cache off, inline, on two workers with decoders that sleep and with decoders that fail is the same recording byte for byte, a replay in each mode and a replay of the control across the modes reproduce, and a layer that asks `Progress` and `IsPrepared` from inside a tick is never told a number. S26 round 2's review pass: a real host fed by a `QueuedInputProvider` through six stall histories (refused ticks, frames of other lengths, bursts) hashes every tick of `MainScene` exactly as the unstalled run does, while the two limits lockstep has are measured and held as such: H1 (`driver_parented` gives another trail in 6 of 6 histories) and H3 (an interpolated world's hash after the last frame differs) |
+ | `test_fixturescenes` | The fixture catalogue (`tests/fixtures/fixtures.json`) on the CPU, no device: each of the eighteen fixture scenes loads and holds what its `covers` tags claim (a spot that casts, a lone sun that does not, a flat environment file that exists, a probe with an object inside and one outside, a cut-out whose texture has texels on both sides of the cutoff, a skinned Animator naming a real clip, a 2D light that reaches a lit sprite, a DisplayEncoded scene, a crowd of more joint matrices than the palette once held, units the camera's distance puts at three levels of detail, a blended ring with the ground bias on a layer below zero under another blended pane, a lit emissive map that has lit and dark texels, a soil blend whose weight map paints two soils with a seam between them, a layer of mist something stands through seen from above it and from inside it, the three sample surface shaders, a scene that asks for every part of the finishing composite) and LOSES the claim when the feature is taken out of the scene, so a predicate that cannot fail is caught; no fixture has a body, a script or an emitter; AllPasses and MainScene satisfy none of the tags that mark the gap the fixtures close; at least one baseline is committed (a checkout that lost them fails, it does not pass having compared nothing) and the committed baselines name exactly the catalogue's entries at its frames and window. The pictures themselves are `tools/fixtures.py`'s and need a device |
+-| `test_gpupass` | What the engine's own passes put in an image, read back through `tests/GpuHarness.hpp` and `tests/FrameHarness.hpp` and held against a CPU oracle within a stated tolerance, never against a recorded picture (Skipped, exit 77, without a device): the image-diff helper telling equal images, a one-byte change and a larger step apart, and seeing a NaN or an infinity in a float image as an infinite difference (it once reported an image of nothing but NaN as identical to zeros); half floats decoded exactly; an R8 image reading back what it was cleared to; a depth-only pass through the shadow shaders into D32 against the analytic perspective depth within 1e-5, in both draw orders; the HDR scene image reading 3.0 where 3.0 was drawn, at one sample and at four, and having no transfer-src usage until `VulkanOffscreen::SetSceneReadable` asks (at both places the image is made); the picture the right way up; the screen overlay at alpha 0.47 over mid grey and near black landing at the display-space blend within 1/255; a world-shape line in the overlay list showing through an opaque quad in front of it, the same line in the depth-tested list hidden by it, both drawn where nothing is in front, and the depth-tested line behind a BLENDED quad not hidden (a blended draw writes no depth); a reset of the harness's scene putting back every context entry the renderer reads (the scene's look and environment, the runtime-only 2D light state), and the harness leaving no pipeline-cache file in the temp directory once it is destroyed; the 2D light shader against `Light2D::Contribution` and `SpecularContribution` at nine points, over a flat and a tilted normal map, a highlight, a range that leaves some points beyond it and a layer the lamp does not share, with a 30% dimmer oracle shown to be seen; a code-built `Light2DShadowsComponent` and `Light2DShadowMask` against `Light2D::ShadowKeep` for a sprite that takes shadows and one that does not; `ScreenCapture::ReadRgba` against `WritePng` (the alpha forced to 255 there and left alone here); the renderer's GPU pass timers through the real `DrawFrame` (off until asked and then no query pool, the first two frames reading nothing, every later read finite, not negative, with the total the sum of the five zones and the frame numbers consecutive and two behind; the values are software time and mean nothing about a GPU); the capture labels (a labelled frame draws the same pixels as an unlabelled one, and every region is closed when it should be, counted through the label functions because the validation layers do not call an unclosed region an error); and the validation layers' error count, which says when it is vacuous. And S9: a present preference rebuilds the swapchain once and a request equal to what is in force costs nothing (each preference builds what the pure rule chooses from this surface's modes), both world-shape pipelines still draw on the rebuilt swapchain; a cursor mode written behind the engine's back is found, counted and put back; and the real ImGui backend on the fixture's window writes Normal over a Hidden pointer within one frame unless the engine owns the shape. And the post chain (S21): `BloomPass` driven on a known RGBA16F image, what it writes held to the CPU twin for a ramp in the two linear encodings at exposure 1.0 and 1.1, `DisplayEncoded` levels exact at exposure 1.0 and in 5/6/5, a flat 4.0 that blooms, and a flat 1.0 at the threshold, where only the knee keeps anything, held to one level (each with a control that must differ); which passes a frame records, held to the plan (the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, where the picture would not show a pass too many); and at four samples an edge through a pixel's middle resolved before the tone map (155, not the 93 of tone mapping each sample). The finishing composite (S21 B1): each operator, the sRGB transfer, the vignette, the grain and the aberration against the CPU twin, the aberration splitting the bloom as it splits the scene, dithering taking a shallow gradient to more distinct block means, a vanishing vignette equal to the plain composite, and a render texture's settings drawing none of the screen's effects. HK6 stage A: the colour grade against the CPU twin in `LinearHdr` and `DisplayEncoded` (gamma and gain swapped as the control), and a render texture graded as the view around it is. HK12: a lit material's emissive map (four blocks of texels on a quad no light or ambient reaches) glows with each texel times colour times strength, above 1.0 included, through the surface's UV offset too, and with the switch off, or with the same picture as an additive overlay, the emission is the constant one. HK11: a soil blend's pixels against the CPU twin (`core/SoilBlend.hpp`) applied to the lighting measured from the same surface with a black and a white tint: pure corners and an even mix, a tint, shares that sum to more than one, less than one and nothing, a weight map that is not square, each soil repeated by its scale, and the weight map read at its base level, on the full and the compact scene set. HK9: the three sample surface shaders (`surface_lava`, `surface_hologram`, `surface_shield`) against their CPU twins at nine points and two world times, and once more in fog, blended as their materials say, with controls (a twin with its lanes shifted or its vectors swapped, the first time against the second picture, the stock picture) that must not match; the compact scene set draws the stock shader and counts the fallback, and a sample whose blob is missing reads NOT CHECKED. |
++| `test_gpupass` | What the engine's own passes put in an image, read back through `tests/GpuHarness.hpp` and `tests/FrameHarness.hpp` and held against a CPU oracle within a stated tolerance, never against a recorded picture (Skipped, exit 77, without a device): the image-diff helper telling equal images, a one-byte change and a larger step apart, and seeing a NaN or an infinity in a float image as an infinite difference (it once reported an image of nothing but NaN as identical to zeros); half floats decoded exactly; an R8 image reading back what it was cleared to; a depth-only pass through the shadow shaders into D32 against the analytic perspective depth within 1e-5, in both draw orders; the HDR scene image reading 3.0 where 3.0 was drawn, at one sample and at four, and having no transfer-src usage until `VulkanOffscreen::SetSceneReadable` asks (at both places the image is made); the picture the right way up; the screen overlay at alpha 0.47 over mid grey and near black landing at the display-space blend within 1/255; a world-shape line in the overlay list showing through an opaque quad in front of it, the same line in the depth-tested list hidden by it, both drawn where nothing is in front, and the depth-tested line behind a BLENDED quad not hidden (a blended draw writes no depth); a reset of the harness's scene putting back every context entry the renderer reads (the scene's look and environment, the runtime-only 2D light state), and the harness leaving no pipeline-cache file in the temp directory once it is destroyed; the 2D light shader against `Light2D::Contribution` and `SpecularContribution` at nine points, over a flat and a tilted normal map, a highlight, a range that leaves some points beyond it and a layer the lamp does not share, with a 30% dimmer oracle shown to be seen; a code-built `Light2DShadowsComponent` and `Light2DShadowMask` against `Light2D::ShadowKeep` for a sprite that takes shadows and one that does not; `ScreenCapture::ReadRgba` against `WritePng` (the alpha forced to 255 there and left alone here); the renderer's GPU pass timers through the real `DrawFrame` (off until asked and then no query pool, the first two frames reading nothing, every later read finite, not negative, with the total the sum of the five zones and the frame numbers consecutive and two behind; the values are software time and mean nothing about a GPU); the capture labels (a labelled frame draws the same pixels as an unlabelled one, and every region is closed when it should be, counted through the label functions because the validation layers do not call an unclosed region an error); and the validation layers' error count, which says when it is vacuous. And S9: a present preference rebuilds the swapchain once and a request equal to what is in force costs nothing (each preference builds what the pure rule chooses from this surface's modes), both world-shape pipelines still draw on the rebuilt swapchain; a cursor mode written behind the engine's back is found, counted and put back; and the real ImGui backend on the fixture's window writes Normal over a Hidden pointer within one frame unless the engine owns the shape. And the post chain (S21): `BloomPass` driven on a known RGBA16F image, what it writes held to the CPU twin for a ramp in the two linear encodings at exposure 1.0 and 1.1, `DisplayEncoded` levels exact at exposure 1.0 and in 5/6/5, a flat 4.0 that blooms, and a flat 1.0 at the threshold, where only the knee keeps anything, held to one level (each with a control that must differ); which passes a frame records, held to the plan (the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, where the picture would not show a pass too many); and at four samples an edge through a pixel's middle resolved before the tone map (155, not the 93 of tone mapping each sample). The finishing composite (S21 B1): each operator, the sRGB transfer, the vignette, the grain and the aberration against the CPU twin, the aberration splitting the bloom as it splits the scene, dithering taking a shallow gradient to more distinct block means, a vanishing vignette equal to the plain composite, and a render texture's settings drawing none of the screen's effects. HK6 stage A: the colour grade against the CPU twin in `LinearHdr` and `DisplayEncoded` (gamma and gain swapped as the control), and a render texture graded as the view around it is. HU10: the colour-vision filter of each mode against the twin in both (the matrix transposed as the control), no mode on the plain composite, the filter before the vignette and the grain, and a render texture's picture filtered where a screen-overlay quad shows it and once where a surface wears it. HK12: a lit material's emissive map (four blocks of texels on a quad no light or ambient reaches) glows with each texel times colour times strength, above 1.0 included, through the surface's UV offset too, and with the switch off, or with the same picture as an additive overlay, the emission is the constant one. HK11: a soil blend's pixels against the CPU twin (`core/SoilBlend.hpp`) applied to the lighting measured from the same surface with a black and a white tint: pure corners and an even mix, a tint, shares that sum to more than one, less than one and nothing, a weight map that is not square, each soil repeated by its scale, and the weight map read at its base level, on the full and the compact scene set. HK9: the three sample surface shaders (`surface_lava`, `surface_hologram`, `surface_shield`) against their CPU twins at nine points and two world times, and once more in fog, blended as their materials say, with controls (a twin with its lanes shifted or its vectors swapped, the first time against the second picture, the stock picture) that must not match; the compact scene set draws the stock shader and counts the fallback, and a sample whose blob is missing reads NOT CHECKED. |
+ | `test_device` | The renderer's device-facing code on a real Vulkan device (a GPU, or lavapipe under Xvfb; Skipped, exit 77, without one): texture uploads read back from the GPU, the mip chain, a replace that must keep its size and slot, a mesh replace that keeps its id, a host-visible mesh (`MeshResidency::HostVisible`) uploaded and replaced without one queue drain, into fresh buffers whose mapping holds the bytes, with the old ones queued for the deferred destroy (and the default path's four drains as the negative control), the pipeline cache saved and reloaded, the deferred-destroy queue freeing in order, and the screen overlay's pipeline built with the full scene set and with the compact one on this device, each answering the choice it was asked, and the capture labels' request (`VK_EXT_debug_utils` asked for only when asked, or wanted by the validation layers, and offered by the loader; its four functions found on an instance that has it and none on one that has not; a scope over no functions opening nothing). Run four ways by `tools/check.sh validation` (the default, an instance made for Vulkan 1.0, the compact scene set, and synchronization validation), the first three asserted to have taken effect, with the check that the settings' own test can tell one that did not; `VulkanBuffer::UploadData` with an offset writing exactly where it was asked and refusing a range past the end (including a size that would wrap) without writing any of it; and, only when `SUPERSONIC_TEST_SYNC_HAZARD=1`, instead of the rest, the control for the synchronization-validation leg: one deliberate write-after-write hazard, which the layer must report with `VK_LAYER_VALIDATE_SYNC=1` and which the same run without it must fail for not reporting. S31: a file edited on disk read again after the watcher's invalidation, on real files: a PNG by its size, an OBJ by its index count (each answering the cached entry until `Invalidate` is called with the key the watcher's callback uses, and the edited file after), and a Radiance file through the real renderer (the sky is the environment: an edit alone leaves the picture red, `VulkanRenderer::InvalidateEnvironment` makes the next frame blue and logs how long the convolution took, and a further edit with no invalidation is not read; on the compact scene set, which draws no sky, the three colour checks are not made and the renderer's answers and the timing line still are); and (X4, step 3) a picture and a model prefetched on workers are installed as the ones read on the main thread are (the same size, the same sections, the same log line, the entry the one the registry took), a decode that failed on the worker is the registry's own failure, a decode of bytes edited since is dropped by the invalidate, and `PrewarmStep` uploads in the fixed order and stops at its budget; and (review pass) a prefetched picture the device refuses (16385 pixels wide) is left to the consumer's own `Acquire` through the app's installer, `TextureRegistry::Prewarm`, so a normal map gets its flat normal, with the one log line, as with the cache off; on lavapipe an upload is a CPU copy, so what is checked is counts and equality, never a hitch; and (S25, step 4) a heightmap terrain through the real `MeshRegistry` and `RenderSystem::SyncResources`: a mesh of its own under the key the system names (not the cube a primitive the registry has never heard of would draw), its bounds, a settled frame costing nothing, a new scale replacing the mesh behind its id, and an entity handed back to what it draws without a terrain when its primitive changes, its `MeshComponent` is removed (the last terrain in the world included) or its collider is (S21 A2) The environment loaded in a job: the first load leaves the scene lit as without it, then draws byte for byte what the synchronous load draws; a superseded, edited, cancelled or unclaimed load is never adopted; a probe is placed only with cubes of its own file; a destroyed renderer cancels its job; a job that throws is recorded once; the disk cache is written for an adopted result only (a bake that finished and was superseded before a frame applied it writes nothing) and read back to the same picture. |
+ | `test_spline` | Curves and paths (HU8). The four curve types measured with 32 chords a segment against analytic lengths (a line, a parabola written as a Bezier) with a one-chord control, distance against parameter on a bunched curve, tangents, the closest point and its tie rule, degenerate input (no segment, equal points, zero-length stretches, overflow, the point cap), the point layouts, the same bits from four threads, and golden samples made by `tools/spline_ref.py` (a moved bit fails). The components: the scene round trip to the bit, hostile files, undo, a load that renumbers the rail. The follower: once, loop (with the jump across an open seam) and ping-pong, its golden steps, path priority, the rail in the world, facing, kinematic bodies and dynamic ones, order independence, the demo scene (`tests/smoke/splines.scene`) with a crate carried by a lift, a replay (and a changed scene that diverges at the second checkpoint), a Runtime save mid-walk, and what the hash folds. A navigation route (`NavSystem::FindRoute`) walked to its end by `FollowRoute`. The editor's arithmetic: the handles of each curve type, picking and dragging them through a camera (a tangent by three times the drag, a click writing nothing, a snapped drag, a rail in a turned parent), adding and removing points, the outline, and the tool keys |
+ | `test_camerarig3d` | 3D camera rigs (HU18). The DetMath camera basis against `CameraComponent::updateCameraVectors` and `PlayerAim`, the look-at angles, pose blending (yaw the short way, with the straight way as the control), the edge pan and the bounds; the scene round trip of every field, the modes' words, a hostile file, the entity references a level switch keeps, and what the state hash folds. The tick: follow and its takeovers, priority, ties, blends tick by tick against hand weights, cuts, trauma and what ends it, an unrigged camera's bits (at an angle where libm and DetMath differ), a world hold, orbit and strategy input fed as a replay feeds it, edge pan and bounds, pointer confinement, first person beside HP10's aim, the rail, the push-in (a wall, easing back, triggers and layers, leaving the floor), the drawn shake and the pointer ray. The inspector (a headless frame changes nothing untouched), Add Component and undo, the demo scene, a replay (and two changed scenes that diverge at tick 60) and a Runtime save in the middle of a blend |
+diff --git a/UPGRADING.md b/UPGRADING.md
+index 82516e3..dfaa4db 100644
+--- a/UPGRADING.md
++++ b/UPGRADING.md
+@@ -92,6 +92,18 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
+ the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
+ cards landing on the joined engine, newest group first.
+ 
++### The colour-vision setting daltonises the 3D picture (HU10)    the commit that carries this entry, 26 December 2026
++
++Level: Behaviour (only a game that sets a colour-vision mode), Compile.
++
++Changed:    `AccessibilitySettings::colourVision` (and so `PlayerSettings`' `"ColourVision"`) was stored and drawn by nothing. It now runs the finishing composite, which decodes the picture's display values to linear light, applies the daltonising matrix of `Accessibility::ColourFilterMatrix(mode, true)` (protanopia, deuteranopia or tritanopia), holds it to [0, 1] and encodes it again, after the grade and before the vignette, grain and dithering, in every encoding. The HUD, the screen overlay and the captions are drawn after it and are not filtered. A render texture's composited picture is filtered, since a HUD image or a screen-overlay quad shows it after the view has been composited; a surface wearing the texture samples its scene image and is filtered once, with the view. `highContrast` is still only stored. Build: `bloom_composite_fx.spv` changes. C++: `BloomPass::Settings::colourVision`; `PostSettingsFor` takes the mode as a third argument.
++Affects:    A game whose options menu already sets a colour-vision mode, and a player whose settings file states one: the 3D picture changes. A game that calls `PostSettingsFor` itself.
++To do:      A game that does not want the engine's filter (it does its own, or its menu only stored the choice) leaves `colourVision` at None.
++Fallout:    None for a game that sets no mode.
++Migrator:   None.
++Switch:     `colourVision = ColourVision::None`, the default.
++Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (the shader's constants against the C++ matrices, which settings take it), `test_gpupass` (a colour ramp in each mode within 2/255 of the CPU twin in `LinearHdr` and `DisplayEncoded`, the matrix transposed as the control, no mode draws the plain composite, the filter before the vignette and the grain, a render texture's picture filtered on an overlay quad and once on a surface), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set. Whether it helps a viewer is eyes (the local testing queue); the pinned compiler's blobs have not been made. No game suite run.
++
+ ### A parametric colour grade: lift, gamma, gain, saturation (HK6 stage A)    the commit that carries this entry, 26 December 2026
+ 
+ Level: Additive.
+diff --git a/assets/shaders/bloom_composite_fx.frag b/assets/shaders/bloom_composite_fx.frag
+index bbcc027..d16937c 100644
+--- a/assets/shaders/bloom_composite_fx.frag
++++ b/assets/shaders/bloom_composite_fx.frag
+@@ -1,11 +1,12 @@
+ #version 450
+ 
+ // The composite with the finishing a scene may ask for (card S21 B1; RenderSettings): a tone-map operator, the exact sRGB transfer, chromatic
+-// aberration, a parametric grade (HK6 stage A), a vignette, film grain and dithering. It runs only when NeedsFinishing (renderer/PostPlan.hpp) says the scene asks for one of them; otherwise
++// aberration, a parametric grade (HK6 stage A), a colour-vision filter (HU10), a vignette, film grain and dithering. It runs only when NeedsFinishing (renderer/PostPlan.hpp) says the scene asks for one of them; otherwise
+ // bloom_composite.frag runs, which is not edited, so a scene that asks for nothing is drawn exactly as it was.
+ //
+ // The arithmetic's CPU twin is renderer/CompositeMath.hpp (CompositeFx and what it calls), and tests/test_gpupass.cpp holds the two together. The order is:
+-// aberration, plus bloom, exposure, operator (LinearHdr only), transfer (LinearHdr and LinearNoToneMap), grade, vignette, grain, dither, 5/6/5.
++// aberration, plus bloom, exposure, operator (LinearHdr only), transfer (LinearHdr and LinearNoToneMap), grade, colour-vision filter, vignette, grain,
++// dither, 5/6/5.
+ 
+ layout(location = 0) in vec2 fragUV;
+ layout(location = 0) out vec4 outColor;
+@@ -19,7 +20,7 @@ layout(push_constant) uniform Params {
+                    // 1 sRGB), z aberration in pixels at a corner, w 1 to dither
+     vec4 finish;   // x vignette strength, y vignette softness, z grain strength, w the grain's seed (a whole number below 2^24)
+     vec4 lift;     // the grade (BloomPass::GradeValue): xyz lift, w saturation
+-    vec4 gamma;    // xyz gamma; w spare
++    vec4 gamma;    // xyz gamma; w the colour-vision filter's mode: 0 none, 1 protanopia, 2 deuteranopia, 3 tritanopia
+     vec4 gain;     // xyz gain; w spare
+ } params;
+ 
+@@ -92,14 +93,25 @@ vec3 toneMapped(vec3 color) {
+     return agx(color);
+ }
+ 
+-// The 2.2 power bloom_composite.frag uses, or the exact transfer of IEC 61966-2-1.
+-vec3 encoded(vec3 linear) {
+-    if (params.effects.y < 0.5) return pow(linear, vec3(1.0 / 2.2));
++// The exact transfer of IEC 61966-2-1, and back.
++vec3 srgbEncode(vec3 linear) {
+     vec3 high = 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055;
+     vec3 low = 12.92 * linear;
+     return mix(high, low, lessThanEqual(linear, vec3(0.0031308)));
+ }
+ 
++vec3 srgbDecode(vec3 display) {
++    vec3 high = pow((display + 0.055) / 1.055, vec3(2.4));
++    vec3 low = display / 12.92;
++    return mix(high, low, lessThanEqual(display, vec3(0.04045)));
++}
++
++// The 2.2 power bloom_composite.frag uses, or the exact transfer.
++vec3 encoded(vec3 linear) {
++    if (params.effects.y < 0.5) return pow(linear, vec3(1.0 / 2.2));
++    return srgbEncode(linear);
++}
++
+ // The parametric grade of a display value (RenderSettings::Grade, CompositeMath::ApplyGrade): per channel pow(max(gain * (c + lift * (1 - c)), 0),
+ // 1 / gamma), then mix(luma, c, saturation) with Rec. 709 luma, held to [0, 1].
+ vec3 graded(vec3 color) {
+@@ -109,6 +121,21 @@ vec3 graded(vec3 color) {
+     return clamp(mix(vec3(luma), c, params.lift.a), vec3(0.0), vec3(1.0));
+ }
+ 
++// The colour-vision filter (HU10): the daltonising matrices of Accessibility::ColourFilterMatrix(mode, true), in linear RGB, three rows for each of
++// protanopia, deuteranopia and tritanopia (modes 1 to 3). test_screenoverlay holds these numbers to the C++.
++const vec3 kDaltonise[9] = vec3[9](
++    vec3(1.000000000, 0.000000000, 0.000000000), vec3(0.478896800, 0.476910900, 0.044191600), vec3(0.597281800, -0.688692100, 1.091409600),
++    vec3(1.000000000, 0.000000000, 0.000000000), vec3(0.162789600, 0.725046800, 0.112164600), vec3(0.454694600, -0.645392200, 1.190696600),
++    vec3(0.741158900, -0.407207900, 0.666049000), vec3(0.075097900, 0.585234100, 0.339668000), vec3(0.000000000, 0.000000000, 1.000000000));
++
++// The display value daltonised for the mode in gamma.w, which is 1 to 3: decoded, the matrix applied to the light, held to [0, 1] and encoded again.
++vec3 daltonised(vec3 color) {
++    int first = (int(params.gamma.w + 0.5) - 1) * 3;
++    vec3 light = srgbDecode(color);
++    vec3 shifted = vec3(dot(kDaltonise[first], light), dot(kDaltonise[first + 1], light), dot(kDaltonise[first + 2], light));
++    return srgbEncode(clamp(shifted, vec3(0.0), vec3(1.0)));
++}
++
+ // Film grain's noise for a pixel: unsigned integer arithmetic only, so every GPU and the CPU twin make the same bits.
+ uint grainHash(uint x, uint y, uint seed) {
+     uint h = (x * 0x8DA6B343u) ^ (y * 0xD8163841u) ^ (seed * 0xCB1AB31Fu) ^ 0x27D4EB2Fu;
+@@ -143,6 +170,9 @@ void main() {
+     if (params.lift != vec4(0.0, 0.0, 0.0, 1.0) || params.gamma.rgb != vec3(1.0) || params.gain.rgb != vec3(1.0)) {
+         color = graded(color);
+     }
++    if (params.gamma.w > 0.5) {
++        color = daltonised(color);
++    }
+ 
+     // The vignette: 1 - strength * smoothstep(1 - softness, 1, r), r being 1 at a corner. A softness below 0.0001 is taken as that, because
+     // smoothstep with equal edges is undefined.
+diff --git a/docs/planning/2026-11-27-plan-tracker.md b/docs/planning/2026-11-27-plan-tracker.md
+index d9120d3..b01a762 100644
+--- a/docs/planning/2026-11-27-plan-tracker.md
++++ b/docs/planning/2026-11-27-plan-tracker.md
+@@ -121,7 +121,7 @@ One row per plan item. Update the Status, Commit and Notes columns in the same c
+ | HU7 | Not planned yet: cinematics and timeline sequencer | unplaced | nice | 8-14 | None while unplanned. If built: Level: D... | S18, S16, S11, HU8 | not started |  |  |
+ | HU8 | Splines, curves and path following (rails, patrols, rally paths) | unplaced | nice | 2-3 | UPGRADING.md entry, Level: Data (new components), Compile | S18, S22b | in review | 1a5d4d5, 1b2ec0d, bb99d33, 9f25052, 4eca3b5, 6f3c726 and the closing commit; review pass ef9f1c2, 18f4885, 474aa39, ef381e3 | built on `cloud/bk-world`: `core/Spline.hpp` (polyline, Catmull-Rom, Bezier, Hermite; 32 chords), `SplineComponent` and a hashed `PathFollowerComponent` (once, loop, ping-pong) moved in the physics step, `FollowRoute` for S24 routes, the editor Path tool (P) and inspector; `test_spline` 953 checks, golden samples from `tools/spline_ref.py`; no script ABI block (14.16 stays). Not run: MSVC, a second machine, a person at the editor ([queue](2026-12-05-local-testing-queue.md) BK.HU8.01 to 06); review pass: four findings fixed (card) |
+ | HU9 | Not planned: behaviour trees, state machines and AI authoring beyond navigation | unplaced | nice | 4-7 | None while unplanned. If built: Level: D... | S24, S8, X2, S22a | not started |  |  |
+-| HU10 | Accessibility basics: UI and text scale, captions, colour-vision and contrast modes, reduce-motion, input options | unplaced | nice | 3-5 | UPGRADING.md entry, Level: Behaviour (de... | S11, S12, S13, S14, S16, S20, S21, S27, HU4 | in review | 3676700 (card), 0f1c3ed, a58d66b, 6067649, 06e2959, df1a7a7, 494344b and the closing docs commit | Cloud: GCC 13.3 (Release, WERROR); `test_accessibility` and the whole ctest run; `tools/check.sh docs`. Not built: the colour-vision and contrast filter shader. Not run: MSVC, the laptops, a phone, a game (local testing queue BK.HU10). |
++| HU10 | Accessibility basics: UI and text scale, captions, colour-vision and contrast modes, reduce-motion, input options | unplaced | nice | 3-5 | UPGRADING.md entry, Level: Behaviour (de... | S11, S12, S13, S14, S16, S20, S21, S27, HU4 | in review | 3676700 (card), 0f1c3ed, a58d66b, 6067649, 06e2959, df1a7a7, 494344b and the closing docs commit | Cloud: GCC 13.3 (Release, WERROR); `test_accessibility` and the whole ctest run; `tools/check.sh docs`. The colour-vision filter is built in shader batch W6-2 (a held patch, verified with scratch blobs). Not built: the contrast filter. Not run: MSVC, the laptops, a phone, a game (local testing queue BK.HU10). |
+ | HU11 | Not planned yet: mod support | unplaced | nice | 5-9 | None while unplanned. If built: Level: D... | HU1, HU12, HU16, S20 | not started |  |  |
+ | HU12 | Packed archives and platform asset access (virtual file system, Android APK assets) | unplaced | important | 4.5-7 | UPGRADING.md entry, Level: Compile (new ... | E0, S31, S33, X4, X5 | in review | af616a1 (card), 3f98ceb, 4bf0138, 5c29b14, bccad33, bb0a165, 82ee0fd and the closing docs commit; review fixes 079a70c, d1b5b24, 87763a1, 8431a7f, d88ffdb, 7240d53, aacf0f1, bd37fd3, 78a8ce3, ff167d2, 09e747c | Cloud: GCC 13.3 (Release, WERROR); `test_assetio`, `test_packedassets`, `test_packaging`, `test_exportpreset`, the suites of the loaders touched, `test_device` and `test_gpupass` on lavapipe, `tools/verify-package.sh`, `tools/check.sh docs`. The Android source is not compiled with an NDK. Not built: compression, encryption, streaming from a pack, mounts in a replay header (HU11). Review fixes: the Windows path encodings (folder source, pack names, loose glTF, string tables) have no failing case on Linux, so they are held by BK.HU12.06; the rest failed first and pass. Not run: MSVC, a phone, a game (local testing queue BK.HU12). |
+ | HU13 | Resource lifetime: unload unused assets, memory budget and VRAM accounting | unplaced | important | 3-5 | UPGRADING.md entry, Level: Behaviour (op... | S10, S19, S28, X4 | in review | 48f9862 (card), 1bc8091, 778bdc3, 5bd02ef, cd20f09, 57cbafe, 0a1155e and the closing docs commit | Cloud: GCC 13.3 (Release, WERROR); `test_resourceledger`, `test_launchoptions`, `test_device` on lavapipe; `tools/check.sh docs`. Not run: MSVC, a real GPU or phone, a game (local testing queue BK.HU13). |
+diff --git a/docs/planning/2026-11-27-plan/cards/HU10.md b/docs/planning/2026-11-27-plan/cards/HU10.md
+index 596d09b..9c84a1d 100644
+--- a/docs/planning/2026-11-27-plan/cards/HU10.md
++++ b/docs/planning/2026-11-27-plan/cards/HU10.md
+@@ -25,7 +25,7 @@ The CPU half of the row. Every setting starts at today's behaviour, so a game th
+ 5. **Hold-to-toggle**, in `Input`: `SetToggleActions(names)`, `ToggleActions()`, `ResetToggles()`. For a named action, the level a game reads is flipped by each rising edge of the joined device and widget level, inside `joinAndLatch`, before the latches, so scripts, edges and the recording all see the toggled level. Navigation actions are refused. A discarded frame (pause, edit mode, rewind) flips nothing. Play and Stop start with nothing toggled. A replay feeds recorded levels and needs no setting; the recording names the toggled actions in its header (`toggle <name>`, version 3, only when the set is not empty), so a recording with none is byte for byte what it was.
+ 6. **Captions**: `core/Captions.{hpp,cpp}`. `CaptionTracks` (registry context) is a JSON file keyed by clip path or file name; each entry is `{ "At", "For", "Key" }` with HU4 keys. `Captions::Lines(tracks, voices)` is pure: from the voices' positions (the voice clock), which keys show. `AudioEngine::PlayingVoices` lists the voices; `AudioSystem::Update` writes `ShownCaptions` when `captions` is on; `UISystem::Render` draws them bottom centre with a backing box, at `captionSize * textScale`, through the Localisation. Presentation only: not saved, hashed, recorded or read by a tick.
+ 7. **Persistence**: an `Accessibility` section of `PlayerSettings` (each key optional, tolerant per field, unknown keys kept). `Apply` writes the context settings (made only when something is stated) and, with `applyControls`, the toggled actions. PlayMode's Stop restores the context settings, as it does the UI scale.
+-8. **Colour filter, CPU half only**: `Accessibility::ColourFilterMatrix(mode, daltonise)`, the 3x3 matrix in linear RGB (Machado, Oliveira and Fernandes 2009, severity 1, and the usual error redistribution for daltonisation) the composite shader will be fed. **Not built: the shader**, so `colourVision` and `highContrast` change no picture yet.
++8. **Colour filter, CPU half only**: `Accessibility::ColourFilterMatrix(mode, daltonise)`, the 3x3 matrix in linear RGB (Machado, Oliveira and Fernandes 2009, severity 1, and the usual error redistribution for daltonisation) the composite shader will be fed. **Not built then: the shader** (the colour-vision half is built in shader batch W6-2, see As built), so until then `colourVision` and `highContrast` changed no picture.
+ 
+ **Steps**
+ 1. This card (commit alone).
+@@ -55,7 +55,7 @@ The CPU half of the row. Every setting starts at today's behaviour, so a game th
+ - The captions file names the face they are drawn in (`"Font"`, added after review: a Japanese or Arabic game's captions were missing glyphs in the default font). Other way: a reserved face name, or a player setting.
+ 
+ **Not built**
+-- The colour-vision and high-contrast composite filter (shader; a later batch), OS screen readers and text-to-speech (not planned), mobile text scale from OS settings, an editor options panel and a script ABI block (a game's C++ options menu uses `PlayerSettings`).
++- The high-contrast composite filter (shader; a later batch; the colour-vision one is built, see below), OS screen readers and text-to-speech (not planned), mobile text scale from OS settings, an editor options panel and a script ABI block (a game's C++ options menu uses `PlayerSettings`).
+ 
+ ## As built
+ 
+@@ -75,7 +75,7 @@ The CPU half of the row. Every setting starts at today's behaviour, so a game th
+ **Differences from the row**
+ - `uiScale` and remapping persistence existed already and were not written again. Settings are kept by `PlayerSettings` (S20), not by a separate file.
+ - There is no engine screen flash or bloom pulse: the one flash is the effects' light pulse. Game-authored tweens (S27) are not touched.
+-- The colour-vision and contrast filter is not built (below). `Accessibility::ColourFilterMatrix` is its CPU half.
++- The contrast filter is not built (below). The colour-vision filter is, in shader batch W6-2: the finishing composite decodes the picture, applies `Accessibility::ColourFilterMatrix(mode, true)` and encodes it again, after the grade and before the vignette, grain and dithering. The mode travels in the spare lane of the grade's gamma, the three matrices are shader constants held to the C++ by `test_screenoverlay`, the HUD, the screen overlay's own quads and the captions are not filtered. A render texture's composited picture is filtered, since a HUD image or a screen-overlay quad shows it after the view has been composited; a surface wearing the texture is filtered once, with the view. No host control was added: a game's options menu sets `AccessibilitySettings::colourVision` (or applies a `PlayerSettings`).
+ 
+ **Checked in the cloud** (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`)
+ - `test_accessibility` 340 checks, 0 failures, each step seen to fail before its code, floor 320.
+diff --git a/docs/planning/2026-12-05-local-testing-queue.md b/docs/planning/2026-12-05-local-testing-queue.md
+index 073d222..a677c25 100644
+--- a/docs/planning/2026-12-05-local-testing-queue.md
++++ b/docs/planning/2026-12-05-local-testing-queue.md
+@@ -4341,6 +4341,7 @@ Card: [HU10.md](2026-11-27-plan/cards/HU10.md). No game and no editor panel sets
+ | [ ] | one laptop | person | BK.HU10.05: an action named in `holdToToggle` on a keyboard key and on a pad button: press, let go, press; open a pause menu, press there, close it; record with `--record` and replay on the other laptop | One press switches it on, the next off; nothing pressed in the pause menu counts; the replay reproduces every tick |
+ | [ ] | one laptop | person | BK.HU10.06: camera shake, first-person bob and field-of-view kick, then `reduceMotion` | No shake, bob or kick on the screen; aim, hits and the pointer's clicks are where they look |
+ | [ ] | one laptop | person | BK.HU10.07: a muzzle flash effect at `flashLimit` 1, 0.25 and 0 | Dimmer, then none; the fade as before |
++| [ ] | both laptops | person | BK.HU10.08: after shader batch W6-2, a scene with strong reds and greens (MainScene and the fixtures will do) and a settings file with `"ColourVision"` set to each of the three modes, then back to none; a HUD label and a quad of the same colours over it | The 3D picture shifts for each mode (reds and greens part for protanopia and deuteranopia, blues and greens for tritanopia), greys stay grey, the HUD keeps its colours, and none draws as before. Whether a colour-blind player is helped is that player's word; say who looked |
+ 
+ #### HU12, packed archives and platform asset access (branch `cloud/bk-vfs`)
+ 
+diff --git a/src/core/Accessibility.hpp b/src/core/Accessibility.hpp
+index c54ed96..071255d 100644
+--- a/src/core/Accessibility.hpp
++++ b/src/core/Accessibility.hpp
+@@ -14,15 +14,16 @@
+ 
+ namespace Supersonic {
+ 
+-// A colour-vision deficiency to make up for. STORED ONLY: the composite filter that reads it is not written yet (card HU10).
++// A colour-vision deficiency to make up for. The composite daltonises the 3D picture for it (renderer/BloomPass, assets/shaders/bloom_composite_fx.frag);
++// the HUD and the screen overlay are drawn after it and are not filtered (card HU10).
+ enum class ColourVision : uint8_t { None, Protanopia, Deuteranopia, Tritanopia };
+ 
+ struct AccessibilitySettings {
+     float textScale{1.0f};        // every HUD text size, on top of UIScaleSettings::userScale; boxes and wrap widths keep their authored size
+     bool reduceMotion{false};     // the camera's shake, view bob and field-of-view kick are not drawn (the trauma and the aim are untouched)
+     float flashLimit{1.0f};       // the most of its authored brightness an effect's light pulse is drawn at, 0 to 1
+-    bool highContrast{false};     // stored for the composite filter
+-    ColourVision colourVision{ColourVision::None};   // stored for the composite filter
++    bool highContrast{false};     // stored only: no filter reads it
++    ColourVision colourVision{ColourVision::None};   // the composite's daltonising filter
+     bool captions{false};         // the captions of the sounds that are playing (core/Captions.hpp)
+     float captionSize{28.0f};     // units at the reference height, before textScale
+     float captionBacking{0.6f};   // the opacity of the box behind a caption; 0 draws none
+@@ -41,7 +42,8 @@ float TextScale(const entt::registry& registry);
+ bool ReduceMotion(const entt::registry& registry);
+ float FlashLimit(const entt::registry& registry);
+ 
+-// THE COLOUR FILTER'S MATRIX, in linear RGB, for a composite shader that is not written yet: with `daltonise` false, what a viewer with `mode` would see (Machado,
++// THE COLOUR FILTER'S MATRIX, in linear RGB: the composite shader holds the three daltonising ones as constants (test_screenoverlay holds them to
++// this). With `daltonise` false, what a viewer with `mode` would see (Machado,
+ // Oliveira and Fernandes 2009, severity 1); with true, the picture shifted so that what that viewer would lose moves into the channels they keep (the usual error
+ // redistribution: rgb + shift * (rgb - seen)). None is the identity, and every matrix keeps white white.
+ glm::mat3 ColourFilterMatrix(ColourVision mode, bool daltonise);
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index e2e8776..9fca800 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1,3 +1,4 @@
++#include "core/Accessibility.hpp"
+ #include "core/Localisation.hpp"
+ #include "core/Locale.hpp"
+ #include "core/SupersonicApp.hpp"
+@@ -2311,7 +2312,8 @@ void SupersonicApp::Run() {
+         if (auto* bloom = m_editorLayer->GetOffscreen().GetBloom()) {
+             // The grain moves with the frame clock that surface shaders read (core/SurfaceClock.hpp).
+             const auto* clock = m_registry.ctx().find<SurfaceClock>();
+-            bloom->SetSettings(PostSettingsFor(m_registry.ctx().find<RenderSettings>(), clock != nullptr ? clock->real : 0.0));
++            bloom->SetSettings(PostSettingsFor(m_registry.ctx().find<RenderSettings>(), clock != nullptr ? clock->real : 0.0,
++                                               Accessibility::Of(m_registry).colourVision));
+         }
+ 
+         // Mesh and texture uploads submit their own transfers, so they happen
+diff --git a/src/renderer/BloomPass.hpp b/src/renderer/BloomPass.hpp
+index 4d416b5..851d77b 100644
+--- a/src/renderer/BloomPass.hpp
++++ b/src/renderer/BloomPass.hpp
+@@ -10,6 +10,7 @@
+ #include <vulkan/vulkan.hpp>
+ #include <glm/glm.hpp>
+ 
++#include "core/Accessibility.hpp"
+ #include "core/RenderSettings.hpp"
+ #include "renderer/VulkanDevice.hpp"
+ #include "renderer/VulkanImage.hpp"
+@@ -128,6 +129,9 @@ public:
+         // The parametric grade (HK6 stage A), identity at the defaults.
+         RenderSettings::Grade grade{};
+ 
++        // The colour-vision filter (HU10): the player's AccessibilitySettings::colourVision, not a scene setting. None filters nothing.
++        ColourVision colourVision{ColourVision::None};
++
+         // Which grain pattern, taken from the frame clock by whoever sets these (GrainSeed). The pass has no registry to read it from.
+         std::uint32_t grainSeed{0};
+     };
+@@ -165,8 +169,9 @@ public:
+                          static_cast<float>(settings.grainSeed & 0xFFFFFFu));
+     }
+ 
+-    // bloom_composite_fx.frag's fourth to sixth numbers, the grade's ten floats: lift.xyz and, in lift.w, the saturation; gamma.xyz; gain.xyz. gamma.w and
+-    // gain.w are spare. A component that is not a finite number is taken as the identity's, so a hand-edited scene cannot poison a pixel.
++    // bloom_composite_fx.frag's fourth to sixth numbers: the grade's ten floats, lift.xyz and, in lift.w, the saturation; gamma.xyz; gain.xyz. In gamma.w
++    // the colour-vision filter's mode (0 none, 1 to 3 as ColourVision counts them); gain.w is spare. A component that is not a finite number is taken as
++    // the identity's, so a hand-edited scene cannot poison a pixel.
+     struct GradeValues {
+         glm::vec4 lift{0.0f, 0.0f, 0.0f, 1.0f};
+         glm::vec4 gamma{1.0f, 1.0f, 1.0f, 0.0f};
+@@ -183,14 +188,16 @@ public:
+             values.gain[i] = finite(grade.gain[channel], 1.0f);
+         }
+         values.lift.w = finite(grade.saturation, 1.0f);
++        const auto mode = static_cast<unsigned>(settings.colourVision);
++        values.gamma.w = mode <= static_cast<unsigned>(ColourVision::Tritanopia) ? static_cast<float>(mode) : 0.0f;
+         return values;
+     }
+ 
+-    // Whether the grade changes anything: whether the pushed numbers differ from the identity's.
++    // Whether the grade changes anything: whether the pushed numbers differ from the identity's. The filter's mode is not part of it.
+     static bool IsGraded(const Settings& settings) {
+         const GradeValues grade = GradeValue(settings);
+         const GradeValues identity{};
+-        return grade.lift != identity.lift || grade.gamma != identity.gamma || grade.gain != identity.gain;
++        return grade.lift != identity.lift || glm::vec3(grade.gamma) != glm::vec3(identity.gamma) || glm::vec3(grade.gain) != glm::vec3(identity.gain);
+     }
+ 
+     // A finishing strength as the shader takes it: zero for anything that is not above zero, a NaN included, so a hand-edited scene cannot brighten
+@@ -203,8 +210,10 @@ public:
+         return realSeconds > 0.0 && std::isfinite(realSeconds) ? static_cast<std::uint32_t>(std::llround(realSeconds * 60.0)) : 0u;
+     }
+ 
+-    // What a render texture is composited with: the main view's look, less what belongs to the screen it is shown on - the vignette, the grain and the
+-    // aberration. The operator, the transfer, the grade, the dithering and the exposure stay, so the picture on a surface matches the view around it.
++    // What a render texture is composited with. Its composited picture is what a HUD image or a screen-overlay quad shows, drawn after the view has
++    // been composited, so nothing finishes it later: the exposure, the operator, the transfer, the grade, the player's colour-vision filter and the
++    // dithering stay. The vignette, the grain and the aberration are effects of the screen and are left off: a surface wearing the texture samples
++    // the scene image and gets them with the view around it.
+     static Settings ForRenderTexture(Settings settings) {
+         settings.vignette = 0.0f;
+         settings.grain = 0.0f;
+@@ -227,7 +236,7 @@ private:
+         glm::vec4 effects{0.0f};
+         glm::vec4 finish{0.0f};
+         glm::vec4 lift{0.0f, 0.0f, 0.0f, 1.0f};    // the grade (GradeValue): lift, saturation
+-        glm::vec4 gamma{1.0f, 1.0f, 1.0f, 0.0f};   // gamma
++        glm::vec4 gamma{1.0f, 1.0f, 1.0f, 0.0f};   // gamma, the colour-vision filter's mode
+         glm::vec4 gain{1.0f, 1.0f, 1.0f, 0.0f};    // gain
+     };
+     static_assert(sizeof(Params) == 96, "six vec4, as bloom_composite_fx.frag declares them");
+diff --git a/src/renderer/CompositeMath.hpp b/src/renderer/CompositeMath.hpp
+index 0730e6e..f3dcd79 100644
+--- a/src/renderer/CompositeMath.hpp
++++ b/src/renderer/CompositeMath.hpp
+@@ -11,8 +11,10 @@
+ // Header only, glm only, and no shader named as a file to load, so that a test, and whatever later wants to know what the composite would write, can use it
+ // without a device. Nothing in the engine includes it.
+ //
+-// Of the finishing arithmetic below the composite, the sRGB transfer, grade, vignette, aberration, grain, dither and the tone-map operators are
+-// bloom_composite_fx.frag's (CompositeFx); the colour matrix is no shader's yet.
++// Of the finishing arithmetic below the composite, the sRGB transfer, grade, colour matrix, vignette, aberration, grain, dither and the tone-map
++// operators are bloom_composite_fx.frag's (CompositeFx).
++
++#include "core/Accessibility.hpp"
+ 
+ #include <algorithm>
+ #include <array>
+@@ -207,7 +209,8 @@ inline glm::vec3 ToneAgX(glm::vec3 color) {
+ 
+ // bloom_composite_fx.frag, for the pixel (x, y) whose uv is `uv`: the colour it writes, before the UNORM store, for the scene and bloom it sampled (a
+ // split sample's channels already chosen: AberrationOffset) and the three push vectors (BloomPass::CompositeValue, EffectsValue, FinishValue).
+-// The last three are BloomPass::GradeValue's (the grade: lift and saturation, gamma, gain), identity when not given.
++// The last three are BloomPass::GradeValue's (the grade: lift and saturation, gamma, gain; in gamma.w the colour-vision filter's mode), identity and
++// no filter when not given.
+ inline glm::vec3 CompositeFx(const glm::vec3& scene, const glm::vec3& bloom, const glm::vec4& value, const glm::vec4& effects,
+                              const glm::vec4& finish, const glm::vec2& uv, std::uint32_t x, std::uint32_t y,
+                              const glm::vec4& lift = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), const glm::vec4& gamma = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f),
+@@ -236,6 +239,10 @@ inline glm::vec3 CompositeFx(const glm::vec3& scene, const glm::vec3& bloom, con
+     if (lift != identityLift || glm::vec3(gamma) != glm::vec3(1.0f) || glm::vec3(gain) != glm::vec3(1.0f)) {
+         color = ApplyGrade(color, Grade{glm::vec3(lift), glm::vec3(gamma), glm::vec3(gain), lift.w});
+     }
++    const int vision = static_cast<int>(gamma.w + 0.5f);
++    if (vision >= 1 && vision <= 3) {
++        color = ApplyColourMatrix(color, Accessibility::ColourFilterMatrix(static_cast<ColourVision>(vision), true));
++    }
+ 
+     color *= Vignette(uv, finish.x, finish.y);
+     if (finish.z > 0.0f) color += glm::vec3(Grain(x, y, static_cast<std::uint32_t>(finish.w), finish.z));
+diff --git a/src/renderer/PostPlan.hpp b/src/renderer/PostPlan.hpp
+index 8a7a63d..17c38ec 100644
+--- a/src/renderer/PostPlan.hpp
++++ b/src/renderer/PostPlan.hpp
+@@ -39,10 +39,12 @@ struct PostPlan {
+ // Whether the frame's composite is the finishing one: only when the settings ask for something the plain composite cannot draw. A DisplayEncoded scene's
+ // numbers are display values already, so naming an operator or a transfer asks for nothing there; dithering asks for nothing under Rgb565, where it is
+ // never done. A strength that is zero, negative or not a number asks for nothing, and so does a grade that is the identity (a number in it that is not
+-// finite counts as the identity's). A grade that is not the identity asks for it in every encoding, DisplayEncoded included.
++// finite counts as the identity's). A grade that is not the identity, and a colour-vision filter, ask for it in every encoding, DisplayEncoded
++// included.
+ inline bool NeedsFinishing(const BloomPass::Settings& settings) {
+     if (settings.vignette > 0.0f || settings.grain > 0.0f || settings.chromaticAberration > 0.0f) return true;
+     if (BloomPass::IsGraded(settings)) return true;
++    if (settings.colourVision != ColourVision::None) return true;
+     if (BloomPass::EffectsValue(settings).w > 0.0f) return true;
+     if (settings.encoding == RenderSettings::SceneEncoding::LinearHdr && settings.toneMap != RenderSettings::ToneMap::Reinhard) return true;
+     return settings.encoding != RenderSettings::SceneEncoding::DisplayEncoded && settings.transfer != RenderSettings::OutputTransfer::Gamma22;
+@@ -61,10 +63,12 @@ inline PostPlan PlanFor(const BloomPass::Settings& settings) {
+                      finishing ? PostStage::FinishingWithBloom : PostStage::CompositeWithBloom}, 4};
+ }
+ 
+-// The post chain's settings for a scene's look (RenderSettings, null for a scene that never said) and the frame clock's real seconds. The app and the
+-// suites' frame harness both push these, so a field added here cannot be forgotten by one of them.
+-inline BloomPass::Settings PostSettingsFor(const RenderSettings* rendering, double realSeconds) {
++// The post chain's settings for a scene's look (RenderSettings, null for a scene that never said), the frame clock's real seconds and the player's
++// colour-vision filter (AccessibilitySettings, which no scene holds, so it is set whether or not the scene has a look). The app and the suites' frame
++// harness both push these, so a field added here cannot be forgotten by one of them.
++inline BloomPass::Settings PostSettingsFor(const RenderSettings* rendering, double realSeconds, ColourVision colourVision) {
+     BloomPass::Settings applied;
++    applied.colourVision = colourVision;
+     if (rendering == nullptr) return applied;
+     applied.threshold = rendering->bloomThreshold;
+     applied.softKnee = rendering->bloomSoftKnee;
+diff --git a/tests/FrameHarness.hpp b/tests/FrameHarness.hpp
+index 31cc701..4d61b1d 100644
+--- a/tests/FrameHarness.hpp
++++ b/tests/FrameHarness.hpp
+@@ -220,7 +220,8 @@ private:
+         BloomPass* bloom = m_offscreen->GetBloom();
+         if (bloom == nullptr) return;
+         const auto* clock = m_registry.ctx().find<SurfaceClock>();
+-        bloom->SetSettings(PostSettingsFor(m_registry.ctx().find<RenderSettings>(), clock != nullptr ? clock->real : 0.0));
++        bloom->SetSettings(PostSettingsFor(m_registry.ctx().find<RenderSettings>(), clock != nullptr ? clock->real : 0.0,
++                                           Accessibility::Of(m_registry).colourVision));
+     }
+ 
+     // What the app publishes into the registry's context for the renderer and the
+diff --git a/tests/test_gpupass.cpp b/tests/test_gpupass.cpp
+index f2e9e6f..f041879 100644
+--- a/tests/test_gpupass.cpp
++++ b/tests/test_gpupass.cpp
+@@ -2204,6 +2204,72 @@ void testTheGradeAgreesWithItsCpuTwin(DeviceFixture& f) {
+     }
+ }
+ 
++// Each pixel of an 8-bit picture put through `matrix` as ApplyColourMatrix applies one to a display value.
++Image8 filteredByHand(Image8 image, const glm::mat3& matrix) {
++    for (uint32_t y = 0; y < image.height; ++y) {
++        for (uint32_t x = 0; x < image.width; ++x) {
++            const glm::vec3 before(image.At(x, y, 0) / 255.0f, image.At(x, y, 1) / 255.0f, image.At(x, y, 2) / 255.0f);
++            const glm::vec3 after = CompositeMath::ApplyColourMatrix(before, matrix);
++            const std::size_t at = (static_cast<std::size_t>(y) * image.width + x) * image.channels;
++            for (int c = 0; c < 3; ++c) image.data[at + static_cast<std::size_t>(c)] = static_cast<uint8_t>(CompositeMath::ToUnorm8(after[c]));
++        }
++    }
++    return image;
++}
++
++// The colour-vision filter (HU10) of each mode, on the GPU, against its CPU twin in LinearHdr and DisplayEncoded within two levels, on a picture whose
++// red, green and blue differ. The control applies the matrix transposed to the unfiltered twin.
++void testTheColourVisionFilterAgreesWithItsCpuTwin(DeviceFixture& f) {
++    using Encoding = RenderSettings::SceneEncoding;
++    constexpr uint32_t kSide = 16;
++    KnownPicture radiance(kSide, kSide);
++    KnownPicture levels(kSide, kSide);
++    for (uint32_t i = 0; i < kSide * kSide; ++i) {
++        const float a = static_cast<float>(i % kSide) / 15.0f;
++        const float b = static_cast<float>(i / kSide) / 15.0f;
++        radiance.Set(i % kSide, i / kSide, halfNearest(a * 2.0f), halfNearest(b * 1.5f), halfNearest((1.0f - a) * 0.8f));
++        levels.Set(i % kSide, i / kSide, halfAtOrAbove(a), halfAtOrAbove(b), halfAtOrAbove(1.0f - a));
++    }
++    for (const auto& [name, encoding, scene] : {std::tuple<const char*, Encoding, const KnownPicture*>{"LinearHdr", Encoding::LinearHdr, &radiance},
++                                                {"DisplayEncoded", Encoding::DisplayEncoded, &levels}}) {
++        const BloomPass::Settings plain = compositeOnly(encoding);
++        for (const ColourVision mode : {ColourVision::Protanopia, ColourVision::Deuteranopia, ColourVision::Tritanopia}) {
++            BloomPass::Settings settings = plain;
++            settings.colourVision = mode;
++            const std::string label = std::string(name) + ", mode " + std::to_string(static_cast<int>(mode));
++            CHECK_MSG(NeedsFinishing(settings), label + ": the finishing composite is the one that runs");
++            const Image8 picture = postChainOf(f, *scene, settings);
++            const ImageDiff diff = DiffImages(twinOfFinishing(*scene, glm::vec3(0.0f), settings), picture, 2.0);
++            CHECK_MSG(diff.Identical(), label + ": the filtered picture is the twin's: " + diff.Describe());
++            // The unfiltered picture, filtered by hand with the matrix transposed.
++            const Image8 transposed = filteredByHand(twinOfFinishing(*scene, glm::vec3(0.0f), plain),
++                                                     glm::transpose(Accessibility::ColourFilterMatrix(mode, true)));
++            const ImageDiff control = DiffImages(transposed, picture, 2.0);
++            CHECK_MSG(!control.Identical(), std::string("control: ") + label + " with the matrix transposed is not it: " + control.Describe());
++            std::printf("  colour vision %s: largest difference from the twin %g; transposed %g\n", label.c_str(), diff.maxDelta, control.maxDelta);
++
++            // The filter comes before the vignette and the grain: the same settings, filtered after them, are another picture.
++            BloomPass::Settings vignetted = settings;
++            vignetted.vignette = 0.9f;
++            vignetted.vignetteSoftness = 1.0f;
++            BloomPass::Settings grained = settings;
++            grained.grain = 0.15f;
++            grained.grainSeed = 99;
++            for (const auto& [what, both] : {std::pair<const char*, BloomPass::Settings>{" with a vignette", vignetted}, {" with grain", grained}}) {
++                const Image8 finished = postChainOf(f, *scene, both);
++                const ImageDiff off = DiffImages(twinOfFinishing(*scene, glm::vec3(0.0f), both), finished, 2.0);
++                CHECK_MSG(off.Identical(), label + what + ": the picture is the twin's: " + off.Describe());
++                BloomPass::Settings unfiltered = both;
++                unfiltered.colourVision = ColourVision::None;
++                const Image8 last = filteredByHand(twinOfFinishing(*scene, glm::vec3(0.0f), unfiltered), Accessibility::ColourFilterMatrix(mode, true));
++                const ImageDiff after = DiffImages(last, finished, 2.0);
++                CHECK_MSG(!after.Identical(), std::string("control: ") + label + what + ", filtered after it, is not the picture: " + after.Describe());
++                std::printf("  colour vision %s%s: largest difference from the twin %g; filtered after %g\n", label.c_str(), what, off.maxDelta, after.maxDelta);
++            }
++        }
++    }
++}
++
+ // Dithering a slope of two levels over 64 pixels: the means of 4x4 blocks take more values, and lie nearer the slope, than without it.
+ void testDitheringSpreadsAShallowSlope(DeviceFixture& f) {
+     constexpr uint32_t kSide = 64;
+@@ -5797,7 +5863,8 @@ void testATargetSeesNoTargetAndSurvivesAResize(DeviceFixture& f) {
+ 
+ // The composited picture: what a screen overlay quad and a HUD image show. A quad or a UI command drawing it is enough to have it drawn.
+ // A render texture is composited with the main view's look and not the screen's effects (BloomPass::ForRenderTexture), through the renderer: the
+-// operator and the grade reach it, the vignette does not.
++// operator, the grade and the player's colour-vision filter reach it, the vignette does not. A surface in the view that wears the picture samples
++// its scene image, so there it is composited once, with the view around it.
+ void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
+     FrameHarness h(f, kSize, kSize);
+     entt::registry& registry = h.Registry();
+@@ -5809,8 +5876,11 @@ void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
+     settings.vignetteSoftness = 1.0f;
+     settings.grade.gain = {1.0f, 0.5f, 1.0f};   // green halved, so that what is graded shows in green and not in red
+     registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
++    AccessibilitySettings player;
++    player.colourVision = ColourVision::Protanopia;
++    registry.ctx().insert_or_assign<AccessibilitySettings>(AccessibilitySettings(player));
+     addQuad(registry, glm::vec2(0.0f), glm::vec2(10.0f), flatColor(glm::vec3(0.6f)));   // the whole main view
+-    addSubject(registry, glm::vec3(0.6f));
++    addSubject(registry, glm::vec3(0.3f));
+     addTargetCamera(registry, kWatcher, "t");
+     h.Render(sceneCamera(), 2);
+     const Image8 main = h.Composited();
+@@ -5823,15 +5893,37 @@ void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
+     h.Render(sceneCamera());
+     CHECK_EQ(h.Renderer().GetRenderStats().renderTextureViews, 1u);
+     const Image8 shown = h.Composited();
+-    const float radiance = CompositeMath::ToneAces(glm::vec3(0.6f)).r;
+-    const int want = CompositeMath::ToUnorm8(std::pow(radiance, 1.0f / 2.2f));
+-    CHECK_MSG(std::abs(shown.At(32, 32, 0) - want) <= 2, "the picture is tone mapped with the main view's operator: " + describePixel(shown, 32, 32) +
+-                                                            ", wanted " + std::to_string(want));
+-    const int green = CompositeMath::ToUnorm8(0.5f * std::pow(radiance, 1.0f / 2.2f));
+-    CHECK_MSG(std::abs(shown.At(32, 32, 1) - green) <= 2, "and graded as the main view is: " + describePixel(shown, 32, 32) + ", wanted " +
+-                                                             std::to_string(green) + " in green");
++
++    // What the composite makes of a flat linear colour here: ACES, the 2.2 power, the grade, then the player's filter.
++    const auto look = [](float linear, bool filtered) {
++        const float display = std::pow(CompositeMath::ToneAces(glm::vec3(linear)).r, 1.0f / 2.2f);
++        const CompositeMath::Grade grade{glm::vec3(0.0f), glm::vec3(1.0f), glm::vec3(1.0f, 0.5f, 1.0f), 1.0f};
++        const glm::vec3 graded = CompositeMath::ApplyGrade(glm::vec3(display), grade);
++        return filtered ? CompositeMath::ApplyColourMatrix(graded, Accessibility::ColourFilterMatrix(ColourVision::Protanopia, true)) : graded;
++    };
++    const auto reads = [](const Image8& image, uint32_t x, uint32_t y, const glm::vec3& want) {
++        bool near = true;
++        for (uint32_t c = 0; c < 3; ++c) near = near && std::abs(static_cast<int>(image.At(x, y, c)) - static_cast<int>(CompositeMath::ToUnorm8(want[static_cast<int>(c)]))) <= 2;
++        return near;
++    };
++    const auto wanted = [](const glm::vec3& want) {
++        return ", wanted (" + std::to_string(CompositeMath::ToUnorm8(want.r)) + "," + std::to_string(CompositeMath::ToUnorm8(want.g)) + "," +
++               std::to_string(CompositeMath::ToUnorm8(want.b)) + ")";
++    };
++    CHECK_MSG(std::abs(static_cast<int>(CompositeMath::ToUnorm8(look(0.3f, true).g)) - static_cast<int>(CompositeMath::ToUnorm8(look(0.3f, false).g))) > 4,
++              "control: the filter moves the picture's green by more than the tolerance");
++    CHECK_MSG(reads(main, 32, 32, look(0.6f, true)), "the main view is graded and filtered: " + describePixel(main, 32, 32) + wanted(look(0.6f, true)));
++    CHECK_MSG(reads(shown, 32, 32, look(0.3f, true)),
++              "and so is the picture an overlay quad shows, which nothing filters after the view: " + describePixel(shown, 32, 32) + wanted(look(0.3f, true)));
+     CHECK_MSG(std::abs(shown.At(1, 1, 0) - shown.At(32, 32, 0)) <= 1,
+               "and its corner is not vignetted: " + describePixel(shown, 1, 1) + " against " + describePixel(shown, 32, 32));
++
++    // A surface in the main view wearing the picture samples its scene image, so it is graded and filtered once, as the view around it is.
++    const entt::entity monitor = addQuad(registry, glm::vec2(0.0f), glm::vec2(1.0f), wearing("rt:t"));
++    registry.get<TransformComponent>(monitor).position.z = 1.0f;
++    h.Render(sceneCamera(), 2);
++    const Image8 worn = h.Composited();
++    CHECK_MSG(reads(worn, 32, 32, look(0.3f, true)), "a surface wearing the picture is composited once: " + describePixel(worn, 32, 32) + wanted(look(0.3f, true)));
+ }
+ 
+ void testAPictureReachesTheOverlayAndTheHud(DeviceFixture& f) {
+@@ -6104,6 +6196,7 @@ int main() {
+         guarded("finishing against its twin", [&] { testTheFinishingCompositeAgreesWithItsCpuTwin(f); });
+         guarded("finishing with nothing to add", [&] { testTheFinishingCompositeWithNothingToAddIsThePlainOne(f); });
+         guarded("grade against its twin", [&] { testTheGradeAgreesWithItsCpuTwin(f); });
++        guarded("colour vision against its twin", [&] { testTheColourVisionFilterAgreesWithItsCpuTwin(f); });
+         guarded("finishing dither", [&] { testDitheringSpreadsAShallowSlope(f); });
+         guarded("finishing and render textures", [&] { testAPictureIsCompositedWithoutTheScreensEffects(f); });
+         guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });
+diff --git a/tests/test_screenoverlay.cpp b/tests/test_screenoverlay.cpp
+index d017708..f3389c9 100644
+--- a/tests/test_screenoverlay.cpp
++++ b/tests/test_screenoverlay.cpp
+@@ -26,6 +26,7 @@
+ #include <algorithm>
+ #include <array>
+ #include <cmath>
++#include <cstdio>
+ #include <fstream>
+ #include <limits>
+ #include <map>
+@@ -716,6 +717,11 @@ void testOnlyWhatIsAskedForTakesTheFinishingComposite() {
+         {"a gamma", with([](auto& s) { s.grade.gamma = {1.0f, 1.2f, 1.0f}; })},
+         {"a gain", with([](auto& s) { s.grade.gain = {1.0f, 1.0f, 0.9f}; })},
+         {"a saturation", with([](auto& s) { s.grade.saturation = 0.5f; })},
++        {"a colour-vision filter", with([](auto& s) { s.colourVision = ColourVision::Protanopia; })},
++        {"a colour-vision filter on a DisplayEncoded scene", with([](auto& s) {
++             s.colourVision = ColourVision::Tritanopia;
++             s.encoding = Encoding::DisplayEncoded;
++         })},
+         {"a grade on a DisplayEncoded scene, where it is needed most",
+          with([](auto& s) { s.grade.saturation = 0.0f; s.encoding = Encoding::DisplayEncoded; })},
+     };
+@@ -860,6 +866,63 @@ void testTheFinishingTwinGradesAfterTheEncoding() {
+     CHECK_MSG(corner == glm::vec3(0.0f), "a full vignette at a corner is black even with a lifted black");
+ }
+ 
++// The colour-vision filter (HU10): its mode in the grade gamma's spare lane, the twin's daltonised picture, and the shader's rows held to the matrices.
++void testTheColourVisionFilterIsTheAccessibilityMatrix() {
++    const ColourVision modes[] = {ColourVision::Protanopia, ColourVision::Deuteranopia, ColourVision::Tritanopia};
++    for (const ColourVision mode : modes) {
++        BloomPass::Settings settings{};
++        settings.colourVision = mode;
++        CHECK_MSG(BloomPass::GradeValue(settings).gamma.w == static_cast<float>(mode), "the mode in gamma's fourth lane");
++        CHECK_MSG(!BloomPass::IsGraded(settings), "a filter is not a grade");
++    }
++    BloomPass::Settings out{};
++    out.colourVision = static_cast<ColourVision>(9);
++    CHECK_MSG(BloomPass::GradeValue(out).gamma.w == 0.0f, "a mode that is none of them filters nothing");
++
++    // The twin daltonises the graded, encoded picture, in every encoding.
++    for (const ColourVision mode : modes) {
++        BloomPass::Settings settings{};
++        settings.grade.saturation = 1.2f;
++        const glm::vec3 scene(0.7f, 0.2f, 0.4f);
++        const auto fx = [&](const BloomPass::Settings& s) {
++            const BloomPass::GradeValues g = BloomPass::GradeValue(s);
++            return CompositeMath::CompositeFx(scene, glm::vec3(0.0f), BloomPass::CompositeValue(s), BloomPass::EffectsValue(s),
++                                              BloomPass::FinishValue(s), glm::vec2(0.5f), 0u, 0u, g.lift, g.gamma, g.gain);
++        };
++        const glm::vec3 before = fx(settings);
++        settings.colourVision = mode;
++        const glm::vec3 want = CompositeMath::ApplyColourMatrix(before, Accessibility::ColourFilterMatrix(mode, true));
++        CHECK_MSG(!glm::any(glm::greaterThan(glm::abs(fx(settings) - want), glm::vec3(1e-6f))), "the twin daltonises what it would have drawn");
++        CHECK_MSG(glm::any(glm::greaterThan(glm::abs(want - before), glm::vec3(0.01f))), "control: and that moves this colour");
++    }
++
++    // The nine rows in the shader, mode by mode, against the C++ matrices.
++    const std::string fx = textOf("assets/shaders/bloom_composite_fx.frag");
++    const std::size_t start = fx.find("const vec3 kDaltonise[9] = vec3[9](");
++    CHECK_MSG(start != std::string::npos, "bloom_composite_fx.frag holds its matrices in kDaltonise");
++    if (start == std::string::npos) return;
++    const std::string table = fx.substr(start, fx.find(";", start) - start);
++    std::vector<glm::vec3> rows;
++    for (std::size_t at = table.find("vec3(", table.find('(') + 1); at != std::string::npos; at = table.find("vec3(", at + 1)) {
++        float x = 0.0f, y = 0.0f, z = 0.0f;
++        if (std::sscanf(table.c_str() + at, "vec3(%f, %f, %f)", &x, &y, &z) == 3) rows.emplace_back(x, y, z);
++    }
++    CHECK_EQ(rows.size(), std::size_t{9});
++    if (rows.size() != 9) return;
++    int wrong = 0;
++    for (int m = 0; m < 3; ++m) {
++        const glm::mat3 matrix = Accessibility::ColourFilterMatrix(modes[m], true);
++        for (int r = 0; r < 3; ++r) {
++            const glm::vec3 want(matrix[0][r], matrix[1][r], matrix[2][r]);   // glm is column first; the shader's rows are dotted with the light
++            if (glm::any(glm::greaterThan(glm::abs(rows[static_cast<std::size_t>(m * 3 + r)] - want), glm::vec3(2e-6f)))) ++wrong;
++        }
++    }
++    CHECK_MSG(wrong == 0, "the shader's rows are Accessibility::ColourFilterMatrix's, row by row: " + std::to_string(wrong) + " wrong");
++    for (const char* text : {"0.04045", "(display + 0.055) / 1.055", "vec3(2.4)", "params.gamma.w > 0.5"}) {
++        CHECK_MSG(fx.find(text) != std::string::npos, std::string("bloom_composite_fx.frag has ") + text);
++    }
++}
++
+ void testThePostSettingsCarryEverySceneSetting() {
+     RenderSettings scene;
+     scene.bloomThreshold = 2.0f;
+@@ -879,15 +942,19 @@ void testThePostSettingsCarryEverySceneSetting() {
+     scene.grade.gamma = {1.1f, 1.2f, 1.3f};
+     scene.grade.gain = {0.7f, 0.8f, 0.9f};
+     scene.grade.saturation = 0.25f;
+-    const BloomPass::Settings s = PostSettingsFor(&scene, 2.0);
++    const BloomPass::Settings s = PostSettingsFor(&scene, 2.0, ColourVision::Deuteranopia);
+     CHECK_MSG(s.grade == scene.grade, "the grade");
++    CHECK_MSG(s.colourVision == ColourVision::Deuteranopia, "and the player's colour-vision mode");
+     CHECK(s.threshold == 2.0f && s.softKnee == 0.25f && s.intensity == 0.125f && s.exposure == 1.5f);
+     CHECK(s.encoding == scene.encoding && s.quantize == scene.quantize);
+     CHECK(s.toneMap == scene.toneMap && s.transfer == scene.transfer);
+     CHECK(s.vignette == 0.5f && s.vignetteSoftness == 0.75f && s.grain == 0.03f && s.chromaticAberration == 1.25f && s.dither);
+     CHECK_EQ(s.grainSeed, 120u);
+-    const BloomPass::Settings none = PostSettingsFor(nullptr, 2.0);
+-    CHECK_MSG(!NeedsFinishing(none) && none.intensity == BloomPass::Settings{}.intensity, "a registry with no look takes the pass's defaults");
++    const BloomPass::Settings none = PostSettingsFor(nullptr, 2.0, ColourVision::Tritanopia);
++    CHECK_MSG(none.colourVision == ColourVision::Tritanopia, "which a scene with no look does not lose");
++    CHECK_MSG(none.intensity == BloomPass::Settings{}.intensity && NeedsFinishing(none),
++              "a registry with no look takes the pass's defaults, and the filter still asks for the finishing composite");
++    CHECK_MSG(!NeedsFinishing(PostSettingsFor(nullptr, 2.0, ColourVision::None)), "with neither, the plain composite");
+ }
+ 
+ void testARenderTextureKeepsTheLookAndDropsTheScreensEffects() {
+@@ -901,7 +968,10 @@ void testARenderTextureKeepsTheLookAndDropsTheScreensEffects() {
+     main.chromaticAberration = 3.0f;
+     main.grade.saturation = 0.25f;
+     main.grade.lift = {0.1f, 0.0f, 0.0f};
++    main.colourVision = ColourVision::Protanopia;
+     const BloomPass::Settings texture = BloomPass::ForRenderTexture(main);
++    CHECK_MSG(texture.colourVision == ColourVision::Protanopia,
++              "the player's filter stays: the HUD and the screen overlay show the composited picture after the view is filtered, and nothing filters it then");
+     CHECK_MSG(texture.grade == main.grade, "the grade is part of the look, as the exposure and the operator are");
+     CHECK(texture.vignette == 0.0f && texture.grain == 0.0f && texture.chromaticAberration == 0.0f);
+     CHECK_MSG(texture.exposure == 0.5f && texture.toneMap == main.toneMap && texture.transfer == main.transfer && texture.dither,
+@@ -1199,6 +1269,7 @@ static void runTests() {
+     testOnlyWhatIsAskedForTakesTheFinishingComposite();
+     testTheFinishingCompositeIsPushedItsSettings();
+     testTheGradeIsPushedInThreeVectors();
++    testTheColourVisionFilterIsTheAccessibilityMatrix();
+     testTheFinishingTwinGradesAfterTheEncoding();
+     testThePostSettingsCarryEverySceneSetting();
+     testARenderTextureKeepsTheLookAndDropsTheScreensEffects();
+-- 
+2.43.0
+
