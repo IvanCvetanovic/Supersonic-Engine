@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A pack tool, `SupersonicPack` (HU12)    the commit that carries this entry, 26 December 2026
+Level:      Build (a new target and option).
+Changed:    `SUPERSONIC_BUILD_PACK_TOOL` (ON only when the engine is the top-level project) builds `SupersonicPack`: `create <pack> <root> [<subtree>...]`, `list`, `verify` and `index` (writes `supersonic.assetindex`, the file list an APK's listing needs). Its logic is `core/PackTool.hpp`.
+Affects:    A game that builds the engine as a subproject gets the target only when it asks for it.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     `-DSUPERSONIC_BUILD_PACK_TOOL=OFF`.
+Verified:   `test_assetio`. No game suite run.
+
 ### The runtime reads assets through the mounts (HU12)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (only with a source mounted) and Compile (additive: `core/ImageFile.hpp`).
 Changed:    Every read of game content by the runtime (scenes, prefabs, materials, models and the files they name, textures and `.meta`, audio and streams, heightmaps, environments, fonts, tables, graphs, cues, data assets, shaders, `AssetDatabase::Scan`) asks `AssetIO` first: a mounted source answers before the filesystem. A glTF's embedded texture read out of a mounted source is extracted only when the source does not already hold the same bytes under that name. What is written (imports, saves, caches, settings) is as it was.

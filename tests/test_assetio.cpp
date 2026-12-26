@@ -1,10 +1,11 @@
 // THE ENGINE'S ONE WAY TO READ AN ASSET (HU12, core/AssetIO.hpp): logical paths, a folder as a source, the mounts and their order, listings sorted by bytes, the
-// filesystem behind them, reads from threads while the mounts change, and the pack (core/PackFile.hpp): its round trip, and every way of saying it wrong. No device, and everything it writes is in a folder of its own under the temp directory.
+// filesystem behind them, reads from threads while the mounts change, and the pack (core/PackFile.hpp): its round trip, and every way of saying it wrong, and the pack tool (core/PackTool.hpp). No device, and everything it writes is in a folder of its own under the temp directory.
 
 #include "TestHarness.hpp"
 
 #include "core/AssetIO.hpp"
 #include "core/PackFile.hpp"
+#include "core/PackTool.hpp"
 #include "core/net/TickCommand.hpp"
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -689,6 +691,106 @@ void packDamage() {
     }
 }
 
+// ---- The pack tool (core/PackTool.hpp) -------------------------------------------------------------------------------------------
+
+struct ToolRun {
+    int status{-1};
+    std::string out;
+    std::string err;
+};
+
+ToolRun tool(const std::vector<std::string>& args) {
+    std::ostringstream out;
+    std::ostringstream err;
+    ToolRun run;
+    run.status = RunPackTool(args, out, err);
+    run.out = out.str();
+    run.err = err.str();
+    return run;
+}
+
+std::vector<std::string> pathsIn(const fs::path& pack) {
+    std::string error;
+    const std::shared_ptr<const PackSource> source = PackSource::OpenFile(pack, error);
+    std::vector<std::string> paths;
+    if (source)
+        for (const PackEntry& entry : source->Entries()) paths.push_back(entry.path);
+    return paths;
+}
+
+void packTool() {
+    const Scratch scratch;
+    scratch.write("game/assets/a.txt", "alpha");
+    scratch.write("game/assets/sub/b.txt", "beta!");
+    scratch.write("game/cache/c.bin", "c");
+    scratch.write("game/other.txt", "not asked for");
+    const std::string root = (scratch.root / "game").string();
+    const std::string pack = (scratch.root / "out.sspk").string();
+
+    ToolRun run = tool({"create", pack, root, "assets", "cache"});
+    CHECK_MSG(run.status == 0, run.err);
+    CHECK_MSG(run.out.find("3 files, 11 bytes") != std::string::npos, run.out);
+    CHECK((pathsIn(pack) == std::vector<std::string>{"assets/a.txt", "assets/sub/b.txt", "cache/c.bin"}));
+
+    // THE CONTROL: with no subtree every file is in it, other.txt too.
+    const std::string whole = (scratch.root / "whole.sspk").string();
+    CHECK_EQ(tool({"create", whole, root}).status, 0);
+    CHECK((pathsIn(whole) == std::vector<std::string>{"assets/a.txt", "assets/sub/b.txt", "cache/c.bin", "other.txt"}));
+    // A pack written inside the root does not take itself in, and a second time gives the same bytes.
+    const std::string inside = (scratch.root / "game/assets/self.sspk").string();
+    CHECK_EQ(tool({"create", inside, root, "assets"}).status, 0);
+    const std::vector<std::uint8_t> first = bytesOfFile(inside);
+    CHECK_EQ(tool({"create", inside, root, "assets"}).status, 0);
+    CHECK(bytesOfFile(inside) == first);
+    CHECK((pathsIn(inside) == std::vector<std::string>{"assets/a.txt", "assets/sub/b.txt"}));
+    fs::remove(inside);
+
+    run = tool({"list", pack});
+    CHECK_EQ(run.status, 0);
+    const std::size_t a = run.out.find("assets/a.txt");
+    const std::size_t b = run.out.find("assets/sub/b.txt");
+    CHECK_MSG(a != std::string::npos && b != std::string::npos && a < b, run.out);
+    CHECK_MSG(run.out.find("5 ") != std::string::npos && run.out.find("3 files, 11 bytes") != std::string::npos, run.out);
+
+    run = tool({"verify", pack});
+    CHECK_MSG(run.status == 0, run.err);
+    std::vector<std::uint8_t> bytes = bytesOfFile(pack);
+    CHECK(bytes.size() > kPackHeaderBytes);
+    if (bytes.size() > kPackHeaderBytes) bytes[kPackHeaderBytes] ^= 0x01;   // the first byte of assets/a.txt
+    const std::string damaged = scratch.write("damaged.sspk", std::string(bytes.begin(), bytes.end())).string();
+    run = tool({"verify", damaged});
+    CHECK_EQ(run.status, 1);
+    CHECK_MSG(run.err.find("assets/a.txt") != std::string::npos, run.err);
+    CHECK_EQ(tool({"verify", (scratch.root / "absent.sspk").string()}).status, 1);
+    CHECK_EQ(tool({"list", (scratch.root / "game/other.txt").string()}).status, 1);
+
+    // What is refused, and how: a usage error is 2, a failure 1, and neither leaves a pack behind.
+    for (const std::vector<std::string>& usage : std::vector<std::vector<std::string>>{
+             {}, {"frobnicate"}, {"create"}, {"create", pack}, {"list"}, {"verify", pack, "extra"}, {"index"}}) {
+        CHECK_EQ(tool(usage).status, 2);
+    }
+    CHECK_EQ(tool({"--help"}).status, 0);
+    const std::string never = (scratch.root / "never.sspk").string();
+    CHECK_EQ(tool({"create", never, (scratch.root / "nowhere").string()}).status, 1);
+    CHECK_EQ(tool({"create", never, root, "nothing"}).status, 1);
+    run = tool({"create", never, root, "../game"});
+    CHECK_EQ(run.status, 1);
+    CHECK_MSG(run.err.find("../game") != std::string::npos, run.err);
+    fs::create_directories(scratch.root / "empty");
+    CHECK_EQ(tool({"create", never, (scratch.root / "empty").string()}).status, 1);
+    CHECK(!fs::exists(never));
+
+    // The index: the same names, one per line, and not itself the next time.
+    run = tool({"index", root, "assets"});
+    CHECK_MSG(run.status == 0, run.err);
+    const fs::path index = scratch.root / "game" / kAssetIndexName;
+    const std::vector<std::uint8_t> written = bytesOfFile(index);
+    CHECK_TEXT(textOf(written), std::string("assets/a.txt\nassets/sub/b.txt\n"));
+    CHECK_EQ(tool({"index", root}).status, 0);
+    const std::vector<std::uint8_t> all = bytesOfFile(index);
+    CHECK_TEXT(textOf(all), std::string("assets/a.txt\nassets/sub/b.txt\ncache/c.bin\nother.txt\n"));
+}
+
 void runTests() {
     logicalPaths();
     folderSource();
@@ -702,8 +804,9 @@ void runTests() {
     packRoundTrip();
     packRefusals();
     packDamage();
+    packTool();
 }
 
 } // namespace
 
-TEST_MAIN("assetio", 1350)
+TEST_MAIN("assetio", 1390)

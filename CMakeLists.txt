@@ -337,6 +337,8 @@ endif()
 list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
 # And headless_main.cpp for the same reason: it is SupersonicHeadless's main (HU17, C6).
 list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/headless_main.cpp")
+# And pack_main.cpp: SupersonicPack's main (HU12).
+list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/pack_main.cpp")
 
 # The engine builds as a LIBRARY plus a thin executable, rather than one
 # executable, for one reason: a test cannot link an executable. Every suite
@@ -371,6 +373,17 @@ if (SUPERSONIC_BUILD_HEADLESS)
     target_link_libraries(SupersonicHeadless PRIVATE SupersonicCore)
     if (UNIX AND NOT APPLE)
         target_link_options(SupersonicHeadless PRIVATE -Wl,--as-needed)
+    endif()
+endif()
+
+# THE PACK TOOL (HU12, ARCHITECTURE.md 8ac): create, list, verify and index a game's pack. Its logic is core/PackTool.cpp, in the library; a game that builds the engine
+# as a subproject gets the target only when it asks.
+option(SUPERSONIC_BUILD_PACK_TOOL "Build the pack tool, SupersonicPack" ${SUPERSONIC_IS_TOP_LEVEL})
+if (SUPERSONIC_BUILD_PACK_TOOL)
+    add_executable(SupersonicPack ${CMAKE_CURRENT_SOURCE_DIR}/src/pack_main.cpp)
+    target_link_libraries(SupersonicPack PRIVATE SupersonicCore)
+    if (UNIX AND NOT APPLE)
+        target_link_options(SupersonicPack PRIVATE -Wl,--as-needed)
     endif()
 endif()
 
@@ -494,10 +507,16 @@ if (SUPERSONIC_WERROR)
         if (SUPERSONIC_BUILD_EDITOR)
             target_compile_options(SupersonicEngine PRIVATE /WX)
         endif()
+        if (SUPERSONIC_BUILD_PACK_TOOL)
+            target_compile_options(SupersonicPack PRIVATE /WX)
+        endif()
     else()
         target_compile_options(SupersonicCore PRIVATE -Werror)
         if (SUPERSONIC_BUILD_EDITOR)
             target_compile_options(SupersonicEngine PRIVATE -Werror)
+        endif()
+        if (SUPERSONIC_BUILD_PACK_TOOL)
+            target_compile_options(SupersonicPack PRIVATE -Werror)
         endif()
     endif()
 endif()
