@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A component field can name a project file: `AssetLink` (HU16)    the commit that carries this entry, 26 December 2026
+Level:      Additive: a new field type and a new virtual with a default. Compile only for a `FieldVisitor` written with `override` on a name this adds.
+Changed:    A `ComponentFields` field may be an `AssetLink` (`core/AssetLink.hpp`: a GUID and a path), saved as `{"guid": ..., "path": ...}` with the file's identity and read back by it, a bare string read as a path. `FieldVisitor` has `Asset(name, value)`, which does nothing unless overridden. The inspector draws it as a path box that takes a drop from the content browser, where a `.dataasset` has an icon and a drag payload of its own.
+Affects:    Nothing: no existing component has such a field.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_componentfields`, `test_undo`. No game suite run.
+
 ### A world keeps the data assets it has read, and the editor reads a changed one again (HU16)    the commit that carries this entry, 26 December 2026
 Level:      Additive: a new class, a new virtual with a default, and a new extension an import gives an identity.
 Changed:    `core/DataAssetRegistry.hpp` (in the registry's context) reads a `.dataasset` once per world and hands the same record back; when the asset watcher reports the file changed, the record is read again in place (a file that no longer parses keeps the old values). `AssetReload::Targets` has `ReloadData`, which answers "nothing" unless overridden, and `Dispatch` calls it. `AssetDatabase::IsAssetPath` accepts `.dataasset`, so an import writes a `.meta` for one.

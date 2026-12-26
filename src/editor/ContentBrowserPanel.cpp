@@ -45,6 +45,8 @@ const char* DragPayloadFor(const std::filesystem::path& path) {
     // HP14: a surface table's footstep and impact cues, and the table itself, are dropped on the Surface table's boxes in the inspector.
     if (ext == ".cue")                                    return "SUPERSONIC_CUE";
     if (ext == ".surfaces")                               return "SUPERSONIC_SURFACES";
+    // HU16: a data asset, dropped on an AssetLink field.
+    if (ext == ".dataasset")                              return "SUPERSONIC_DATA";
     return nullptr;
 }
 
@@ -65,6 +67,7 @@ const char* iconForFile(const std::filesystem::path& path) {
     if (ext == ".svg")                                                     return ICON_FA_IMAGE;
     if (ext == ".inputmap")                                                return ICON_FA_GEAR;
     if (ext == ".r16" || ext == ".raw")                                    return ICON_FA_MOUNTAIN;
+    if (ext == ".dataasset")                                               return ICON_FA_CHART;
     return ICON_FA_FILE;
 }
 

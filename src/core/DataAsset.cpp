@@ -47,21 +47,6 @@ bool vectorOf(const Json::Value& node, Vec& out, int count) {
     return true;
 }
 
-bool assetLinkOf(const Json::Value& node, AssetLink& out) {
-    if (node.IsString()) {
-        out = AssetLink{{}, node.AsString()};
-        return true;
-    }
-    if (!node.IsObject()) return false;
-    AssetLink read;
-    for (const std::string& key : node.OrderedKeys()) {
-        if ((key != "guid" && key != "path") || !node[key].IsString()) return false;
-        (key == "guid" ? read.guid : read.path) = node[key].AsString();
-    }
-    out = std::move(read);
-    return true;
-}
-
 // The JSON `node` into `value`, which keeps the kind it holds. False, leaving it, with `wanted` saying what was expected.
 bool readValue(const Json::Value& node, DataValue& value, const char*& wanted) {
     switch (KindOf(value)) {
@@ -110,7 +95,7 @@ bool readValue(const Json::Value& node, DataValue& value, const char*& wanted) {
         }
         case DataKind::Asset:
             wanted = "a path, or an object with a guid and a path";
-            return assetLinkOf(node, std::get<AssetLink>(value));
+            return ReadAssetLink(node, std::get<AssetLink>(value));
     }
     wanted = "a known kind";
     return false;

@@ -752,6 +752,33 @@ public:
             ImGui::TextColored(ImVec4(0.90f, 0.30f, 0.30f, 1.0f), "no entity");
         }
     }
+    // HU16: a reference to a project file. The path is typed (committed on Enter or on leaving the box) or dropped from the content
+    // browser, and the identity follows it, so that a new path never keeps the old file's GUID, which would win over it on load.
+    void Asset(const char* name, AssetLink& value) override {
+        std::string path = value.path;
+        bool changed = drawPathBox(name, path);
+        if (ImGui::BeginDragDropTarget()) {
+            for (const char* payloadType : { "SUPERSONIC_DATA", "SUPERSONIC_TEXTURE", "SUPERSONIC_MESH", "SUPERSONIC_AUDIO", "SUPERSONIC_MATERIAL",
+                                             "SUPERSONIC_PREFAB", "SUPERSONIC_SCENE", "SUPERSONIC_CUE", "SUPERSONIC_SURFACES" }) {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(payloadType)) {
+                    path.assign(static_cast<const char*>(payload->Data));
+                    changed = path != value.path;
+                    break;
+                }
+            }
+            ImGui::EndDragDropTarget();
+        }
+        if (changed) value = AssetLink{AssetDatabase::Instance().GuidForPath(path), path};
+        ImGui::SameLine();
+        std::error_code missing;
+        if (value.IsEmpty()) {
+            ImGui::TextDisabled("none");
+        } else if (std::filesystem::exists(AssetDatabase::Instance().Resolve(value.guid, value.path), missing)) {
+            ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "found");
+        } else {
+            ImGui::TextColored(ImVec4(0.90f, 0.30f, 0.30f, 1.0f), "no file");
+        }
+    }
 
 private:
     const entt::registry& m_registry;
