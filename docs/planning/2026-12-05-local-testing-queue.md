@@ -4068,6 +4068,13 @@ Card: [HS13.md](2026-11-27-plan/cards/HS13.md). A CPU-composed picture (terrain,
 | [ ] | both laptops | person | BK.HS13.02: the packaged `minimap_host` with `--scene assets/scenes/MainScene.scene`, windowed and `--fullscreen` at 1080p: look at the minimap, then click on it in several places, near the edges too | The map is readable (terrain shading, dots on top, unexplored black, explored darker), dots and fog move about ten times a second without a hitch, the white outline is what the view shows, and each click turns the camera to look where the pointer was (printed as `[MinimapHost] clicked x, y, z`) |
 | [ ] | both laptops | agent | BK.HS13.03: the same host with `--frames 600`, at `SUPERSONIC_MINIMAP_HOST_SIZE` 256 and 1024 (and `--gpu-timers`); record each `[MinimapHost]` line | Numbers recorded, never gated. The composition (vision update and picture) is a few milliseconds at 256 (the cloud box: median 4 ms, worst 18 ms, under a software device); an upload that stalls a frame is a finding to report |
 | [ ] | PC | person | BK.HS13.04: the host's window made small and tall, and a right-to-left HUD (`--ui-direction rtl`): click the minimap's corners | The clicked point is the map's corner under the pointer each time: `ImageRect` agrees with what is drawn |
+
+#### HS21, custom mouse cursors (branch `cloud/bk-view`)
+
+Card: [HS21.md](2026-11-27-plan/cards/HS21.md). A table of named cursor images a game defines and selects. No shipped scene or game uses it; `tests/cursor_host.cpp` shows it.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
 | [ ] | PC | agent | BK.HS21.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_mousecursors`, `test_gameruntime`, `test_input` | No warning, 0 failures; `test_mousecursors` 411 checks |
 | [ ] | both laptops | person | BK.HS21.02: `cursor_host` as a packaged game (a copy beside a `game.manifest` saying `"Game": true`), `--scene assets/scenes/MainScene.scene --frames 3600 --window 1280x720`, at 100%, 150% and 200% display scaling; move the mouse over the window and its edges (the host cannot move it there on Windows and says so) | The red sight shows at the pointer, sharp and scaled with the display, its middle dot is where the mouse points, and the system arrow returns as soon as the pointer leaves the window |
 | [ ] | both laptops | person | BK.HS21.03: the same with `SUPERSONIC_CURSOR_HOST_MODE=software`, and once more with `--screenshot-ui` | The drawn sight follows the pointer with no system arrow under it and no visible lag beyond a frame or so; it is in the screenshot |
