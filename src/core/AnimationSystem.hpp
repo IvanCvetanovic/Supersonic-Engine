@@ -1,10 +1,12 @@
 #pragma once
 
+#include <span>
 #include <vector>
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
+#include "core/AnimationBudget.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/Skeleton.hpp"
 
@@ -67,11 +69,13 @@ public:
     // end of the buffer. `dropped`, when given, is set to the number of skins
     // left out for lack of ROOM (HK1): an empty or switched-off skin is not one.
     //
-    // `priority`, the camera's frustum, is used only when every active skin together does NOT fit: the skins whose posed bounds it
-    // meets are served first and the others fill what room is left, both in registry order, so that the ones left standing are the
-    // ones nobody sees. It is priority and not exclusion, and by membership and never by distance, so a base moves only when a skin
-    // enters or leaves the view (a moved base re-records the shadow passes holding it). When everything fits, `priority` changes
-    // nothing. Over capacity, a skin out of view whose shadow is in it may cast its bind-pose shadow.
+    // The cameras are used only when every active skin together does NOT fit: `priority`, the main camera's frustum, which draws
+    // the layers of `priorityLayers`, and `others`, the frame's other cameras (overlays, HP2, and pictures something shows, HP3;
+    // their `position` is not read). The skins whose posed bounds one of them meets, on a layer that camera draws, are served first
+    // and the others fill what room is left, both in registry order, so that the ones left standing are the ones nobody sees. It is
+    // priority and not exclusion, and by membership and never by distance, so a base moves only when a skin enters or leaves a
+    // view (a moved base re-records the shadow passes holding it). When everything fits, the cameras change nothing. Over capacity,
+    // a skin out of view whose shadow is in it may cast its bind-pose shadow.
     //
     // A unit drawn at an unskinned level of detail (LodStateComponent, HK3) is not a skin here: it gets -1, asks for nothing and
     // is not counted as left out. Its pose is still evaluated.
@@ -79,7 +83,9 @@ public:
                                    std::vector<glm::mat4>& outPalette,
                                    uint32_t capacity,
                                    uint32_t* dropped = nullptr,
-                                   const Frustum* priority = nullptr);
+                                   const Frustum* priority = nullptr,
+                                   uint32_t priorityLayers = 0xFFFFFFFFu,
+                                   std::span<const AnimationView::Also> others = {});
 
     // Samples one clip at a time into local joint transforms. Exposed for tests.
     static void SampleClip(const Skeleton& skeleton, const AnimationClip& clip, float time,

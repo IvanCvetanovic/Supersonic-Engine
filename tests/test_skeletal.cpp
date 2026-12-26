@@ -510,11 +510,13 @@ static void testPaletteGatherPacksAndBoundsCheck() {
 
 namespace {
 
-Frustum paletteCamera(float centreX = 0.0f) {
+glm::mat4 paletteViewProjection(float centreX) {
     const glm::mat4 proj = glm::ortho(-5.0f, 5.0f, -5.0f, 5.0f, 0.1f, 100.0f);
     const glm::mat4 view = glm::lookAt(glm::vec3(centreX, 0.0f, 10.0f), glm::vec3(centreX, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-    return Frustum::FromMatrix(proj * view);
+    return proj * view;
 }
+
+Frustum paletteCamera(float centreX = 0.0f) { return Frustum::FromMatrix(paletteViewProjection(centreX)); }
 
 // A skin of `joints` matrices at x, with the bounds and world matrix the draw would cull by. EnTT visits a pool back to front, so the LAST
 // one made is served first under the old rule.
@@ -592,6 +594,46 @@ static void testTheSkinsOnScreenTakeThePaletteFirst() {
     CHECK_EQ(baseOf(registry, other), 0);
     CHECK_EQ(baseOf(registry, offScreen), 4);
     CHECK_EQ(baseOf(registry, onScreen), 8);
+}
+
+// The frame's other cameras (an overlay, a picture's) count as the main one does, each with the layers it draws; what no camera draws is served last.
+static void testEveryCameraOfTheFrameServesItsSkinsFirst() {
+    entt::registry registry;
+    const entt::entity middle = placedSkin(registry, 0.0f);      // made first: served LAST by registry order
+    const entt::entity portrait = placedSkin(registry, 40.0f);
+    const entt::entity unseen = placedSkin(registry, -40.0f);
+    std::vector<glm::mat4> palette;
+    uint32_t dropped = 99;
+    const Frustum camera = paletteCamera();
+    std::vector<AnimationView::Also> others = {{paletteViewProjection(40.0f), glm::vec3(40.0f, 0.0f, 10.0f), 0xFFFFFFFFu}};
+
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 8, &dropped, &camera, 0xFFFFFFFFu, others), uint32_t{8});
+    CHECK_EQ(dropped, uint32_t{1});
+    CHECK_EQ(baseOf(registry, portrait), 0);
+    CHECK_EQ(baseOf(registry, middle), 4);
+    CHECK_EQ(baseOf(registry, unseen), -1);
+
+    // The other camera alone chooses too, with no main one.
+    AnimationSystem::GatherPalettes(registry, palette, 4, &dropped, nullptr, 0xFFFFFFFFu, others);
+    CHECK_EQ(baseOf(registry, portrait), 0);
+
+    // It does not draw the portrait's layer: not seen. On a layer it does draw: seen.
+    others[0].layerMask = 2u;
+    AnimationSystem::GatherPalettes(registry, palette, 4, &dropped, &camera, 0xFFFFFFFFu, others);
+    CHECK_EQ(baseOf(registry, middle), 0);
+    CHECK_EQ(baseOf(registry, portrait), -1);
+    registry.get<RenderableComponent>(portrait).renderLayers = 2u;
+    AnimationSystem::GatherPalettes(registry, palette, 8, &dropped, &camera, 0xFFFFFFFFu, others);
+    CHECK_EQ(baseOf(registry, portrait), 0);
+    CHECK_EQ(baseOf(registry, middle), 4);
+
+    // And the main camera draws the layers of its own mask only: with the middle skin off it, nobody sees it and registry order decides.
+    registry.get<RenderableComponent>(middle).renderLayers = 4u;
+    AnimationSystem::GatherPalettes(registry, palette, 4, &dropped, &camera, 1u);
+    CHECK_EQ(baseOf(registry, unseen), 0);
+    CHECK_EQ(baseOf(registry, middle), -1);
+    AnimationSystem::GatherPalettes(registry, palette, 4, &dropped, &camera, 5u);
+    CHECK_EQ(baseOf(registry, middle), 0);
 }
 
 // HK3. A unit drawn at an unskinned level of detail is a rigid mesh: it asks for no matrices, is not counted as left out, and leaves the palette
@@ -3502,6 +3544,7 @@ static void runTests() {
     testPoseBoundsDoNotAccumulate();
     testPaletteGatherPacksAndBoundsCheck();
     testTheSkinsOnScreenTakeThePaletteFirst();
+    testEveryCameraOfTheFrameServesItsSkinsFirst();
     testAUnitAtAnUnskinnedLevelTakesNoMatrices();
     testAPaletteThatFitsIsAssignedAsItAlwaysWas();
     testAPanOfTheCameraDoesNotMoveABaseAndAnEdgeCrossingMovesExactlyThese();

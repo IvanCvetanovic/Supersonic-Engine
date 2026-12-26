@@ -1065,9 +1065,10 @@ caster's own matrices into the passes that hold it would fix that, and is not bu
 
 The palette itself is one storage buffer per frame in flight, sized at construction from `GameManifest::skinPaletteMatrices` (8,192 by
 default, clamped by the device; `core/SkinPalette.hpp`), and `AnimationSystem::GatherPalettes` packs every active skin (one slice for a shared pose group, 8w) back to back in registry
-order. When they do not all fit, the skins whose posed bounds meet the camera's frustum are served first and the rest fill what is left, in
-registry order both times: by membership of the view and never by distance, so a base moves only when a skin crosses the frustum (a moved base
-re-records the passes holding it). A skin with no room draws in its bind pose, is counted (`Stats::skinnedDropped`, the `Skinned dropped`
+order. When they do not all fit, the skins that a camera of the frame draws are served first (their posed bounds meet its frustum, on a layer it
+draws: the main camera, the overlays of 5f and the cameras of the pictures something shows, 5g) and the rest fill what is left, in registry
+order both times: by membership of a view and never by distance, so a base moves only when a skin crosses a frustum (a moved base re-records
+the passes holding it). A skin with no room draws in its bind pose, is counted (`Stats::skinnedDropped`, the `Skinned dropped`
 `[Counts]` row) and warned about when the number changes.
 
 The cost when nothing can be skipped is real and worth stating: on the demo

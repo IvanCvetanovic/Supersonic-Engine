@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A full joint palette counts every camera that draws (HK1)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only when the joint palette overflows), additive Compile (two defaulted last arguments on `AnimationSystem::GatherPalettes`, `priorityLayers` and `others`; `AnimationSystem.hpp` now includes `core/AnimationBudget.hpp`)
+Changed:    When the skins do not all fit, a unit only a second camera sees (an overlay, or a camera drawing into a picture that something shows) is now served first, with those the main camera sees; before, it ranked with the units nobody sees and could stand in the bind pose while an unseen one moved. A camera counts for the layers of its `renderLayerMask` only, the main one too, so a unit inside the main frustum on a layer the main camera does not draw no longer outranks a drawn one. When everything fits, the assignment is what it was.
+Affects:    Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) uses a skinned mesh.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_device` (a palette too small for both: a unit seen by an overlay, and by a picture on screen, is served first; the controls are no camera, an overlay that does not draw its layer and a picture nothing shows), `test_skeletal`; no game suite run.
+
 ### A broken sample no longer stays in a muffled voice (HK18)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (only a muffled voice whose 32-bit float clip holds a NaN or an infinity)
 Changed:    The low-pass kept the NaN in its state for as long as the voice was filtered, and the final stage, which makes a NaN silence, then silenced every other voice at those frames too: one bad sample in a far looping sound (`LowPassAtMaxHz`) could silence the whole output. The filter now starts from nothing after a bad sample, so only that voice's sample is lost, and it is not counted in `AudioStats::nanSamples` (it never reaches the sum).
