@@ -1494,6 +1494,44 @@ static void testTheCleanUpStaysInsideItsOwnFolder() {
     cleanup();
 }
 
+// Data assets (HU16): a component may name one in any folder under assets/, so every one ships with its identity, whatever trees the export lists. What else is
+// in such a folder does not, an exclude still drops one, and one a listed tree holds is copied once.
+static void testDataAssetsShipFromAnyFolderUnderAssets() {
+    cleanup();
+    const fs::path root = makeProject("data");
+    put(root / "assets" / "data" / "units" / "soldier.dataasset", "soldier");
+    put(root / "assets" / "data" / "units" / "soldier.dataasset.meta", "identity");
+    put(root / "assets" / "data" / "units" / "notes.json", "not one");
+    put(root / "assets" / "data" / "draft.dataasset", "draft");
+    put(root / "assets" / "scenes" / "loot.dataasset", "loot");
+    std::error_code ec;
+    fs::create_symlink(root / "nowhere", root / "assets" / "data" / "stray.txt", ec);   // not ours, in a folder no tree names
+
+    PackageOptions options = optionsFor(root);
+    options.trees = {"shaders", "scenes"};
+    options.excludes = {"assets/data/draft.dataasset"};
+    const PackageReport report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    const fs::path out = root / "out";
+    CHECK_MSG(readFile(out / "assets" / "data" / "units" / "soldier.dataasset") == "soldier" &&
+                  readFile(out / "assets" / "data" / "units" / "soldier.dataasset.meta") == "identity",
+              "a data asset and its identity travel from a folder no tree names");
+    CHECK_MSG(!fs::exists(out / "assets" / "data" / "units" / "notes.json"), "and nothing else from that folder");
+    CHECK_MSG(!fs::exists(out / "assets" / "data" / "draft.dataasset"), "an exclude still drops one");
+    CHECK_MSG(std::count_if(report.files.begin(), report.files.end(),
+                            [](const PackagedFile& file) { return file.path == "assets/scenes/loot.dataasset"; }) == 1,
+              "one a listed tree holds is copied once");
+
+    // A data asset that cannot be copied is said, as a file of a tree is.
+    if (!ec) {
+        fs::create_symlink(root / "nowhere", root / "assets" / "data" / "gone.dataasset", ec);
+        PackageOptions broken = optionsFor(root);
+        broken.outputFolder = "out2";
+        refusedPackage(broken, {"assets/data/gone.dataasset"}, "a data asset that leads nowhere");
+    }
+    cleanup();
+}
+
 static void runTests() {
     testAPackagedGameCarriesItsFonts();
     testAPackagedGameCarriesItsStrings();
@@ -1528,6 +1566,7 @@ static void runTests() {
     testAManifestThatCannotBeWrittenStillListsWhatWasWritten();
     testANamedFileATreeHoldsIsPackagedOnce();
     testTheCleanUpStaysInsideItsOwnFolder();
+    testDataAssetsShipFromAnyFolderUnderAssets();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.

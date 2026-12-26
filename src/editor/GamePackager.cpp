@@ -156,6 +156,19 @@ bool planNamed(const fs::path& root, const std::string& named, const char* what,
     return true;
 }
 
+// Every data asset and its identity, wherever it is under assets/ (HU16): a component's reference names one by its place, and the trees an export lists were
+// written before there were any. Nothing else in such a folder is taken, and what else is wrong there is not this export's business.
+Group planDataAssets(const fs::path& root) {
+    std::error_code ec;
+    if (!fs::is_directory(resolveIn(root, "assets"), ec)) return {};
+    Group group = planTree(root, "assets");
+    const auto dataAsset = [](const std::string& path) { return path.ends_with(".dataasset") || path.ends_with(".dataasset.meta"); };
+    std::erase_if(group.files, [&](const Item& item) { return !dataAsset(item.to); });
+    std::erase_if(group.problems, [](const std::string& problem) { return problem.find(".dataasset") == std::string::npos; });
+    group.directories.clear();
+    return group;
+}
+
 // The project's own game.manifest, at its root, or an empty one. A file that does not say "Game": true is not read, as at run time.
 GameManifest projectManifest(const fs::path& root) {
     std::ifstream file(resolveIn(root, GameRuntime::kManifestFilename), std::ios::binary);
@@ -503,6 +516,8 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
     // permanently. Shipping them costs a few kilobytes and makes the packaged folder work without needing to write to itself.
     groups.push_back(planTree(root, fs::path("cache") / "gltf"));
     if (!groups.back().skipNote.empty()) report.skipped.push_back("cache/gltf");
+
+    groups.push_back(planDataAssets(root));
 
     // The files the project names: the input map, and the UI font table the editor loaded with the faces it names (S13), or a packaged game starts
     // without them and every label falls back to the default font (and the folder would look right to anyone who never saw the original).

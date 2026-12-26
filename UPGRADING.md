@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A package holds every data asset under assets/ (HU16)    the commit that carries this entry, 26 December 2026
+Level:      Data, only for a project that has a `.dataasset` file.
+Changed:    "Package Standalone Game", a preset's export and `--package` copy every `*.dataasset` and `*.dataasset.meta` found anywhere under `assets/`, whatever trees the preset lists, unless an exclude matches it. Nothing else in such a folder is copied.
+Affects:    A project with data assets outside its listed trees, whose package now holds them. A project with none packages as before.
+To do:      Exclude any data asset that must not ship.
+Fallout:    none.
+Migrator:   none.
+Switch:     an export preset's `exclude`.
+Verified:   `test_packaging`. No game suite run.
+
 ### The editor edits data assets (HU16)    the commit that carries this entry, 26 December 2026
 Level:      Additive: a new editor window.
 Changed:    A double click on a `.dataasset` in the content browser opens a Data Asset window: a widget for each field, undo, redo, save and revert, and a change on disk taken when the window holds no edits. The types it knows are the ones the running program registered, so the engine's own editor opens only a type a game compiled into its editor registers.
