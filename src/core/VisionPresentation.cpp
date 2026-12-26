@@ -15,6 +15,7 @@ constexpr int kMaxDepth = 64;
 // The units the last Apply hid, ascending by handle, in the registry's context. Presentation: in no hash and no file.
 struct HiddenUnits {
     std::vector<entt::entity> units;
+    FogExtras extras;   // what they take with them (FogHider::extras at that Apply)
 };
 
 bool handleBefore(entt::entity a, entt::entity b) { return entt::to_integral(a) < entt::to_integral(b); }
@@ -30,6 +31,15 @@ bool FogHides(const entt::registry& registry, entt::entity entity) {
         entity = link != nullptr ? link->parent : entt::null;
     }
     return false;
+}
+
+bool FogAsks(const entt::registry& registry, bool FogExtras::*part) {
+    const HiddenUnits* hidden = registry.ctx().find<const HiddenUnits>();
+    return hidden != nullptr && hidden->extras.*part;
+}
+
+bool FogHidesPart(const entt::registry& registry, entt::entity entity, bool FogExtras::*part) {
+    return FogAsks(registry, part) && FogHides(registry, entity);
 }
 
 void FogHider::Apply(entt::registry& registry, uint32_t viewTeam) {
@@ -69,6 +79,7 @@ void FogHider::Apply(entt::registry& registry, uint32_t viewTeam) {
     m_hidden = std::move(hidden);
 
     HiddenUnits units;
+    units.extras = extras;
     for (const entt::entity entity : registry.view<VisionComponent>()) {
         if (unseen(entity)) units.units.push_back(entity);
     }

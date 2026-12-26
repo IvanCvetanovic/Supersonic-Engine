@@ -7,6 +7,17 @@
 
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
+#include "core/EffectsWorld.hpp"
+#include "core/Light2D.hpp"
+#include "core/LightSelection.hpp"
+#include "core/ProjectileSystem.hpp"
+#include "core/RenderSystem.hpp"
+#include "core/ScreenOverlay.hpp"
+#include "core/SelectionDraw.hpp"
+#include "core/UICanvas.hpp"
+#include "core/UISystem.hpp"
+#include "core/WeaponEffects.hpp"
+#include "core/WorldShapes.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Heightfield.hpp"
 #include "core/HeightfieldCache.hpp"
@@ -23,8 +34,12 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
+
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -1396,6 +1411,372 @@ static void testTheFogPicture() {
     CHECK(!ComposeFog(state, 2, colours, true, none) && none.width == 0 && none.rgba.empty());
 }
 
+// ---- what else the fog hides when a game asks (FogExtras): particles, beams, lights and the world's UI ----------------------------------------------------------------------------
+
+static void addOneParticle(entt::registry& registry, entt::entity e) {
+    ParticleEmitterComponent& emitter = registry.emplace<ParticleEmitterComponent>(e);
+    emitter.emitRate = 0.0f;
+    Particle particle;
+    particle.position = glm::vec3(0.0f);
+    particle.lifetime = 100.0f;
+    particle.maxLifetime = 100.0f;
+    particle.active = true;
+    emitter.particles.push_back(particle);
+}
+
+static void addABeam(entt::registry& registry, entt::entity e) {
+    BeamComponent& beam = registry.emplace<BeamComponent>(e);
+    beam.start = glm::vec3(4.0f, 1.0f, 4.0f);
+    beam.end = glm::vec3(6.0f, 1.0f, 4.0f);
+}
+
+// The colour of one red thing in the HUD of one frame: how many pure red vertices there are.
+static size_t redVertices(entt::registry& registry, const glm::mat4& viewProj) {
+    const UIRect view{glm::vec2(0.0f), glm::vec2(1600.0f, 900.0f)};
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(1600.0f, 900.0f));
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    UICanvas::UIPointer pointer;
+    pointer.position = glm::vec2(-4000.0f, -4000.0f);
+    UISystem::Render(registry, view, pointer, UICanvas::UIKeyboard{}, viewProj);
+    ImGui::End();
+    ImGui::Render();
+    size_t red = 0;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        for (const ImDrawVert& v : data->CmdLists[list]->VtxBuffer) red += v.col == IM_COL32(255, 0, 0, 255) ? 1 : 0;
+    }
+    return red;
+}
+
+struct FogScene {
+    entt::registry registry;
+    entt::entity mine{}, far{}, child{}, stray{};
+    FogHider hider;
+
+    FogScene() {
+        EntityIds::Attach(registry);
+        CHECK(VisionSystem::Configure(registry, config(32, 24, 1)));
+        mine = drawn(registry, unit(registry, at(4, 4), 0, 6.0f));
+        far = drawn(registry, unit(registry, at(24, 16), 1));
+        child = drawn(registry, registry.create(), far);
+        stray = drawn(registry, registry.create());
+        VisionSystem::Update(registry);
+    }
+
+    void apply(const FogExtras& extras) {
+        hider.extras = extras;
+        hider.Apply(registry, 0);
+    }
+};
+
+static void testNothingElseIsHiddenUntilAGameAsks() {
+    FogScene scene;
+    scene.apply(FogExtras{});
+    CHECK(FogHides(scene.registry, scene.child));
+    for (const entt::entity e : {scene.far, scene.child}) {
+        CHECK(!FogHidesPart(scene.registry, e, &FogExtras::particles));
+        CHECK(!FogHidesPart(scene.registry, e, &FogExtras::beams));
+        CHECK(!FogHidesPart(scene.registry, e, &FogExtras::lights));
+        CHECK(!FogHidesPart(scene.registry, e, &FogExtras::worldUi));
+    }
+    // Each part is its own switch, and it is about what the fog hides: a unit the team sees, and a thing that is nobody's, stay.
+    for (bool FogExtras::*part : {&FogExtras::particles, &FogExtras::beams, &FogExtras::lights, &FogExtras::worldUi}) {
+        FogExtras one;
+        one.*part = true;
+        scene.apply(one);
+        CHECK(FogHidesPart(scene.registry, scene.far, part) && FogHidesPart(scene.registry, scene.child, part));
+        CHECK(!FogHidesPart(scene.registry, scene.mine, part) && !FogHidesPart(scene.registry, scene.stray, part));
+        int others = 0;
+        for (bool FogExtras::*other : {&FogExtras::particles, &FogExtras::beams, &FogExtras::lights, &FogExtras::worldUi}) {
+            if (other != part && FogHidesPart(scene.registry, scene.child, other)) ++others;
+        }
+        CHECK_EQ(others, 0);
+    }
+    FogExtras all;
+    all.particles = all.beams = all.lights = all.worldUi = true;
+    scene.apply(all);
+    CHECK(FogHidesPart(scene.registry, scene.child, &FogExtras::particles));
+    scene.hider.Restore(scene.registry);
+    CHECK(!FogHidesPart(scene.registry, scene.child, &FogExtras::particles));
+    scene.apply(all);
+    scene.hider.Apply(scene.registry, 9);   // a spectator sees everything
+    CHECK(!FogHidesPart(scene.registry, scene.child, &FogExtras::particles));
+}
+
+static void testTheFogHidesParticlesBeamsAndLights() {
+    FogScene scene;
+    entt::registry& registry = scene.registry;
+    addOneParticle(registry, scene.child);
+    addOneParticle(registry, scene.mine);
+    addABeam(registry, scene.far);
+    addABeam(registry, scene.mine);
+    registry.emplace<LightComponent>(scene.child).type = static_cast<int>(LightType::Point);
+    registry.emplace<LightComponent>(scene.mine).type = static_cast<int>(LightType::Point);
+
+    const glm::vec3 eye(16.0f, 30.0f, 12.5f);
+    const glm::mat4 view = glm::lookAtRH(eye, glm::vec3(16.0f, 0.0f, 12.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+    const Frustum frustum = Frustum::FromMatrix(glm::perspectiveRH_ZO(1.5f, 1.0f, 0.1f, 200.0f) * view);
+    std::vector<RenderSystem::ParticleDraw> draws;
+    std::vector<glm::mat4> models;
+    const auto gather = [&]() {
+        RenderSystem::GatherEffectDraws(registry, frustum, eye, draws, models);
+        size_t beams = 0;
+        for (const RenderSystem::ParticleDraw& draw : draws) beams += draw.model >= 0 ? 1 : 0;
+        return std::pair<size_t, size_t>(draws.size() - beams, beams);
+    };
+
+    scene.apply(FogExtras{});
+    CHECK(gather() == (std::pair<size_t, size_t>(2, 2)));   // the control: today, a hidden unit's particles and beam are drawn
+    CHECK_EQ(SelectLights(registry, eye, 8).size(), size_t{2});
+
+    FogExtras extras;
+    extras.particles = true;
+    scene.apply(extras);
+    CHECK(gather() == (std::pair<size_t, size_t>(1, 2)));
+    extras.particles = false;
+    extras.beams = true;
+    scene.apply(extras);
+    CHECK(gather() == (std::pair<size_t, size_t>(2, 1)));
+    CHECK_EQ(SelectLights(registry, eye, 8).size(), size_t{2});
+    extras.lights = true;
+    scene.apply(extras);
+    const std::vector<entt::entity> lights = SelectLights(registry, eye, 8);
+    CHECK(lights == std::vector<entt::entity>{scene.mine});
+    // A hidden light takes no slot: with room for one, the seen one is chosen.
+    CHECK(SelectLights(registry, at(24, 16), 1) == std::vector<entt::entity>{scene.mine});
+    // A 2D light is a light: one on a hidden unit lights no sprite.
+    registry.emplace<Light2DComponent>(scene.far);
+    std::vector<GpuLight2D> packed;
+    CHECK_EQ(Light2D::GatherLights2D(registry, packed, 8), 0u);
+    scene.apply(FogExtras{});
+    CHECK_EQ(Light2D::GatherLights2D(registry, packed, 8), 1u);   // the control
+
+    // Once seen, all of it is back.
+    registry.get<TransformComponent>(scene.far).position = at(6, 6);
+    VisionSystem::Update(registry);
+    scene.hider.Apply(registry, 0);
+    CHECK(gather() == (std::pair<size_t, size_t>(2, 2)));
+    CHECK_EQ(SelectLights(registry, eye, 8).size(), size_t{2});
+}
+
+static void testTheFogHidesEffectsThatFollowOrBelongToAHiddenUnit() {
+    FogScene scene;
+    entt::registry& registry = scene.registry;
+    EffectsWorld& effects = EffectsWorld::For(registry);
+    const glm::vec3 eye(16.0f, 30.0f, 12.5f);
+    const glm::mat4 view = glm::lookAtRH(eye, glm::vec3(16.0f, 0.0f, 12.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+    const Frustum frustum = Frustum::FromMatrix(glm::perspectiveRH_ZO(1.5f, 1.0f, 0.1f, 200.0f) * view);
+
+    BeamComponent style;
+    const entt::entity followed = effects.Tracer(at(1, 1), at(3, 1), 0.001f, style);   // follows the far unit
+    const entt::entity owned = effects.Tracer(at(1, 2), at(3, 2), 0.001f, style);      // only belongs to it
+    const entt::entity loose = effects.Tracer(at(1, 3), at(3, 3), 0.001f, style);      // nobody's
+    CHECK(followed != entt::null && owned != entt::null && loose != entt::null);
+    CHECK(effects.Follow(followed, scene.far));
+    CHECK(effects.SetOwner(owned, scene.child));
+    CHECK(!effects.SetOwner(entt::null, scene.far));
+    EffectsWorld::Advance(registry, 0.01f);
+    for (const entt::entity root : {followed, owned, loose}) {
+        addOneParticle(effects.Registry(), root);
+        LightComponent& light = effects.Registry().emplace<LightComponent>(root);
+        light.type = static_cast<int>(LightType::Point);
+    }
+
+    std::vector<RenderSystem::ParticleDraw> draws;
+    std::vector<glm::mat4> models;
+    const auto gather = [&]() {
+        RenderSystem::GatherEffectDraws(registry, frustum, eye, draws, models, &effects.Registry());
+        size_t beams = 0;
+        for (const RenderSystem::ParticleDraw& draw : draws) beams += draw.model >= 0 ? 1 : 0;
+        return std::pair<size_t, size_t>(draws.size() - beams, beams);
+    };
+
+    scene.apply(FogExtras{});
+    CHECK(gather() == (std::pair<size_t, size_t>(3, 3)));   // the control
+    CHECK(effects.HiddenByFog(registry, &FogExtras::particles).empty());
+    CHECK_EQ(effects.Lights(8).size(), size_t{3});
+
+    FogExtras extras;
+    extras.particles = true;
+    scene.apply(extras);
+    CHECK(gather() == (std::pair<size_t, size_t>(1, 3)));
+    extras.particles = false;
+    extras.beams = true;
+    scene.apply(extras);
+    CHECK(gather() == (std::pair<size_t, size_t>(3, 1)));
+    extras.lights = true;
+    scene.apply(extras);
+    const std::vector<entt::entity> hidden = effects.HiddenByFog(registry, &FogExtras::lights);
+    CHECK_EQ(hidden.size(), size_t{2});
+    const std::vector<entt::entity> lights = effects.Lights(8, &hidden);
+    CHECK(lights == std::vector<entt::entity>{loose});
+    CHECK(effects.Lights(1, &hidden) == std::vector<entt::entity>{loose});   // a hidden one takes no room
+
+    registry.get<TransformComponent>(scene.far).position = at(6, 6);
+    VisionSystem::Update(registry);
+    scene.hider.Apply(registry, 0);
+    CHECK(gather() == (std::pair<size_t, size_t>(3, 3)));
+
+    // A unit that dies unseen leaves its effect hidden where it was, for the parts asked for and no others; one seen die leaves it shown.
+    registry.get<TransformComponent>(scene.far).position = at(24, 16);
+    VisionSystem::Update(registry);
+    scene.hider.Apply(registry, 0);
+    EffectsWorld::Advance(registry, 0.01f);
+    registry.destroy(scene.child);
+    registry.destroy(scene.far);
+    CHECK((effects.HiddenByFog(registry, &FogExtras::lights) == std::vector<entt::entity>{followed, owned}));
+    CHECK(effects.HiddenByFog(registry, &FogExtras::particles).empty());
+    CHECK(effects.Follow(followed, scene.mine));
+    CHECK(effects.HiddenByFog(registry, &FogExtras::lights) == std::vector<entt::entity>{owned});
+    EffectsWorld::Advance(registry, 0.01f);
+    registry.destroy(scene.mine);
+    CHECK(effects.HiddenByFog(registry, &FogExtras::lights) == std::vector<entt::entity>{owned});
+}
+
+static void testAMuzzleFlashBelongsToItsShooter() {
+    FogScene scene;
+    entt::registry& registry = scene.registry;
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "supersonic_test_vision";
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path path = folder / "flash.prefab";
+    {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << "{\n \"Version\": 2, \"Tag\": \"flash\",\n"
+            << " \"Transform\": {\"Position\": [0,0,0], \"Rotation\": [0,0,0], \"Scale\": [1,1,1]},\n"
+            << " \"Script\": {\"Name\": \"TimedDestroyScript\", \"Enabled\": true, \"Parameters\": {\"Lifetime\": 5}},\n"
+            << " \"HasRenderable\": false\n}\n";
+    }
+    const entt::entity shot = registry.create();
+    registry.emplace<TransformComponent>(shot).position = at(24, 16);
+    ProjectileComponent& projectile = registry.emplace<ProjectileComponent>(shot);
+    projectile.velocity = glm::vec3(10.0f, 0.0f, 0.0f);
+    projectile.owner = EntityRef{EntityIds::Of(registry, scene.far)};
+    registry.emplace<WeaponFeedbackComponent>(shot).muzzlePrefab = path.generic_string();
+    EntityIds::Assign(registry, shot);
+    WeaponEffects::BeforeProjectiles(registry, 1.0f / 60.0f);
+
+    EffectsWorld* effects = EffectsWorld::Find(registry);
+    CHECK(effects != nullptr);
+    if (effects == nullptr) return;
+    CHECK_EQ(effects->Live(), size_t{1});
+    FogExtras extras;
+    extras.particles = true;
+    scene.apply(extras);
+    CHECK_EQ(effects->HiddenByFog(registry, &FogExtras::particles).size(), size_t{1});
+    registry.get<TransformComponent>(scene.far).position = at(6, 6);
+    VisionSystem::Update(registry);
+    scene.hider.Apply(registry, 0);
+    CHECK(effects->HiddenByFog(registry, &FogExtras::particles).empty());
+
+    // A hit on a unit the fog hides is hidden with it; a hit on the ground is not.
+    registry.get<TransformComponent>(scene.far).position = at(24, 16);
+    VisionSystem::Update(registry);
+    scene.hider.Apply(registry, 0);
+    const std::filesystem::path table = folder / "hit.surfaces";
+    {
+        std::ofstream out(table, std::ios::binary | std::ios::trunc);
+        out << "{\"Version\": 1, \"Surfaces\": [{\"Id\": 0, \"Name\": \"any\", \"ImpactEffect\": \"" << path.generic_string() << "\"}]}\n";
+    }
+    WeaponEffects::ImpactSite site;
+    site.point = at(24, 16);
+    site.table = table.generic_string();
+    site.on = scene.far;
+    const entt::entity onUnit = WeaponEffects::Impact(registry, site);
+    site.on = entt::null;
+    const entt::entity onGround = WeaponEffects::Impact(registry, site);
+    CHECK(onUnit != entt::null && onGround != entt::null);
+    const std::vector<entt::entity> hidden = effects->HiddenByFog(registry, &FogExtras::particles);
+    CHECK(std::find(hidden.begin(), hidden.end(), onUnit) != hidden.end());
+    CHECK(std::find(hidden.begin(), hidden.end(), onGround) == hidden.end());
+}
+
+static void testTheFogHidesWorldUi() {
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1600.0f, 900.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.IniFilename = nullptr;
+    {
+        FogScene scene;
+        entt::registry& registry = scene.registry;
+        // The grid's x and z onto the screen: x 0..32 across, z 0..24 down.
+        glm::mat4 viewProj(0.0f);
+        viewProj[0] = glm::vec4(1.0f / 16.0f, 0.0f, 0.0f, 0.0f);
+        viewProj[2] = glm::vec4(0.0f, 1.0f / 12.0f, 0.0f, 0.0f);
+        viewProj[3] = glm::vec4(-1.0f, -1.0f, 0.5f, 1.0f);
+
+        const auto ring = [&](entt::entity e) {
+            UIShapeComponent& shape = registry.emplace<UIShapeComponent>(e);
+            shape.kind = UIShapeComponent::Kind::Disc;
+            shape.worldSpace = true;
+            shape.radius = 10.0f;
+            shape.color = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+        };
+        const auto label = [&](entt::entity e) {
+            UITextComponent& text = registry.emplace<UITextComponent>(e);
+            text.text = "III";
+            text.worldSpace = true;
+            text.shadow = false;
+            text.color = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+        };
+        ring(scene.child);
+        label(scene.far);
+        FogExtras extras;
+        scene.apply(extras);
+        CHECK(redVertices(registry, viewProj) > 0);   // the control: today it is drawn
+        extras.worldUi = true;
+        scene.apply(extras);
+        CHECK_EQ(redVertices(registry, viewProj), size_t{0});
+        ring(scene.mine);
+        const size_t mine = redVertices(registry, viewProj);
+        CHECK(mine > 0);                              // what the team sees keeps its bar
+        registry.get<TransformComponent>(scene.far).position = at(6, 6);
+        VisionSystem::Update(registry);
+        scene.hider.Apply(registry, 0);
+        CHECK(redVertices(registry, viewProj) > mine);
+    }
+    ImGui::DestroyContext();
+}
+
+static void testTheFogHidesSelectionRingsAndUnitHealthBars() {
+    FogScene scene;
+    entt::registry& registry = scene.registry;
+    const std::vector<entt::entity> selected{scene.mine, scene.far};
+    CameraComponent camera;
+    camera.position = glm::vec3(16.0f, 30.0f, 12.0f);
+    camera.pitch = -89.0f;
+    camera.yaw = -90.0f;
+    camera.farPlane = 200.0f;
+    camera.updateCameraVectors();
+    const UIRect view{glm::vec2(0.0f), glm::vec2(1600.0f, 900.0f)};
+    const auto ringVertices = [&]() {
+        WorldShapes shapes;
+        SelectionDraw::Rings(shapes, registry, selected);
+        return shapes.Vertices().size();
+    };
+    const auto bar = [&](entt::entity e) {
+        ScreenOverlay overlay;
+        const bool drew = SelectionDraw::HealthBar(overlay, registry, camera, view, e, at(16, 12), 0.5f);
+        CHECK(drew == !overlay.Quads().empty());
+        return drew;
+    };
+
+    scene.apply(FogExtras{});
+    const size_t both = ringVertices();
+    CHECK(both > 0);
+    CHECK(bar(scene.mine) && bar(scene.far));   // the control: today both are drawn
+
+    FogExtras extras;
+    extras.worldUi = true;
+    scene.apply(extras);
+    CHECK_EQ(ringVertices(), both / 2);
+    CHECK(bar(scene.mine) && !bar(scene.far));
+    CHECK(!bar(scene.child));
+}
+
 static void testTheOverlayMesh() {
     for (const bool flat2d : {false, true}) {
         entt::registry registry;
@@ -1472,6 +1853,12 @@ void runTests() {
     testAWallSetToWhatItIsChangesNothing();
     testTheComponentsAreSaved();
     testUnseenUnitsAreHidden();
+    testNothingElseIsHiddenUntilAGameAsks();
+    testTheFogHidesParticlesBeamsAndLights();
+    testTheFogHidesEffectsThatFollowOrBelongToAHiddenUnit();
+    testAMuzzleFlashBelongsToItsShooter();
+    testTheFogHidesWorldUi();
+    testTheFogHidesSelectionRingsAndUnitHealthBars();
     testTheFogPicture();
     testTheOverlayMesh();
     testTheInspectorShowsVisionAndBlocker();

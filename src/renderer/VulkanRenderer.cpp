@@ -18,6 +18,7 @@
 #include "core/EffectsWorld.hpp"
 #include "core/MaterialSystem.hpp"
 #include "core/LightSelection.hpp"
+#include "core/VisionPresentation.hpp"
 #include "core/CameraViews.hpp"
 #include "core/ClusterGrid.hpp"
 #include "core/WorldShapes.hpp"
@@ -1700,10 +1701,10 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
     // the old behaviour so hard to account for.
     // Lights that exist for the scene: a switched-off one is neither selected nor counted in the over-cap message.
     size_t authored = registry.view<LightComponent>().size();
-    if (Activation::Any(registry)) {
+    if (Activation::Any(registry) || FogAsks(registry, &FogExtras::lights)) {
         authored = 0;
         for (const auto entity : registry.view<LightComponent>()) {
-            if (Activation::IsActive(registry, entity)) ++authored;
+            if (Activation::IsActive(registry, entity) && !FogHidesPart(registry, entity, &FogExtras::lights)) ++authored;
         }
     }
     if (authored > static_cast<size_t>(kMaxLights)) {
@@ -1813,7 +1814,8 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
 
     // The effects world's flashes and pulses (HP9, core/EffectsWorld.hpp): point and spot lights into the slots the simulation's lights left, never a shadow. A game that plays none has none.
     if (const EffectsWorld* effects = EffectsWorld::Find(std::as_const(registry)); effects != nullptr && count < kMaxLights) {
-        for (const entt::entity entity : effects->Lights(static_cast<size_t>(kMaxLights - count))) {
+        const std::vector<entt::entity> hidden = effects->HiddenByFog(registry, &FogExtras::lights);
+        for (const entt::entity entity : effects->Lights(static_cast<size_t>(kMaxLights - count), &hidden)) {
             const entt::registry& world = effects->Registry();
             const auto& light = world.get<LightComponent>(entity);
             const glm::vec3 position = LightWorldPosition(world, entity);

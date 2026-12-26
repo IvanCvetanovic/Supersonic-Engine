@@ -21,6 +21,7 @@
 #include <set>
 #include <string>
 #include "core/TransformSystem.hpp"
+#include "core/VisionPresentation.hpp"
 #include "core/MaterialSystem.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/TilemapSystem.hpp"
@@ -454,6 +455,16 @@ void RenderSystem::ApplySprite2D(const MaterialComponent& material, PushConstant
     }
 }
 
+namespace {
+
+// Whether `entity` is in `skip`, ascending by handle: what the fog of war hides of an effects world (EffectsWorld::HiddenByFog). Null skips nothing.
+bool isSkipped(const std::vector<entt::entity>* skip, entt::entity entity) {
+    return skip != nullptr && std::binary_search(skip->begin(), skip->end(), entity,
+                                                 [](entt::entity a, entt::entity b) { return entt::to_integral(a) < entt::to_integral(b); });
+}
+
+} // namespace
+
 void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm::vec3& viewPosition,
                                         const glm::vec3& viewDirection, std::vector<ParticleDraw>& particles) {
     particles.clear();
@@ -461,7 +472,8 @@ void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm
 }
 
 void RenderSystem::AppendParticleDraws(const entt::registry& registry, const glm::vec3& viewPosition,
-                                       const glm::vec3& viewDirection, std::vector<ParticleDraw>& particles) {
+                                       const glm::vec3& viewDirection, std::vector<ParticleDraw>& particles,
+                                       const std::vector<entt::entity>* skip) {
     // Reserved against every emitter's POOL, not against the live count. A pool
     // is what the emitter has already paid for, so the upper bound is free to
     // read and the alternative is a second pass over the same memory. Twenty
@@ -476,9 +488,11 @@ void RenderSystem::AppendParticleDraws(const entt::registry& registry, const glm
     }
 
     const bool anyInactive = Activation::Any(registry);
+    const bool fogged = FogAsks(registry, &FogExtras::particles);
     for (auto entity : registry.view<ParticleEmitterComponent>()) {
         // A switched-off emitter draws nothing: its particles are frozen, not shown.
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        if (isSkipped(skip, entity) || (fogged && FogHides(registry, entity))) continue;
         const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
 
         ParticleKey key;
@@ -524,18 +538,28 @@ void RenderSystem::GatherEffectDraws(const entt::registry& registry, const Frust
                                      std::vector<ParticleDraw>& draws, std::vector<glm::mat4>& models, const entt::registry* effects) {
     models.clear();
     const glm::vec3 viewDirection = frustum.ViewDirection();
+    // What the fog of war hides of the effects world, when `effects` is the one `registry` holds: the effects of a unit it hides (core/FogExtras.hpp).
+    std::vector<entt::entity> hiddenParticles;   // no allocation unless the fog hides some
+    std::vector<entt::entity> hiddenBeams;
+    const EffectsWorld* world = effects != nullptr ? EffectsWorld::Find(registry) : nullptr;
+    if (world != nullptr && &world->Registry() == effects) {
+        hiddenParticles = world->HiddenByFog(registry, &FogExtras::particles);
+        hiddenBeams = world->HiddenByFog(registry, &FogExtras::beams);
+    }
     GatherParticleDraws(registry, viewPosition, viewDirection, draws);
-    if (effects != nullptr) AppendParticleDraws(*effects, viewPosition, viewDirection, draws);
+    if (effects != nullptr) AppendParticleDraws(*effects, viewPosition, viewDirection, draws, &hiddenParticles);
     AppendBeamDraws(registry, frustum, viewPosition, draws, models);
-    if (effects != nullptr) AppendBeamDraws(*effects, frustum, viewPosition, draws, models);
+    if (effects != nullptr) AppendBeamDraws(*effects, frustum, viewPosition, draws, models, &hiddenBeams);
 }
 
 void RenderSystem::AppendBeamDraws(const entt::registry& registry, const Frustum& frustum, const glm::vec3& viewPosition,
-                                   std::vector<ParticleDraw>& draws, std::vector<glm::mat4>& models) {
+                                   std::vector<ParticleDraw>& draws, std::vector<glm::mat4>& models, const std::vector<entt::entity>* skip) {
     const glm::vec3 viewDirection = frustum.ViewDirection();
     const bool anyInactive = Activation::Any(registry);
+    const bool fogged = FogAsks(registry, &FogExtras::beams);
     for (auto entity : registry.view<BeamComponent>()) {
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        if (isSkipped(skip, entity) || (fogged && FogHides(registry, entity))) continue;
         const auto& beam = registry.get<BeamComponent>(entity);
         const std::optional<Beams::Segment> segment = Beams::SegmentOf(registry, entity);
         if (!segment) continue;

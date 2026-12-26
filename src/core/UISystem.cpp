@@ -13,6 +13,7 @@
 #include "core/TouchControls.hpp"
 #include "core/UIInput.hpp"
 #include "core/ViewportInfo.hpp"
+#include "core/VisionPresentation.hpp"
 
 #include "imgui.h"
 
@@ -927,6 +928,8 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         // The anchor point, in pixels. Everything below is measured from here.
         glm::vec2 origin(0.0f);
         if (shape.worldSpace) {
+            // A marker over a unit the fog of war hides, when the game asks (core/FogExtras.hpp).
+            if (FogHidesPart(registry, entity, &FogExtras::worldUi)) continue;
             glm::vec3 projected(0.0f);
             if (!UICanvas::ProjectToScreen(viewProj, worldPositionOf(registry, entity), gameRect,
                                            projected)) {
@@ -1361,6 +1364,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
         UIRect rect;
         if (text.worldSpace) {
+            if (FogHidesPart(registry, entity, &FogExtras::worldUi)) continue;   // a name over a unit the fog of war hides (core/FogExtras.hpp)
             glm::vec3 screen(0.0f);
             if (!UICanvas::ProjectToScreen(viewProj, worldPositionOf(registry, entity), gameRect,
                                            screen)) {

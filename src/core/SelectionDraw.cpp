@@ -7,6 +7,7 @@
 #include "core/Activation.hpp"
 #include "core/Raycast.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/VisionPresentation.hpp"
 
 namespace Supersonic::SelectionDraw {
 
@@ -27,9 +28,11 @@ bool cornersOf(const UIRect& view, const glm::vec2& a, const glm::vec2& b, std::
 void Rings(WorldShapes& shapes, const entt::registry& registry, std::span<const entt::entity> entities, const SelectionRingStyle& style,
            const std::function<float(entt::entity)>& radiusOf) {
     const bool anyOff = Activation::Any(registry);
+    const bool fogged = FogAsks(registry, &FogExtras::worldUi);
     for (const entt::entity entity : entities) {
         if (!registry.valid(entity) || !registry.all_of<TransformComponent>(entity)) continue;
         if (anyOff && !Activation::IsActive(registry, entity)) continue;
+        if (fogged && FogHides(registry, entity)) continue;
         const float radius = radiusOf ? radiusOf(entity) : style.radius;
         if (!(radius > 0.0f)) continue;
         const glm::vec3 centre = glm::vec3(TransformSystem::CurrentWorldMatrix(registry, entity)[3]) + style.up * style.lift;
@@ -93,6 +96,12 @@ bool HealthBar(ScreenOverlay& overlay, const entt::registry& registry, const Cam
         quad(min, glm::vec2(min.x + inner.x * filled, min.y + inner.y), style.fillColor);
     }
     return true;
+}
+
+bool HealthBar(ScreenOverlay& overlay, const entt::registry& registry, const CameraComponent& camera, const UIRect& view, entt::entity unit,
+               const glm::vec3& worldPoint, float fraction, const HealthBarStyle& style) {
+    if (FogHidesPart(registry, unit, &FogExtras::worldUi)) return false;
+    return HealthBar(overlay, registry, camera, view, worldPoint, fraction, style);
 }
 
 std::array<UIShapeComponent, 4> MarqueeShapes(const entt::registry& registry, const UIRect& view, const glm::vec2& cornerA,

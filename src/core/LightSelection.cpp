@@ -3,6 +3,7 @@
 
 #include "core/Components.hpp"
 #include "core/FloatOrdering.hpp"
+#include "core/VisionPresentation.hpp"
 
 #include <algorithm>
 
@@ -29,10 +30,12 @@ std::vector<entt::entity> SelectLights(const entt::registry& registry,
     std::vector<Candidate> candidates;
 
     const bool anyInactive = Activation::Any(registry);
+    const bool fogged = FogAsks(registry, &FogExtras::lights);
 
     for (auto entity : registry.view<const LightComponent>()) {
-        // A switched-off light lights nothing (core/Activation.hpp).
+        // A switched-off light lights nothing (core/Activation.hpp), and one on a unit the fog of war hides neither, when the game asks (core/FogExtras.hpp).
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        if (fogged && FogHides(registry, entity)) continue;
         const auto& light = registry.get<const LightComponent>(entity);
 
         // Zero for directional, so they sort ahead of every local light without

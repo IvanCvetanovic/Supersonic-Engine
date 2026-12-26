@@ -7,6 +7,7 @@
 
 #include "core/Components.hpp"
 #include "core/LightSelection.hpp"
+#include "core/VisionPresentation.hpp"
 
 namespace Supersonic {
 
@@ -22,6 +23,7 @@ uint32_t GatherLights2D(const entt::registry& registry,
     uint32_t dropped = 0;
 
     const bool anyInactive = Activation::Any(registry);
+    const bool fogged = FogAsks(registry, &FogExtras::lights);
 
     for (const auto entity : registry.view<Light2DComponent>()) {
         const Light2DComponent& light = registry.get<Light2DComponent>(entity);
@@ -29,6 +31,7 @@ uint32_t GatherLights2D(const entt::registry& registry,
         // A switched-off light lights nothing, and its shadows go with it (GatherShadows2D reads only the lights
         // this gather returned).
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        if (fogged && FogHides(registry, entity)) continue;   // a unit the fog of war hides, when the game asks (core/FogExtras.hpp)
 
         // Folded before the zero test, so an intensity of zero is the same
         // light as a black one: neither can add anything.

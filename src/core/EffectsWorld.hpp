@@ -24,6 +24,7 @@
 #include "core/SurfaceTable.hpp"
 #include "core/Beam.hpp"
 #include "core/Effects.hpp"
+#include "core/FogExtras.hpp"
 
 namespace Supersonic {
 
@@ -69,11 +70,19 @@ public:
     // next Advance and every one after. A target that dies leaves it where it was. False when `effect` is not one of this world's.
     bool Follow(entt::entity effect, entt::entity target, std::string joint = {});
 
+    // Whose `effect` is, for the fog of war (HiddenByFog): a unit of the SIMULATION registry, as a muzzle flash is its shooter's. It moves nothing. False when `effect` is not one of
+    // this world's.
+    bool SetOwner(entt::entity effect, entt::entity owner);
+
+    // Every entity, ascending, of the live effects that follow or belong to a unit of `simulation` that the fog of war hides `part` of (core/FogExtras.hpp): what draws the effects
+    // world leaves them out. Empty when the game asked for no such part. A unit that is gone counts as the last Advance saw it: an effect left where a unit died unseen stays unseen.
+    std::vector<entt::entity> HiddenByFog(const entt::registry& simulation, bool FogExtras::*part) const;
+
     void Clear();
 
     // The point and spot lights of the effects that are switched on and not dark, newest effect first, at most `room` of them. The renderer adds them after the simulation's, into the
-    // light slots those left, and they cast no shadow.
-    std::vector<entt::entity> Lights(std::size_t room) const;
+    // light slots those left, and they cast no shadow. `skip` (ascending, as HiddenByFog makes it) is left out and takes no room.
+    std::vector<entt::entity> Lights(std::size_t room, const std::vector<entt::entity>* skip = nullptr) const;
 
     // A surface table other than the game's own (a weapon's `surfaceTable`), read on first use and kept until the effects are cleared.
     SurfaceLibrary& Table(const std::string& path);
@@ -96,6 +105,9 @@ private:
         float speed{0.0f};
         float length{0.0f};
         bool shown{false};           // a tracer drawn once
+        entt::entity owner{entt::null};
+        bool targetUnseen{false};    // whether the fog hid the target, and the owner, at the last Advance that found them: kept for when they are gone
+        bool ownerUnseen{false};
     };
 
     void refresh(const entt::registry& simulation);

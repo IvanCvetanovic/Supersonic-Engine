@@ -38,6 +38,16 @@ compile error announces itself, and a changed picture does not.
 ## What an entry carries
 
 ```
+### A unit the fog hides can take its particles, beams, lights and world HUD with it (HS12)    the commit that carries this entry, 26 December 2026
+Level:      Additive: off until a game sets it.
+Changed:    `FogHider::extras` (`core/FogExtras.hpp`: `particles`, `beams`, `lights`, `worldUi`), read by `Apply`; `FogAsks` and `FogHidesPart`. With one set, the particle pass, the light selections (3D and 2D), `UISystem`'s world-space shapes and texts, `SelectionDraw::Rings` and the new `HealthBar(..., unit, ...)` overload leave out what is on a hidden unit and its children, and of the effects that follow it or belong to it: `EffectsWorld::SetOwner` (new), `HiddenByFog` (new), `Lights(room, skip)`. `WeaponEffects` now gives a muzzle flash to its shooter and an impact to what it struck.
+Affects:    Nothing that leaves `extras` as it is.
+To do:      Set the parts you want before `Apply`; a game that hid these itself with `FogHides` can stop. Draw a unit's health bar with the overload that takes the unit. Give your own effects an owner with `SetOwner` when they should go with a unit. Sound, and effects that belong to no unit, are still the game's to hide.
+Fallout:    none in hashes or pictures.
+Migrator:   none.
+Switch:     `FogHider::extras`.
+Verified:   `test_vision`, `test_weaponfx`, `test_light2d`, `test_lightselection`, `test_particles`, `test_selection`, `test_worldshapes`. The renderer's own two lines (the effects' lights) have run no suite. No game suite run.
+
 ### <short title>            <commit hash(es)>            <date>
 Level:      Behaviour | Data | Compile | Build   (more than one is fine)
 Changed:    what is different, in one or two sentences
