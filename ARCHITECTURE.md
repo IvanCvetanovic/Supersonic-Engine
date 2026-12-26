@@ -1329,7 +1329,7 @@ blended surface) and turn Ground Bias on. `test_gpupass` holds it by a calibrate
 no projected decal yet (stage B of HK10, after S21).
 
 **A game's own surface shaders (HK9).** `MaterialComponent::surfaceShaderPath` names a compiled fragment shader (`.spv`) that draws that material's surface instead of the engine's, with the stock vertex
-shader. The contract it is written against is `src/renderer/surface/surface_interface.glsl` (the six varyings and the record index, the scene block, the five material maps, the material's three `vec4`
+shader. The contract it is written against is `assets/shaders/surface_interface.glsl` (the six varyings and the record index, the scene block, the five material maps, the material's three `vec4`
 `surfaceParams` in place of the record's `albedoColor`, `material` and `emissive`, the two clocks and the stock fog, which is `assets/shaders/fog.glsl` in both), and `renderer/SurfaceContract.hpp` holds its numbers; `test_materials` holds the include to
 `shader.frag`. A shader owns every `discard` it makes; shadows are drawn from the component's own cutout and never by it. `SurfaceShaders` builds one pipeline per (path, opaque or blend equation, biased) when
 `RenderSystem::SyncResources` first meets it (so no first draw waits), and `ScenePipelines` binds it: an opaque batch and a blended run are cut where the shader changes, never regrouped, and a draw that names

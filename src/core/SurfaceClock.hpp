@@ -7,7 +7,7 @@
 namespace Supersonic {
 
 // The time a game's surface shader can read (HK9): SURFACE_TIME_WORLD and SURFACE_TIME_REAL of
-// renderer/surface/surface_interface.glsl, written into the scene block by the renderer.
+// assets/shaders/surface_interface.glsl, written into the scene block by the renderer.
 //
 // WORLD advances by the seconds the world was fed (TimeControl::worldDelta), so it stops when the game is paused,
 // held or hit-stopped and follows the time scale. REAL advances by the frame's own seconds. Both wrap at 4096 s, so

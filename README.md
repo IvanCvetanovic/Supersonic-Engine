@@ -562,7 +562,7 @@ thing it costs is that a relative `--screenshot`, `--record` or `--replay` path
 then resolves from the engine's root, so pass those as absolute paths.
 
 **A game's own surface shaders.** A material may name a fragment shader of the game's (`MaterialComponent::surfaceShaderPath`, scene key `SurfaceShader`, with twelve numbers in `SurfaceParams`)
-that draws its surface instead of the engine's. Write it against `surface_interface.glsl` (`src/renderer/surface/`, which says what a shader is given), and build it with the CMake function:
+that draws its surface instead of the engine's. Write it against `surface_interface.glsl` (`assets/shaders/`, which says what a shader is given), and build it with the CMake function:
 
 ```cmake
 supersonic_add_surface_shader(MyGame shaders/lava.frag ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders)

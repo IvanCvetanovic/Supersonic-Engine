@@ -831,6 +831,15 @@ Fallout:    none.
 Migrator:   none.
 Switch:     do not use it.
 Verified:   not run against a game (no game sources here); `test_highlight`; `test_gpupass` (`testAHighlightOnASpriteStopsAtWhite`, lavapipe); `tests/highlight_host.cpp` under Xvfb on lavapipe (the pictures with and without it differ only at the highlighted units, their rings and their bars). Not seen on a real GPU.
+### The surface shader include moved to `assets/shaders` (HK9)    the commit that carries this entry, 26 December 2026
+Level:      Build
+Changed:    `surface_interface.glsl` is in `assets/shaders/`, beside `scene_ubo.glsl` and `fog.glsl`, not in `src/renderer/surface/`, which is gone. `supersonic_add_surface_shader` passes `-I <engine>/assets/shaders` only. The file's text is as it was but for its own comment.
+Affects:    Only a game that compiles a surface shader by hand with `-I <engine>/src/renderer/surface`. A game that uses the CMake function is not affected, and no live game uses surface shaders.
+To do:      Pass `-I <engine>/assets/shaders` instead. No shader source changes: the `#include` is by name.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_materials` (the include against `shader.frag` at the new path; a moved location still fails it), the probe's surface shader compiled through `supersonic_add_surface_shader` with the cloud's scratch compiler (the whole subproject was not built); no game suite run.
 
 ### A switch that keeps a ragdoll's limb out of the floor, off (HP8)    the commit that carries this entry, 26 December 2026
 Level:      Compile (only additions)

@@ -6,7 +6,7 @@ Built in the cloud on 24 December 2026 on branch `cloud/w6-gather`, commits `HK9
 
 ## As built
 
-- **The contract (step 1).** `src/renderer/surface/surface_interface.glsl`, what a shader is written against, and `renderer/SurfaceContract.hpp`, the same numbers in C++. `test_materials` holds the include to `shader.frag` and the header by reading their text.
+- **The contract (step 1).** `assets/shaders/surface_interface.glsl` (written first under `src/renderer/surface/`), what a shader is written against, and `renderer/SurfaceContract.hpp`, the same numbers in C++. `test_materials` holds the include to `shader.frag` and the header by reading their text.
 - **The data (step 2).** `MaterialComponent::surfaceShaderPath` and `surfaceParams[3]`, scene keys `SurfaceShader` and `SurfaceParams` written only when set, `AssetKind::SurfaceShader` (so the packager's missing-file check and the asset watcher see the path), the inspector's path box, `.spv` drag and three rows, undo, and the resource signature (only for a material that names one). `RenderSystem::BuildRecord` is public and writes the twelve numbers into the record only for a draw whose shader was built. The records of `AllPasses` and `MainScene` were pinned by `test_device` before any change and have not moved.
 - **The clock (step 3).** `SurfaceClock` (`core/SurfaceClock.hpp`): world and real seconds, wrapped at 4096, advanced beside the animation; `UniformBufferObject::surfaceClock` at its end, uploaded every frame.
 - **The registry and the plan (step 4).** `SurfaceShaders` (`renderer/SurfaceShaders.hpp`) builds a pipeline per (path, opaque or blend equation, biased) when the sync meets it; `ScenePipelines` binds it; `PlanPass` and `BlendRuns` cut on the shader id; the `[Counts]` row `Surface shader fallbacks`, last, with zeros added to `tools/speed/counts.json` for the four scenes (nothing else in that file moved).
@@ -14,7 +14,7 @@ Built in the cloud on 24 December 2026 on branch `cloud/w6-gather`, commits `HK9
 
 ## Where it differs from the plan
 
-- The include is in `src/renderer/surface/`, not `assets/shaders`: this session wrote nothing under `assets/shaders`.
+- The include was written in `src/renderer/surface/`, because that session wrote nothing under `assets/shaders`; step 5 moved it to `assets/shaders/`, beside the samples, so that a sample needs no `-I`. `assets/shaders/fog.glsl`'s comment still names the old folder: changing it would make the blobs of every job that includes it stale, so it waits for the next change to that file.
 - D3 taken as option A, C++ half only. The `scene_ubo.glsl` member belongs to shader batch W6-2, so `SURFACE_TIME_WORLD` and `SURFACE_TIME_REAL` do not compile until then; everything else in the include does.
 - **The plan says an invalid module is stopped by the header check and the driver. Lavapipe does not stop a cut-off one: it segfaults inside `vkCreateGraphicsPipelines`** (a module cut at a word boundary, entry point present). So the engine checks more than the header: every instruction fits, every function is closed and every called one is there, and a fragment `main` exists. It is still not a validator. A complete module with a broken instruction (an unknown type id, an unknown pointer id, an unknown opcode) lavapipe refuses with `ErrorUnknown`, which the registry reports and counts.
 - The registry's device test is in `test_gpupass`, which has a real render pass, not in `test_device`. Its SPIR-V is assembled by hand (`tests/SpirvFixtures.hpp`): this box has no GLSL compiler.

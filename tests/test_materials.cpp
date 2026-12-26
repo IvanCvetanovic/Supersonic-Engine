@@ -1374,7 +1374,7 @@ static void testTheSceneBlockAndTheUniformStructAgree() {
 
 static void testTheSurfaceInterfaceMatchesTheSceneShader() {
     const std::string frag = withoutComments("assets/shaders/shader.frag");
-    const std::string include = withoutComments("src/renderer/surface/surface_interface.glsl");
+    const std::string include = withoutComments("assets/shaders/surface_interface.glsl");
     namespace Contract = SurfaceContract;
 
     // The six varyings of the engine's vertex stage and the instance it forwards.
