@@ -1476,6 +1476,13 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HU16: which data assets does a package hold? | As built: Every `.dataasset` under `assets/`, whatever trees the preset lists, unless an exclude matches. Other way: only the listed trees. | [HU16](2026-11-27-plan/cards/HU16.md) |
 | HU16: does HU1 use the same schema mechanism? | As built: Yes: `DataSchema` holds no C++ type, so a script can build one. Other way: HU1 gets its own. | [HU16](2026-11-27-plan/cards/HU16.md) |
 | HU16: what are data files called and where do they live? | As built: `.dataasset`, with `assets/data/` as the convention and not required. Other way: another extension, or a fixed folder. | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU14: what unit are gesture distances in? | As built: UI units of the recorded view's height (1/1080), not physical density. Other way: a density per platform, recorded. | [HU14](2026-11-27-plan/cards/HU14.md) |
+| HU14: do the widgets run on the frame or the tick? | As built: The frame, like HUD clicks, reaching a tick as recorded names. Other way: a tick-scoped system with the layout and safe area recorded. | [HU14](2026-11-27-plan/cards/HU14.md) |
+| HU14: does the game see a finger a widget has taken? | As built: No, neither it nor a recording. Other way: show it with an "owned" flag the recording keeps. | [HU14](2026-11-27-plan/cards/HU14.md) |
+| HU14: can a finger slide onto a button? | As built: No: a widget takes a finger only where it lands. Other way: sliding on presses it. | [HU14](2026-11-27-plan/cards/HU14.md) |
+| HU14: is the stick fixed or floating? | As built: Fixed at its anchor. Other way: it appears where the thumb lands (an additive field). | [HU14](2026-11-27-plan/cards/HU14.md) |
+| HU14: does the engine run the gesture recogniser and offer it to scripts? | As built: No: a layer owns a `TickGestures`; no script ABI block. Other way: an engine-run recogniser and an ABI block. | [HU14](2026-11-27-plan/cards/HU14.md) |
+| HU14: what is a widget in a saved player layout? | As built: Its kind and name, then its order among equal names; anchor, offset and radius are kept, and a dragged widget keeps its anchor. Other way: re-anchor to the nearest corner, or a stored id. | [HU14](2026-11-27-plan/cards/HU14.md) |
 
 ## 6. What the cloud already ran
 
@@ -4118,3 +4125,18 @@ Card: [HU13.md](2026-11-27-plan/cards/HU13.md). Neither game asks for a trim yet
 | [ ] | both | agent | BK.HU13.02: with the validation layers on, run `SupersonicEngine --hidden --frames 300 --fixed-step --scene assets/scenes/MainScene.scene --report-resources` and `ctest -L device` | No validation message; the `[Resources]` blocks show the same counts on both; each heap line says "(the driver's figures)" or "(estimated)". Record the device-local budget of each (integrated shares system memory, discrete does not) |
 | [ ] | both | person | BK.HU13.03: in the editor with `MainScene`, open RESOURCES in the statistics panel, delete the textured entities (and the audio source), press "Unload unused", then undo the deletions | After the deletions the unused counts rise; at the press the resident counts fall, and the heap figure after a few frames; the undone entities look and sound as they did; no validation message |
 | [ ] | a laptop, then a phone when a game opts in | person | BK.HU13.04: a game (or a host) sets `SetSceneLoadBudget` and goes through several levels and back | No missing picture, mesh or sound on return; record the longest frame at a level change (a reload after a trim is read on the main thread) |
+
+#### HU14, touch gestures and on-screen controls (branch `cloud/bk-universal`)
+
+Card: [HU14.md](2026-11-27-plan/cards/HU14.md). No game uses the widgets yet: the eyes rows need a scene (or a host) with a stick and a button, made in the editor with "Create Touch Stick" and "Create Touch Button".
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HU14.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_touch`, `test_selection`, `test_checkpoint`, `test_assetwatcher`, `test_uiinput` | No warning; 0 failures; `test_touch` 323 checks. A different count or a gesture off by a rounding step is a finding to report |
+| [ ] | one laptop | person | BK.HU14.02: in the editor, Play a scene with a stick and a button bound to what moves and jumps; drive both with the mouse; click a HUD button placed over the touch button | The stick moves the game and its knob follows the mouse, the button acts while held; the HUD button above wins; no click reaches the game as `Fire` while a widget is held |
+| [ ] | a phone (Android) | person | BK.HU14.03: a packaged game with both widgets: thumb on the stick, other thumb on the button, slide off each, lift in either order; a third finger on the world | Both work at once, sliding off keeps holding until the finger lifts, the world finger is the only contact the game sees; no stuck axis or action after any order of lifts |
+| [ ] | a phone (Android) | person | BK.HU14.04: the same on a phone with a notch or rounded corners, in both landscape rotations | The widgets sit inside the safe area and are fully visible and reachable; the HUD labels are as before (the HUD itself is not moved by this item) |
+| [ ] | a phone (Android) | person | BK.HU14.05: a button with `haptic` 0.03 | One short buzz on each press, none on a held or released finger |
+| [ ] | a phone (Android) | person | BK.HU14.06: a game (or host) with `TickGestures`: swipe in four directions, pinch, rotate, double tap, long hold; record it (`--record`) and replay on the PC | The named gesture each time, none twice; the replay reproduces every tick and the same gestures |
+| [ ] | a phone (Android) | person | BK.HU14.07: a game (or host) with the layout edit mode: move both widgets, save the layout in the settings, restart | They stay where they were put, inside the safe area; while editing, nothing moves in the game |
+| [ ] | an iPhone | person | BK.HU14.08: BK.HU14.03 and BK.HU14.04 on iOS | As Android; no haptics (not built) |

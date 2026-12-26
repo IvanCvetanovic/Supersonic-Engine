@@ -2064,10 +2064,11 @@ void SupersonicApp::Run() {
         InputPolling::Poll(*m_window);
 
         // THE ON-SCREEN CONTROLS (HU14): this frame's fingers, against the view BuildUI of the frame before published and inside the window's safe area, write their named
-        // actions and axes before anything reads input (the ticks, the camera, the HUD). Not while editing: a scene's stick is a thing being placed, not held.
+        // actions and axes before anything reads input (the ticks, the camera, the HUD). Not while editing (a scene's stick is a thing being placed, not held) or while
+        // the window does not have the focus.
         {
             const SafeAreaInsets safe = SafeArea::Get();
-            TouchControls::UpdateFromInput(m_registry, {safe.left, safe.top, safe.right, safe.bottom}, !m_playMode.IsEditing(),
+            TouchControls::UpdateFromInput(m_registry, {safe.left, safe.top, safe.right, safe.bottom}, !m_playMode.IsEditing() && Input::WindowFocused(),
                                            [this](const glm::vec2& point, int32_t layer, int32_t z) {
                                                return UISystem::BlockingAbove(m_registry, ImGui::GetFont(), point, layer, z);
                                            });

@@ -5971,6 +5971,21 @@ A game that moves through many levels can let go of what no level names any more
 | Held by | `test_resourceledger` (planner, census, audio, control); `test_device` (bytes freed as VMA counts them, ids and pixels back, the figures); `test_launchoptions` |
 | Not built | Environments and probes, surface shaders, font atlases, animation-library models, the prefetch cache and prefab templates are not in the ledger; no script ABI call, no pin call, no automatic trim; a reload after a trim is read on the main thread unless a prefetch had decoded it |
 
+### 8y. Touch gestures and on-screen controls (HU14)
+
+A game on a phone needs swipes and pinches, and a stick and buttons on the screen. A scene without either widget, and a game that calls none of this, is unchanged.
+
+| | |
+|---|---|
+| Gestures | `core/PointerGestures.hpp` (HS11's recogniser, extended): taps, holds, drags, two-finger drags, and swipe (`swipePixels`, `swipeSeconds`), pinch (`pinchPixels`, `scale`) and rotate (`rotateRadians`, `rotation`, clockwise positive, `DetMath::atan2`). Every new threshold is off by default |
+| Once a tick | `TickGestures` owns a recogniser whose time is ticks and whose distances are UI units (1/1080 of the recorded view's height, `TickGesturePixelsPerUnit`). `TickGesturesFromInput` reads only what a recording keeps (contacts, view, `pointerOverGame`); phases are worked out from the last tick's contacts, so a landing or lift on a frame with no tick is seen |
+| A source that is not a device | `Input::SetVirtualInput({held actions, axis values, claimed contacts}, VirtualSource)`: joins the frame's input, so bindings, latches and the recording see the same names as a keyboard. Two sources (a game's and the widgets') are kept apart. A claimed contact is hidden from the game and from recordings until it lifts; a claimed pointer also reads as no left button and no movement, and the HUD ignores it |
+| The widgets | `UIVirtualStickComponent` and `UITouchButtonComponent` (`core/TouchControls.hpp`): circles at an anchor inside the view less the safe area. `TouchControls::Update` runs once a frame, after the poll and before the ticks: a finger takes a widget only where it lands, keeps it until it lifts, the one drawn on top wins, and a blocking HUD element above wins over it. Release does not give the finger back. A button with `haptic` calls `Input::Vibrate`. `contact` and `value` are runtime state, not saved or hashed: they reach the simulation only as recorded names |
+| Drawn | `UISystem::Render`, in the HUD's layer and z order (after fields, under loose text) with ImGui's circles and text: no shader |
+| Player layouts | `TouchControls::CurrentLayout`/`ApplyLayout`/`LayoutToJson`/`LayoutFromJson` and `TouchControlSettings{editing}` (a widget follows its finger, inside the safe area, writing nothing). A game keeps the JSON in `PlayerSettings` |
+| Held by | `test_touch` (recogniser, ticks, record and replay, the virtual source, the widgets, drawing, layouts, inspector); `test_selection` (HS11's events unchanged). Touch hardware and haptics are not checked by any suite (the local testing queue, BK.HU14) |
+| Not built | iOS impact feedback; a display density service; a second finger on the existing `UIButton`/`UISlider`; a layout editor screen; a D-pad widget; a script ABI for gestures or widgets |
+
 ### 9. Game runtime and packaging
 
 #### The manifest

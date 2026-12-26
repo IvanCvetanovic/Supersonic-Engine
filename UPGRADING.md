@@ -104,7 +104,7 @@ Verified:   `test_touch`. No game suite run.
 
 ### On-screen controls drawn and run by the engine (HU14)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (only for a scene with a stick or touch button, or a game that claims contacts) and Compile (additive).
-Changed:    `UISystem::Render` draws the two widgets in the HUD's (layer, z) order, under loose text, with ImGui circles and text; its pointer is inactive while `Input::PointerClaimed()`, and so is the pointer of `UISystem::ResolvePointerOwner`. `UISystem::BlockingAbove` is new. The app runs `TouchControls::UpdateFromInput` each frame after the device poll (not while editing), with the window's safe area. The editor has inspector sections, "Add Component" and "Create" entries for both.
+Changed:    `UISystem::Render` draws the two widgets in the HUD's (layer, z) order, under loose text, with ImGui circles and text; its pointer is inactive while `Input::PointerClaimed()`, and so is the pointer of `UISystem::ResolvePointerOwner`. `UISystem::BlockingAbove` is new. The app runs `TouchControls::UpdateFromInput` each frame after the device poll (not while editing or while the window lacks the focus), with the window's safe area. The editor has inspector sections, "Add Component" and "Create" entries for both.
 Affects:    A scene with these components; a game that claims the primary contact through `SetVirtualInput` (its HUD then ignores that finger).
 To do:      Nothing.
 Fallout:    "UI element visits" in [Counts] counts each widget, when there are any.

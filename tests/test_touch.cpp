@@ -1527,4 +1527,4 @@ void runTests() {
 
 }   // namespace
 
-TEST_MAIN("test_touch", 40)
+TEST_MAIN("test_touch", 310)
