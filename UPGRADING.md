@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A switched action on a paused frame answers for the key (HU10)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only a hold-to-toggle action, on a frame whose input is discarded: a pause, edit mode, a rewind).
+Changed:    Such a frame turned the switch back, so `Input::WasPressed`, `WasReleased` and `IsDown` all said nothing happened and a pause menu read no press. `WasPressed` and `WasReleased` now answer for the key (the press and release the switch ignored); `IsDown` is where the switch stands, as before.
+Affects:    A game that lets the player make an action a switch and reads it while paused.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_accessibility`. No game suite run.
+
 ### A source's word is delivered once from any point of the frame (HU14, HU10)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (only a game that calls `Input::SetVirtualInput`).
 Changed:    `SetVirtualInput` called after a tick (a layer's `OnUpdate`) no longer hands the next tick a press or release that a tick already had. Called inside a tick (`OnFixedUpdate`) it no longer changes that tick: the next one hears it. On a discarded frame (a pause, the editor) it delivers no edge and turns no switch. `EndReplayedTick` also ends the tick for this purpose; the driver calls it after every tick.

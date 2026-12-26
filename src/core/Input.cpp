@@ -1275,7 +1275,21 @@ float Input::TickScroll() { return g_replayingTick ? g_replayScroll : g_tickScro
 
 glm::vec2 Input::TickMouseDelta() { return g_replayingTick ? g_replayMouseDelta : g_tickMouseDelta; }
 
+namespace {
+
+// A switch on a discarded frame does not move, so its frame edges answer for what the player did with the key: a pause menu that reads it still sees the press.
+bool rawEdge(const std::string& action, bool down) {
+    const auto current = g_rawCurrent.find(action);
+    const auto previous = g_rawPrevious.find(action);
+    const bool now = current != g_rawCurrent.end() && current->second;
+    const bool before = previous != g_rawPrevious.end() && previous->second;
+    return now != before && now == down;
+}
+
+} // namespace
+
 bool Input::WasPressed(const std::string& action) {
+    if (g_frameDiscarded && g_toggleActions.count(action) != 0) return rawEdge(action, true);
     const auto current = g_actionCurrent.find(action);
     if (current == g_actionCurrent.end() || !current->second) return false;
     const auto previous = g_actionPrevious.find(action);
@@ -1283,6 +1297,7 @@ bool Input::WasPressed(const std::string& action) {
 }
 
 bool Input::WasReleased(const std::string& action) {
+    if (g_frameDiscarded && g_toggleActions.count(action) != 0) return rawEdge(action, false);
     const auto current = g_actionCurrent.find(action);
     if (current != g_actionCurrent.end() && current->second) return false;
     const auto previous = g_actionPrevious.find(action);

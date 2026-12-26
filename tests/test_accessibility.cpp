@@ -615,6 +615,36 @@ void testAWordSaidAfterATickTurnsNoSwitchTwice() {
     restInput();
 }
 
+// A pause menu reads a switched action on the frame: the key's press is still seen, and the switch does not move.
+void testADiscardedFrameShowsASwitchedKeyToFrameReaders() {
+    restInput();
+    bindSprint();
+    Input::SetToggleActions({"Sprint"});
+    Input::Update(held(true));
+    Input::DiscardPendingTickInput();
+    CHECK(Input::WasPressed("Sprint") && !Input::IsDown("Sprint") && !Input::WasReleased("Sprint"));
+    Input::Update(held(true));
+    Input::DiscardPendingTickInput();
+    CHECK(!Input::WasPressed("Sprint") && !Input::WasReleased("Sprint"));   // held: one press
+    Input::Update(held(false));
+    Input::DiscardPendingTickInput();
+    CHECK(Input::WasReleased("Sprint") && !Input::WasPressed("Sprint"));
+    CHECK((tickOf(false) == Level{false, false, false}));   // the switch never moved
+
+    // The same with the switch on.
+    CHECK((tickOf(true) == Level{true, true, false}));
+    CHECK((tickOf(false) == Level{true, false, false}));
+    Input::Update(held(true));
+    Input::DiscardPendingTickInput();
+    CHECK(Input::WasPressed("Sprint") && Input::IsDown("Sprint"));
+    CHECK((tickOf(false) == Level{true, false, false}));
+
+    // CONTROL: on a frame that is not discarded a switched action's WasPressed is the switch's, not the key's.
+    Input::Update(held(true));
+    CHECK(Input::WasReleased("Sprint") && !Input::WasPressed("Sprint") && !Input::IsDown("Sprint"));
+    restInput();
+}
+
 std::string lineStarting(const std::string& text, const std::string& start) {
     std::istringstream in(text);
     for (std::string line; std::getline(in, line);) {
@@ -1171,6 +1201,7 @@ void runTests() {
     testStopPutsTheAccessibilityBack();
     testTheColourMatrices();
     testAWordOnADiscardedFrameTurnsNoSwitch();
+    testADiscardedFrameShowsASwitchedKeyToFrameReaders();
     testAWordSaidAfterATickTurnsNoSwitchTwice();
 }
 
