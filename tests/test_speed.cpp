@@ -446,6 +446,20 @@ void testTheCountsBlockIsTheOldTextAndNamesDroppedDraws() {
     CHECK_MSG(hud.find("  UI element visits: 80 (worst 80)\n") != std::string::npos, hud);
     CHECK_MSG(hud.rfind("  UI element visits") > hud.rfind("  Dropped draws"), "last, so the rows a parser reads keep their places");
 
+    // HP2: the second views. Left out when zero all run (one camera, every renderable on the layers it draws), and after the UI's row when there are any.
+    CHECK_MSG(text.find("Overlay") == std::string::npos && text.find("Layer hidden") == std::string::npos, "no view rows without a second camera or a mask");
+    std::vector<RenderSystem::Stats> viewed = withHud;
+    for (auto& frame : viewed) {
+        frame.overlayViews = 1;
+        frame.overlayDrawn = 3;
+        frame.layerHidden = 2;
+    }
+    const std::string views = RunReport::FormatCountsBlock(viewed);
+    CHECK_MSG(views.find("  Overlay views: 1 (worst 1)\n") != std::string::npos, views);
+    CHECK_MSG(views.find("  Overlay drawn: 3 (worst 3)\n") != std::string::npos, views);
+    CHECK_MSG(views.find("  Layer hidden: 2 (worst 2)\n") != std::string::npos, views);
+    CHECK_MSG(views.rfind("  Overlay views") > views.rfind("  UI element visits"), "after the rows a parser already reads");
+
     CHECK_MSG(RunReport::FormatCountsBlock({}).empty(), "no samples, no block (the old code printed none either)");
 
     // HK13: the HUD image copies. None, no rows (the four speed scenes draw no UI image, so their counts do not move); some, three rows after "Dropped draws".

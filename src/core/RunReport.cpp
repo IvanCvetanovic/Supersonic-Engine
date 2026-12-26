@@ -136,6 +136,10 @@ std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames) {
         {"Particle runs", &Stats::particleRuns},
         // HK15: the HUD's element visits (UIDrawCounts, core/UISystem.hpp), zero and so left out with no HUD. Last, for the same reason.
         {"UI element visits", &Stats::uiElementVisits},
+        // HP2: second views (core/CameraViews.hpp) and what the camera masks left out, zero and so left out with one camera that draws every layer. Last again.
+        {"Overlay views", &Stats::overlayViews},
+        {"Overlay drawn", &Stats::overlayDrawn},
+        {"Layer hidden", &Stats::layerHidden},
     };
 
     std::ostringstream out = makeStream();

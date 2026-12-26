@@ -358,7 +358,8 @@ private:
     void prepareSceneDepth(bool wanted, uint32_t width, uint32_t height);   // binding 14 of this frame's set
     void writeSceneDepthBinding(uint32_t frame, vk::ImageView view, uint64_t generation);   // 0: the stand-in
     void recordDepthPrepass(vk::CommandBuffer commandBuffer, entt::registry& registry, const Frustum& cameraFrustum,
-                            const glm::mat4& viewProj);
+                            const glm::mat4& viewProj,
+                            uint32_t layerMask);
 
     void createUniformBuffers();
     void createDescriptorPool();

@@ -621,10 +621,10 @@ void VulkanRenderer::writeSceneDepthBinding(uint32_t frame, vk::ImageView view, 
 }
 
 void VulkanRenderer::recordDepthPrepass(vk::CommandBuffer commandBuffer, entt::registry& registry, const Frustum& cameraFrustum,
-                                        const glm::mat4& viewProj) {
+                                        const glm::mat4& viewProj, uint32_t layerMask) {
     const uint32_t width = m_depthPrepass->Width();
     const uint32_t height = m_depthPrepass->Height();
-    RenderSystem::GatherDepthPrepassDraws(registry, *m_meshRegistry, m_prepassDraws);
+    RenderSystem::GatherDepthPrepassDraws(registry, *m_meshRegistry, m_prepassDraws, layerMask);
 
     vk::ClearValue farPlane{};
     farPlane.depthStencil = vk::ClearDepthStencilValue{1.0f, 0};
@@ -2637,7 +2637,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // The depth prepass, in a frame something asked for the scene's depth and in no other. Before the scene pass, in the same command buffer, so
     // that pass can read what it wrote; its time counts in the Scene row.
     if (wantsSceneDepth) {
-        recordDepthPrepass(cmd, registry, cameraFrustum, ubo.proj * ubo.view);
+        recordDepthPrepass(cmd, registry, cameraFrustum, ubo.proj * ubo.view, camera.renderLayerMask);
     }
 
     // The scene pass and everything after it: bloom, composite, the editor's
@@ -2708,7 +2708,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
                          *m_meshRegistry, *m_textureRegistry,
                          cmd, m_descriptorSets[m_currentFrame],
                          cameraFrustum, glm::vec3(ubo.cameraPosition), m_renderStats,
-                         m_instanceScratch, kMaxInstances);
+                         m_instanceScratch, kMaxInstances, camera.renderLayerMask);
 
     // UPLOADED AFTER RECORDING, which is in time and not a race.
     //

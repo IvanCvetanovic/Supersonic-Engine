@@ -3916,6 +3916,71 @@ void testTheDepthPrepassDrawsTheLevelAndTheBlendedGroundTheSceneDraws(DeviceFixt
     fs::remove(model, ec);
 }
 
+// HP2: a view draws the renderables whose layers its camera's mask shares, in the gather of the draws, in the gather of the depth prepass and in the picture; what
+// the mask left out is counted.
+void testAViewGathersAndDrawsTheLayersOfItsMaskOnly(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize);
+    entt::registry& registry = h.Registry();
+    displayEncodedScene(registry, glm::vec3(0.0f));
+    // Four quads in a row, 0.8 wide: on layer 1, layer 2, both, none. The picture spans x from -2 to 2.
+    const auto quad = [&](float x, uint32_t layers) {
+        const entt::entity entity = addQuad(registry, glm::vec2(x, 0.0f), glm::vec2(0.8f), flatColor(glm::vec3(1.0f)));
+        registry.get<RenderableComponent>(entity).renderLayers = layers;
+        return entity;
+    };
+    quad(-1.5f, 1u);
+    const entt::entity two = quad(-0.5f, 2u);
+    quad(0.5f, 3u);
+    quad(1.5f, 0u);
+    h.Render(sceneCamera());
+
+    MeshRegistry& meshes = h.Renderer().GetMeshRegistry();
+    const Frustum everything = Frustum::FromMatrix(sceneCamera().getProjectionMatrix() * sceneCamera().getViewMatrix());
+    const auto gathered = [&](uint32_t mask, RenderSystem::Stats& stats) {
+        std::vector<RenderSystem::OpaqueDraw> opaque;
+        std::vector<RenderSystem::TransparentDraw> blended;
+        RenderSystem::GatherDraws(registry, meshes, everything, glm::vec3(0.0f, 0.0f, 10.0f), stats, opaque, blended, mask);
+        std::vector<float> xs;
+        for (const RenderSystem::OpaqueDraw& draw : opaque) xs.push_back(draw.matrix[3].x);
+        std::sort(xs.begin(), xs.end());
+        return xs;
+    };
+    const auto expect = [&](uint32_t mask, const std::vector<float>& xs, uint32_t hidden, const char* what) {
+        RenderSystem::Stats stats{};
+        CHECK_MSG(gathered(mask, stats) == xs, std::string("the draws of ") + what);
+        CHECK_MSG(stats.layerHidden == hidden, std::string("what the mask hid, ") + what + ": " + std::to_string(stats.layerHidden));
+        CHECK_MSG(stats.drawn == static_cast<uint32_t>(xs.size()), std::string("drawn counts what the mask let through, ") + what);
+    };
+    expect(1u, {-1.5f, 0.5f}, 2, "layer 1");
+    expect(2u, {-0.5f, 0.5f}, 2, "layer 2");
+    expect(kAllRenderLayers, {-1.5f, -0.5f, 0.5f}, 1, "every layer (a renderable on none is drawn by no camera)");
+    expect(4u, {}, 4, "a layer nobody is on");
+
+    std::vector<RenderSystem::ShadowCaster> draws;
+    RenderSystem::GatherDepthPrepassDraws(registry, meshes, draws, 2u);
+    CHECK_EQ(draws.size(), size_t{2});
+    RenderSystem::GatherDepthPrepassDraws(registry, meshes, draws);
+    CHECK_EQ(draws.size(), size_t{3});
+
+    // The picture: the quad on layer 2 is at x = -0.5, pixel 24 of 64.
+    CameraComponent camera = sceneCamera();
+    h.Render(camera);
+    const Image8 all = h.Composited();
+    CHECK(all.At(24, 32, 0) > 200);
+    camera.renderLayerMask = 1u;
+    h.Render(camera);
+    const Image8 masked = h.Composited();
+    CHECK_MSG(masked.At(24, 32, 0) < 40, "a camera that does not share the quad's layer does not draw it: " + std::to_string(masked.At(24, 32, 0)));
+    CHECK_MSG(masked.At(8, 32, 0) > 200, "and draws the quads it shares one with");
+    CHECK_EQ(h.Renderer().GetRenderStats().layerHidden, 2u);
+    CHECK_EQ(h.Renderer().GetRenderStats().drawn, 2u);
+
+    // CONTROL: the picture changed only because of the mask.
+    registry.get<RenderableComponent>(two).renderLayers = 1u;
+    h.Render(camera);
+    CHECK(h.Composited().At(24, 32, 0) > 200);
+}
+
 } // namespace
 
 // A texture whose .meta says Nearest shows its texels whole on a surface, however large or squashed it is drawn: every pixel of a quad with a 2 x 2 checker is one
@@ -4041,6 +4106,7 @@ int main() {
         guarded("depth prepass gather", [&] { testTheDepthPrepassGathersTheOpaqueSurfacesOnly(f); });
         guarded("depth prepass geometry", [&] { testTheDepthPrepassDrawsTheLevelAndTheBlendedGroundTheSceneDraws(f); });
         guarded("depth prepass", [&] { testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(f); });
+        guarded("view layers", [&] { testAViewGathersAndDrawsTheLayersOfItsMaskOnly(f); });
     });
 
     CheckValidationSilent();

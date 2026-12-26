@@ -6,6 +6,7 @@
 #include "core/Lod.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/CameraViews.hpp"
 #include "core/SoilBlend.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 
@@ -1396,7 +1397,7 @@ void RenderSystem::RenderDepthOnly(
     }
 }
 
-void RenderSystem::GatherDepthPrepassDraws(entt::registry& registry, MeshRegistry& meshes, std::vector<ShadowCaster>& out) {
+void RenderSystem::GatherDepthPrepassDraws(entt::registry& registry, MeshRegistry& meshes, std::vector<ShadowCaster>& out, uint32_t layerMask) {
     out.clear();
 
     const bool anyInactive = Activation::Any(registry);
@@ -1410,6 +1411,7 @@ void RenderSystem::GatherDepthPrepassDraws(entt::registry& registry, MeshRegistr
 
         if (!renderable.isVisible) continue;
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        if (!CameraViews::Draws(renderable.renderLayers, layerMask)) continue;
 
         // The level of detail's mesh, as the scene and shadow passes draw it (HK3).
         const uint32_t meshID = drawnMesh(registry, entity, renderable, anyLevels);
@@ -1622,7 +1624,7 @@ RenderSystem::PassPlan RenderSystem::PlanPass(const std::vector<PassDraw>& draws
 }
 
 void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, const glm::vec3& viewPosition,
-                               Stats& stats, std::vector<OpaqueDraw>& opaque, std::vector<TransparentDraw>& transparent) {
+                               Stats& stats, std::vector<OpaqueDraw>& opaque, std::vector<TransparentDraw>& transparent, uint32_t layerMask) {
     opaque.clear();
     transparent.clear();
 
@@ -1641,6 +1643,11 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
         const uint32_t meshID = drawnMesh(registry, entity, renderable, anyLevels);
         const GpuMesh* mesh = meshes.Get(meshID);
         if (!mesh || mesh->indexCount == 0) continue;
+        // HP2: a view draws the layers of its camera's mask.
+        if (!CameraViews::Draws(renderable.renderLayers, layerMask)) {
+            ++stats.layerHidden;
+            continue;
+        }
 
         glm::vec3 worldMin, worldMax;
         Frustum::TransformAABB(world.matrix, renderable.localBoundsMin, renderable.localBoundsMax,
@@ -1740,8 +1747,11 @@ void RenderSystem::Render(
                           const glm::vec3& viewPosition,
                           Stats& stats,
                           std::vector<PushConstantData>& instances,
-                          uint32_t maxInstances) {
-    instances.clear();
+                          uint32_t maxInstances,
+                          uint32_t layerMask,
+                          bool firstView) {
+    // Every view of a frame appends to one vector, uploaded once (HP2), so only the first starts it.
+    if (firstView) instances.clear();
 
     VulkanPipeline& pipeline = pipelines.Opaque();
     // Appends one per-draw record and returns where it landed, or -1 when the
@@ -1915,7 +1925,7 @@ void RenderSystem::Render(
 
     // THE GATHER, which is a function of its own (GatherDraws) so that the step from a renderable to a draw record - the sorting layer and the y rank it hands the two
     // sorts - is something a suite runs rather than a statement nobody checks; both lists come back in the order their passes will record.
-    GatherDraws(registry, meshes, frustum, viewPosition, stats, opaque, transparent);
+    GatherDraws(registry, meshes, frustum, viewPosition, stats, opaque, transparent, layerMask);
 
     // WHAT MAKES TWO DRAWS ONE DRAW is decided by PlanPass now, over the
     // items gathered here: everything that is not per-instance has to match -
@@ -2036,7 +2046,7 @@ void RenderSystem::Render(
         // bound its own pipeline, and a pipeline bind is what invalidates the
         // rest. Said rather than assumed, because it is the one thing the
         // planner cannot see for itself.
-        const PassPlan plan = PlanPass(keys, 0, maxInstances);
+        const PassPlan plan = PlanPass(keys, static_cast<uint32_t>(instances.size()), maxInstances);
         stats.dropped += plan.dropped;
         recordPass(opaqueItems, plan, pipeline);
     }
@@ -2173,6 +2183,9 @@ void RenderSystem::Render(
     // most draws in it. A particle behind a transparent pane therefore
     // composites in the wrong order. That is the trade, written down rather
     // than left to be discovered.
+    // A particle is on layer 0 (HP2): no emitter carries a layer of its own.
+    if (!CameraViews::Draws(kDefaultRenderLayer, layerMask)) return;
+
     const GpuMesh* particleMesh = meshes.Get(meshes.GetCubeMesh());
     if (!particleMesh || particleMesh->indexCount == 0) return;
 

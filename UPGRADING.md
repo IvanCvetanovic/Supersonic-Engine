@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A camera draws the layers of its mask (HP2)    the commit that carries this entry, 26 December 2026
+Level:      API, Behaviour
+Changed:    The scene pass and the depth prepass draw a renderable only when its `renderLayers` shares a bit with the main camera's `renderLayerMask`; a particle counts as layer 0. Shadows and lights are not filtered. `RenderSystem::GatherDraws` and `GatherDepthPrepassDraws` take a layer mask (default all), `RenderSystem::Render` a mask and a first-view flag, and `RenderSystem::Stats` gets `layerHidden`, `overlayViews` and `overlayDrawn`, printed by `[Counts]` only when not zero.
+Affects:    With the default mask and layers, the same draws in the same order: a renderable's default layer is bit 0 and a camera's default mask is all. A renderable with `RenderLayers: 0` is drawn by no camera.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     leave the masks at their defaults.
+Verified:   `test_gpupass` (the gather, the prepass gather and the picture under masks, with a control), `test_speed` (the rows).
+
 ### Cameras have `enabled`, `priority`, a layer mask and a clear mode; renderables have layers (HP2)    the commit that carries this entry, 26 December 2026
 Level:      Data, Behaviour
 Changed:    `CameraComponent` gets `enabled` (true), `priority` (0), `renderLayerMask` (all) and `clearMode` (`Colour`, `DepthOnly`, `None`; `Colour`); `RenderableComponent` gets `renderLayers` (bit 0). A scene writes `Enabled`, `Priority`, `RenderLayerMask`, `ClearMode` and `RenderLayers` only when they are not the default. `FindPrimaryCamera` (now taking a const registry) skips disabled cameras, takes the primary of the highest priority (of equal ones the same as before) and, with no primary, prefers a camera whose clear mode is `Colour`. The 3D camera rig uses the same function. `core/CameraViews.hpp` names the cameras drawn over the main one; nothing draws them yet and nothing filters by layer yet (the next entries).
