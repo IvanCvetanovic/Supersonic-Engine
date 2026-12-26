@@ -283,6 +283,82 @@ void testTheCodecCarriesAConeTwist() {
 }
 
 
+// A joint written by hand: the bone's own direction and the cone's middle are two different vectors, and the bodies are not turned from one another. Zero twist is
+// that alignment, so a limb inside its cone and inside a twist range round zero is not pushed, whatever the two vectors are. Returns how far (degrees) the limb turned.
+float turnAfterARest(const glm::vec3& axis, const glm::vec3& connectedAxis, float low, float high, bool soft, bool toABody, float yaw) {
+    entt::registry registry;
+    PhysicsSettings settings;
+    settings.gravity = glm::vec3(0.0f);
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+    const glm::mat3 frame = glm::mat3_cast(glm::angleAxis(yaw, glm::vec3(0.0f, 1.0f, 0.0f)));
+    const glm::vec3 at(0.0f, 5.0f, 0.0f);
+
+    entt::entity base = entt::null;
+    if (toABody) {
+        base = registry.create();
+        registry.emplace<TransformComponent>(base, at).rotation = glm::vec3(0.0f, yaw, 0.0f);
+        registry.emplace<BoxColliderComponent>(base).size = glm::vec3(0.1f);
+    }
+    const entt::entity limb = registry.create();
+    auto& transform = registry.emplace<TransformComponent>(limb, at + frame * (0.5f * glm::normalize(axis)));
+    transform.rotation = glm::vec3(0.0f, yaw, 0.0f);
+    registry.emplace<RigidBodyComponent>(limb).allowSleep = false;
+    registry.emplace<BoxColliderComponent>(limb).size = glm::vec3(0.3f);
+    if (base != entt::null) PhysicsSystem::IgnoreCollision(registry, base, limb);
+    auto& joint = registry.emplace<JointComponent>(limb);
+    joint.type = JointComponent::Type::ConeTwist;
+    joint.connectedBody = base;
+    joint.anchor = -0.5f * glm::normalize(axis);
+    joint.connectedAnchor = toABody ? glm::vec3(0.0f) : at;
+    joint.axis = axis;
+    // A world anchor's axis is in the world, a body's in the body's frame.
+    joint.connectedAxis = connectedAxis;
+    joint.useLimit = true;
+    joint.swingLimit = radians(50.0f);
+    joint.minAngle = radians(low);
+    joint.maxAngle = radians(high);
+    joint.useSpring = soft;
+    joint.springFrequency = 12.0f;
+    joint.springDamping = 1.0f;
+
+    const glm::mat3 before = glm::mat3(registry.get<TransformComponent>(limb).getRotationMatrix());
+    for (int i = 0; i < 120; ++i) PhysicsSystem::Update(registry, kStep);
+    const glm::mat3 turn = glm::transpose(before) * glm::mat3(registry.get<TransformComponent>(limb).getRotationMatrix());
+    return degrees(std::acos(std::clamp((turn[0][0] + turn[1][1] + turn[2][2] - 1.0f) * 0.5f, -1.0f, 1.0f)));
+}
+
+void testAHandMadeJointRestsAtTwistZero() {
+    struct Case {
+        glm::vec3 axis;
+        glm::vec3 connected;
+        const char* name;
+    };
+    const Case cases[] = {
+        {{0.0f, -1.0f, 0.0f}, {0.5f, -0.866f, 0.0f}, "a bone down, the cone to the side"},
+        {{0.0f, -1.0f, 0.0f}, {0.0f, -0.866f, 0.5f}, "a bone down, the cone forward"},
+        {{0.0f, -1.0f, 0.0f}, {0.0f, -0.866f, -0.5f}, "a bone down, the cone back"},
+        {{1.0f, 0.0f, 0.0f}, {0.866f, 0.5f, 0.0f}, "an arm out, the cone up"},
+        {{1.0f, 0.0f, 0.0f}, {0.866f, 0.0f, 0.5f}, "an arm out, the cone forward"},
+        {{0.0f, 1.0f, 0.0f}, {0.0f, 0.866f, 0.5f}, "a spine up, the cone forward"},
+    };
+    for (const Case& c : cases) {
+        for (const bool toABody : {false, true}) {
+            for (const float yaw : {0.0f, 0.7f}) {
+                // A world anchor's frame is the world's, so a limb yawed against it is twisted: only a joint to a body, which is yawed with it, is tried yawed.
+                if (!toABody && yaw != 0.0f) continue;
+                const std::string where = std::string(c.name) + (toABody ? ", to a body" : ", to the world") + (yaw != 0.0f ? ", yawed" : "");
+                const float hard = turnAfterARest(c.axis, c.connected, -20.0f, 20.0f, false, toABody, yaw);
+                CHECK_MSG(hard < 1.0f, where + ": turned " + std::to_string(hard));
+            }
+        }
+        const float soft = turnAfterARest(c.axis, c.connected, -20.0f, 20.0f, true, false, 0.0f);
+        CHECK_MSG(soft < 1.0f, std::string(c.name) + ", soft: turned " + std::to_string(soft));
+    }
+    // CONTROL: a range that leaves zero out turns the limb into it, so the limit is read and zero is where it is said to be.
+    const float out = turnAfterARest(cases[0].axis, cases[0].connected, 40.0f, 60.0f, false, false, 0.0f);
+    CHECK_MSG(out > 30.0f && out < 50.0f, "turned into the range: " + std::to_string(out));
+}
+
 // ---- a humanoid ------------------------------------------------------------------------------------------------------------------
 
 struct JointAt {
@@ -1509,6 +1585,7 @@ static void runTests() {
     testTheOvershoots();
     testAHungArmStopsAtTheConeEdge();
     testASpunBoneStopsAtTheTwistLimit();
+    testAHandMadeJointRestsAtTwistZero();
     testASoftLimitYieldsAndAHardOneDoesNot();
     testTheCodecCarriesAConeTwist();
     testTheRestMatricesAreThePoseThePictureComposes();

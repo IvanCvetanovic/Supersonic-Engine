@@ -13,6 +13,7 @@
 #include "core/Log.hpp"
 #include "core/OneWay.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/SimCounts.hpp"
 #include "core/TileGrid.hpp"
 
@@ -2900,7 +2901,11 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             // wander too.
             constraint.referenceA =
                 glm::normalize(runtime.a.basis * Joints::PerpendicularTo(authored.axis));
-            const glm::vec3 localReferenceB = Joints::PerpendicularTo(authored.connectedAxis);
+            // A cone twist written by hand has its twist zero where the two bodies are turned alike (Joints.hpp, ConeReferenceB). A ragdoll's own joint keeps the
+            // reference its spawner measured its twist range against (RagdollSystem.cpp, framesOf), which is the hinge's.
+            const glm::vec3 localReferenceB = authored.type == JointComponent::Type::ConeTwist && !registry.all_of<RagdollBoneComponent>(entity)
+                                                  ? Joints::ConeReferenceB(authored.axis, authored.connectedAxis)
+                                                  : Joints::PerpendicularTo(authored.connectedAxis);
             constraint.referenceB =
                 (authored.connectedBody == entt::null)
                     ? localReferenceB

@@ -213,6 +213,12 @@ struct Constraint {
 // would move.
 glm::vec3 PerpendicularTo(const glm::vec3& axis);
 
+// Cone twist only: the reference B's end measures its twist from, in B's frame (in the world for a world anchor): A's own reference, carried along the shortest arc
+// that takes the bone's direction (`axis`, in A's frame) onto the cone's middle (`connectedAxis`, in B's). So two bodies turned alike read a twist of zero whatever
+// the two directions are; a reference picked from each direction on its own would read a turn there, and a twist range round zero would push a resting limb. A
+// hinge keeps PerpendicularTo(connectedAxis), whose zero is wherever it falls (the hinge angle comment above).
+glm::vec3 ConeReferenceB(const glm::vec3& axis, const glm::vec3& connectedAxis);
+
 // The hinge angle in radians: A relative to B, about axisA, zero where the two
 // reference directions coincide.
 float HingeAngle(const Constraint& joint);

@@ -512,6 +512,14 @@ glm::quat shortestArc(const glm::vec3& from, const glm::vec3& to) {
 
 } // namespace
 
+glm::vec3 ConeReferenceB(const glm::vec3& axis, const glm::vec3& connectedAxis) {
+    const float bone = glm::length(axis);
+    const float middle = glm::length(connectedAxis);
+    // No middle given: the cone is round the bone, and the two references are one.
+    if (!(bone > kEpsilon) || !(middle > kEpsilon)) return PerpendicularTo(axis);
+    return shortestArc(axis / bone, connectedAxis / middle) * PerpendicularTo(axis);
+}
+
 float TwistAngle(const Constraint& joint) {
     const glm::vec3 axis = joint.axisA;
     // B's reference carried along with the swing lies across the bone, where A's does: what is left between them is the twist.
