@@ -1817,7 +1817,7 @@ PushConstantData RenderSystem::DecalRecord(const DecalDraw& draw, const DecalLoo
 }
 
 void RenderSystem::AppendDecalDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, Stats& stats,
-                                    std::vector<TransparentDraw>& transparent, std::vector<PushConstantData>& records) {
+                                    std::vector<TransparentDraw>& transparent, std::vector<PushConstantData>& records, uint32_t layerMask) {
     records.clear();
     DecalPool* pool = DecalPool::Find(registry);
     if (pool == nullptr) return;
@@ -1835,10 +1835,17 @@ void RenderSystem::AppendDecalDraws(entt::registry& registry, MeshRegistry& mesh
         Frustum::TransformAABB(draw.model, glm::vec3(-0.5f, -0.5f, 0.0f), glm::vec3(0.5f, 0.5f, 0.0f), worldMin, worldMax);
         if (!frustum.IntersectsAABB(worldMin, worldMax)) continue;
 
+        // A decal is on the render layers of what it lies on (HP2), so a view that does not draw the surface does not draw what is on it: without that an overlay
+        // that cleared the depth would draw the world's decals over what it holds. One on nothing, or on something not drawn itself, is on the default layer.
         int32_t probeIndex = 0;
+        uint32_t layers = kDefaultRenderLayer;
         if (draw.on != entt::null) {
-            if (const auto* renderable = registry.try_get<RenderableComponent>(draw.on)) probeIndex = renderable->probeSlot;
+            if (const auto* renderable = registry.try_get<RenderableComponent>(draw.on)) {
+                probeIndex = renderable->probeSlot;
+                layers = renderable->renderLayers;
+            }
         }
+        if (!CameraViews::Draws(layers, layerMask)) continue;
         TransparentDraw blended;
         blended.mesh = quad;
         blended.matrix = draw.model;
@@ -2068,7 +2075,7 @@ void RenderSystem::Render(
 
     // The pool's decals join the blended list (HP4). Their records are built here and kept until the passes below have recorded them.
     static thread_local std::vector<PushConstantData> decalRecords;
-    AppendDecalDraws(registry, meshes, frustum, stats, transparent, decalRecords);
+    AppendDecalDraws(registry, meshes, frustum, stats, transparent, decalRecords, layerMask);
 
     // WHAT MAKES TWO DRAWS ONE DRAW is decided by PlanPass now, over the
     // items gathered here: everything that is not per-instance has to match -

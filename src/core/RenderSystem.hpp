@@ -576,10 +576,12 @@ public:
     // THE DECALS (HP4, core/Decals.hpp). `DecalRecord` is one decal's push record, with no device. `AppendDecalDraws` adds a blended, depth-biased
     // draw to `transparent` for every live decal whose quad meets the frustum (its record at `records[decal]`, which is cleared first), counts them
     // in `stats`, prunes what is over and sorts the list again. With no decals `transparent` is untouched. Among decals the order is spawn order:
-    // each carries a depth that sorts it first in its layer, newest last, so on top.
+    // each carries a depth that sorts it first in its layer, newest last, so on top. A decal is drawn by a view whose `layerMask` shares a render layer with the
+    // surface it lies on (RenderableComponent::renderLayers; the default layer for one on nothing).
     static PushConstantData DecalRecord(const DecalDraw& draw, const DecalLook& look, int32_t probeIndex);
     static void AppendDecalDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, Stats& stats,
-                                 std::vector<TransparentDraw>& transparent, std::vector<PushConstantData>& records);
+                                 std::vector<TransparentDraw>& transparent, std::vector<PushConstantData>& records,
+                                 uint32_t layerMask = kAllRenderLayers);
 
     // A run of consecutive blended draws, in the SORTED order, sharing a blend.
     //

@@ -8,6 +8,7 @@
 #include "core/Joints.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/Activation.hpp"
+#include "core/AnimationBudget.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/Ragdoll.hpp"
 #include "core/RagdollSystem.hpp"
@@ -24,6 +25,7 @@
 #include "core/SaveGame.hpp"
 #include "core/SceneSwitch.hpp"
 #include "core/SimulationHost.hpp"
+#include "core/TransformSystem.hpp"
 #include "editor/InspectorPanel.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -1014,6 +1016,40 @@ void testThePictureFollowsTheBodies() {
     CHECK_MSG(glm::distance(drawnAt(town, character, 4), drawnAt(town, standing, 4)) < 1.0e-3f, "back on its feet with its animator");
 }
 
+// HP8 with HS14: a unit whose turn it is not keeps the pose it has, and what a ragdoll left in its palette is not a pose a level of detail may keep. Without that,
+// a ragdoll taken off a unit out of view was drawn as the heap until the unit came into view.
+void testAPoseARagdollWroteIsNotKeptByALevelOfDetail() {
+    Town town;
+    found(town);
+    const entt::entity character = skinned(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    const entt::entity standing = skinned(town, glm::vec3(8.0f, 0.01f, 0.0f));  // never a ragdoll: the control
+    AnimationBudget& budget = AnimationBudget::Get(town.registry);
+    budget.offscreenInterval = 0;
+    const auto pose = [&] {
+        TransformSystem::UpdateWorldTransforms(town.registry);
+        AnimationSystem::EvaluatePoses(town.registry, town.library);
+    };
+    pose();  // no view yet: both are posed, once
+    // A view of somewhere else, which neither is in.
+    town.registry.ctx().insert_or_assign<AnimationView>(
+        AnimationView{glm::ortho(100.0f, 140.0f, -20.0f, 20.0f, -20.0f, 20.0f), glm::vec3(120.0f, 0.0f, 0.0f)});
+    pose();
+    CHECK_EQ(budget.stats.held, 2u);
+
+    town.registry.emplace<RagdollComponent>(character).freezeAfter = 0.0f;
+    CHECK(RagdollSystem::Activate(town.registry, character));
+    run(town, 120);
+    pose();
+    CHECK_MSG(paletteApart(town, character) < 1.0e-4f, "a ragdoll is posed by its bodies, in view or out of it");
+    CHECK_MSG(drawnAt(town, character, 4).y < 1.0f, "the head is down: " + std::to_string(drawnAt(town, character, 4).y));
+
+    CHECK(RagdollSystem::Deactivate(town.registry, character));
+    pose();
+    CHECK_MSG(glm::distance(drawnAt(town, character, 4), drawnAt(town, standing, 4)) < 1.0e-3f,
+              "let go out of view it is posed by its clip again: " + std::to_string(drawnAt(town, character, 4).y));
+    CHECK_EQ(budget.stats.held, 1u);  // the control is still held
+}
+
 void testTheSimulationReadsTheBodiesPose() {
     Town town;
     found(town);
@@ -1716,6 +1752,7 @@ static void runTests() {
     testARestingRagdollWakesWhenItIsHit();
     testThePictureFollowsTheBodies();
     testTheSimulationReadsTheBodiesPose();
+    testAPoseARagdollWroteIsNotKeptByALevelOfDetail();
     testTwoRunsAreOne();
     testASleepingRagdollIsFrozen();
     testTheCapFreezesTheOldest();

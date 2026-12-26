@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A decal is drawn only by the views that draw what it lies on (HP4 with HP2)    the merge of the physics lane, 26 December 2026
+Level:      Behaviour
+Changed:    A decal is on the render layers of the entity it lies on (`RenderableComponent::renderLayers`), and on the default layer when it lies on nothing drawn, so an overlay camera or a render texture whose `renderLayerMask` does not share one does not draw it. Without that the two features, built apart, drew every decal in every view: a view-model overlay that clears the depth drew the world's bullet holes over the weapon. A ragdoll taken off a unit that a level of detail is holding (HP8 with HS14) is posed by its clip at once, not kept as the heap.
+Affects:    Only a scene with decals and a camera whose mask leaves a layer out. With default masks every view draws every decal, as before.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     none.
+Verified:   `test_gpupass` (a wall's decal is not drawn over what an overlay holds, one on the held thing is, a view without the layer draws neither) and `test_ragdoll` (let go out of view, the unit is posed by its clip).
+
 ### The Inspector edits a camera's picture, and `[Counts]` counts render textures (HP3, fourth part)    the commit that carries this entry, 26 December 2026
 Level:      API, Behaviour
 Changed:    The camera section of the Inspector has `Target Texture` (applied on Enter or on leaving the box), and with a name `Target Width`, `Target Height`, `Target Interval`, `Target Follows Main` and a preview, which keeps that picture drawn while the camera is inspected. A `--frames` run prints `Render textures`, `Render textures skipped` and `Render texture pixels` after the other `[Counts]` rows when a frame had one.

@@ -3218,6 +3218,73 @@ void testDecalsAreDrawnOnTheirSurfaces(FrameHarness& h) {
     h.Registry().ctx().erase<SimulationClock>();
 }
 
+// HP4 with HP2: a decal is on the render layers of what it lies on (one on nothing, on the default layer), so a view that does not share them does not draw it.
+// Without that, an overlay view that had cleared the depth drew every decal of the world a second time, over what it held.
+void testADecalIsOnTheLayersOfWhatItLiesOn(FrameHarness& h) {
+    const glm::vec3 wallColor(0.2f, 0.6f, 0.2f);
+    const glm::vec3 heldColor(0.1f, 0.2f, 0.9f);
+    const glm::vec3 decalColor(0.9f, 0.1f, 0.2f);
+
+    CameraComponent world = sceneCamera();
+    world.renderLayerMask = 1u;
+    CameraComponent held = sceneCamera();
+    held.renderLayerMask = 2u;
+    held.clearMode = CameraClearMode::DepthOnly;
+
+    enum class On { Wall, Nothing, Held };
+    struct Shot {
+        Image8 picture;
+        uint32_t decals{0};
+    };
+    // A wall on layer 1 and, behind it, a smaller quad on layer 2; one decal in the middle of the picture, smaller than both.
+    const auto render = [&](On on, const CameraComponent& main, const std::vector<CameraComponent>& overlays) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.0f));
+        const entt::entity wall = addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f), flatColor(wallColor));
+        const entt::entity item = addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(1.0f), flatColor(heldColor));
+        h.Registry().get<TransformComponent>(item).position.z = -2.0f;
+        h.Registry().get<RenderableComponent>(item).renderLayers = 2u;
+        h.Registry().ctx().insert_or_assign<SimulationClock>(SimulationClock{});
+        TransformSystem::UpdateWorldTransforms(h.Registry());
+        DecalSpawn spawn;
+        spawn.point = glm::vec3(0.0f, 0.0f, on == On::Held ? -2.0f : 0.0f);
+        spawn.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+        spawn.size = 0.5f;
+        spawn.color = glm::vec4(decalColor, 1.0f);
+        spawn.unlit = true;
+        if (on == On::Wall) spawn.on = wall;
+        if (on == On::Held) spawn.on = item;
+        DecalPool::For(h.Registry()).Spawn(h.Registry(), spawn);
+        h.Render(main, overlays, 3);   // past both frames in flight
+        return Shot{h.Composited(), h.Renderer().GetRenderStats().decalsDrawn};
+    };
+    const auto reads = [](const Image8& picture, const glm::vec3& color) {
+        for (uint32_t c = 0; c < 3; ++c) {
+            const int expected = static_cast<int>(std::lround(color[static_cast<glm::length_t>(c)] * 255.0f));
+            if (std::abs(static_cast<int>(picture.At(32, 32, c)) - expected) > 1) return false;
+        }
+        return true;
+    };
+
+    const Shot plain = render(On::Wall, world, {});
+    CHECK_MSG(reads(plain.picture, decalColor) && plain.decals == 1, "CONTROL: the decal on the wall is drawn: " + describePixel(plain.picture, 32, 32));
+    const Shot over = render(On::Wall, world, {held});
+    CHECK_MSG(reads(over.picture, heldColor) && over.decals == 1,
+              "the overlay does not draw the wall's decal over what it holds: " + describePixel(over.picture, 32, 32) + ", " + std::to_string(over.decals));
+    const Shot free = render(On::Nothing, world, {held});
+    CHECK_MSG(reads(free.picture, heldColor) && free.decals == 1,
+              "nor a decal that lies on nothing, which is on the default layer: " + describePixel(free.picture, 32, 32));
+    const Shot carried = render(On::Held, world, {held});
+    CHECK_MSG(reads(carried.picture, decalColor) && carried.decals == 1,
+              "a decal on what the overlay holds is drawn by the overlay: " + describePixel(carried.picture, 32, 32) + ", " + std::to_string(carried.decals));
+    const Shot unheld = render(On::Held, world, {});
+    CHECK_MSG(reads(unheld.picture, wallColor) && unheld.decals == 0, "and by no view that does not draw what it is on: " + std::to_string(unheld.decals));
+    const Shot elsewhere = render(On::Wall, held, {});
+    CHECK_MSG(reads(elsewhere.picture, heldColor) && elsewhere.decals == 0, "a main view without the wall's layer draws neither: " + std::to_string(elsewhere.decals));
+    h.ResetScene();
+    h.Registry().ctx().erase<SimulationClock>();
+}
+
 // The largest difference between two pictures over the pixels [x0, x1) x [y0, y1).
 int largestDifferenceIn(const Image8& a, const Image8& b, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
     int largest = 0;
@@ -4879,6 +4946,7 @@ int main() {
             guarded("beam", [&] { testABeamIsAQuadFromItsTailToItsHead(h); });
             guarded("effect light", [&] { testAnEffectsLightLightsTheScene(h); });
             guarded("decals", [&] { testDecalsAreDrawnOnTheirSurfaces(h); });
+            guarded("decals and layers", [&] { testADecalIsOnTheLayersOfWhatItLiesOn(h); });
             guarded("nearest texels", [&] { testANearestTextureShowsItsTexelsWholeOnASurface(h); });
             guarded("particle atlas", [&] { testAParticleAtlasPlaysOverItsLife(h); });
             guarded("particle blend", [&] { testABlendedParticleMeetsTheBackgroundAsItsModeSays(h); });
