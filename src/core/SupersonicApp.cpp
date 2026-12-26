@@ -1436,6 +1436,11 @@ void SupersonicApp::Run() {
 #else
     m_limiter.SetClock([this]() { return m_window->GetTime(); });
 #endif
+#if SUPERSONIC_WINDOW_GLFW
+    // A limit makes the frames long enough for a whole click to fall between two polls: while one is in force, a key or mouse
+    // button that went down since the last poll is reported for that one frame (core/Input.hpp's PressLatch).
+    InputPolling::SetKeepShortPresses(m_limiter.Limit() > 0);
+#endif
     reportPresentChange();
 
     // --frames renders a fixed count and exits. The check is at the top of the
@@ -2535,6 +2540,9 @@ void SupersonicApp::applyPresentRequests(long long frame) {
             // Any request a game makes while the run is live wins over BOTH starts (the command line's and the manifest's): a
             // settings row has to work, and the start values are starts, not pins. Only --fixed-step, above, refuses a game's limit.
             m_limiter.SetLimit(requests.limitHz);
+#if SUPERSONIC_WINDOW_GLFW
+            InputPolling::SetKeepShortPresses(m_limiter.Limit() > 0);
+#endif
         }
     }
 }

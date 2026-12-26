@@ -1940,6 +1940,15 @@ booleans. GLFW delivers characters through a callback, so `InputPolling`
 accumulates them and drains them into `RawInputState` — after which they are an
 ordinary field a test fills in by hand, exactly like every other.
 
+**A press shorter than a frame, while a frame limit is in force.** `Poll` reads levels, so a key or mouse button that goes down and
+up again between two polls was never seen, and a limit (`SetFrameRateLimit`, `--max-fps`) makes the gap between polls long on
+purpose. `InputPolling` therefore also installs GLFW's key and mouse-button callbacks, which record presses only (`PressLatch`,
+`core/Input.hpp`), and while a limit is in force `Poll` marks what they recorded as down in that one snapshot: the next one shows
+it up, and it counts for the mouse's contact too. The pointer's position is the one at the poll, and pads are read as they are. With
+no limit the record is emptied and not added, so a snapshot, and every recording made without a limit, is what it was; a recording made
+with one holds what the ticks were handed. GLFW's sticky modes would remember such a press as well, but report every release one poll
+late, and ImGui's backend reads `glfwGetKey` inside its callbacks. The phones' backends deliver events and always reported it.
+
 `InputPolling::InstallCallbacks` runs **before** the renderer, because the
 renderer initialises ImGui's GLFW backend and that backend keeps whatever
 callback it displaces and calls it first. Installed before it, both get every
@@ -4814,7 +4823,7 @@ shape:
 | `SetPreferredRefreshRate(rate)` | opt-in, where the platform chooses the rate for the app: Android asks the activity for the display mode of that rate at the current resolution (`preferredDisplayModeId`) and, from API 30, sets the surface's frame rate, again on every new surface. The desktop takes it and does nothing (fullscreen's rate is its mode's) |
 | `SetCursorVisible(bool)` | the same request as `Input::SetCursorMode(CursorMode::Hidden)`, made through it — see §6b |
 | `SetPresentPreference(p)` | how frames reach the screen: `Auto` (today: Mailbox where the surface offers it, else FIFO), `Vsync`, `Adaptive`, `Uncapped`. The swapchain is rebuilt once, by the path a resize takes, and only when `p` differs from the preference it was built with; a request equal to what is in force costs nothing, so a settings row may ask every frame (alternating two every frame would rebuild every frame and draw none: the frame a rebuild happens in is not drawn) |
-| `SetFrameRateLimit(hz)` | 0 (none, the default) or 15 to 1000, else refused with an error and nothing latched. Held by a sleep at the END of the iteration (after `DrawFrame`, never inside a tick); ignored under `--fixed-step` except a command line's `--max-fps` |
+| `SetFrameRateLimit(hz)` | 0 (none, the default) or 15 to 1000, else refused with an error and nothing latched. Held by a sleep at the END of the iteration (after `DrawFrame`, never inside a tick); ignored under `--fixed-step` except a command line's `--max-fps`. While a limit is in force a press that falls between two polls is reported for one frame (6c) |
 | `RequestedPresentPreference()`, `FrameRateLimit()` | what a game asked for last (or the start's), as asked |
 | `PresentModeInForce()`, `PresentModesOffered()` | what the swapchain was built with and every mode the surface lists, empty until the app reports the first swapchain and reported again whenever it is rebuilt; for a menu that greys a row out |
 

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A short click or key press is kept while a frame limit is in force    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (desktop, only while a frame limit is in force)
+Changed:    A key or mouse button that goes down and up again between two polls of the input was lost: the poll reads levels only, and a frame limit (`WindowControl::SetFrameRateLimit`, `--max-fps`, the manifest's `frameRateLimit`) makes the frames long. While a limit is in force it is now reported as down for that one frame (`IsKeyDown`, `WasPressed`, the pointer's contact) and up the next. The pointer's position is the one at the poll. Keys and mouse buttons only: pads are read as before. `InputPolling` installs GLFW's key and mouse-button callbacks, which ImGui chains like the others.
+Affects:    A game run with a frame limit. With no limit every snapshot, and so every recording, is what it was.
+To do:      Nothing. A game that installs its own GLFW key or mouse-button callback after the engine's replaces them (and ImGui's, as before with the character and scroll ones).
+Fallout:    none without a limit. Under a limit, a game that counted on a tap being lost sees it.
+Migrator:   none.
+Switch:     none: it follows the limit.
+Verified:   not run against a game (no game sources here); `test_input` (the record: added, emptied, never takes away, out-of-range codes ignored).
+
 ### A switch that keeps a ragdoll's limb out of the floor, off (HP8)    the commit that carries this entry, 26 December 2026
 Level:      Compile (only additions)
 Changed:    New `RagdollSettings::keepLimbsOutOfLevel` (registry context), false. A ragdoll's soft swing limit can turn a limb into the floor, where its joint pulls it back after every contact correction, so it can rest several centimetres inside the floor. With the switch on, a bone that is in a static or kinematic collider by more than the solver's slop, on a surface that faces up against gravity (within about 45 degrees: a floor, not a wall), on a joint past its swing cone by more than about a degree, is not pulled back into it by that joint: the other end takes the share. It does not act on walls, the world ground plane, other dynamic bodies, or joints inside their cone.

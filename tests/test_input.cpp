@@ -1516,6 +1516,84 @@ static float oldAxis(float keyboard, bool connected, float rawPad, float scale) 
     return std::clamp(result, -1.0f, 1.0f);
 }
 
+static void testAPressThatCameAndWentBetweenTwoSnapshotsIsOneFrameDownUnderALimit() {
+    // What the desktop poll misses in a long frame, and records so that it can be added while a frame limit is in force.
+    reset();
+    Input::BindActionKey("Jump", Key::Space);
+    Input::BindActionMouseButton("Fire", MouseButton::Left);
+    frame(RawInputState{});
+
+    PressLatch latch;
+    latch.PressKey(Key::Space);
+    latch.PressMouseButton(MouseButton::Left);
+
+    // Both were up again by the poll, which saw nothing but a key still held.
+    RawInputState polled = withKey(Key::W);
+    latch.Drain(polled, true);
+    CHECK(polled.keys[Key::W] && polled.keys[Key::Space] && polled.mouseButtons[MouseButton::Left]);
+    // The click is a contact too, made from the button after the record is added.
+    Input::SynthesiseMouseContact(polled);
+    CHECK_EQ(polled.contactCount, 1);
+
+    frame(polled);
+    CHECK(Input::WasPressed("Jump"));
+    CHECK(Input::WasPressed("Fire"));
+
+    // A tick that comes later still gets the press, as any press.
+    Input::BeginTickInput();
+    CHECK(Input::TickWasPressed("Jump"));
+    CHECK(Input::TickWasPressed("Fire"));
+    Input::EndReplayedTick();
+
+    // The next snapshot is the devices alone, the record having been emptied: released, once, the frame after.
+    RawInputState next = withKey(Key::W);
+    latch.Drain(next, true);
+    CHECK_MSG(!next.keys[Key::Space] && !next.mouseButtons[MouseButton::Left], "once only");
+    frame(next);
+    CHECK(Input::WasReleased("Jump") && !Input::IsDown("Jump"));
+    CHECK(Input::WasReleased("Fire") && !Input::IsDown("Fire"));
+    reset();
+}
+
+static void testWithNoLimitThePressRecordAddsNothingAndIsStillEmptied() {
+    // Without a limit the snapshot is the levels the devices hold, as it always was, and the record does not pile up to turn
+    // into presses the day a limit arrives.
+    PressLatch latch;
+    latch.PressKey(Key::Space);
+    latch.PressMouseButton(MouseButton::Left);
+    RawInputState unlimited = withKey(Key::W);
+    latch.Drain(unlimited, false);
+    CHECK(unlimited.keys[Key::W]);
+    CHECK(!unlimited.keys[Key::Space] && !unlimited.mouseButtons[MouseButton::Left]);
+    RawInputState later{};
+    latch.Drain(later, true);
+    CHECK(!later.keys[Key::Space] && !later.mouseButtons[MouseButton::Left]);
+}
+
+static void testThePressRecordTakesNothingAwayAndIgnoresCodesOutOfRange() {
+    // A key held stays held whatever the record says, and GLFW reports a key it has no name for as -1: nothing outside the
+    // ranges is written anywhere, and the ends of both ranges are in them.
+    PressLatch odd;
+    odd.PressKey(-1);
+    odd.PressKey(Key::Last + 1);
+    odd.PressMouseButton(-1);
+    odd.PressMouseButton(MouseButton::Count);
+    RawInputState held = withKey(Key::A);
+    odd.Drain(held, true);
+    bool anyKey = false;
+    for (int key = 0; key <= Key::Last; ++key) anyKey = anyKey || (held.keys[key] && key != Key::A);
+    bool anyButton = false;
+    for (const bool down : held.mouseButtons) anyButton = anyButton || down;
+    CHECK(held.keys[Key::A] && !anyKey && !anyButton);
+
+    odd.PressKey(0);
+    odd.PressKey(Key::Last);
+    odd.PressMouseButton(MouseButton::Count - 1);
+    RawInputState ends{};
+    odd.Drain(ends, true);
+    CHECK(ends.keys[0] && ends.keys[Key::Last] && ends.mouseButtons[MouseButton::Count - 1]);
+}
+
 static void testATriggerBoundToAnAxisRestsAtZero() {
     // A trigger rests at -1 at the device and travels to +1. Read raw (which is what an axis binding
     // did) a game that bound a trigger to an axis saw -1 on a controller nobody was touching.
@@ -2355,6 +2433,10 @@ static void runTests() {
     testTheHostOwningThePointerMeansNoContacts();
 
     testAHiddenRunIgnoresThePointerAndThePadItIsHanded();
+
+    testAPressThatCameAndWentBetweenTwoSnapshotsIsOneFrameDownUnderALimit();
+    testWithNoLimitThePressRecordAddsNothingAndIsStillEmptied();
+    testThePressRecordTakesNothingAwayAndIgnoresCodesOutOfRange();
 
     testATriggerBoundToAnAxisRestsAtZero();
     testTwoKeyPairsDriveOneAxis();
