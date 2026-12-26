@@ -626,6 +626,24 @@ void finishPose(entt::registry& registry, const AnimationLibrary& library, entt:
 
 } // namespace
 
+const AnimationClip* AnimationSystem::ResolveClip(const AnimationLibrary& library, SkinnedMeshComponent& skin, const std::string& name) {
+    const std::vector<AnimationClip>* clips = library.GetClips(skin.skeletonID);
+    if (clips == nullptr || clips->empty()) return nullptr;
+    if (name.empty()) return &clips->front();
+
+    const uint32_t generation = library.GenerationOf(skin.skeletonID);
+    if (skin.clipSlot >= 0 && static_cast<size_t>(skin.clipSlot) < clips->size() && skin.clipSlotSkeleton == skin.skeletonID &&
+        skin.clipSlotGeneration == generation && (*clips)[static_cast<size_t>(skin.clipSlot)].name == name) {
+        return &(*clips)[static_cast<size_t>(skin.clipSlot)];
+    }
+
+    const AnimationClip* found = library.FindClip(skin.skeletonID, name);
+    skin.clipSlot = found != nullptr ? static_cast<int32_t>(found - clips->data()) : -1;
+    skin.clipSlotSkeleton = skin.skeletonID;
+    skin.clipSlotGeneration = generation;
+    return found;
+}
+
 void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& library,
                               float deltaTime) {
     // The list is of THIS frame (S18, core/AnimationEvents.hpp): last frame's is gone before anything can return, so a frame that
@@ -661,7 +679,7 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& 
         auto& animator = registry.get<AnimatorComponent>(entity);
         // A simulated animator's clock is the tick's (HP5).
         if (animator.simulated) continue;
-        const auto& skin = registry.get<SkinnedMeshComponent>(entity);
+        auto& skin = registry.get<SkinnedMeshComponent>(entity);
 
         // A graph (HP13) runs in place of the clip, and the animator's own clip and cross-fade are not touched.
         if (AnimationGraphComponent* driven = drivenByGraph(registry, entity)) {
@@ -701,7 +719,7 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& 
             animator.blendRemaining = std::max(0.0f, animator.blendRemaining - std::abs(deltaTime));
         }
 
-        const AnimationClip* clip = library.FindClip(skin.skeletonID, animator.clipName);
+        const AnimationClip* clip = ResolveClip(library, skin, animator.clipName);
         if (!clip || clip->duration <= 0.0f) {
             animator.finished = false;
             continue;
@@ -791,7 +809,7 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         const SimAnimatorComponent* tickState = onTick ? registry.try_get<SimAnimatorComponent>(entity) : nullptr;
         const std::string& shown = tickState != nullptr ? animator.activeClip : animator.clipName;
 
-        const AnimationClip* clip = library.FindClip(skin.skeletonID, shown);
+        const AnimationClip* clip = ResolveClip(library, skin, shown);
         if (!clip) {
             if (!animator.warnedMissing && !shown.empty()) {
                 SUPERSONIC_LOG_WARN("AnimationSystem") << "No clip named '" << shown

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A clip is looked up by name once per rig (HS14)    the commit that carries this entry, 26 December 2026
+Level:      Additive: a function and three derived fields
+Changed:    `AnimationSystem::ResolveClip(library, skin, name)` answers as `AnimationLibrary::FindClip` does and keeps the answer in the skin (`SkinnedMeshComponent::clipSlot`, `clipSlotSkeleton`, `clipSlotGeneration`, derived and not saved), so that `Advance` and `EvaluatePoses` no longer search a rig's clips by name every frame for every unit.
+Affects:    Nothing: the clip chosen is the one that was chosen, and a reload of the rig is seen (the generation is part of the slot).
+To do:      Nothing. A game that writes a `SkinnedMeshComponent` field by field leaves the new ones at their defaults.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_animbudget`, `test_blending`, `test_skeletal`. No game suite run.
+
 ### Seeing what an AI agent is thinking: trace, overlay and editor panel (HS9)    the commits that carry this entry, 26 December 2026
 Level:      Additive: debug tooling; a menu entry and a `--debug-draw` word
 Changed:    `core/AiTrace.hpp` and `AiWorld::Trace()` keep a history of watched agents; `AiWorld` gained `Inspect`, `BrainData`, `BrainName` and `Published`. `core/AiDebug.hpp` writes an agent or every history as text, draws an overlay and makes labels. `--debug-draw` takes `ai` (and `all` includes it), a `--frames` run with it prints an "AI lines" row in its `[DebugDraw]` block, and the editor has View > Debug Draw > AI agents and Window > AI Debugger. `DebugDrawSettings` (`ai`), `DebugDrawStats` (`aiLines`, in `TotalLines`), `DebugDrawPalette` (seven colours) and `LaunchOptions` (`debugDrawAi`) gained members at their ends; `CrowdStore` gained `Key(slot)` and `Preferred(slot)`.

@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-134%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-135%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -666,7 +666,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-134 suites, each a plain executable with no test framework behind it —
+135 suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -867,6 +867,7 @@ verified by a screenshot of geometry it never touched.
 | `test_formations` | Formations (HS7, `core/Formations.hpp`): the slot tables of the line, column, box, wedge, circle and custom shapes against numbers worked out by hand; groups and members by stable id, nearest-first slots for a small group and rank by rank for a large one with no crossing, kept until the heading turns past a threshold; the leader that goes at the slowest member's pace down a flow field or a path, members arriving in their slots, a blocked slot moved to the nearest open cell, a gap in a wall; breaking, reforming and a member another order takes out of the group; a game's own command; two formations passing each other with a crowd; the state in the hash and a runtime checkpoint bit for bit; a 10,000-tick run twice and with the entities made backwards |
 | `test_ai` | Unit AI (HS8, `core/AiBrain.hpp`): the brain files (a behaviour tree or a state machine with a typed blackboard) read with every refusal naming its line, and the fingerprint that changes with anything a run depends on; the game's leaf registry; agents by stable id, the think schedule (phase, cap, longest waiting first, nobody starved at 5,000) and the typed blackboards; every tree node and the state machine against hand-written traces, the running nodes staying a path; what a leaf may touch (the spatial index, its own random stream, commands to `OrderSystem`), a leaf removed and registered again, a brain loaded again; the state as canonical bytes (every truncation and byte change refused or carried exactly) and in the state hash; a runtime checkpoint and a recorded run through `SimulationHost`; a pinned 50,000-tick run of 32 units |
 | `test_aidebug` | AI debugging (HS9, `core/AiTrace.hpp`, `core/AiDebug.hpp`, `editor/AiDebugPanel.hpp`): the history of the watched agents, think by think (tree nodes, reactive aborts, state transitions and hooks, blackboard changes from both sides, commands), the ring, its forgetting on a reload or restore; the dump text and file; the overlay's lines, the labels and the panel on a headless ImGui frame; a run with all of it on hashes as one with it off and a recording replays while watched, with controls; nothing allocates with nothing watched |
+| `test_animbudget` | The crowd's animation budget (HS14, `core/AnimationBudget.hpp`): clips found once per rig and name; identical poses sampled once and gathered into one palette slot, with the unbudgeted pose as the oracle; quantised phases and their spread; level of detail by the last frame's view and distance, holding poses and bounds; posing on the job system, byte for byte the serial one; controls for each |
 
 Every suite is a regression test for a bug that actually happened. The header
 comment on each one says which.

@@ -2251,6 +2251,12 @@ struct SkinnedMeshComponent {
     glm::vec3 bindBoundsMax{0.0f};
     bool bindBoundsCaptured{false};
 
+    // Which clip of the rig the animator's name was last found at (HS14, AnimationSystem::ResolveClip), so that a name is searched once and not every frame.
+    // Taken only when the rig, its generation and the clip's name still match.
+    int32_t clipSlot{-1};
+    uint32_t clipSlotSkeleton{0xFFFFFFFFu};
+    uint32_t clipSlotGeneration{0};
+
     bool valid() const { return skeletonID != 0xFFFFFFFFu && !jointMatrices.empty(); }
 };
 

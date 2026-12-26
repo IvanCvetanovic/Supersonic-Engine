@@ -12,6 +12,7 @@ namespace Supersonic {
 
 class Frustum;
 struct AnimatorComponent;
+struct SkinnedMeshComponent;
 
 // Skeletal animation: clock, pose evaluation and palette packing.
 //
@@ -40,6 +41,10 @@ public:
     // Starts a cross-fade when the clip asked for differs from the one playing (and records it as playing): the one rule for the
     // frame path's Advance and the tick's (HP5).
     static void BeginTransition(AnimatorComponent& animator, const AnimationLibrary& library, uint32_t skeletonID);
+
+    // The clip `name` of the skin's rig, as AnimationLibrary::FindClip answers it (the first of the name, the first clip for an empty name, null when the rig has
+    // none), found once: the slot is kept on the skin and taken while the rig, its generation and the name there still match (HS14).
+    static const AnimationClip* ResolveClip(const AnimationLibrary& library, SkinnedMeshComponent& skin, const std::string& name);
 
     // Advances the clock only. Separate from EvaluatePoses because the editor
     // must be able to scrub a pose without gameplay running. An animator marked

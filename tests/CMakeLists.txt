@@ -878,3 +878,6 @@ add_engine_test(test_ai)
 set_tests_properties(test_ai PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # AI debugging (HS9): the think history, its text, the overlay, the panel and the proof that none of it moves the simulation. CPU only.
 add_engine_test(test_aidebug)
+
+# The crowd's animation budget (HS14, core/AnimationBudget.hpp): clip slots, shared and quantised poses, level of detail and parallel posing, each held against the unbudgeted pose. CPU only, no device.
+add_engine_test(test_animbudget)
