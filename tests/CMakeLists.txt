@@ -382,6 +382,23 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: the real SupersonicApp with a small AI world published, the AI Debugger panel open and (with --debug-draw ai) the overlay (card HS9),
+# for a scripted screenshot or a person's eyes; test_aidebug holds what a suite can. Needs a window and a device like the hosts above.
+add_executable(ai_debug_host ai_debug_host.cpp)
+target_link_libraries(ai_debug_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(ai_debug_host PRIVATE /W4)
+else()
+    target_compile_options(ai_debug_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(ai_debug_host PRIVATE /WX)
+    else()
+        target_compile_options(ai_debug_host PRIVATE -Werror)
+    endif()
+endif()
+
 # NOT a suite: a host that runs the real SupersonicApp in edit mode with the editor's COLLIDER TOOL on and one of four colliders it adds
 # selected (card S22b), so that a scripted run (--hidden --frames N --screenshot-ui) shows the tool through ImGui's own Vulkan backend. The
 # tool's arithmetic and its ImGui layer are held by test_collideredit; whether it draws on the real window is not something a suite can see.

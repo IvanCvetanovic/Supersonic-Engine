@@ -78,6 +78,7 @@ std::string AiDebugPanel::OnImGuiRender(const entt::registry& registry, bool& is
     isError = false;
     std::string said;
     if (!m_open) return said;
+    ImGui::SetNextWindowPos(ImVec2(40.0f, 200.0f), ImGuiCond_FirstUseEver);   // below the viewport's gizmo toolbar
     ImGui::SetNextWindowSize(ImVec2(520.0f, 640.0f), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("AI Debugger", &m_open)) {
         ImGui::End();

@@ -181,6 +181,7 @@ public:
     void SetAssetWatcher(AssetWatcher* watcher) { m_inputMapPanel.SetAssetWatcher(watcher); }
     void NotifyAssetChanged(const std::string& path) { m_inputMapPanel.OnFileChanged(path); }
     InputMapPanel& GetInputMapPanel() { return m_inputMapPanel; }
+    AiDebugPanel& GetAiDebugPanel() { return m_aiDebugPanel; }
 
     // S15: what the Texture Import panel does with a texture it has just rewritten the settings of: the app's asset-reload function.
     void SetAssetReloadHook(TextureImportPanel::ReloadHook hook) { m_textureImportPanel.SetReloadHook(std::move(hook)); }
