@@ -24,6 +24,8 @@ public:
     vk::Buffer GetBuffer() const { return m_buffer; }
     VmaAllocation GetAllocation() const { return m_allocation; }
     vk::DeviceSize GetSize() const { return m_size; }
+    // The bytes VMA gave it (HU13), which alignment can make more than GetSize().
+    uint64_t GetAllocationBytes() const { return m_allocationInfo.size; }
     void* GetMappedData() const { return m_allocationInfo.pMappedData; }
 
     void Map(void** data);

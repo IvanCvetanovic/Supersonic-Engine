@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ResourceLedger.hpp"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -32,7 +33,7 @@ class VulkanDevice;
 // UI is composited by ImGui without a colour conversion, so a texture the
 // hardware decoded to linear would arrive washed out - which is the same
 // decision, for the same reason, that the thumbnail cache records.
-class UIImageStore {
+class UIImageStore : public ResourceSource {
 public:
     UIImageStore(VulkanDevice& device, vk::CommandPool commandPool);
     ~UIImageStore();
@@ -149,6 +150,12 @@ public:
         return it == m_images.end() ? nullptr : it->second.image.get();
     }
     size_t Count() const { return m_images.size(); }
+
+    // What is resident (HU13, core/ResourceLedger.hpp): one entry an image, reported for the figures and never let go here (a HUD draws with the handle it
+    // holds, and only Destroy or Invalidate may end one).
+    void ReportResources(std::vector<ResourceEntry>& out) const override;
+    bool EvictResource(const ResourceEntry&) override { return false; }
+    void TouchResource(const ResourceEntry&) override {}
 
 private:
     struct Entry {

@@ -111,6 +111,8 @@ uint32_t MeshRegistry::Upload(const std::string& key, const MeshData& data, Mesh
     }
 
     GpuMesh mesh = createGpuMesh(data, residency);
+    mesh.key = key;
+    mesh.lastUse = ResourceLedger::NextUseStamp();
 
     const auto id = static_cast<uint32_t>(m_meshes.size());
     m_meshes.push_back(std::move(mesh));
@@ -200,17 +202,8 @@ GpuMesh MeshRegistry::createGpuMesh(const MeshData& data, MeshResidency residenc
     return mesh;
 }
 
-uint32_t MeshRegistry::Acquire(const std::string& primitiveType, const std::string& filePath) {
-    const std::string key = filePath.empty() ? ("primitive:" + primitiveType)
-                                             : ("file:" + filePath);
-
-    if (auto it = m_lookup.find(key); it != m_lookup.end()) {
-        return it->second;
-    }
-
-    MeshData data;
-    MeshMaterial material;
-    std::vector<MeshSection> sections;
+bool MeshRegistry::loadGeometry(const std::string& key, const std::string& primitiveType, const std::string& filePath, MeshData& data,
+                                MeshMaterial& material, std::vector<MeshSection>& sections) {
     bool ok = false;
 
     if (!filePath.empty()) {
@@ -276,8 +269,27 @@ uint32_t MeshRegistry::Acquire(const std::string& primitiveType, const std::stri
         SUPERSONIC_LOG_ERROR("MeshRegistry") << "Unknown primitive '" << primitiveType
                   << "', falling back to cube." << std::endl;
     }
+    return ok && !data.empty();
+}
 
-    if (!ok || data.empty()) {
+uint32_t MeshRegistry::Acquire(const std::string& primitiveType, const std::string& filePath) {
+    const std::string key = filePath.empty() ? ("primitive:" + primitiveType)
+                                             : ("file:" + filePath);
+
+    if (auto it = m_lookup.find(key); it != m_lookup.end()) {
+        const uint32_t id = it->second;
+        if (id >= m_meshes.size() || !m_meshes[id].evicted) return id;
+        // Let go by a trim (HU13): read back into the same id. A file that can no longer be read forgets the key, and is asked for afresh below, which
+        // answers the cube as for any missing model.
+        if (Restore(id)) return id;
+    }
+
+    MeshData data;
+    MeshMaterial material;
+    std::vector<MeshSection> sections;
+    const bool ok = loadGeometry(key, primitiveType, filePath, data, material, sections);
+
+    if (!ok) {
         // Cache the failure against the same key so a broken asset does not
         // retry generation on every single frame.
         m_lookup.emplace(key, m_cubeMesh);
@@ -285,6 +297,7 @@ uint32_t MeshRegistry::Acquire(const std::string& primitiveType, const std::stri
     }
 
     const uint32_t id = Upload(key, data);
+    if (!filePath.empty() && id < m_meshes.size() && id != m_cubeMesh) m_meshes[id].sourcePath = filePath;
 
     // After Upload, because Upload is also the entry point for procedural
     // geometry, which has no source file and therefore no material to carry.
@@ -345,6 +358,11 @@ bool MeshRegistry::Invalidate(const std::string& key) {
     m_lookup.erase(it);
 
     if (id >= m_meshes.size()) return false;
+
+    // One a trim had let go holds no buffers, and the next ask builds a new id: this one stays empty.
+    if (m_meshes[id].evicted) --m_evictedCount;
+    m_meshes[id].evicted = false;
+    m_meshes[id].sourcePath.clear();
 
     // Ownership moves into the deleter, so the buffers outlive this call by
     // however long the device says a submitted command buffer might still name
@@ -416,6 +434,11 @@ bool MeshRegistry::Replace(uint32_t id, const MeshData& data) {
     // they described.
     m_meshes[id].sections = std::move(fresh.sections);
     m_meshes[id].sectionTextureGeneration = 0;
+    // Geometry the caller made has no file to come back from, so it is not let go (HU13).
+    if (m_meshes[id].evicted) --m_evictedCount;
+    m_meshes[id].evicted = false;
+    m_meshes[id].sourcePath.clear();
+    m_meshes[id].lastUse = ResourceLedger::NextUseStamp();
 
     m_deviceRef.DeferDestroy(
         [vb = std::shared_ptr<VulkanBuffer>(std::move(oldVertex)),
@@ -428,6 +451,88 @@ bool MeshRegistry::Replace(uint32_t id, const MeshData& data) {
     // a cache keyed on the id alone cannot see. Its BOUNDS may have changed
     // too, and those are copied onto the renderable by SyncResources.
     ++m_generation;
+    return true;
+}
+
+void MeshRegistry::ReportResources(std::vector<ResourceEntry>& out) const {
+    for (uint32_t id = 0; id < m_meshes.size(); ++id) {
+        const GpuMesh& mesh = m_meshes[id];
+        if (!mesh.vertexBuffer || !mesh.indexBuffer) continue;
+        ResourceEntry entry;
+        entry.kind = ResourceKind::Mesh;
+        entry.key = mesh.key;
+        entry.path = mesh.sourcePath;
+        entry.id = id;
+        entry.bytes = mesh.vertexBuffer->GetAllocationBytes() + mesh.indexBuffer->GetAllocationBytes();
+        entry.lastUse = mesh.lastUse;
+        entry.evictable = !mesh.sourcePath.empty() && id != m_cubeMesh;
+        // The pictures its surfaces are drawn with, once resolved: they are not let go while it is resident.
+        if (mesh.sectionTextureGeneration != 0) {
+            for (const MeshSection& section : mesh.sections) {
+                entry.holdsTextures.insert(entry.holdsTextures.end(), {section.albedoTextureID, section.normalTextureID, section.ormTextureID});
+            }
+        }
+        out.push_back(std::move(entry));
+    }
+}
+
+bool MeshRegistry::EvictResource(const ResourceEntry& entry) {
+    if (entry.id >= m_meshes.size() || entry.id == m_cubeMesh) return false;
+    GpuMesh& mesh = m_meshes[entry.id];
+    if (!mesh.vertexBuffer || mesh.sourcePath.empty() || mesh.key != entry.key) return false;
+    m_deviceRef.DeferDestroy([vb = std::shared_ptr<VulkanBuffer>(std::move(mesh.vertexBuffer)),
+                              ib = std::shared_ptr<VulkanBuffer>(std::move(mesh.indexBuffer))]() mutable {
+        vb.reset();
+        ib.reset();
+    });
+    // Nothing to draw until it is back; the bounds and the material stay, which is what components were given.
+    mesh.indexCount = 0;
+    mesh.sections.clear();
+    mesh.sectionTextureGeneration = 0;
+    mesh.evicted = true;
+    ++m_evictedCount;
+    ++m_evictions;
+    return true;
+}
+
+void MeshRegistry::TouchResource(const ResourceEntry& entry) {
+    if (entry.id < m_meshes.size()) m_meshes[entry.id].lastUse = ResourceLedger::NextUseStamp();
+}
+
+bool MeshRegistry::IsEvicted(uint32_t id) const { return id < m_meshes.size() && m_meshes[id].evicted; }
+
+bool MeshRegistry::Restore(uint32_t id) {
+    if (id >= m_meshes.size()) return false;
+    if (!m_meshes[id].evicted) return m_meshes[id].vertexBuffer != nullptr;
+
+    const std::string key = m_meshes[id].key;
+    const std::string path = m_meshes[id].sourcePath;
+    MeshData data;
+    MeshMaterial material;
+    std::vector<MeshSection> sections;
+    if (!loadGeometry(key, "", path, data, material, sections)) {
+        SUPERSONIC_LOG_ERROR("MeshRegistry") << "'" << path << "' was unloaded by a trim and cannot be read again; the cube stands in." << std::endl;
+        m_meshes[id].evicted = false;
+        m_meshes[id].sourcePath.clear();
+        --m_evictedCount;
+        if (const auto it = m_lookup.find(key); it != m_lookup.end() && it->second == id) m_lookup.erase(it);
+        ++m_generation;   // what resolved to this id is wrong now, as after a reload
+        return false;
+    }
+
+    GpuMesh fresh = createGpuMesh(data, m_meshes[id].residency);
+    GpuMesh& mesh = m_meshes[id];
+    mesh.vertexBuffer = std::move(fresh.vertexBuffer);
+    mesh.indexBuffer = std::move(fresh.indexBuffer);
+    mesh.indexCount = fresh.indexCount;
+    mesh.boundsMin = fresh.boundsMin;
+    mesh.boundsMax = fresh.boundsMax;
+    mesh.sections = sections.empty() ? std::move(fresh.sections) : std::move(sections);
+    mesh.sectionTextureGeneration = 0;
+    mesh.material = material;
+    mesh.evicted = false;
+    mesh.lastUse = ResourceLedger::NextUseStamp();
+    --m_evictedCount;
     return true;
 }
 

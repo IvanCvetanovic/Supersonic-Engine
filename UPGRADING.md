@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Unused textures and meshes can be unloaded, when a game asks (HU13)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Nothing changes unless a game asks.
+Changed:    `TextureRegistry`, `MeshRegistry` and `UIImageStore` are `ResourceSource`s. A texture or model read from a file that is evicted keeps its id (and a texture its size, a mesh its bounds and material) and is read back on its next use: `Acquire`, `AcquireMaterialSet` naming it, or `RenderSystem::SyncResources` for a renderable holding it. No registry generation moves. `GpuMesh` has new members (`sourcePath`, `key`, `evicted`, `lastUse`); an evicted mesh has no buffers, no sections and `indexCount` 0 until it is back. `VulkanImage` and `VulkanBuffer` have `GetAllocationBytes()`, `TextureRegistry` `ImageOf()`.
+Affects:    A game that draws a registry mesh id itself and trims: an evicted mesh draws nothing until something acquires it again. A game that does not trim: nothing, byte for byte.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_device` on lavapipe (VMA's allocated bytes fall by exactly what the registries report; a picture read back is byte for byte). No game suite run.
+
 ### Unused clips can be unloaded, when a game asks (HU13)    the commit that carries this entry, 26 December 2026
 Level:      Compile (additive). Nothing changes unless a game asks.
 Changed:    `AudioEngine` is a `ResourceSource` (`core/ResourceLedger.hpp`): it reports the whole clips it holds (bytes, when last used, whether evictable) and can let go of one that was read from a file and that no voice plays. The simulation keeps the clip's length (`AudioClipInfo`), and the next play reads it whole again, never streamed in its place. A clip a game made (`AddClip`) is never evicted. `AudioMixer::DropFinishedVoicesReading` is new.

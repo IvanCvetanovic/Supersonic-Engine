@@ -2455,7 +2455,11 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // handle always arrives at a later generation than any signature that saw
     // it before. Costs one re-record of every pass per texture reload.
     const uint64_t textureGeneration = m_textureRegistry->Generation();
+    // And what a trim has let go (HU13): it gives a set back with no generation moving, and a recycled handle must not read as the same picture.
+    const uint64_t evictions = m_textureRegistry->Evictions() + m_meshRegistry->Evictions();
     shadowSeed = RenderSystem::MixSignature(shadowSeed, &textureGeneration, sizeof(textureGeneration));
+    // Only once one has: a run that never trims keeps the signatures it always had.
+    if (evictions != 0) shadowSeed = RenderSystem::MixSignature(shadowSeed, &evictions, sizeof(evictions));
 
     vk::CommandBufferBeginInfo beginInfo{};
     cmd.begin(beginInfo);

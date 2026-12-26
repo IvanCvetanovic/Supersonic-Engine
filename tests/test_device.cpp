@@ -33,6 +33,7 @@
 #include "core/JobSystem.hpp"
 #include "core/Profiler.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/ResourceLedger.hpp"
 #include "core/SceneManager.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/TransformSystem.hpp"
@@ -2411,6 +2412,141 @@ static void testASkinCrowdFitsTheBudgetAndDrawsPastTheFirstThousandMatrices(Devi
     }
 }
 
+// HU13. A trim lets go of the pictures and models nothing names and reads each again, under the same id, on its next use. The oracle for the memory is
+// VMA's own count of what is allocated, which the registries' figures must account for to the byte; for "the same picture" it is the image read back.
+static void testUnusedTexturesAndMeshesAreLetGoAndComeBackUnderTheSameIds(DeviceFixture& f) {
+    const fs::path folder = scratchRoot() / "ledger";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    const std::string kept = (folder / "kept.png").generic_string();
+    const std::string freed = (folder / "freed.png").generic_string();
+    const std::string model = (folder / "free.obj").generic_string();
+    writeSolidPng(kept, 32, 32, 40);
+    writeSolidPng(freed, 64, 64, 200);
+    writeTextFile(model, "v 0 0 0\nv 1 0 0\nv 0 2 0\nf 1 2 3\n");
+
+    const auto allocated = [&f] {
+        f.device->GetDevice().waitIdle();
+        f.device->FlushDeferredDestroys();
+        VmaTotalStatistics statistics{};
+        vmaCalculateStatistics(f.device->GetAllocator(), &statistics);
+        return static_cast<uint64_t>(statistics.total.statistics.allocationBytes);
+    };
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+        const uint32_t keptID = textures.Acquire(kept, true, textures.GetCheckerTexture());
+        const uint32_t freedID = textures.Acquire(freed, true, textures.GetCheckerTexture());
+        const uint32_t meshID = meshes.Acquire("", model);
+        const uint32_t white = textures.GetWhiteTexture();
+        CHECK(textures.AcquireMaterialSet(freedID, white, white, white, white));
+        CHECK(textures.AcquireMaterialSet(keptID, white, white, white, white));
+        CHECK_EQ(textures.MaterialSetsInPool(), size_t{2});
+        const auto original = readBack(f, textures.ImageOf(freedID) ? textures.ImageOf(freedID)->GetImage() : vk::Image{}, 64, 64, 0);
+        const glm::vec3 boundsMax = meshes.Get(meshID)->boundsMax;
+        const uint64_t textureGeneration = textures.Generation();
+        const uint64_t meshGeneration = meshes.Generation();
+
+        ResourceSource* const sources[] = {&textures, &meshes};
+        ResourceReferences references;
+        references.textureIds[keptID] = 1;
+        std::vector<ResourceEntry> entries = ResourceLedger::Collect(sources, references);
+        uint64_t freedBytes = 0, meshBytes = 0;
+        for (const ResourceEntry& entry : entries) {
+            if (entry.kind == ResourceKind::Texture && entry.id == freedID) freedBytes = entry.bytes;
+            if (entry.kind == ResourceKind::Mesh && entry.id == meshID) meshBytes = entry.bytes;
+            if (entry.kind == ResourceKind::Texture && entry.id == white) CHECK(!entry.evictable);
+            if (entry.kind == ResourceKind::Mesh && entry.id == meshes.GetCubeMesh()) CHECK(!entry.evictable);
+        }
+        CHECK(freedBytes >= 64u * 64u * 4u);   // its whole chain, as VMA allocated it
+        CHECK(meshBytes > 0);
+
+        const uint64_t before = allocated();
+        const TrimResult trimmed = ResourceLedger::Trim(sources, references, ResourceBudget::UnloadUnused());
+        CHECK_EQ(trimmed.evicted.size(), size_t{2});
+        CHECK_EQ(trimmed.gpuBytesFreed, freedBytes + meshBytes);
+        CHECK_EQ(before - allocated(), trimmed.gpuBytesFreed);
+        CHECK(textures.IsEvicted(freedID));
+        CHECK(!textures.IsEvicted(keptID));   // the control: what is named stays
+        CHECK_EQ(textures.MaterialSetsInPool(), size_t{1});   // the set naming the freed picture went back to the pool
+        CHECK(meshes.IsEvicted(meshID));
+        CHECK(meshes.Get(meshID) && meshes.Get(meshID)->indexCount == 0);
+        CHECK(meshes.Get(meshID)->boundsMax == boundsMax);   // what culling and picking read stays
+        uint32_t width = 0, height = 0;
+        CHECK(textures.PixelSize(freedID, width, height) && width == 64 && height == 64);   // and what a nine-slice is cut against
+        CHECK_EQ(textures.Generation(), textureGeneration);   // no id stopped meaning what it meant
+        CHECK_EQ(meshes.Generation(), meshGeneration);
+        CHECK_EQ(textures.Evictions(), uint64_t{1});
+        CHECK_EQ(meshes.Evictions(), uint64_t{1});
+
+        // Asked for again, each comes back under its id, byte for byte.
+        CHECK_EQ(textures.Acquire(freed, true, textures.GetCheckerTexture()), freedID);
+        CHECK(!textures.IsEvicted(freedID));
+        const auto again = readBack(f, textures.ImageOf(freedID) ? textures.ImageOf(freedID)->GetImage() : vk::Image{}, 64, 64, 0);
+        CHECK(again == original && again.size() == 64u * 64u * 4u);
+        CHECK_EQ(meshes.Acquire("", model), meshID);
+        CHECK(meshes.Get(meshID)->indexCount == 3);
+        CHECK_EQ(allocated(), before);
+
+        // A material set asked for an evicted picture reads it back first: a game may draw with an id no component holds.
+        ResourceLedger::Trim(sources, references, ResourceBudget::UnloadUnused());
+        CHECK(textures.IsEvicted(freedID));
+        CHECK(textures.AcquireMaterialSet(freedID, white, white, white, white));
+        CHECK(!textures.IsEvicted(freedID));
+
+        // A renderable resolved before the trim keeps its ids (they were set by hand: nothing resolves them again), and the sync puts the pictures back under
+        // them before the frame is recorded. One switched off waits, and one nothing holds stays out.
+        entt::registry registry;
+        const entt::entity drawn = registry.create();
+        registry.emplace<RenderableComponent>(drawn);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        const uint32_t otherID = textures.Acquire(kept, false, textures.GetCheckerTexture());
+        registry.get<RenderableComponent>(drawn).albedoTextureID = freedID;
+        registry.get<RenderableComponent>(drawn).meshID = meshID;
+        ResourceLedger::Trim(sources, ResourceReferences{}, ResourceBudget::UnloadUnused());
+        CHECK(textures.IsEvicted(freedID) && textures.IsEvicted(otherID) && meshes.IsEvicted(meshID));
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK(!textures.IsEvicted(freedID));
+        CHECK(!meshes.IsEvicted(meshID));
+        CHECK(textures.IsEvicted(otherID));
+        CHECK_EQ(registry.get<RenderableComponent>(drawn).albedoTextureID, freedID);
+        CHECK_EQ(registry.get<RenderableComponent>(drawn).meshID, meshID);
+
+        // Replaced pixels have no file to come back from, so they are not let go.
+        const std::array<uint8_t, 4> pixel{1, 2, 3, 255};
+        CHECK(textures.ReplaceRGBA(freedID, pixel.data(), 1, 1, true));
+        ResourceLedger::Trim(sources, ResourceReferences{}, ResourceBudget::UnloadUnused());
+        CHECK(!textures.IsEvicted(freedID));
+
+        // A file invalidated while its picture is out: the holder of the old id draws the slot's neutral, not an exception.
+        const uint32_t reloaded = textures.Acquire(kept, true, textures.GetCheckerTexture());
+        CHECK_EQ(reloaded, keptID);
+        ResourceLedger::Trim(sources, ResourceReferences{}, ResourceBudget::UnloadUnused());
+        CHECK(textures.IsEvicted(keptID));
+        CHECK(textures.Invalidate(kept));
+        CHECK(!textures.IsEvicted(keptID));
+        CHECK(textures.AcquireMaterialSet(keptID, white, white, white, white));
+        // And a file gone while its picture was out: the next ask is the caller's fallback, as for any missing file, and the old id draws the neutral.
+        const uint32_t fresh = textures.Acquire(kept, true, textures.GetCheckerTexture());
+        CHECK(fresh != keptID);
+        ResourceLedger::Trim(sources, ResourceReferences{}, ResourceBudget::UnloadUnused());
+        ResourceLedger::Trim(sources, ResourceReferences{}, ResourceBudget::UnloadUnused());
+        fs::remove(kept, ec);
+        fs::remove(model, ec);
+        CHECK_EQ(textures.Acquire(kept, true, textures.GetCheckerTexture()), textures.GetCheckerTexture());
+        CHECK(textures.AcquireMaterialSet(fresh, white, white, white, white));
+        CHECK(!textures.IsEvicted(fresh));
+        CHECK(meshes.IsEvicted(meshID));
+        CHECK_EQ(meshes.Acquire("", model), meshes.GetCubeMesh());
+        CHECK(!meshes.IsEvicted(meshID));
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
 int main() {
     // The device, or the end of the process with the right verdict (a skip, a failure, a setting that did not
     // take effect, validation required and not loaded): tests/DeviceFixture.hpp, StartDeviceSuite.
@@ -2446,6 +2582,7 @@ int main() {
     testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(*fixture);
     testALevelOfDetailIsResolvedAndBothGathersDrawTheMeshForTheDistance(*fixture);
     testASkinCrowdFitsTheBudgetAndDrawsPastTheFirstThousandMatrices(*fixture);
+    testUnusedTexturesAndMeshesAreLetGoAndComeBackUnderTheSameIds(*fixture);
 
     // Everything above ran under whatever validation layers the build asked for
     // (SUPERSONIC_ENABLE_VALIDATION), whose callback only COUNTS errors - it is the
@@ -2473,5 +2610,6 @@ int main() {
     // the layers or the scene set, so the floor is 232.
     // S21 A2's case of the environment loaded in the background adds 70 checks, five of them of the sky's colour, which the compact scene set does not make, so
     // the floor rises by 65.
-    return ::test::summary("test_device", 306);
+    // HU13's case of the registries letting go and reading back adds fifty, none of which depends on the layers or the scene set, so the floor rises to 356.
+    return ::test::summary("test_device", 356);
 }

@@ -6,6 +6,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/ResourceLedger.hpp"
+
 #include "core/GltfLoader.hpp"   // Submesh, for BuildSections
 #include "core/MeshData.hpp"
 #include "renderer/VulkanBuffer.hpp"
@@ -96,6 +98,13 @@ struct GpuMesh {
     // Chosen at the mesh's first Upload and kept by every Replace, so a mesh a
     // game asked to keep off the staged path never drifts back onto it.
     MeshResidency residency{MeshResidency::DeviceLocal};
+
+    // HU13, the registry's own: the model file it was read from ("" for a primitive, a game's own geometry or a replaced mesh, which are never let go), the
+    // key it is cached under, whether its buffers have been let go (the id, the bounds and the material stay), and when it was last read or named.
+    std::string sourcePath;
+    std::string key;
+    bool evicted{false};
+    uint64_t lastUse{0};
 };
 
 // Owns every mesh the scene can draw, keyed by the MeshComponent description.
@@ -103,7 +112,7 @@ struct GpuMesh {
 // RenderSystem previously bound one hardcoded cube and issued the same draw for
 // every entity, so MeshComponent was data nothing consumed and "Create Sphere"
 // produced a cube. Meshes are uploaded once on first use and cached.
-class MeshRegistry {
+class MeshRegistry : public ResourceSource {
 public:
     static constexpr uint32_t kInvalidMesh = 0xFFFFFFFFu;
 
@@ -200,6 +209,19 @@ public:
     // blast radius for something that happens when a file is saved.
     uint64_t Generation() const { return m_generation; }
 
+    // ---- What is resident (HU13, core/ResourceLedger.hpp) ----
+    // One entry a mesh with buffers; only one read from a model file (Acquire with a path) is evictable, never the cube, a primitive, or what a game uploaded or
+    // replaced. Evicting frees the buffers and keeps the id, the bounds and the material: the next use (Acquire, or the sync of a renderable or a level of detail
+    // holding it) reads the file into the same id. No generation moves.
+    void ReportResources(std::vector<ResourceEntry>& out) const override;
+    bool EvictResource(const ResourceEntry& entry) override;
+    void TouchResource(const ResourceEntry& entry) override;
+    bool IsEvicted(uint32_t id) const;
+    size_t EvictedCount() const { return m_evictedCount; }
+    uint64_t Evictions() const { return m_evictions; }
+    // Reads an evicted mesh back into its id. False for a file that can no longer be read.
+    bool Restore(uint32_t id);
+
     uint32_t GetCubeMesh() const { return m_cubeMesh; }
     size_t Size() const { return m_meshes.size(); }
 
@@ -216,6 +238,9 @@ private:
     // dead slot in the vector per call and one section describing the OLD
     // index count on the mesh it had just replaced.
     GpuMesh createGpuMesh(const MeshData& data, MeshResidency residency);
+    // What a mesh key's geometry is: the model file's (merged, with its surfaces and first material) or a primitive's. False, said in the log, when there is none.
+    bool loadGeometry(const std::string& key, const std::string& primitiveType, const std::string& filePath, MeshData& data, MeshMaterial& material,
+                      std::vector<MeshSection>& sections);
 
     VulkanDevice& m_deviceRef;
     vk::CommandPool m_commandPool;
@@ -224,6 +249,8 @@ private:
     std::unordered_map<std::string, uint32_t> m_lookup;
     uint64_t m_generation{1};
     uint32_t m_cubeMesh{kInvalidMesh};
+    size_t m_evictedCount{0};
+    uint64_t m_evictions{0};
 };
 
 } // namespace Supersonic

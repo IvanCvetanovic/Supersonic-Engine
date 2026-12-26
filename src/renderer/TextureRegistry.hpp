@@ -11,6 +11,7 @@
 #include <vulkan/vulkan.hpp>
 
 #include "core/AssetDatabase.hpp"
+#include "core/ResourceLedger.hpp"
 #include "renderer/MaterialSetLedger.hpp"
 #include "renderer/VulkanDevice.hpp"
 #include "renderer/VulkanImage.hpp"
@@ -24,7 +25,7 @@ namespace Supersonic {
 // The engine previously had exactly one texture: a 64x64 checkerboard generated
 // in C++ inside the renderer. MaterialComponent carried albedoTexturePath and
 // normalTexturePath that nothing read, and stb_image sat vendored and unused.
-class TextureRegistry {
+class TextureRegistry : public ResourceSource {
 public:
     static constexpr uint32_t kInvalidTexture = 0xFFFFFFFFu;
 
@@ -217,6 +218,22 @@ public:
 
     size_t Size() const { return m_textures.size(); }
 
+    // ---- What is resident (HU13, core/ResourceLedger.hpp) ----
+    // One entry a picture that takes memory, the built-ins and what a game uploaded among them; only one read from a file (Acquire) is evictable. Evicting gives
+    // its memory and its material sets back and keeps the id and the size: the next use (Acquire of its path, a material set naming it, the sync of a renderable
+    // holding it) reads the file into the same id. No generation moves; Evictions() counts, for what caches a set's handle.
+    void ReportResources(std::vector<ResourceEntry>& out) const override;
+    bool EvictResource(const ResourceEntry& entry) override;
+    void TouchResource(const ResourceEntry& entry) override;
+    bool IsEvicted(uint32_t id) const;
+    size_t EvictedCount() const { return m_evictedCount; }
+    uint64_t Evictions() const { return m_evictions; }
+    // Reads an evicted picture back into its id. True when the id holds an image afterwards; false for a file that can no longer be read, whose id then draws
+    // the neutral of whatever slot it is asked for in.
+    bool Restore(uint32_t id);
+    // The image behind an id, for a test or a tool that reads it back; null for none, an evicted one too.
+    const VulkanImage* ImageOf(uint32_t id) const;
+
     // The pixel size of a texture, for the code that has to turn a size in
     // texture pixels into one in the world (a nine-slice: NineSliceSystem). False,
     // and the outputs untouched, for an id that names nothing: past the table, or
@@ -246,7 +263,28 @@ private:
         std::unique_ptr<VulkanImage> image;
         uint32_t width{0};
         uint32_t height{0};
+        // HU13. The lookup key it was uploaded under; the file it was read from ("" for what a game or the engine made, which is never let go); when it was
+        // last read or named; and where it is: let go with its file to read again (evicted), or let go with nothing to read it from any more (gone).
+        std::string key;
+        std::string path;
+        bool srgb{true};
+        bool evicted{false};
+        bool gone{false};
+        uint64_t lastUse{0};
     };
+
+    // A file's pixels and how its .meta asks for them to be uploaded.
+    struct FilePixels;
+    enum class Read { Done, Unready, Failed };
+    // Reads `path` for an upload: the prefetch cache's decode or the file, checked against the device and fixed as its .meta asks. Unready only for a
+    // prewarm with nothing decoded ahead (or a picture the device cannot hold, which its consumer's own ask reports).
+    Read readFile(const std::string& path, const std::string& key, bool prewarm, FilePixels& out);
+    // The image of one texture: created, uploaded, mipped, left in shader-read.
+    std::unique_ptr<VulkanImage> createImage(const std::string& key, const uint8_t* pixels, uint32_t width, uint32_t height, bool srgb, vk::Filter filter,
+                                             vk::SamplerAddressMode addressMode, bool mipmaps);
+    bool restore(uint32_t id, bool prewarm);
+    // An evicted picture whose file cannot give it back, or whose path was invalidated while it was out: nothing reads it into this id again.
+    void markGone(uint32_t id);
 
     // The pool and what it has handed out, SHARED so that a free queued on the
     // device can outlive this registry. The renderer destroys the registry -
@@ -306,6 +344,8 @@ private:
     uint32_t m_flatNormalTexture{kInvalidTexture};
     uint32_t m_neutralOrmTexture{kInvalidTexture};
     uint32_t m_blackTexture{kInvalidTexture};
+    size_t m_evictedCount{0};
+    uint64_t m_evictions{0};
 };
 
 } // namespace Supersonic

@@ -44,6 +44,35 @@ uint64_t HandleKey(Handle handle) {
     return HandleToU64(handle);
 }
 
+// What the active entities of a registry hold of what a trim let go (HU13): the mesh and the maps of each renderable, the meshes of its levels of detail, and
+// the maps the decals were read with. Nothing is written to a component: the registries put each back into the id it had.
+void restoreHeld(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures) {
+    const bool anyInactive = Activation::Any(registry);
+    const auto mesh = [&](uint32_t id) {
+        if (meshes.IsEvicted(id)) meshes.Restore(id);
+    };
+    const auto texture = [&](uint32_t id) {
+        if (textures.IsEvicted(id)) textures.Restore(id);
+    };
+    for (auto [entity, renderable] : registry.view<RenderableComponent>().each()) {
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        mesh(renderable.meshID);
+        for (const uint32_t id : {renderable.albedoTextureID, renderable.normalTextureID, renderable.ormTextureID, renderable.overlayTextureID,
+                                  renderable.glossTextureID}) {
+            texture(id);
+        }
+    }
+    for (auto [entity, lod] : registry.view<LodStateComponent>().each()) {
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        for (const LodStateComponent::Level& level : lod.levels) mesh(level.meshID);
+    }
+    if (DecalPool* decals = DecalPool::Find(registry); decals != nullptr && decals->Live() > 0) {
+        for (const DecalLook& look : decals->Looks()) {
+            for (const uint32_t id : {look.albedoTextureID, look.normalTextureID, look.ormTextureID, look.overlayTextureID, look.glossTextureID}) texture(id);
+        }
+    }
+}
+
 // Every SURFACE of a mesh, its textures resolved once per mesh (see the call in SyncResources).
 void resolveSectionTextures(MeshRegistry& meshes, TextureRegistry& textures, uint32_t meshID, uint64_t textureGeneration,
                             bool decodeColour) {
@@ -805,6 +834,10 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
     // HeightfieldCollider, written onto its renderable here, and the loop below must neither resolve nor overwrite it. A Replace bumps the generation, so
     // it is before the sampling too.
     HeightmapTerrainSystem::Sync(registry, meshes);
+
+    // What a trim let go (HU13) that something here still holds is read back first, under the same ids: a component whose signature has not moved is not
+    // resolved again, and these uploads belong before the frame is recorded like every other in this function.
+    if (meshes.EvictedCount() > 0 || textures.EvictedCount() > 0) restoreHeld(registry, meshes, textures);
 
     const uint64_t meshGeneration = meshes.Generation();
     const uint64_t textureGeneration = textures.Generation();
