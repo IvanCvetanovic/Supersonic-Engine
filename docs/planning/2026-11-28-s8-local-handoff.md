@@ -180,7 +180,7 @@ Open it. **A person judges:** there is a thin stream of orange sparks rising fro
 
 There is no reference picture to compare against: the cloud's lavapipe renders are not kept (only their md5s, in the table above and in the ledger, which lavapipe alone reproduces). For the
 "before", check out `81c3c7c` (the S7 tip) in a second tree, build it, and run the same command with `--screenshot ...\mainscene_before.png`. Make both pictures of a comparison with engines that
-treat materials alike: an engine with `tools/verify-capture-scene.sh` no longer restyles them half way through a captured run and the S7 and S8 tips (`f02a89f`) do. The two pictures should differ in about 270
+treat materials alike: an engine with `tools/verify-capture-scene.sh` no longer restyles them half way through a captured run, and the S7 and S8 tips do, so make the "after" of this comparison at the S8 tip (`f02a89f`). The two pictures should differ in about 270
 pixels inside a box of about 34 x 97 around the emitter (the cloud's 755 x 389 render) and nowhere else, and the "before" is the old generator's fountain. If both look wrong to the eye, or
 differ outside the emitter's box, that is the finding.
 
