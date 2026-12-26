@@ -531,6 +531,44 @@ static void testTheSolidPartBeatsTheTriggerPart() {
     CHECK(left != nullptr && left->size() == 1 && left->front().phase == ContactTracker::Phase::Exit && !left->front().isTrigger);
 }
 
+// One event a pair and tick, so a pair has ONE Enter: a body whose sensor part reaches the wall first has its Enter then, as a trigger, and the solid part's touch arrives
+// later as a Stay that is no longer a trigger. A second Enter would leave a game counting two arrivals and one departure.
+static void testASolidTouchAfterATriggerOneIsAStay() {
+    entt::registry registry;
+    settings(registry, glm::vec3(0.0f));
+    const entt::entity wall = staticBox(registry, glm::vec3(6.0f, 0.0f, 0.0f), glm::vec3(1.0f, 4.0f, 4.0f));
+    ColliderPart sensor = spherePart(glm::vec3(0.0f), 3.0f);
+    sensor.isTrigger = true;
+    const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f), compoundOf({boxPart(glm::vec3(0.0f)), sensor}));
+    registry.get<RigidBodyComponent>(e).velocity = glm::vec3(5.0f, 0.0f, 0.0f);
+
+    ContactTracker tracker;
+    int enters = 0;
+    bool enterWasTrigger = false;
+    int solidStays = 0;
+    float solidImpulse = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        std::vector<PhysicsSystem::Contact> contacts;
+        std::vector<PhysicsSystem::Contact> approaching;
+        PhysicsSystem::Update(registry, kStep, &contacts, &approaching);
+        tracker.Update(contacts, approaching);
+        const std::vector<ContactTracker::Event>* events = tracker.For(e);
+        if (events == nullptr) continue;
+        CHECK(events->size() == 1 && events->front().other == wall);
+        const ContactTracker::Event& event = events->front();
+        if (event.phase == ContactTracker::Phase::Enter) {
+            ++enters;
+            enterWasTrigger = event.isTrigger;
+        } else if (event.phase == ContactTracker::Phase::Stay && !event.isTrigger) {
+            if (solidStays++ == 0) solidImpulse = event.impulse;
+        }
+    }
+    CHECK_EQ(enters, 1);
+    CHECK_MSG(enterWasTrigger, "the sensor got there first, or this proves nothing");
+    CHECK(solidStays > 0);
+    CHECK_MSG(solidImpulse > 0.0f, "and the first solid one carries the push: " + std::to_string(solidImpulse));
+}
+
 // Two balls, part 0 on the left and part 1 on the right, on a body that does not move.
 static entt::entity dumbbell(entt::registry& registry, const ColliderPart& left, const ColliderPart& right) {
     const entt::entity e = registry.create();
@@ -948,6 +986,7 @@ static void runTests() {
     testAContactTurnsTheWholeBodyAboutItsCentreOfMass();
     testAContactNamesThePart();
     testTheSolidPartBeatsTheTriggerPart();
+    testASolidTouchAfterATriggerOneIsAStay();
     testQueriesSeeTheParts();
     testTheFiltersApplyPerPart();
     testAMoverIsItsFirstSolidPart();
