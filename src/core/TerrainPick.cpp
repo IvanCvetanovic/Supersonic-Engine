@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "core/Activation.hpp"
+#include "core/CanonicalOrder.hpp"
 #include "core/Components.hpp"
 #include "core/Heightfield.hpp"
 #include "core/HeightfieldCache.hpp"
@@ -56,12 +57,12 @@ Placed place(const entt::registry& registry, entt::entity entity, const Transfor
     return placed;
 }
 
-// Every terrain a pick can see, in the registry's order. The filter and the other rules are asked BEFORE the grid is fetched.
+// Every terrain a pick can see, in the registry's order, or by stable id under PhysicsSettings::canonicalOrder (card HS18). The filter and the other rules are asked BEFORE the grid is fetched.
 template <typename Visit>
 void forEachTerrain(entt::registry& registry, const QueryFilter& filter, Visit&& visit) {
     const bool anyInactive = Activation::Any(registry);
     HeightfieldCache& cache = HeightfieldCache::For(registry);
-    for (const entt::entity entity : registry.view<HeightfieldColliderComponent>()) {
+    for (const entt::entity entity : CanonicalOrder::Walk(registry, registry.view<HeightfieldColliderComponent>(), CanonicalOrder::Physics(registry))) {
         // The solver and the queries take such an entity as the box, capsule or sphere it also has.
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent>(entity)) continue;
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;

@@ -142,6 +142,12 @@ public:
     void SetSortedExits(bool sorted) { m_sortedExits = sorted; }
     bool SortedExits() const { return m_sortedExits; }
 
+    // Whether Exit events come out in the order their pairs were first seen the tick before (card HS18), which is the order the contacts came in: the
+    // broad phase's sweep along x with the gather order breaking a tie, and the gather order is by stable id when PhysicsSettings::canonicalOrder is on, which
+    // the driver applies with this. So it does not depend on history, and it is not id order. It wins over SetSortedExits (that order is the handles', which are
+    // history). A configuration, like SetSortedExits: kept by Clear().
+    void SetCanonicalExits(bool canonical) { m_canonicalExits = canonical; }
+
     const std::vector<Event>* For(entt::entity entity) const;
     size_t CountFor(entt::entity entity) const;
 
@@ -200,6 +206,10 @@ private:
     std::vector<PairKey> m_resumeOrder;
 
     bool m_sortedExits{false};
+    bool m_canonicalExits{false};
+    // Last tick's pairs in the order they were first seen: what SetCanonicalExits walks, and what a checkpoint of such a tracker carries. Kept whatever the
+    // switches say, so that turning one on finds it.
+    std::vector<PairKey> m_previousOrder;
     float m_tickSeconds{0.0f};   // 0: not told, which is the 32-tick window
 };
 

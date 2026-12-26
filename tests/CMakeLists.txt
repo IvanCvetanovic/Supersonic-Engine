@@ -987,3 +987,8 @@ set_tests_properties(test_assetio PROPERTIES SKIP_RETURN_CODE 77)
 # HU12: every loader reads the same content out of a pack as out of loose files. It runs in the repository root, whose assets and fixtures it copies.
 add_engine_test(test_packedassets)
 set_tests_properties(test_packedassets PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+add_engine_test(test_orderindependence)
+
+# HS2: the grid over collider bounds and the query index on it, against the walk over every collider.
+add_engine_test(test_queryindex)

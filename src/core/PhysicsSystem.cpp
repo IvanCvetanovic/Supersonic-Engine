@@ -5,6 +5,7 @@
 #include "core/CompoundCollider.hpp"
 #include "core/Heightfield.hpp"
 #include "core/CollisionHull.hpp"
+#include "core/CanonicalOrder.hpp"
 #include "core/ConvexHullCache.hpp"
 #include "core/HeightfieldCache.hpp"
 #include "core/MeshColliderCache.hpp"
@@ -460,6 +461,23 @@ void advanceRotation(TransformComponent& transform, const RigidBodyComponent& ri
     }
 }
 
+// ---- A ragdoll bone resting in the level (HP8) --------------------------------
+//
+// Contacts push a penetrating body out by translation, and the joint position pass, which runs after them, pulls it back by translation. A ragdoll's soft
+// swing limit (RagdollSystem.cpp) goes on turning a limb that is past its cone, and a limb it has turned into the floor cannot turn back out: the contact
+// lifts it and the joint returns it, every step, so it lies inside the floor for good. With RagdollSettings::keepLimbsOutOfLevel the joint pass does not
+// pull such a bone back into the level. The level is the floor only: a surface that faces up against gravity (kFloorCos). A wall is left alone, because handing
+// its pull to the other end of the joint pushes a figure in a narrow place across into the other wall, and its joints come apart.
+
+// Level geometry: nothing the solver can move, a static collider or a kinematic body. A sleeping dynamic body is not level.
+bool isLevelGeometry(const Body& body) { return body.rigid == nullptr || body.rigid->isKinematic; }
+
+// How far past its swing cone a joint must be for the rule to apply, radians: about a degree, so a limb that only sags against its spring is left as it was.
+constexpr float kRestingConeSlop = 0.02f;
+
+// How nearly a surface must face up for the rule to take it for a floor: the cosine between its way out and up, about 45 degrees.
+constexpr float kFloorCos = 0.7f;
+
 } // namespace
 
 void PhysicsSystem::SweepAndPrune(std::vector<Proxy>& proxies,
@@ -814,6 +832,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     static const PhysicsSettings kDefaults;
     const PhysicsSettings* stored = registry.ctx().find<PhysicsSettings>();
     const PhysicsSettings& settings = stored ? *stored : kDefaults;
+    // Every pass below whose order reaches a result walks its view through this (card HS18): the view's own order, or stable ids when the scene asks.
+    const auto walk = [&](auto view) { return CanonicalOrder::Walk(registry, std::move(view), settings.canonicalOrder); };
 
     // The solver's tuning numbers, made safe to use ONCE for the step and read only through this copy (52 bytes, never an allocation): the
     // settings come from a scene file, from game code that assigns a whole PhysicsSettings every tick and from the Inspector, which edits the
@@ -867,7 +887,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                    glm::dot(rigid->angularVelocity, rigid->angularVelocity) >= sleepAngularSquared;
         };
 
-        for (auto entity : registry.view<JointComponent>()) {
+        for (auto entity : walk(registry.view<JointComponent>())) {
             const auto& joint = registry.get<JointComponent>(entity);
             if (!joint.enabled) continue;
             if (jointIsOff(entity, joint)) continue;
@@ -1305,19 +1325,19 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         proxies.push_back(proxy);
     };
 
-    for (auto entity : registry.view<BoxColliderComponent>()) {
+    for (auto entity : walk(registry.view<BoxColliderComponent>())) {
         const auto& box = registry.get<BoxColliderComponent>(entity);
         collect(entity, Shape::Box, box.size * 0.5f, box.isTrigger,
                 box.center, box.layer, box.collidesWith);
     }
-    for (auto entity : registry.view<CapsuleColliderComponent>()) {
+    for (auto entity : walk(registry.view<CapsuleColliderComponent>())) {
         if (registry.all_of<BoxColliderComponent>(entity)) continue;
         const auto& capsule = registry.get<CapsuleColliderComponent>(entity);
         collect(entity, Shape::Capsule,
                 glm::vec3(capsule.radius, capsule.height * 0.5f, capsule.radius),
                 capsule.isTrigger, capsule.center, capsule.layer, capsule.collidesWith);
     }
-    for (auto entity : registry.view<SphereColliderComponent>()) {
+    for (auto entity : walk(registry.view<SphereColliderComponent>())) {
         // An entity carrying more than one collider would otherwise be added
         // twice and then collide with itself. Box wins, then capsule, then
         // sphere, then heightfield - one order, stated once, and the queries
@@ -1332,7 +1352,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // not a number on the component: everything else here is described by an
     // extent somebody typed, and a hull is described by the mesh.
     ConvexHullCache::For(registry).Trim();
-    for (auto entity : registry.view<ConvexHullColliderComponent>()) {
+    for (auto entity : walk(registry.view<ConvexHullColliderComponent>())) {
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent,
                             SphereColliderComponent, HeightfieldColliderComponent>(entity)) {
             continue;
@@ -1418,7 +1438,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // and the bodies below keep pointers into them for the rest of the step.
     HeightfieldCache::For(registry).Trim();
 
-    for (auto entity : registry.view<HeightfieldColliderComponent>()) {
+    for (auto entity : walk(registry.view<HeightfieldColliderComponent>())) {
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent,
                             SphereColliderComponent>(entity)) continue;
         if (inactive(entity)) continue;
@@ -1494,7 +1514,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // is that and not a grid. The frame is the heightfield's and so is the scale rule (the largest axis, one number, so that a cell stays a unit square), but the
     // bounds are the grid's own: the world box of the uniform-scale frame the narrowphase works in, which is also what the queries use, so that a non-uniformly scaled
     // map is where it collides and the broadphase does not lose a pair at one edge.
-    for (auto entity : registry.view<TilemapColliderComponent>()) {
+    for (auto entity : walk(registry.view<TilemapColliderComponent>())) {
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
                             HeightfieldColliderComponent>(entity)) continue;
         if (inactive(entity)) continue;
@@ -1568,7 +1588,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         MeshColliderCache& cache = MeshColliderCache::For(registry);
         meshStats = &cache.lastStep;
         cache.Trim();
-        for (auto entity : meshes) {
+        for (auto entity : walk(meshes)) {
             if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
                                 HeightfieldColliderComponent, TilemapColliderComponent>(entity)) continue;
             if (inactive(entity)) continue;
@@ -1627,7 +1647,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     }
 
     // COMPOUNDS (HP12), LAST, so that no other body's place in the list moves: one body per part, all sharing the entity's rigid body, mass and inertia.
-    for (auto entity : registry.view<CompoundColliderComponent>()) {
+    for (auto entity : walk(registry.view<CompoundColliderComponent>())) {
         if (!CompoundCollider::Active(registry, entity) || inactive(entity)) continue;
         auto* transform = registry.try_get<TransformComponent>(entity);
         if (!transform) continue;
@@ -1900,6 +1920,15 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
 
     // One collector for every mesh pair of the step.
     MeshCollision::Collector meshContacts;
+
+    // HP8: each ragdoll bone resting in level geometry this step, with the way out of it, in pair order. Read by the joint position pass below. Empty unless a
+    // game asked for it (RagdollSettings::keepLimbsOutOfLevel).
+    const RagdollSettings* ragdollSettings = registry.ctx().find<RagdollSettings>();
+    const bool keepLimbsOut = ragdollSettings != nullptr && ragdollSettings->keepLimbsOutOfLevel;
+    std::vector<std::pair<std::size_t, glm::vec3>> rests;
+    const float pullLength = glm::length(settings.gravity);
+    const glm::vec3 up = pullLength > 0.0f ? settings.gravity * (-1.0f / pullLength) : glm::vec3(0.0f, 1.0f, 0.0f);
+    const auto floorLike = [&up](const glm::vec3& out) { return glm::dot(out, up) > kFloorCos; };
 
     for (const auto& [pi, pj] : pairs) {
         Body& a = bodies[proxies[pi].index];
@@ -2575,6 +2604,11 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             moveParts(b, shiftB);
         }
 
+        if (keepLimbsOut && !speculative && penetration > solver.slop) {
+            if (isLevelGeometry(b) && floorLike(-normal) && registry.all_of<RagdollBoneComponent>(a.entity)) rests.emplace_back(proxies[pi].index, -normal);
+            if (isLevelGeometry(a) && floorLike(normal) && registry.all_of<RagdollBoneComponent>(b.entity)) rests.emplace_back(proxies[pj].index, normal);
+        }
+
         auto* rigidA = a.rigid;
         auto* rigidB = b.rigid;
 
@@ -2741,6 +2775,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
 
         Joints::Body state;
         bool usable{false};
+        std::size_t index{std::numeric_limits<std::size_t>::max()};  // into `bodies`, when the step gathered one
 
         // A dynamic compound (HP12) has its centre of mass away from the transform origin: the joint solver's position is the centre of mass, the anchors are still
         // authored from the origin. Zero and unused for every other end.
@@ -2793,6 +2828,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
 
             const auto found = byEntity.find(entity);
             if (found != byEntity.end()) {
+                end.index = found->second;
                 end.state.inverseMass = bodies[found->second].inverseMass;
                 end.state.inverseInertia = bodies[found->second].inverseInertia;
                 end.state.linearFactor = bodies[found->second].linearFactor;
@@ -2820,7 +2856,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             return end;
         };
 
-        for (auto entity : registry.view<JointComponent>()) {
+        for (auto entity : walk(registry.view<JointComponent>())) {
             const auto& authored = registry.get<JointComponent>(entity);
             if (!authored.enabled) continue;
             // A joint with an end that is switched off is ignored, as one whose partner was destroyed is: a body that
@@ -2997,9 +3033,10 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // sweep and the velocity sweep disagree, which is worse than either order
     // on its own.
     //
-    // Stable, so joints that share a solveOrder keep the order the entity pool
-    // gave them - which is what makes every scene written before this field
-    // existed solve exactly as it did.
+    // Stable, so joints that share a solveOrder keep the order the walk above
+    // gave them: the entity pool's, which is what makes every scene written
+    // before this field existed solve exactly as it did, or stable ids when
+    // the scene asks (canonicalOrder).
     std::stable_sort(joints.begin(), joints.end(),
                      [](const JointRuntime& left, const JointRuntime& right) {
                          return left.solveOrder < right.solveOrder;
@@ -3081,6 +3118,18 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         joint.constraint.armB = spunB * joint.constraint.armB;
     };
 
+    // HP8 (see isLevelGeometry above): takes the part of `shift` that would pull a bone back into the level it rests in out of it, and gives it to the other
+    // end where that can move, so the joint closes from that side instead.
+    const auto keepOut = [&rests](const JointEnd& end, glm::vec3& shift, const JointEnd& other, glm::vec3& otherShift) {
+        for (const auto& [body, out] : rests) {
+            if (body != end.index) continue;
+            const float into = glm::dot(shift, out);
+            if (into >= 0.0f) continue;
+            shift = (shift - out * into) * end.state.linearFactor;
+            if (other.transform && other.state.inverseMass > 0.0f) otherShift -= out * into * other.state.linearFactor;
+        }
+    };
+
     if (!joints.empty()) {
         for (int pass = 0; pass < solver.jointIterations; ++pass) {
             for (JointRuntime& joint : joints) {
@@ -3145,6 +3194,10 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                 if (!Joints::SolvePosition(joint.constraint, joint.a.state, joint.b.state,
                                            joint.stiffness, shiftA, shiftB)) {
                     continue;
+                }
+                if (cone && !rests.empty() && Joints::SwingOvershoot(joint.constraint) > kRestingConeSlop) {
+                    keepOut(joint.a, shiftA, joint.b, shiftB);
+                    keepOut(joint.b, shiftB, joint.a, shiftA);
                 }
 
                 // Velocity is world space; position is relative to the parent.

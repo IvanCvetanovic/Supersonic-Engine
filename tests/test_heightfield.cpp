@@ -649,6 +649,36 @@ void testAShallowRayCannotStepOverARidge() {
     CHECK_MSG(normal.x < -0.9f, "and it faces back the way the ray came");
 }
 
+// A ray straight up or down stays over one cell, so the march has nowhere to go. It used to go round for ever when its range was infinite or not a number and it
+// missed: nothing ever compared as past the end. PhysicsSystem hands such a range on - a caller's "no limit", or a collider with a NaN centre narrowing the
+// approximate search - and the suite's TIMEOUT is what this test fails by.
+void testAVerticalRayWithNoEndReturns() {
+    const Heightfield field = flatField(8, 8, 1.5f);
+    const float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    float distance = 0.0f;
+    glm::vec3 normal(0.0f);
+
+    for (const float range : {inf, nan}) {
+        // Above it looking up, and far below it looking down: misses.
+        CHECK(!field.Raycast(glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), range, distance, normal));
+        CHECK(!field.Raycast(glm::vec3(0.0f, -5.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), range, distance, normal));
+        // A direction that is not a number, and no direction at all, move over the grid no more than a vertical one.
+        CHECK(!field.Raycast(glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(0.0f, nan, 0.0f), range, distance, normal));
+        CHECK(!field.Raycast(glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(0.0f), range, distance, normal));
+        // An origin that is not a number: the axis the march asks for first is the one that never moves.
+        CHECK(!field.Raycast(glm::vec3(nan, 5.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), range, distance, normal));
+        CHECK(!field.RaycastExact(glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), range, distance, normal));
+        CHECK(!field.RaycastExact(glm::vec3(0.0f, -5.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), range, distance, normal));
+    }
+
+    // And what an unbounded ray does meet, it still meets.
+    CHECK(field.Raycast(glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), inf, distance, normal));
+    CHECK_NEAR(distance, 3.5f);
+    CHECK(field.RaycastExact(glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), inf, distance, normal));
+    CHECK_NEAR(distance, 3.5f);
+}
+
 // --- the triangle query the contact model is built on ---------------------
 
 void testClosestPointOnTriangle() {
@@ -993,6 +1023,7 @@ void runTests() {
 
     testARayFindsTheSurfaceBelowIt();
     testAShallowRayCannotStepOverARidge();
+    testAVerticalRayWithNoEndReturns();
 
     testClosestPointOnTriangle();
     testACubeHullOnTerrainIsTheBoxPath();
@@ -1005,5 +1036,6 @@ void runTests() {
 
 } // namespace
 
-// S25 step 1: the pinned height table, the six pinned grids and the refusal of a height that is not finite add 54 checks (168 to 222). Nothing in this suite depends on the machine, the layers or a device.
-TEST_MAIN("test_heightfield", 222)
+// S25 step 1: the pinned height table, the six pinned grids and the refusal of a height that is not finite add 54 checks (168 to 222). The vertical rays with no end add
+// 18 (240). Nothing in this suite depends on the machine, the layers or a device.
+TEST_MAIN("test_heightfield", 240)

@@ -1630,7 +1630,7 @@ The script ABI does not reach a rig; there is no dead zone, look-ahead or framin
 
 ### 5f. More than one camera view: the main camera, overlays and render layers (HP2)
 
-`core/CameraViews.hpp`. The **main** camera is `FindPrimaryCamera`'s (`core/EcsUtils.hpp`): among active, enabled primaries the one of highest `CameraComponent::priority`, and of equal priorities the first the view walks, as before; with no primary, the first active, enabled camera whose clear mode is `Colour`, then the first at all. Every other active, enabled camera whose clear mode is not `Colour` is an **overlay**, at most four, the highest priorities (ties by stable id), drawn lowest first. A camera whose clear mode is `Colour` and is not the main one draws nothing, which is what every camera of an existing scene is.
+`core/CameraViews.hpp`. The **main** camera is `FindPrimaryCamera`'s (`core/EcsUtils.hpp`): among active, enabled primaries the one of highest `CameraComponent::priority`, and of equal priorities the first the view walks, as before (the lowest stable id with `PhysicsSettings::canonicalOrder`, 7x, which decides the two fallbacks too); with no primary, the first active, enabled camera whose clear mode is `Colour`, then the first at all. Every other active, enabled camera whose clear mode is not `Colour` is an **overlay**, at most four, the highest priorities (ties by stable id), drawn lowest first. A camera whose clear mode is `Colour` and is not the main one draws nothing, which is what every camera of an existing scene is.
 
 An overlay looks from the main camera's pose and aspect through its own lens (projection, field of view, near, far) and draws the renderables whose `RenderableComponent::renderLayers` shares a bit with its `renderLayerMask` (bit 0 and every bit by default; a particle system and a beam count as bit 0; a decal, 8q, is on the layers of what it lies on, and on bit 0 when it lies on nothing drawn). `DepthOnly` clears the depth first, so a view-model is never cut off by the world and keeps a near plane and a field of view of its own; `None` does not clear it, so it is tested against the world's depth. The colour is never cleared.
 
@@ -3745,8 +3745,9 @@ terrain fuzzes of 40000 scenes per seed).** None is a defect that was left: each
 - *Start-overlap holes are the solver's* (above): 12 of 279 for a capsule inside a box, 4 of 267 inside a hull piece, 1 of 247 for a box inside a capsule; none in the other nine pairs.
 
 Every query walks every collider in the registry, in the solver's gather order.
-There is no acceleration structure, so a script that raycasts once per entity
-per tick walks every collider in the scene once per entity per tick. What a
+These queries have no acceleration structure, so a script that raycasts once per entity
+per tick walks every collider in the scene once per entity per tick (a game that asks many
+queries of one state can build the query index, 7y). What a
 walk no longer does is place every collider again: the memo above, and the
 ignore, trigger, layer and mover-mask filters run before the placement too.
 Measured on three hundred spheres and two hundred and fifty queries a tick, the
@@ -3758,7 +3759,7 @@ collider: `physics_bench`'s scene B (three hundred resting spheres, two hundred 
 and fifty overlaps a step, same machine, interleaved) takes 2.9 to 4.2 ms a step on
 the base commit and 4.3 to 6.1 on the exact queries (two interleaved sets, a shared
 box), from 6.9 to 9.0 without that pass, with every checksum equal. An exact answer costs more than the old one and
-this is how much. A persistent broadphase is a separate piece of work.
+this is how much. Many queries over a world that is standing still have the query index (7y); a persistent broadphase is not built (7m).
 
 **Queries are reads, and not thread-safe.** They change no component, no
 transform and nothing the state hash covers, and a query used inside a tick
@@ -3813,7 +3814,9 @@ Listed rather than hidden, in the same spirit as the rest of this document.
   whether or not anything moved. Sleeping removes the integrate-and-solve for a
   settled body but deliberately not the sweep, so the cost of the broadphase is
   still proportional to every collider in the scene rather than to the part of it
-  that is awake.
+  that is awake. It was measured again for HS2 (2,000 static colliders, 300 bodies, 270 asleep): the sweep is 35 percent of a step of 0.6 ms on a
+  map and 17 percent on a side view, and re-sorting, which is all a persistent sweep could save, is 13 percent, so it was not built. What that world
+  did pay for dearly was its queries, and those have an index a caller builds (7y).
 - **No warm starting between steps.** The eight solver passes accumulate an
   impulse per contact *within* a step, which is what lets a stack settle, but the
   constraint list is rebuilt from scratch every step and the accumulated impulses
@@ -4433,6 +4436,49 @@ them), the Debug Draw view outlines each, navigation stamps each part as the sin
 
 **Not built.** Script ABI calls and part numbers in scripts, viewport handles for the parts (the Collider tool shows a compound and edits none of it), a `CharacterController` with a compound (it needs one
 collider), hull parts, a mass or a density per part, and a friction or restitution per part (the entity's material speaks for all).
+
+### 7x. One order for the walks a tick makes (HS18)
+
+A view walks its pool from the back, and a destroy moves the last element into the hole (EnTT's swap and pop). So the order the entities were made in, what was destroyed and made again, and the order a slot load
+remade them in all decide what `for (entity : view)` sees first. Most passes of a tick do not care, or already order what they walk by id; the ones below did, so the same ids and state could compute different
+ticks. Two switches in `PhysicsSettings`, both off, both written to a scene's `"Physics"` block and folded into the state hash only when on, make those passes walk ascending by `EntityIds::Before`
+(`core/CanonicalOrder.hpp`, one `Walk` that is the view's own iterators when off and a sorted copy of them when on). With both off no order changes: every pinned value, checksum and recording is what it was.
+
+- **`canonicalOrder`**: the solver's gather (one walk a collider kind, the kinds in the order they always were), the joint list (so joints of one `solveOrder` solve by id) and the joint waking pass; the eight walks of
+  the queries and `TerrainPick`'s (kind by kind and by id within a kind: a tie goes to the first kind gathered, a box before a capsule, sphere, hull, terrain, tile map, mesh or compound, and then to the lowest id of that kind, and a list comes out the same way; a `TerrainPick` tie is between terrains, so to the lowest id); the contact **Exits**, which come in the order their contacts came the tick before (the broad phase's sweep along x, by id only where two bounds start at one x, and so not by id), whatever
+  `sortedContactExits` says (it sorts by handle, which is history too), destroyed partners included; what a full sprite event list drops (the highest ids); and a tie between cameras in `FindPrimaryCamera` (of one priority, or with none primary), which the camera rigs and a script's camera calls act on in the tick (the lowest id).
+- **`canonicalScriptOrder`**: the order scripts run in, so which script draws first from a shared stream, reserves the next spawn's id or writes a velocity does not depend on the pool.
+
+Ordered by id whatever the switches say: projectiles, ragdolls, root motion, hit boxes, camera rigs, the character controller's ties, orders, nav agents, formations, AI agents, vision, the spatial grid, lookups by name
+and group, and the sprite event list itself. Not ordered, because no tick reads it back: particles, the effects world, decals, audio and the consumers of the animation event lists. UI hit testing among elements of one
+layer and z stays in view order, which is the order they are drawn in.
+
+**What a game does.** A layer or script that walks a view and then spends a budget, draws from a shared stream, takes "the first" or writes what another entity reads orders the walk itself, with `EntityIds::Before`. The
+switches mint no ids: a world wants one on every entity (a scene saved with ids, or `EntityIds::Attach` before it is built), and an entity without one is ordered by its slot number, which is history. Turning a switch on
+changes what a scene computes, so it is a re-recording of a baseline that holds it.
+
+### 7y. Many queries over a world that is standing still: the query index (HS2)
+
+A query of 7l looks at every collider. In a world of 2,300 of them a ray costs about 125 µs and 200 rays and 50 overlaps cost 31 ms, against a step of 0.6 ms
+(`broadphase_bench`, the cloud box). `PhysicsQueryIndex` (`src/core/PhysicsQueryIndex.hpp`) is for that: `Build(registry)` files every collider's bounds in a grid,
+and it has the queries of 7l as members, `Raycast`, `RaycastAll`, the four overlaps, `ShapeCast`, `ShapeCastAll` and `IsGrounded`. On the same world the build takes
+0.26 ms and the same rays and overlaps 0.17 ms, so it pays for itself at about three queries.
+
+**The answers are the walk's: element for element, in the same order, to the same bits.** It is not a second query layer. The walk was split into one emitter a
+collider kind and the query bodies were written over a source of emitted shapes; the walk and the index are the two sources. The index's grid only leaves out
+colliders a body would have rejected: each box it is asked with is at least as large as the test it stands in for (the ray's slab, the probe's box, a cast's swept box
+grown by the tolerance of the largest coordinate filed). Terrain is asked by every query, because its bounds are no superset of its surface, and the legacy
+`approximateShapes` queries ask about every collider, because the old shapes are not held by these boxes. `test_queryindex` compares the two on 1,400 random worlds
+of every collider kind, byte for byte, the cast hooks' call sequence included.
+
+**It is a snapshot, and only a caller's.** Between `Build` and the last query nothing may change a collider or where it is: no transform, collider, parent,
+activation or canonical-order change, no step, nothing added or removed. What is destroyed or loses its collider after `Build` is left out and is never a crash;
+nothing else is noticed. So the use is once after the step and before a tick's queries. `PhysicsSystem`'s own queries do not use one, no engine system builds one,
+a script has no call for it (no ABI block), and it is in no state hash and no save.
+
+The grid (`core/BoundsGrid.hpp`) is two-dimensional, on the two axes along which the colliders are most spread (X and Z for a map, X and Y for a side view), with
+about one box a cell. A box a long way off, one over more than 64 cells and one with no finite or ordered corners are kept in lists that every query it can concern
+reads. A ray is walked column by column.
 
 ### 8. Concurrency
 

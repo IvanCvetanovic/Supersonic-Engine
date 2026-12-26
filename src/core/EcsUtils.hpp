@@ -3,6 +3,7 @@
 #include <entt/entt.hpp>
 
 #include "core/Activation.hpp"
+#include "core/CanonicalOrder.hpp"
 #include "core/Components.hpp"
 
 namespace Supersonic {
@@ -34,15 +35,18 @@ entt::entity FirstActiveEntityOf(const entt::registry& registry, View&& view) {
 // whose clear mode is Colour and then to the first camera at all, so a scene authored before the flags existed still renders. The other cameras that draw over it are
 // core/CameraViews.hpp's.
 //
+// "The first the view walks" (of equal priorities, and of the two fallbacks) is the pool's history, and the camera rigs and a script's camera calls act on the answer in
+// the tick: with PhysicsSettings::canonicalOrder (HS18) the walk is by stable id, so the lowest id wins.
+//
 // ENABLED and ACTIVE cameras only: a camera that is switched off, or hangs under an entity that is, is not the scene's camera, and a
 // scene whose only camera is off renders as a scene with no camera does (the callers fall back to the editor camera).
 inline entt::entity FindPrimaryCamera(const entt::registry& registry) {
-    entt::entity best = entt::null;    // the primary camera clearing colour of the highest priority; of equal ones, the first the view walks
+    entt::entity best = entt::null;    // the primary camera clearing colour of the highest priority; of equal ones, the first walked
     entt::entity over = entt::null;    // else the primary camera of the highest priority that draws over (DepthOnly or None)
     entt::entity plain = entt::null;   // else the first camera whose clear mode is Colour, so an overlay is not looked through while another can be
     entt::entity any = entt::null;     // else the first camera at all
     const bool anyInactive = Activation::Any(registry);
-    for (auto entity : registry.view<const CameraComponent>()) {
+    for (auto entity : CanonicalOrder::Walk(registry, registry.view<const CameraComponent>(), CanonicalOrder::Physics(registry))) {
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         const CameraComponent& camera = registry.get<CameraComponent>(entity);
         if (!camera.enabled || !camera.targetTexture.empty()) continue;   // HP3: a camera with a target draws into a picture, never the screen

@@ -133,7 +133,12 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
         record(b, a, glm::vec3(0.0f), wasTrigger, Phase::Exit, glm::vec3(0.0f), 0.0f, 0.0f, kDefaultSurface, kNoPart, kNoPart);
     };
 
-    if (m_sortedExits) {
+    if (m_canonicalExits) {
+        // The order the pairs were first seen in, which is the contacts' (see SetCanonicalExits).
+        for (const PairKey key : m_previousOrder) {
+            if (!m_current.count(key)) reportExit(key);
+        }
+    } else if (m_sortedExits) {
         // Ascending pair order, which is the same on every C++ library. The set
         // iterates in an order its implementation chose - libstdc++, libc++ and
         // MSVC all differ - and a script reads events by index, so the default
@@ -161,6 +166,8 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
     m_resumeOrder.clear();
 
     m_previous = m_current;
+    m_previousOrder.clear();
+    for (const Merged& pair : merged) m_previousOrder.push_back(pair.key);
     m_previousTriggers = std::move(currentTriggers);
 
     // (e) What the next tick remembers. A pair that was on the approaching list this tick and did not touch in it is remembered at the larger of what it is closing at
@@ -218,6 +225,7 @@ void ContactTracker::Clear() {
     m_previousTriggers.clear();
     m_pending.clear();
     m_resumeOrder.clear();
+    m_previousOrder.clear();
 }
 
 ContactTracker::SavedState ContactTracker::Save() const {
@@ -226,6 +234,7 @@ ContactTracker::SavedState ContactTracker::Save() const {
     std::sort(state.events.begin(), state.events.end(),
               [](const SavedState::Entry& a, const SavedState::Entry& b) { return entt::to_integral(a.self) < entt::to_integral(b.self); });
     if (!m_resumeOrder.empty()) state.previous = m_resumeOrder;
+    else if (m_canonicalExits) state.previous = m_previousOrder;
     else state.previous.assign(m_previous.begin(), m_previous.end());
     state.previousTriggers.assign(m_previousTriggers.begin(), m_previousTriggers.end());
     std::sort(state.previousTriggers.begin(), state.previousTriggers.end());
@@ -251,6 +260,7 @@ void ContactTracker::Restore(const SavedState& state) {
     m_previousTriggers.insert(state.previousTriggers.begin(), state.previousTriggers.end());
     for (const SavedState::Pending& pending : state.pending) m_pending[pending.pair] = Approach{pending.speed, pending.silentTicks};
     m_resumeOrder = state.previous;
+    m_previousOrder = state.previous;
 }
 
 } // namespace Supersonic

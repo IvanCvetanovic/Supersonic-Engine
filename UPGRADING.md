@@ -92,6 +92,46 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A switch that keeps a ragdoll's limb out of the floor, off (HP8)    the commit that carries this entry, 26 December 2026
+Level:      Compile (only additions)
+Changed:    New `RagdollSettings::keepLimbsOutOfLevel` (registry context), false. A ragdoll's soft swing limit can turn a limb into the floor, where its joint pulls it back after every contact correction, so it can rest several centimetres inside the floor. With the switch on, a bone that is in a static or kinematic collider by more than the solver's slop, on a surface that faces up against gravity (within about 45 degrees: a floor, not a wall), on a joint past its swing cone by more than about a degree, is not pulled back into it by that joint: the other end takes the share. It does not act on walls, the world ground plane, other dynamic bodies, or joints inside their cone.
+Affects:    No game until it sets it: a world without the switch simulates bit for bit as before, ragdolls and authored joints alike.
+To do:      Nothing. To use it: `registry.ctx().emplace<RagdollSettings>().keepLimbsOutOfLevel = true` before the first tick, in every run of a game that uses it: no save or recording carries it. The state hash folds it only when on (`physics.ragdollKeepsLimbsOut`), so a replay or a peer that differs in it diverges at its first checkpoint.
+Fallout:    with the switch on, the paths of ragdolls on floors differ, and so do their hashes and recordings. A limb's joint can also open wider for a moment than without it, mostly in a narrow place (0.6 m between two walls, 72 pushes: the worst anchor gap of the run 0.15 m without the switch and 0.20 m with it, runs ending with a joint over 5 cm apart 14 and 21) and on a kinematic lift.
+Migrator:   none.
+Switch:     off by default.
+Verified:   not run against a game (no game sources here); `test_statebreakdown` (the term, named), `test_ragdoll` (72 pushes of the test figure: 14 left a body more than 2 cm in the floor without it and 3 with it, 9.3 cm against 2.4 cm at most; the rule by itself against five controls), and every pin unchanged.
+
+### A query index for many queries over a still world (HS2)    the commit that carries this entry, 26 December 2026
+Level:      Compile (only additions)
+Changed:    New `PhysicsQueryIndex` (`core/PhysicsQueryIndex.hpp`) and `BoundsGrid` (`core/BoundsGrid.hpp`). `Build(registry)` files the colliders; its queries answer as `PhysicsSystem`'s filtered ones do, element for element and to the same bits, and much faster over many colliders (about 80 times for 200 rays and 50 overlaps over 2,300, the build included). `PhysicsSystem`'s own queries are unchanged and use no index.
+Affects:    No game until it builds one.
+To do:      Nothing. To use it: `Build` after the step, query, and `Build` again once anything has moved (`ARCHITECTURE.md` 7y).
+Fallout:    none.
+Migrator:   none.
+Switch:     do not use it.
+Verified:   not run against a game (no game sources here); `test_queryindex` (1,400 random worlds compared with the walk byte for byte), the query suites, and `physics_bench`'s four checksums unchanged.
+
+### A terrain ray straight up or down with no range returns (found by HS2)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour
+Changed:    `Heightfield::Raycast` and `RaycastExact` could loop for ever: a ray that does not move across the grid (straight up or down, no direction, a direction that is not a number) with a range that is infinite or not a number, and that misses the cell it is over. The march now ends at an axis that does not move. `PhysicsSystem`'s ray queries and `IsGrounded` against terrain go through `Raycast`, so a call with no range limit, or a legacy (`approximateShapes`) call beside a collider with a NaN centre, could hang the game.
+Affects:    A game that hit it hung. Every call that returned before returns the same answer.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game (no game sources here); `test_heightfield` (the new case times out without the fix).
+
+### Two switches for order independence, off (HS18)    the commit that carries this entry, 26 December 2026
+Level:      Data (only for a scene that turns one on)
+Changed:    `PhysicsSettings` has `canonicalOrder` and `canonicalScriptOrder`, both false. A scene's `"Physics"` block writes `"CanonicalOrder": true` and `"CanonicalScriptOrder": true` only when on, and the state hash folds them in its `physics.switches` byte (bits 4 and 8) only when on. With `canonicalOrder` on, the solver gathers the bodies of each collider kind by stable id (`EntityIds::Before`), and solves joints of one `solveOrder` and wakes jointed sleepers in id order. The physics queries walk the same way: kind by kind (boxes, capsules, spheres, hulls, terrain, tile maps, meshes, compounds) and by stable id within a kind, so a tie goes to the first kind and then the lowest id, and lists come out in that order, not by id across kinds; a `TerrainPick` tie between two terrains at one distance goes to the lowest id. Contact Exit events come in the order their contacts came the tick before (the broad phase's sweep along x, by id only where two bounds start at one x), whatever `sortedContactExits` says: the order does not depend on history, and it is not id order. A full sprite event list drops the highest ids. Cameras that tie for the primary one (of equal priority, or the fallbacks when none is primary) go to the lowest id, so the camera a rig with no camera of its own drives does not depend on creation order. With `canonicalScriptOrder` on, scripts run by stable id (a plugin sees nothing new).
+Affects:    No game until it sets one. A scene that does not is written and hashed byte for byte as before.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     both are off by default.
+Verified:   not run against a game (no game sources here); `test_serialize`, `test_statebreakdown`, `test_orderindependence`.
+
 ### A game that mounts its own assets gets a folder to write to (HU12)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (only with a source mounted) and Compile (a new enumerator, `AssetRootSource::MountedSources`, and a defaulted parameter of `ChooseAssetRoot`).
 Changed:    When no folder holds `assets/shaders` and a mounted source does (a game that mounts its own assets in its `SupersonicMain`, not through the manifest's `Pack`), `AnchorAssetRoot` now moves the working directory to the program's folder, on Android to the app's private storage, instead of leaving it and warning that the first shader will not open. `AssetIO::FolderSource` keeps its root as an absolute path, so one made with a relative path is still that folder after the move.

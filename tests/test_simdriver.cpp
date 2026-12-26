@@ -6344,7 +6344,8 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     CHECK_MSG(simulate.find("kFixedPhysicsStep") == std::string::npos, "and the driver does not divide by the constant any more: the default rate is the settings' own (S32)");
     has(simulate,
         "if (tickPlan.updateContacts) { const auto* physics = m_p.registry.ctx().find<PhysicsSettings>(); "
-        "m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits); m_p.contactTracker.SetTickSeconds(gameTick); "
+        "m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits); "
+        "m_p.contactTracker.SetCanonicalExits(physics != nullptr && physics->canonicalOrder); m_p.contactTracker.SetTickSeconds(gameTick); "
         "m_p.contactTracker.Update(m_contacts, m_approaching); } else { m_p.contactTracker.HoldTick(); }",
         "the tracker is fed the tick's contacts, under the scene's choice of exit order and told the tick's length (its approach memory is a time), when the tick ran the engine's physics, and told it is held when not (X53, X54, X55, review)");
     CHECK_MSG(simulate.find("m_options") == std::string::npos && simulate.find("m_registry") == std::string::npos && simulate.find("m_pacer") == std::string::npos,

@@ -1,6 +1,7 @@
 #include "core/SpriteEvents.hpp"
 
 #include "core/Activation.hpp"
+#include "core/CanonicalOrder.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 
@@ -90,7 +91,8 @@ void Collect(entt::registry& registry, float fixedDelta) {
         }
         events->sprite.push_back(std::move(event));
     };
-    for (const entt::entity entity : view) {
+    // Which entities a FULL list refuses is decided by the order of this walk: the view's own, or stable ids under PhysicsSettings::canonicalOrder (card HS18).
+    for (const entt::entity entity : CanonicalOrder::Walk(registry, view, CanonicalOrder::Physics(registry))) {
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         const SpriteEventsComponent& track = view.get<SpriteEventsComponent>(entity);
         Advance(view.get<SpriteAnimationComponent>(entity), fixedDelta, step);
@@ -119,7 +121,7 @@ void Collect(entt::registry& registry, float fixedDelta) {
     // The walk above is in the view's order, which is a property of how components were added and removed and not of the world: a script that acts on the n'th event would
     // act on another one in a world that holds the same entities made in another order (a scene read from a file is not the live registry it was saved from). So the list is put
     // in the entities' own order, EntityIds::Before (S2's tie-break: by stable id, an id before none, then by handle), and a stable sort keeps one entity's events in the order they
-    // fired. Only the order of what is listed is made independent of the walk: when the list is FULL, which entries were refused is still the walk's (`dropped` counts them).
+    // fired. It orders what is listed: when the list is FULL, which entries were refused is the walk's (`dropped` counts them), and only canonicalOrder makes the walk independent of history.
     if (events->sprite.size() > 1) {
         std::stable_sort(events->sprite.begin(), events->sprite.end(),
                          [&registry](const AnimationEvent& a, const AnimationEvent& b) { return EntityIds::Before(registry, a.entity, b.entity); });

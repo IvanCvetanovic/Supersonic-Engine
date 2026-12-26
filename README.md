@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-150%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-152%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -667,7 +667,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-150 suites, each a plain executable with no test framework behind it —
+152 suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -884,6 +884,8 @@ verified by a screenshot of geometry it never touched.
 | `test_accessibility` | Accessibility (HU10, `core/Accessibility.hpp`): the settings default to what the engine did and are held in range; text scale grows the letters of every HUD caption and label, and what a stack and `MeasureText` say, while boxes keep their size; reduce-motion takes the shake, bob and kick out of the drawn and picking cameras and no state; the flash limit dims light pulses; hold-to-toggle is applied before the edges are latched, recorded as switched levels and named in the replay header; captions are read from the voices that sound, drawn bottom middle through the string tables, and the files that say what is refused whole; the player settings file keeps the choices per field and Stop puts them back; the colour filter matrices a later shader will use keep white white |
 | `test_assetio` | The engine's one way to read an asset (HU12, `core/AssetIO.hpp`): logical paths, a folder as a source, mounts and their priority order, listings sorted by bytes, the filesystem behind every mount and unchanged with nothing mounted, a damaged mounted file is a failure and never a quiet fall back, reads from four threads while the mounts change; the pack file (`core/PackFile.hpp`): the same files give the same bytes, a round trip read back and mounted, every field of the header and the table said wrong is refused, every byte flipped and every length cut is refused or fails at the read and never gives wrong bytes; the pack tool (`SupersonicPack`, `core/PackTool.hpp`): create, list, verify and index, what it refuses and with which status; the file list an APK is listed by (`core/AssetIndex.hpp`) |
 | `test_packedassets` | A game's content read out of a pack (HU12): every loader (scene, prefab, material, font, model and its files, embedded textures, pictures and their `.meta`, asset database, four audio formats and a stream, heightmap, HDR, graphs, cues, surfaces, ragdolls, captions, data assets, font and string tables, input map) answers the same out of a pack as out of loose files, and not out of an empty folder; a prefetch worker decodes out of a pack |
+| `test_orderindependence` | Order independence of the simulation (HS18): one world built in other orders, with half its entities destroyed and made again under their ids, must compute the same ticks. With `"CanonicalOrder"` and `"CanonicalScriptOrder"` on every history agrees, also from a Gameplay slot and across a Runtime checkpoint, and each walk the switches order has a case that names the id that comes first. With no switch the histories diverge (the control that the harness can see; the game services, which walk by id, do not, and are held by a one-step nudge instead), and the natural history holds the digests the engine computed before the switches existed (every tick's state hash, the queries, the contact events) |
+| `test_queryindex` | The query index (HS2): the grid over collider bounds against a brute force over its boxes on 900 random worlds (huge, flat, far, NaN and infinite boxes, grazing and near-parallel rays), and every `PhysicsQueryIndex` query against `PhysicsSystem`'s on 1,400 random worlds of every collider kind, element for element, floats by their bytes, the cast hooks' calls included |
 
 Every suite is a regression test for a bug that actually happened. The header
 comment on each one says which.

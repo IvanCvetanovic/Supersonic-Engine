@@ -1172,12 +1172,13 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         chain.u8("physics.hasGroundPlane", physics->hasGroundPlane ? 1u : 0u);
         chain.f32("physics.groundPlaneY", physics->groundPlaneY);
 
-        // The two opt-in switches change what a tick computes, so a run with one
+        // The opt-in switches change what a tick computes, so a run with one
         // on is a different simulation from the same scene with it off. Folded in
-        // ONLY when on: with both off the hash is byte for byte what it was, which
+        // ONLY when on: with all off the hash is byte for byte what it was, which
         // is what every recording and kCanonical were made against.
-        if (physics->stableContactOrder || physics->sortedContactExits) {
-            chain.u8("physics.switches", static_cast<unsigned char>((physics->stableContactOrder ? 1u : 0u) | (physics->sortedContactExits ? 2u : 0u)));
+        if (physics->stableContactOrder || physics->sortedContactExits || physics->canonicalOrder || physics->canonicalScriptOrder) {
+            chain.u8("physics.switches", static_cast<unsigned char>((physics->stableContactOrder ? 1u : 0u) | (physics->sortedContactExits ? 2u : 0u) |
+                                                                   (physics->canonicalOrder ? 4u : 0u) | (physics->canonicalScriptOrder ? 8u : 0u)));
         }
 
         // The solver's tuning numbers (PhysicsSettings::solver) change what every tick computes, so a run under one value and a replay under another
@@ -1203,6 +1204,13 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
             chain.f32("physics.solver.defaultRestitution", solver.defaultRestitution);
             chain.f32("physics.solver.stepHz", solver.stepHz);
         }
+    }
+
+    // The ragdoll switch that keeps a limb out of the floor (RagdollSettings::keepLimbsOutOfLevel, HP8) is the other setting that changes what a tick computes, and a
+    // game's rather than the scene's. ONLY when on, so a game without it hashes as it did. Listed with the physics settings.
+    if (const auto* ragdoll = registry.ctx().find<const RagdollSettings>(); ragdoll != nullptr && ragdoll->keepLimbsOutOfLevel) {
+        watch.term("physics");
+        chain.u8("physics.ragdollKeepsLimbsOut", 1u);
     }
 
     // THE PER-PAIR COLLISION EXCEPTIONS (PhysicsSystem::IgnoreCollision, core/PhysicsSettings.hpp): which pairs of entities the solver was told to let pass through each

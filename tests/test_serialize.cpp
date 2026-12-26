@@ -8,6 +8,7 @@
 #include "core/Json.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/StateHash.hpp"
 #include "core/PrefabSerializer.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/AssetVersion.hpp"
@@ -39,6 +40,7 @@
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -2057,30 +2059,48 @@ static void testTheOptInPhysicsSwitchesAreWrittenOnlyWhenOn() {
     plain.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
     const std::string off = SceneSerializer::SerializeToString(plain);
     CHECK_MSG(off.find("StableContactOrder") == std::string::npos &&
-                  off.find("SortedContactExits") == std::string::npos,
-              "with both off, the scene text carries neither key");
+                  off.find("SortedContactExits") == std::string::npos &&
+                  off.find("CanonicalOrder") == std::string::npos &&
+                  off.find("CanonicalScriptOrder") == std::string::npos,
+              "with all off, the scene text carries none of the keys");
 
     entt::registry on;
     PhysicsSettings settings;
     settings.stableContactOrder = true;
     settings.sortedContactExits = true;
+    settings.canonicalOrder = true;
+    settings.canonicalScriptOrder = true;
     on.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
     const std::string text = SceneSerializer::SerializeToString(on);
     CHECK_MSG(text.find("\"StableContactOrder\": true") != std::string::npos &&
-                  text.find("\"SortedContactExits\": true") != std::string::npos,
-              "with both on, both keys are written");
+                  text.find("\"SortedContactExits\": true") != std::string::npos &&
+                  text.find("\"CanonicalOrder\": true") != std::string::npos &&
+                  text.find("\"CanonicalScriptOrder\": true") != std::string::npos,
+              "with all on, all four keys are written");
 
     entt::registry loaded;
     CHECK_MSG(SceneSerializer::DeserializeFromString(loaded, text).ok, "and the text loads");
     const auto& read = loaded.ctx().get<PhysicsSettings>();
     CHECK(read.stableContactOrder && read.sortedContactExits);
+    CHECK(read.canonicalOrder && read.canonicalScriptOrder);
 
     // A scene without the keys, loaded over one with them on, turns them OFF:
     // every world setting is assigned on a load, never inherited.
     CHECK(SceneSerializer::DeserializeFromString(loaded, off).ok);
     const auto& cleared = loaded.ctx().get<PhysicsSettings>();
-    CHECK_MSG(!cleared.stableContactOrder && !cleared.sortedContactExits,
+    CHECK_MSG(!cleared.stableContactOrder && !cleared.sortedContactExits && !cleared.canonicalOrder && !cleared.canonicalScriptOrder,
               "a scene that does not ask for the switches does not inherit them");
+
+    // Each switch has its own bit of the hash's `physics.switches` byte, so a world with one is not the world with another.
+    std::set<uint64_t> hashes{StateHash::Compute(plain)};
+    for (int which = 0; which < 4; ++which) {
+        entt::registry one;
+        PhysicsSettings only;
+        (which == 0 ? only.stableContactOrder : which == 1 ? only.sortedContactExits : which == 2 ? only.canonicalOrder : only.canonicalScriptOrder) = true;
+        one.ctx().insert_or_assign<PhysicsSettings>(std::move(only));
+        hashes.insert(StateHash::Compute(one));
+    }
+    CHECK_EQ(hashes.size(), std::size_t{5});
 }
 
 static void testAnInterpolatedEntityIsAnOptInAndNothingElseIsSaved() {

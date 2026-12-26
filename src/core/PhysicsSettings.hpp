@@ -170,6 +170,16 @@ struct PhysicsSettings {
     // libraries. A script reads events by index, so this is the same difference.
     bool sortedContactExits{false};
 
+    // OPT-IN, both off, written to a scene only when on, and in the state hash only when on (card HS18). A tick walks several of its pools in the
+    // order the pool happens to hold them, which is the order the entities and their components were made in, the holes a destroy left and the order
+    // a slot load remade them in. With these on it walks them by stable id (core/CanonicalOrder.hpp), so two worlds with the same ids and state
+    // compute the same ticks. canonicalOrder is the solver's bodies and joints, the physics queries, the order contact Exits reach a script
+    // (instead of sortedContactExits) and what a full sprite event list drops; canonicalScriptOrder is the order scripts run in. Turning either on
+    // changes what a tick computes, so it is a re-recording of a baseline, a game's choice. A game's own layers must order what they walk
+    // themselves, and an entity with no id is ordered by its slot, which is history (ARCHITECTURE.md 7x).
+    bool canonicalOrder{false};
+    bool canonicalScriptOrder{false};
+
     // PRESENTATION, not simulation (card S17, step 4): draw every dynamic body between its last two ticks instead of on them. Off by
     // default and written to a scene only when on. It gives each non-kinematic body that has no parent and no children an
     // InterpolatedTransformComponent marked `automatic` at the start of a tick, and takes those back when it is turned off. It is NOT

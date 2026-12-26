@@ -20,6 +20,7 @@
 #include "core/PhysicsSettings.hpp"
 #include "core/PlayerAim.hpp"
 #include "core/ProjectileSystem.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/RecordingSession.hpp"
 #include "core/SceneLoadInfo.hpp"
@@ -665,6 +666,10 @@ std::vector<Mutation> mutations() {
     add("physics", {"physics.hasGroundPlane"}, [physics](World& w) { physics(w).hasGroundPlane = false; });
     add("physics", {"physics.groundPlaneY"}, [physics](World& w) { physics(w).groundPlaneY += 1.0f; });
     add("physics", {"physics.switches"}, [physics](World& w) { physics(w).sortedContactExits = true; });
+    add("physics", {"physics.switches"}, [physics](World& w) { physics(w).canonicalOrder = true; });
+    add("physics", {"physics.switches"}, [physics](World& w) { physics(w).canonicalScriptOrder = true; });
+    // The ragdoll switch (HP8) changes what the solver computes, so it is part of what a tick is, though it is a game's setting and not the scene's.
+    add("physics", {"physics.ragdollKeepsLimbsOut"}, [](World& w) { w.registry.ctx().emplace<RagdollSettings>().keepLimbsOutOfLevel = true; });
     const auto solver = [&](const std::string& field, std::function<void(SolverSettings&)> change) {
         add("physics", {"physics.solver." + field}, [physics, change](World& w) { change(physics(w).solver); });
     };

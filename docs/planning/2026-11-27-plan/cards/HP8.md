@@ -87,4 +87,45 @@ Blend-to-ragdoll, a script ABI call (no minor taken), partial ragdolls, motors, 
 
 **Review fixes** (each with its test first). A Switch keeps a kept ragdoll's collision exclusions. A hand-made cone-twist joint has its twist zero where the bodies are aligned (ragdoll joints are bit for bit what they were). A rig with shared or missing joint names gets a key per joint. A character mirrored by its scale is ragdolled as its mirror image.
 
-**Known weakness** (not from the fixes; in the branch before them). The soft swing-limit spring can hold a limb against the floor's contact: in a sweep of 72 pushes of the test figure, 9 left a limb more than 2 cm inside the floor (about 8 cm at most), the same count before and after the fixes, and none with the swing limit off. The six pushes of the suite happen not to hit it. Solving the cone joints before the contacts did not help. Queue row BK.HP8.02 asks how often a real figure does it.
+**The limb in the floor** (a weakness of the first version; a switch fixes most of it). The soft swing-limit spring turns a limb that is past its cone into the floor. A contact pushes it out by translation, and the joint position pass, which runs after, pulls it straight back, so it can lie inside the floor for good. `RagdollSettings::keepLimbsOutOfLevel` (off) changes one thing: a bone in a static or kinematic collider by more than the solver's slop, on a surface that faces up against gravity (within about 45 degrees), on a joint more than about a degree past its cone, is not pulled back into that collider by that joint, and the other end takes the share.
+
+It is off because on it moves a pinned value: the yard of HS18's harness (`test_orderindependence`) has a ragdoll on a floor, and on by default its digest changed. A recording of a game with ragdolls would change the same way. Queue Section 5 asks whether it should be on.
+
+Measured on GCC 13.3 with the test figure pushed at the chest (set A: 12 ways, impulses 15, 30 and 50, with and without lift; set B: 16 ways, stronger pushes at three heights, not used to choose the rule), 30 s each:
+
+| | pushes leaving a body over 2 cm in | deepest at rest | joint gap over 5 cm at rest | still awake |
+|---|---|---|---|---|
+| set A, 72, off | 14 | 9.3 cm | 1 (6.8 cm) | 1 |
+| set A, 72, on | 3 | 2.4 cm | 0 | 0 |
+| set B, 144, off | 14 | 9.4 cm | 5 (6.6 cm) | 1 |
+| set B, 144, on | 0 | 1.9 cm | 1 (11 cm, on a figure still awake) | 3 |
+
+In set A the furthest a joint rests past its cone went from 26 to 13 degrees; in set B it stays high (40 degrees off, 36 on). In 240 piles of three figures (60 s, freezing on) the switch left as many unfrozen as before (75 against 76) and fewer with a body over 2 cm in (48 against 67).
+
+Tried and not kept: turning contacts' position correction into a rotation; a push-out velocity for ragdoll contacts; a split impulse; extra contact iterations (they made it worse, as solving the cone joints first had); applying the rule whether or not the joint is past its cone (piles froze far less often: 122 of 240 did not); blocking any deep body against any pull.
+
+**The trade in a narrow place.** The share a kept bone does not take goes to the other joint end, and where that end has nowhere to go the joint closes less well. A review measured it against walls with the first form of the rule, which acted on any level surface: with two walls 0.6 m apart, 24 pushes, the worst anchor gap of the run went from 0.15 to 0.27 m. The rule is now floor only, so a wall's pull is never handed on (`testAWallIsNoFloorForTheRule`). Measured with the alley (two static walls along the arms, 30 s a push, GCC 13.3):
+
+| gap, pushes | worst joint gap of the run | runs ending over 5 cm / 10 cm | runs with a part over 2 cm in the floor |
+|---|---|---|---|
+| 0.45 m, 24, off and on | 19 and 18 cm | 16/7 and 13/6 | 2 and 0 |
+| 0.6 m, 72, off and on | 15 and 20 cm | 14/3 and 21/4 | 15 and 0 |
+| 0.8 m, 24, off and on | 9 and 14 cm | 0/0 and 1/0 | 7 and 1 |
+| 1.0 m, 72, off and on | 14 and 15 cm | 10/1 and 5/2 | 25 and 1 |
+| open floor, 72, off and on | 8 and 13 cm | 1/0 and 0/0 | 14 and 3 |
+
+So in a narrow place a joint can still open a few centimetres wider than without the switch, and the floor gain is large. The same holds on a kinematic lift, where a review measured the worst transient gap going from 24 to 32 cm with no difference at the end. Handing the share on only while the joint is nearly closed was tried and changed little.
+
+The state hash folds it only when on; no save and no recording carries it, so a game sets it in every run, as it sets `maxBodies`.
+
+What it does not do: it does not act on a wall, a dynamic body, or the world ground plane. **On the ground plane capsules rest about 47 cm high** (a probe: the plane takes every collider but a box and a sphere for a unit box), which predates HP8's switch and is not fixed here.
+
+**Seen to fail first**: `testAHardPushDoesNotLeaveALimbInTheFloor` gave 14 pushes over 2 cm, 9.3 cm and 26 degrees before the rule, and `testABoneInTheLevelIsNotPulledBackIntoIt` failed on the static and the kinematic floor. Both keep the switched-off run as a control.
+
+**A dead character's own collider.** `Activate` does not switch it off: the invisible standing capsule goes on blocking movement, rays, thrown bodies and projectiles that meet it without hit zones. A game switches it off itself, right after `Activate`:
+
+- Remove the collider, or set `isTrigger` (queries that include triggers, and projectiles with `hitTriggers`, still see a trigger), or set both `layer` and `collidesWith` to 0.
+- `collidesWith = 0` alone is not enough: contacts and `CharacterController::Move` pass, but a ray and a projectile still meet it.
+- A character with a dynamic (not kinematic) body has nothing left to stand on and falls for ever: set `isKinematic = true` in the same call.
+- `Deactivate` works with the collider gone or changed (bones destroyed, the animator back). It puts neither the collider nor `isKinematic` back; the game does.
+- A projectile with `hitHitboxes` meets a character with hit zones through the zones alone, which follow the limp pose; rays, movement and other projectiles still meet its own collider.

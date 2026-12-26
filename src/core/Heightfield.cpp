@@ -743,12 +743,14 @@ bool Heightfield::Raycast(const glm::vec3& origin, const glm::vec3& direction, f
             return true;
         }
 
+        // An axis the ray does not move along is chosen only once the other has nowhere nearer to go, and stepping it visits this same cell again: with a range that
+        // is infinite or not a number, for ever. That is the end of the march.
         if (nextX <= nextZ) {
-            if (nextX > exit) break;
+            if (stepX == 0 || nextX > exit) break;
             cellX += stepX;
             nextX += deltaX;
         } else {
-            if (nextZ > exit) break;
+            if (stepZ == 0 || nextZ > exit) break;
             cellZ += stepZ;
             nextZ += deltaZ;
         }
@@ -826,7 +828,7 @@ bool Heightfield::RaycastExact(const glm::vec3& origin, const glm::vec3& directi
         }
 
         const int axis = next[0] <= next[1] ? 0 : 1;
-        if (next[axis] > exit) break;
+        if (step[axis] == 0 || next[axis] > exit) break;   // an axis that does not move: the same cell for ever (see Raycast)
         cell[axis] += step[axis];
         if (cell[axis] < 0 || cell[axis] >= cellCount[axis]) break;
         next[axis] = nextLine(axis);

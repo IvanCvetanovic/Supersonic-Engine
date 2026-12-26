@@ -320,6 +320,8 @@ void SimulationDriver::Simulate(const FrameInput& in) {
         if (tickPlan.updateContacts) {
             const auto* physics = m_p.registry.ctx().find<PhysicsSettings>();
             m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits);
+            // Exits by the order their pairs were seen in, the solver's, which canonicalOrder makes the stable ids' (card HS18).
+            m_p.contactTracker.SetCanonicalExits(physics != nullptr && physics->canonicalOrder);
             // The approach memory is a time, not a count of ticks (ContactTracker::kApproachMemorySeconds): a scene on a 480 Hz tick needs 240 of them.
             m_p.contactTracker.SetTickSeconds(gameTick);
             m_p.contactTracker.Update(m_contacts, m_approaching);
