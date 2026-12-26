@@ -9,12 +9,14 @@
 // For each it prints the median of several rounds of: a whole PhysicsSystem::Update; the sweep alone (PhysicsSystem::SweepAndPrune, the sort and the scan,
 // on the proxies the step gathers, rebuilt here; the control is that it finds as many pairs as the step counted); the step of the static colliders
 // alone, which is the gather and the sort and scan with nothing to solve; and the queries of a step, 200 raycasts and 50 sphere overlaps of radius 3, with what
-// a walk of the colliders that sees none of them costs. The numbers are of this machine and compiler and are read, never asserted.
+// a walk of the colliders that sees none of them costs; then the same queries through a PhysicsQueryIndex, with the time it takes to build one, and an exit status
+// of 1 when its answers differ from the walk's by one bit. The numbers are of this machine and compiler and are read, never asserted.
 //
 //     cmake -B build -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_BUILD_BENCHMARKS=ON
 //     cmake --build build --target broadphase_bench && ./build/tools/bench/broadphase_bench [--rounds 9]
 #include "core/Components.hpp"
 #include "core/FloatOrdering.hpp"
+#include "core/PhysicsQueryIndex.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/SimCounts.hpp"
@@ -261,7 +263,39 @@ QuerySet queriesOf(Layout layout) {
 
 constexpr float kRayRange = 60.0f;
 
-void report(const char* name, Layout layout, int rounds) {
+// The answers to a set of queries, as bytes: two of these are equal only when the answers are bit for bit the same, in the same order.
+template <typename T>
+void put(std::string& out, const T& value) {
+    out.append(reinterpret_cast<const char*>(&value), sizeof(T));
+}
+void put(std::string& out, const PhysicsSystem::RayHit& hit) {
+    put(out, hit.hit);
+    put(out, hit.entity);
+    put(out, hit.distance);
+    put(out, hit.point.x);
+    put(out, hit.point.y);
+    put(out, hit.point.z);
+    put(out, hit.normal.x);
+    put(out, hit.normal.y);
+    put(out, hit.normal.z);
+}
+
+template <typename Ray, typename Sphere>
+std::string answers(const QuerySet& set, Ray&& ray, Sphere&& sphere) {
+    std::string out;
+    std::vector<entt::entity> found;
+    for (size_t i = 0; i < set.origins.size(); ++i) put(out, ray(set.origins[i], set.directions[i]));
+    for (const glm::vec3& centre : set.overlaps) {
+        found.clear();
+        sphere(centre, found);
+        put(out, found.size());
+        for (const entt::entity entity : found) put(out, entity);
+    }
+    return out;
+}
+
+// False when the index answered differently from the walk.
+bool report(const char* name, Layout layout, int rounds) {
     Scene scene;
     build(scene, layout, true);
     for (int i = 0; i < 60; ++i) step(scene);
@@ -339,6 +373,34 @@ void report(const char* name, Layout layout, int rounds) {
     std::printf("  200 raycasts  %8.3f ms   %6.1f us each   (of which walking the colliders unseen %.3f)\n", rays, rays * 1000.0 / 200.0, walk);
     std::printf("  50 overlaps   %8.3f ms   %6.1f us each\n", spheres, spheres * 1000.0 / 50.0);
     std::printf("  the queries of a step are %.1f times the step itself   (%zu hits counted)\n", full > 0.0 ? (rays + spheres) / full : 0.0, hits);
+
+    // The same queries through an index built on the same state.
+    PhysicsQueryIndex index;
+    const double buildIndex = timed(rounds, 10, [&] { index.Build(scene.registry); });
+    const QueryFilter all;
+    const double indexedRays = timed(rounds, 20, [&] {
+        for (size_t i = 0; i < set.origins.size(); ++i) hits += index.Raycast(set.origins[i], set.directions[i], kRayRange, all).hit ? 1 : 0;
+    });
+    const double indexedSpheres = timed(rounds, 20, [&] {
+        for (const glm::vec3& centre : set.overlaps) {
+            found.clear();
+            index.OverlapSphere(centre, 3.0f, found, all);
+            hits += found.size();
+        }
+    });
+    const std::string walked = answers(
+        set, [&](const glm::vec3& o, const glm::vec3& d) { return PhysicsSystem::Raycast(scene.registry, o, d, kRayRange, all); },
+        [&](const glm::vec3& c, std::vector<entt::entity>& out) { PhysicsSystem::OverlapSphere(scene.registry, c, 3.0f, out, all); });
+    const std::string indexed = answers(
+        set, [&](const glm::vec3& o, const glm::vec3& d) { return index.Raycast(o, d, kRayRange, all); },
+        [&](const glm::vec3& c, std::vector<entt::entity>& out) { index.OverlapSphere(c, 3.0f, out, all); });
+    const double total = buildIndex + indexedRays + indexedSpheres;
+    std::printf("  index: build  %8.3f ms   (%zu shapes filed)\n", buildIndex, index.Size());
+    std::printf("  200 raycasts  %8.3f ms   %6.1f us each\n", indexedRays, indexedRays * 1000.0 / 200.0);
+    std::printf("  50 overlaps   %8.3f ms   %6.1f us each\n", indexedSpheres, indexedSpheres * 1000.0 / 50.0);
+    std::printf("  build and both %7.3f ms against %.3f for the walk: %.1f times less   (answers %s)\n", total, rays + spheres,
+                total > 0.0 ? (rays + spheres) / total : 0.0, walked == indexed ? "equal bit for bit" : "DIFFER");
+    return walked == indexed;
 }
 
 } // namespace
@@ -348,7 +410,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i + 1 < argc; ++i) {
         if (std::strcmp(argv[i], "--rounds") == 0) rounds = std::max(1, std::atoi(argv[i + 1]));
     }
-    report("field", Layout::Field, rounds);
-    report("strip", Layout::Strip, rounds);
-    return 0;
+    const bool field = report("field", Layout::Field, rounds);
+    const bool strip = report("strip", Layout::Strip, rounds);
+    return field && strip ? 0 : 1;
 }
