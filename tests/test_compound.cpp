@@ -842,6 +842,26 @@ static void testTheGroundPlaneUnderTheLowestPart() {
     CHECK_MSG(std::fabs(pose(registry, e).position.y - 2.0f) < 0.01f, "rests at " + std::to_string(pose(registry, e).position.y));
 }
 
+// A trigger part holds nothing up: a sensor far bigger than the body does not stand it on the plane. With no solid part the trigger parts are all there is, as for a
+// body with one trigger collider, which the plane holds too.
+static void testATriggerPartDoesNotStandOnTheGroundPlane() {
+    const auto restsAt = [](const CompoundColliderComponent& compound) {
+        entt::registry registry;
+        PhysicsSettings world;
+        world.hasGroundPlane = true;
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(world));
+        const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f, 6.0f, 0.0f), compound);
+        stepFor(registry, 4.0f);
+        return pose(registry, e).position.y;
+    };
+    ColliderPart sensor = spherePart(glm::vec3(0.0f), 4.0f);
+    sensor.isTrigger = true;
+    const float solid = restsAt(compoundOf({boxPart(glm::vec3(0.0f)), sensor}));
+    CHECK_MSG(std::fabs(solid - 0.5f) < 0.01f, "the box holds it: " + std::to_string(solid));
+    const float bare = restsAt(compoundOf({sensor}));
+    CHECK_MSG(std::fabs(bare - 4.0f) < 0.01f, "a body of triggers alone is still held: " + std::to_string(bare));
+}
+
 // A push through the centre of mass turns nothing; the same push through the origin does.
 static void testImpulsesUseTheCentreOfMass() {
     entt::registry registry;
@@ -940,6 +960,7 @@ static void runTests() {
     testTheInspectorListsTheParts();
     testAFrozenCompoundDoesNotTurn();
     testTheGroundPlaneUnderTheLowestPart();
+    testATriggerPartDoesNotStandOnTheGroundPlane();
     testImpulsesUseTheCentreOfMass();
     testAJointHoldsACompoundByItsAnchor();
     testOneSpherePartRollsAsASphere();

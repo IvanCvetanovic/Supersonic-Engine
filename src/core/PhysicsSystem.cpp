@@ -1098,13 +1098,20 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         }
 
         float bottom = centre.y - halfExtent.y;
-        // A compound stands on the lowest point of its parts (HP12).
+        // A compound stands on the lowest point of its SOLID parts (HP12): a sensor holds nothing up. A compound of triggers alone is held by them, as a body with one
+        // trigger collider is.
         if (CompoundCollider::Active(registry, entity)) {
             const auto& compound = registry.get<CompoundColliderComponent>(entity);
-            for (std::size_t i = 0; i < CompoundCollider::Count(compound); ++i) {
+            const std::size_t count = CompoundCollider::Count(compound);
+            bool anySolid = false;
+            for (std::size_t i = 0; i < count; ++i) anySolid = anySolid || !compound.parts[i].isTrigger;
+            bool found = false;
+            for (std::size_t i = 0; i < count; ++i) {
+                if (anySolid && compound.parts[i].isTrigger) continue;
                 const CompoundCollider::Placed placed = CompoundCollider::Place(compound.parts[i], world);
                 const float low = placed.centre.y - placed.halfExtent.y;
-                bottom = i == 0 ? low : std::min(bottom, low);
+                bottom = found ? std::min(bottom, low) : low;
+                found = true;
             }
         }
         if (bottom < settings.groundPlaneY) {
