@@ -5986,6 +5986,23 @@ A game on a phone needs swipes and pinches, and a stick and buttons on the scree
 | Held by | `test_touch` (recogniser, ticks, record and replay, the virtual source, the widgets, drawing, layouts, inspector); `test_selection` (HS11's events unchanged). Touch hardware and haptics are not checked by any suite (the local testing queue, BK.HU14) |
 | Not built | iOS impact feedback; a display density service; a second finger on the existing `UIButton`/`UISlider`; a layout editor screen; a D-pad widget; a script ABI for gestures or widgets |
 
+### 8z. Accessibility (HU10)
+
+A player's choices so a game can be read, followed and played. Every default is what the engine did before, and a game with nothing chosen is unchanged.
+
+| | |
+|---|---|
+| Settings | `AccessibilitySettings` in the registry context (`core/Accessibility.hpp`): `textScale`, `reduceMotion`, `flashLimit`, `highContrast`, `colourVision`, `captions`, `captionSize`, `captionBacking`. Presentation only: nothing here is saved in a scene, hashed, recorded or read by a tick |
+| Text scale | `UISystem` draws every HUD text size (and `MeasureText`, and what a stack sizes itself by) times `textScale`, on top of `UIScaleSettings::userScale`. Boxes and wrap widths keep their authored size |
+| Reduce motion | `CameraPresentation` skips the rig shakes and the first-person bob, kick and field-of-view kick, and the strategy camera's shake. The state they are computed from is untouched |
+| Flash limit | `EffectsWorld` multiplies a light pulse's intensity by `flashLimit` (0 to 1) from its first frame |
+| Hold-to-toggle | `Input::SetToggleActions`: a named action becomes a switch (a press flips it). Applied before the edges are latched, so the tick, the recording and a replay see the switched levels; a recording names the switched actions (`toggle <name>` header lines, file version 3 only when there are any). Play and Stop, `DiscardPendingTickInput` and an action leaving the map reset or undo |
+| Captions | `core/Captions.hpp`: a `CaptionTracks` table per clip path or file name (`{"Captions": {"clip.wav": [{"At": 0, "For": 2.5, "Key": "caption.hello"}]}}`), refused whole on any bad entry. `AudioSystem` writes the lines of the voices that sound into `ShownCaptions` when `captions` is on; `UISystem::Render` draws up to four bottom middle, through the string tables, also with the HUD hidden |
+| Persistence | `PlayerSettings` has the `"Accessibility"` section, per field, and `Apply` sets only what is stated; Play's Stop puts the context's settings back |
+| Colour vision | `Accessibility::ColourFilterMatrix(mode, daltonise)`, a 3x3 linear-RGB matrix (Machado 2009, severity 1; daltonised by error redistribution). Nothing draws with it: the composite filter that reads `colourVision` and `highContrast` is a later shader batch |
+| Held by | `test_accessibility`. Whether captions read well and the choices feel right is the local testing queue's, BK.HU10 |
+| Not built | The composite colour filter and contrast shader; screen readers and text-to-speech; a phone's OS text scale; an editor options panel; a script ABI block (a game's own C++ options menu uses `PlayerSettings`) |
+
 ### 9. Game runtime and packaging
 
 #### The manifest

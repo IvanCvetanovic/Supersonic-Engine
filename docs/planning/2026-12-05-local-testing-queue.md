@@ -1483,6 +1483,13 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HU14: is the stick fixed or floating? | As built: Fixed at its anchor. Other way: it appears where the thumb lands (an additive field). | [HU14](2026-11-27-plan/cards/HU14.md) |
 | HU14: does the engine run the gesture recogniser and offer it to scripts? | As built: No: a layer owns a `TickGestures`; no script ABI block. Other way: an engine-run recogniser and an ABI block. | [HU14](2026-11-27-plan/cards/HU14.md) |
 | HU14: what is a widget in a saved player layout? | As built: Its kind and name, then its order among equal names; anchor, offset and radius are kept, and a dragged widget keeps its anchor. Other way: re-anchor to the nearest corner, or a stored id. | [HU14](2026-11-27-plan/cards/HU14.md) |
+| HU10: does text scale move boxes too? | As built: No, text only (boxes are `uiScale`). Other way: scale both. | [HU10](2026-11-27-plan/cards/HU10.md) |
+| HU10: does reduce motion also dim flashes? | As built: No, `flashLimit` is its own setting. Other way: one switch that does both. | [HU10](2026-11-27-plan/cards/HU10.md) |
+| HU10: does reduce motion drop the field-of-view kick a game uses as a zoom? | As built: Yes. Other way: keep the kick, or a setting per part. | [HU10](2026-11-27-plan/cards/HU10.md) |
+| HU10: does a switched action survive a level load or a lost focus? | As built: Yes. Other way: reset on either. | [HU10](2026-11-27-plan/cards/HU10.md) |
+| HU10: which sounds are captioned? | As built: Every playing voice whose clip has a track, however far or quiet, also with the HUD hidden. Other way: a volume or distance cut, a caption layer tied to the HUD. | [HU10](2026-11-27-plan/cards/HU10.md) |
+| HU10: store `highContrast` and `colourVision` before the filter exists? | As built: Yes, so a game's menu and settings files are ready. Other way: add them with the shader. | [HU10](2026-11-27-plan/cards/HU10.md) |
+| HU10: is a store or publisher requirement forcing this (the row's open question)? | None known: the basic set is built with every default as before. | [HU10](2026-11-27-plan/cards/HU10.md) |
 
 ## 6. What the cloud already ran
 
@@ -4140,3 +4147,17 @@ Card: [HU14.md](2026-11-27-plan/cards/HU14.md). No game uses the widgets yet: th
 | [ ] | a phone (Android) | person | BK.HU14.06: a game (or host) with `TickGestures`: swipe in four directions, pinch, rotate, double tap, long hold; record it (`--record`) and replay on the PC | The named gesture each time, none twice; the replay reproduces every tick and the same gestures |
 | [ ] | a phone (Android) | person | BK.HU14.07: a game (or host) with the layout edit mode: move both widgets, save the layout in the settings, restart | They stay where they were put, inside the safe area; while editing, nothing moves in the game |
 | [ ] | an iPhone | person | BK.HU14.08: BK.HU14.03 and BK.HU14.04 on iOS | As Android; no haptics (not built) |
+
+#### HU10, accessibility basics (branch `cloud/bk-universal`)
+
+Card: [HU10.md](2026-11-27-plan/cards/HU10.md). No game and no editor panel sets these yet: the eyes rows need a game, or a host, that sets `AccessibilitySettings` (or applies a `PlayerSettings` with an `"Accessibility"` section) and, for captions, emplaces a `CaptionTracks`.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HU10.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_accessibility`, `test_input`, `test_inputmap`, `test_replay`, `test_savegame`, `test_uiinput` | No warning; 0 failures; `test_accessibility` 340 checks. A matrix or a settings text that differs on MSVC is a finding to report |
+| [ ] | one laptop | person | BK.HU10.02: a HUD with labels, a button, a toggle, a text field and a stack, at `textScale` 1, 1.5 and 2, at 1280x720 and 1920x1080 | Text grows, boxes keep their size, wrapped lines stay readable; say which layouts overflow their boxes |
+| [ ] | one laptop | person | BK.HU10.03: captions on for a scene with two voices and a looping one; `captionSize` 28 and 48, `captionBacking` 0.6 and 0 | Each line comes with its sound and goes when it should, is readable over a bright scene, sits above the HUD's bottom row or not (say which), and keeps showing with the HUD hidden |
+| [ ] | a phone (Android), then an iPhone | person | BK.HU10.04: the same captions on a notched phone in both landscape rotations | The lines are inside the safe area, readable at arm's length |
+| [ ] | one laptop | person | BK.HU10.05: an action named in `holdToToggle` on a keyboard key and on a pad button: press, let go, press; open a pause menu, press there, close it; record with `--record` and replay on the other laptop | One press switches it on, the next off; nothing pressed in the pause menu counts; the replay reproduces every tick |
+| [ ] | one laptop | person | BK.HU10.06: camera shake, first-person bob and field-of-view kick, then `reduceMotion` | No shake, bob or kick on the screen; aim, hits and the pointer's clicks are where they look |
+| [ ] | one laptop | person | BK.HU10.07: a muzzle flash effect at `flashLimit` 1, 0.25 and 0 | Dimmer, then none; the fade as before |

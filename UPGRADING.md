@@ -93,13 +93,14 @@ the pin move and the verification moves them under that hash (rule 5). Entries a
 cards landing on the joined engine, newest group first.
 
 ### The player's settings file holds the accessibility options (HU10)    the commit that carries this entry, 26 December 2026
-
-- **What.** `PlayerSettings` has new optional fields `textScale`, `reduceMotion`, `flashLimit`, `highContrast`, `colourVision`, `captions`, `captionSize`, `captionBacking` and `holdToToggle`, written in a new `"Accessibility"` section and read per field like `Video`'s. `Apply` sets only what is stated (the `AccessibilitySettings` in the context is made only then), and with `applyControls` the switches go to `Input::SetToggleActions`. `PlayMode` Stop puts the context's `AccessibilitySettings` back as it was. `Accessibility::ColourFilterMatrix(mode, daltonise)` gives the 3x3 linear-RGB matrix a later composite shader will use; nothing draws with it yet.
-- **Level.** Data and API.
-- **You notice if.** A settings file is unchanged until the game states one of these fields. `"Accessibility"` is now a reserved name: a game that kept its own top-level key of that name with `SetExtra` is refused (`SetExtra` returns false), and a file that already holds one is read as this section.
-- **What to do.** Nothing, unless the game used `"Accessibility"` as its own key: rename it.
-- **Seen in.** Penumbra: no change unless it used that key. Magic Portals: the same.
-
+Level:      Compile (additive). Data (a new settings section). Behaviour only when a game states a field.
+Changed:    `PlayerSettings` has new optional fields `textScale`, `reduceMotion`, `flashLimit`, `highContrast`, `colourVision`, `captions`, `captionSize`, `captionBacking` and `holdToToggle`, written in a new `"Accessibility"` section and read per field like `Video`'s. `Apply` sets only what is stated (the context's `AccessibilitySettings` is made only then), and with `applyControls` the switches go to `Input::SetToggleActions`. `PlayMode`'s Stop puts the context's `AccessibilitySettings` back as it was. `Accessibility::ColourFilterMatrix(mode, daltonise)` (new) gives the 3x3 linear-RGB matrix a later composite shader will use; nothing draws with it yet. `"Accessibility"` is now a reserved name.
+Affects:    A settings file is unchanged until a game states one of these fields. A game that kept its own top-level key `"Accessibility"` with `SetExtra` is now refused (`SetExtra` returns false), and a file that already holds that key is read as this section.
+To do:      Nothing, unless the game used `"Accessibility"` as its own key: rename it.
+Fallout:    none: no pinned value, hash or replay involves the settings file.
+Migrator:   none.
+Switch:     state none of the fields.
+Verified:   `test_accessibility`, `test_savegame` (its comma-locale legs NOT CHECKED: no such locale here), `test_replay`, `test_input`, `test_inputmap`. No game suite run.
 
 ### Captions for sounds (HU10)    the commit that carries this entry, 26 December 2026
 Level:      Compile (additive). Data (a captions file, a game's own). Behaviour only when a player turns captions on.
