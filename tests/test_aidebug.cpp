@@ -4,6 +4,11 @@
 #include "TestHarness.hpp"
 
 #include "core/AiDebug.hpp"
+#include "core/CrowdAvoidance.hpp"
+#include "core/DebugDraw.hpp"
+#include "core/NavAgentSystem.hpp"
+#include "core/SpatialIndex.hpp"
+#include "core/WorldShapes.hpp"
 #include "core/AiTrace.hpp"
 #include "core/AiWorld.hpp"
 #include "core/Commands.hpp"
@@ -16,6 +21,7 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -537,6 +543,293 @@ void testTheDumpFile() {
     std::filesystem::remove_all(folder);
 }
 
+
+// ---- the overlay --------------------------------------------------------------------------------------------------------------------------------
+
+struct Segment {
+    glm::vec3 from, to;
+};
+
+std::vector<Segment> linesOf(const WorldShapes& shapes, const glm::vec4& colour, bool overlay = true) {
+    const std::vector<WorldShapes::Vertex>& list = overlay ? shapes.OverlayVertices() : shapes.Vertices();
+    std::vector<Segment> out;
+    for (size_t i = 0; i + 1 < list.size(); i += 2) {
+        if (list[i].color == colour) out.push_back({list[i].position, list[i + 1].position});
+    }
+    return out;
+}
+
+bool near(const glm::vec3& a, const glm::vec3& b) { return glm::length(a - b) < 1e-3f; }
+
+bool hasLine(const std::vector<Segment>& lines, const glm::vec3& from, const glm::vec3& to) {
+    for (const Segment& line : lines) {
+        if (near(line.from, from) && near(line.to, to)) return true;
+    }
+    return false;
+}
+
+std::string listed(const std::vector<Segment>& lines) {
+    std::string out;
+    for (const Segment& line : lines) {
+        out += "(" + std::to_string(line.from.x) + " " + std::to_string(line.from.y) + " " + std::to_string(line.from.z) + ")-(" + std::to_string(line.to.x) + " " +
+               std::to_string(line.to.y) + " " + std::to_string(line.to.z) + ") ";
+    }
+    return out;
+}
+
+const char* kSees = R"({"Version": 1,
+ "Blackboard": [ {"Key": "enemy", "Type": "Id"}, {"Key": "goal", "Type": "Vec3"}, {"Key": "perception.range", "Type": "Float", "Default": 5},
+                 {"Key": "perception.angle", "Type": "Float", "Default": 90} ],
+ "Tree": {"Type": "Action", "Leaf": "wander"}})";
+
+struct Scene {
+    AiLeafRegistry leaves;
+    AiWorld world{leaves};
+    entt::registry registry;
+    entt::entity unit{entt::null};
+    uint64_t id{0};
+
+    explicit Scene(const char* brain = kTree) {
+        registerLeaves(leaves);
+        loads(world, "t", brain);
+        unit = makeUnit(registry, 1.0f, 2.0f);
+        CHECK(world.Add(registry, unit, "t"));
+        id = idOf(registry, unit);
+        AiWorld::Publish(registry, "w", &world);
+    }
+
+    WorldShapes draw(const DebugDrawSettings* settings = nullptr) {
+        WorldShapes shapes;
+        DebugDrawSettings ai;
+        ai.ai = true;
+        AiDebug::Emit(registry, shapes, settings != nullptr ? *settings : ai);
+        return shapes;
+    }
+};
+
+const DebugDrawPalette kPalette;
+
+void testTheMarkTheListsAndWhoIsDrawn() {
+    Scene s;
+    WorldShapes shapes = s.draw();
+    const std::vector<Segment> mark = linesOf(shapes, kPalette.aiAgent);
+    CHECK_MSG(mark.size() == 3 && hasLine(mark, {0.8f, 0.05f, 2.0f}, {1.2f, 0.05f, 2.0f}), listed(mark));
+    CHECK(shapes.Vertices().empty() && shapes.OverlayVertices().size() == 6);   // only the mark: nothing else to say
+    DebugDrawSettings tested;
+    tested.ai = true;
+    tested.throughGeometry = false;
+    const WorldShapes below = s.draw(&tested);
+    CHECK(below.OverlayVertices().empty() && below.Vertices().size() == 6);
+
+    // None watched: every agent. One watched: that one.
+    const entt::entity other = makeUnit(s.registry, 9.0f, 9.0f);
+    CHECK(s.world.Add(s.registry, other, "t"));
+    CHECK(linesOf(s.draw(), kPalette.aiAgent).size() == 6);
+    CHECK(s.world.Trace().Watch(idOf(s.registry, other)));
+    const std::vector<Segment> one = linesOf(s.draw(), kPalette.aiAgent);
+    CHECK_MSG(one.size() == 3 && hasLine(one, {8.8f, 0.05f, 9.0f}, {9.2f, 0.05f, 9.0f}), listed(one));
+    // Watched in one world means only the watched in every world.
+    AiLeafRegistry leaves;
+    registerLeaves(leaves);
+    AiWorld second(leaves);
+    loads(second, "t", kTree);
+    const entt::entity third = makeUnit(s.registry, -5.0f, -5.0f);
+    CHECK(second.Add(s.registry, third, "t"));
+    AiWorld::Publish(s.registry, "x", &second);
+    CHECK(linesOf(s.draw(), kPalette.aiAgent).size() == 3);
+    s.world.Trace().UnwatchAll();
+    CHECK(linesOf(s.draw(), kPalette.aiAgent).size() == 9);
+    AiWorld::Publish(s.registry, "x", nullptr);
+
+    // Unpublished, nothing; an agent with no transform is left out.
+    AiWorld::Publish(s.registry, "w", nullptr);
+    CHECK(s.draw().Empty());
+    AiWorld::Publish(s.registry, "w", &s.world);
+    s.registry.remove<TransformComponent>(other);
+    CHECK(linesOf(s.draw(), kPalette.aiAgent).size() == 3);
+}
+
+void testThePathTargetAndVelocity() {
+    Scene s;
+    NavAgentComponent& agent = s.registry.emplace<NavAgentComponent>(s.unit);
+    CHECK(linesOf(s.draw(), kPalette.aiPath).empty());   // going nowhere
+
+    agent.state.goal = NavAgentComponent::Goal::Path;
+    agent.state.status = NavAgentComponent::Status::Moving;
+    agent.state.path = {glm::vec3(3.0f, 0.0f, 2.0f), glm::vec3(3.0f, 0.0f, 5.0f)};
+    agent.state.target = agent.state.path.back();
+    std::vector<Segment> path = linesOf(s.draw(), kPalette.aiPath);
+    CHECK_MSG(hasLine(path, {1.0f, 0.05f, 2.0f}, {3.0f, 0.05f, 2.0f}) && hasLine(path, {3.0f, 0.05f, 2.0f}, {3.0f, 0.05f, 5.0f}), listed(path));
+    CHECK_MSG(path.size() == 2 + 12, std::to_string(path.size()));   // the way and a ring of twelve at its end
+    bool ringed = true;
+    for (size_t i = 2; i < path.size(); ++i) ringed = ringed && std::fabs(glm::length(path[i].from - glm::vec3(3.0f, 0.05f, 5.0f)) - 0.25f) < 1e-3f;
+    CHECK_MSG(ringed, listed(path));
+
+    agent.state.cursor = 1;
+    path = linesOf(s.draw(), kPalette.aiPath);
+    CHECK_MSG(path.size() == 1 + 12 && hasLine(path, {1.0f, 0.05f, 2.0f}, {3.0f, 0.05f, 5.0f}), listed(path));
+
+    agent.state.goal = NavAgentComponent::Goal::Direct;
+    agent.state.path.clear();
+    agent.state.cursor = 0;
+    agent.state.target = glm::vec3(7.0f, 0.0f, 2.0f);
+    path = linesOf(s.draw(), kPalette.aiPath);
+    CHECK_MSG(path.size() == 1 + 12 && hasLine(path, {1.0f, 0.05f, 2.0f}, {7.0f, 0.05f, 2.0f}), listed(path));
+    agent.state.status = NavAgentComponent::Status::Arrived;
+    CHECK(linesOf(s.draw(), kPalette.aiPath).empty());
+    agent.state.status = NavAgentComponent::Status::Stuck;   // a stuck unit still has somewhere it wanted to go
+    CHECK(linesOf(s.draw(), kPalette.aiPath).size() == 13);
+
+    CHECK(linesOf(s.draw(), kPalette.aiVelocity).empty());
+    agent.state.velocity = glm::vec2(2.0f, 0.0f);   // half a second of it
+    const std::vector<Segment> velocity = linesOf(s.draw(), kPalette.aiVelocity);
+    CHECK_MSG(hasLine(velocity, {1.0f, 0.05f, 2.0f}, {2.0f, 0.05f, 2.0f}) && velocity.size() == 5, listed(velocity));
+
+    // What the crowd says it wanted, from the game's store (one more unit before it, so that the slot is found by key).
+    CrowdStore crowd;
+    crowd.Add(999, glm::vec2(9.0f, 9.0f), glm::vec2(0.0f), glm::vec2(1.0f, 0.0f), 0.5f, 5.0f);
+    crowd.Add(SpatialKey(s.registry, s.unit), glm::vec2(1.0f, 2.0f), glm::vec2(2.0f, 0.0f), glm::vec2(0.0f, 4.0f), 0.5f, 5.0f);
+    CHECK(linesOf(s.draw(), kPalette.aiPreferred).empty());
+    AiDebug::Settings settings;
+    settings.crowd = &crowd;
+    s.registry.ctx().emplace<AiDebug::Settings>(settings);
+    const std::vector<Segment> wanted = linesOf(s.draw(), kPalette.aiPreferred);
+    CHECK_MSG(hasLine(wanted, {1.0f, 0.05f, 2.0f}, {1.0f, 0.05f, 4.0f}), listed(wanted));
+}
+
+void testTheBlackboardsLinksAndPoints() {
+    Scene s(kSees);
+    const entt::entity enemy = makeUnit(s.registry, 4.0f, 4.0f);
+    EntityIds::Assign(s.registry, enemy);
+    CHECK(linesOf(s.draw(), kPalette.aiLink).empty() && linesOf(s.draw(), kPalette.aiPoint).empty());
+    CHECK(s.world.SetId(s.id, s.world.Key("enemy"), idOf(s.registry, enemy)));
+    CHECK(s.world.SetVec3(s.id, s.world.Key("goal"), glm::vec3(2.0f, 0.0f, 7.0f)));
+    const std::vector<Segment> link = linesOf(s.draw(), kPalette.aiLink);
+    CHECK_MSG(link.size() == 1 && hasLine(link, {1.0f, 0.05f, 2.0f}, {4.0f, 0.05f, 4.0f}), listed(link));
+    const std::vector<Segment> point = linesOf(s.draw(), kPalette.aiPoint);
+    CHECK_MSG(point.size() == 3 && hasLine(point, {1.8f, 0.05f, 7.0f}, {2.2f, 0.05f, 7.0f}), listed(point));
+    CHECK(s.world.SetId(s.id, s.world.Key("enemy"), 12345));   // nothing has that id
+    CHECK(linesOf(s.draw(), kPalette.aiLink).empty());
+}
+
+void testThePerceptionCone() {
+    Scene s(kSees);
+    NavAgentComponent& agent = s.registry.emplace<NavAgentComponent>(s.unit);
+    agent.state.heading = glm::vec2(1.0f, 0.0f);   // +x
+    const float c = std::sqrt(0.5f);
+    const glm::vec3 centre(1.0f, 0.05f, 2.0f);
+    std::vector<Segment> cone = linesOf(s.draw(), kPalette.aiPerception);
+    CHECK_MSG(hasLine(cone, centre, centre + glm::vec3(5.0f * c, 0.0f, 5.0f * c)) && hasLine(cone, centre, centre + glm::vec3(5.0f * c, 0.0f, -5.0f * c)), listed(cone));
+    const auto allInside = [&](const std::vector<Segment>& lines, float halfDegrees) {
+        for (const Segment& line : lines) {
+            if (near(line.from, centre)) continue;
+            for (const glm::vec3& p : {line.from, line.to}) {
+                const glm::vec3 d = p - centre;
+                if (std::fabs(glm::length(d) - 5.0f) > 1e-3f) return false;
+                if (std::atan2(std::fabs(d.z), d.x) > glm::radians(halfDegrees) + 1e-3f) return false;
+            }
+        }
+        return true;
+    };
+    CHECK_MSG(cone.size() > 2 && allInside(cone, 45.0f), listed(cone));
+    CHECK_MSG(!allInside(cone, 30.0f), "the arc does not reach the edges");
+
+    // No heading yet: the transform's yaw, which on XZ is +z at rest and turns to +x.
+    agent.state.heading = glm::vec2(0.0f);
+    cone = linesOf(s.draw(), kPalette.aiPerception);
+    CHECK_MSG(hasLine(cone, centre, centre + glm::vec3(5.0f * c, 0.0f, 5.0f * c)) && hasLine(cone, centre, centre + glm::vec3(-5.0f * c, 0.0f, 5.0f * c)), listed(cone));
+    s.registry.get<TransformComponent>(s.unit).rotation.y = glm::half_pi<float>();
+    cone = linesOf(s.draw(), kPalette.aiPerception);
+    CHECK_MSG(hasLine(cone, centre, centre + glm::vec3(5.0f * c, 0.0f, 5.0f * c)) && hasLine(cone, centre, centre + glm::vec3(5.0f * c, 0.0f, -5.0f * c)), listed(cone));
+
+    // No angle, or a whole turn: a circle with no edges; no range: nothing.
+    CHECK(s.world.SetFloat(s.id, s.world.Key("perception.angle"), 360.0f));
+    cone = linesOf(s.draw(), kPalette.aiPerception);
+    bool touches = false;
+    bool behind = false;
+    for (const Segment& line : cone) {
+        touches = touches || near(line.from, centre) || near(line.to, centre);
+        behind = behind || line.from.x < centre.x - 4.0f;
+    }
+    CHECK_MSG(!cone.empty() && !touches && behind, listed(cone));
+    CHECK(s.world.SetFloat(s.id, s.world.Key("perception.range"), 0.0f));
+    CHECK(linesOf(s.draw(), kPalette.aiPerception).empty());
+
+    // Another key name, and a brain without one.
+    CHECK(s.world.SetFloat(s.id, s.world.Key("perception.range"), 5.0f));
+    AiDebug::Settings settings;
+    settings.rangeKey = "sight";
+    s.registry.ctx().emplace<AiDebug::Settings>(settings);
+    CHECK(linesOf(s.draw(), kPalette.aiPerception).empty());
+}
+
+void testAnXyWorld() {
+    Scene s;
+    s.registry.get<TransformComponent>(s.unit).position = glm::vec3(1.0f, 2.0f, 0.0f);
+    NavAgentComponent& agent = s.registry.emplace<NavAgentComponent>(s.unit);
+    agent.state.velocity = glm::vec2(0.0f, 2.0f);
+    AiDebug::Settings settings;
+    settings.plane = NavBounds::Plane::XY;
+    s.registry.ctx().emplace<AiDebug::Settings>(settings);
+    const std::vector<Segment> velocity = linesOf(s.draw(), kPalette.aiVelocity);
+    CHECK_MSG(hasLine(velocity, {1.0f, 2.0f, 0.05f}, {1.0f, 3.0f, 0.05f}), listed(velocity));
+}
+
+void testTheSharedDebugDraw() {
+    Scene s;
+    WorldShapes shapes;
+    DebugDrawSettings off;
+    CHECK(!off.Any());
+    CHECK(DebugDraw::Emit(s.registry, shapes, off, nullptr).aiLines == 0 && shapes.Empty());
+    DebugDrawSettings ai;
+    ai.ai = true;
+    CHECK(ai.Any());
+    const DebugDrawStats stats = DebugDraw::Emit(s.registry, shapes, ai, nullptr);
+    CHECK(stats.aiLines == 3 && stats.TotalLines() == 3 && shapes.LineCount() == 3);
+    const std::string block = DebugDraw::FormatDebugDrawBlock({stats}, ai);
+    CHECK_MSG(block.find("  AI lines: 3 (worst 3)\n") != std::string::npos, block);
+    CHECK(DebugDraw::FormatDebugDrawBlock({stats}, off).empty());
+    for (const glm::vec4& colour : {kPalette.aiAgent, kPalette.aiPath, kPalette.aiLink, kPalette.aiPoint, kPalette.aiVelocity, kPalette.aiPreferred, kPalette.aiPerception}) {
+        CHECK(colour.x <= 0.8f && colour.y <= 0.8f && colour.z <= 0.8f);
+    }
+}
+
+void testTheLabels() {
+    Scene s;
+    s.registry.emplace<TagComponent>(s.unit).tag = "scout";
+    CHECK(AiDebug::CollectLabels(s.registry).empty());   // only the watched are labelled
+    CHECK(s.world.Trace().Watch(s.id));
+    std::vector<AiDebug::Label> labels = AiDebug::CollectLabels(s.registry);
+    CHECK(labels.size() == 1);
+    if (labels.size() == 1) {
+        CHECK(labels[0].id == s.id && near(labels[0].position, {1.0f, 2.0f, 2.0f}));
+        CHECK_TEXT(labels[0].text, "scout | t: [Idle]");   // not thought yet
+    }
+    s.world.Update(s.registry);
+    labels = AiDebug::CollectLabels(s.registry);
+    if (labels.size() == 1) CHECK_TEXT(labels[0].text, "scout | t: wander [Running]");
+    CHECK(s.world.SetInt(s.id, s.world.Key("go"), 1));
+    s.world.Update(s.registry);
+    labels = AiDebug::CollectLabels(s.registry);
+    if (labels.size() == 1) CHECK_TEXT(labels[0].text, "scout | t: count [Running]");
+
+    loads(s.world, "s", kStates);
+    const entt::entity second = makeUnit(s.registry);
+    CHECK(s.world.Add(s.registry, second, "s"));
+    CHECK(s.world.Trace().Watch(idOf(s.registry, second)));
+    loads(s.world, "o", R"({"Version": 1, "Tree": {"Type": "Action", "Leaf": "arrive"}})");
+    const entt::entity third = makeUnit(s.registry);
+    CHECK(s.world.Add(s.registry, third, "o"));
+    CHECK(s.world.Trace().Watch(idOf(s.registry, third)));
+    s.world.Update(s.registry);
+    labels = AiDebug::CollectLabels(s.registry);
+    CHECK(labels.size() == 3);
+    if (labels.size() == 3) {
+        CHECK_TEXT(labels[1].text, "#" + std::to_string(idOf(s.registry, second)) + " | s: Idle [Running]");
+        CHECK_TEXT(labels[2].text, "#" + std::to_string(idOf(s.registry, third)) + " | o: [Success]");
+    }
+}
+
 } // namespace
 
 static void runTests() {
@@ -553,6 +846,13 @@ static void runTests() {
     testDescribeAndDumpOfAStateMachine();
     testTheValuesAndCommandsAsText();
     testTheDumpFile();
+    testTheMarkTheListsAndWhoIsDrawn();
+    testThePathTargetAndVelocity();
+    testTheBlackboardsLinksAndPoints();
+    testThePerceptionCone();
+    testAnXyWorld();
+    testTheSharedDebugDraw();
+    testTheLabels();
 }
 
 TEST_MAIN("test_aidebug", 1)

@@ -626,8 +626,8 @@ static void testTheTwoPerformanceFlagsAreOffUnlessAsked() {
 }
 
 static void testTheDebugDrawFlagNamesWhatToDraw() {
-    // --debug-draw <colliders,joints,contacts,hitboxes|all>: the physics debug view (core/DebugDraw.hpp). Off in every ordinary run; four
-    // switches, named in a comma list; and a list nobody can read is refused with the flag's name rather than drawn as "nothing".
+    // --debug-draw <colliders,joints,contacts,hitboxes,ai|all>: the physics debug view (core/DebugDraw.hpp) and the AI overlay (core/AiDebug.hpp).
+    // Off in every ordinary run; five switches, named in a comma list; and a list nobody can read is refused with the flag's name rather than drawn as "nothing".
     const auto plain = parse({"--frames", "60"});
     CHECK(plain.ok);
     CHECK_MSG(!plain.debugDrawColliders && !plain.debugDrawJoints && !plain.debugDrawContacts, "off unless asked");
@@ -639,7 +639,12 @@ static void testTheDebugDrawFlagNamesWhatToDraw() {
 
     const auto all = parse({"--debug-draw", "all"});
     CHECK_MSG(all.ok, all.error);
-    CHECK(all.debugDrawColliders && all.debugDrawJoints && all.debugDrawContacts && all.debugDrawHitboxes);
+    CHECK(all.debugDrawColliders && all.debugDrawJoints && all.debugDrawContacts && all.debugDrawHitboxes && all.debugDrawAi);
+
+    const auto agents = parse({"--debug-draw", "ai"});
+    CHECK_MSG(agents.ok, agents.error);
+    CHECK_MSG(agents.debugDrawAi && !agents.debugDrawColliders && !agents.debugDrawJoints && !agents.debugDrawContacts && !agents.debugDrawHitboxes && !plain.debugDrawAi,
+              "the AI agents alone (HS9)");
 
     const auto zones = parse({"--debug-draw", "hitboxes"});
     CHECK_MSG(zones.ok, zones.error);
@@ -1240,6 +1245,7 @@ static void testHeadlessRefusesEveryFlagThatAsksForAWindowADeviceOrACaptureInEit
         {"--debug-draw", {"--debug-draw", "colliders"}},   // each of the four switches alone is a reason, not only the last one tested
         {"--debug-draw", {"--debug-draw", "joints"}},
         {"--debug-draw", {"--debug-draw", "hitboxes"}},
+        {"--debug-draw", {"--debug-draw", "ai"}},
         {"--debug-draw", {"--debug-draw", "all"}},
         {"--present", {"--present", "vsync"}},
         {"--present", {"--present", "vsync,uncapped"}},   // a switch asks for --frames of 6 and the run has 5: the message must still be about --headless

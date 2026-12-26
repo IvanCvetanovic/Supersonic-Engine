@@ -181,6 +181,7 @@ struct LaunchOptions {
     bool debugDrawJoints = false;
     bool debugDrawContacts = false;
     bool debugDrawHitboxes = false;
+    bool debugDrawAi = false;
 
     // --present <p>[,<q>]: the present mode to start with (auto, vsync, adaptive, uncapped; core/PresentChoice.hpp), and with a
     // second word the mode to switch to ONCE in the middle of the run, which is how a script exercises a swapchain rebuild

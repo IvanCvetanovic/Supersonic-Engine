@@ -73,7 +73,10 @@ struct DebugDrawSettings {
     // keep their places.
     bool hitboxes{false};
 
-    bool Any() const { return colliders || joints || contacts || hitboxes; }
+    // HS9: what the AI agents are thinking (core/AiDebug.hpp): path, target, links, velocity, perception cone. Appended.
+    bool ai{false};
+
+    bool Any() const { return colliders || joints || contacts || hitboxes || ai; }
 };
 
 // What the last emission drew, in lines (both lists), and what it could not fit. Written by the app after each emission and
@@ -90,8 +93,10 @@ struct DebugDrawStats {
     uint32_t droppedVertices{0};
     // HP7: the lines of the hit zones.
     uint32_t hitboxLines{0};
+    // HS9: the lines of the AI overlay.
+    uint32_t aiLines{0};
 
-    uint32_t TotalLines() const { return colliderLines + jointLines + contactLines + scriptLines + hitboxLines; }
+    uint32_t TotalLines() const { return colliderLines + jointLines + contactLines + scriptLines + hitboxLines + aiLines; }
 };
 
 // The colour of each class. Display-intent values, every channel at or below 0.8: under LinearHdr a shape's colour is linear
@@ -108,6 +113,14 @@ struct DebugDrawPalette {
     glm::vec4 jointBroken{0.80f, 0.16f, 0.16f, 1.0f};   // broken, and the far end of a Distance joint's strain
     glm::vec4 contact{0.80f, 0.24f, 0.62f, 1.0f};
     glm::vec4 hitbox{0.55f, 0.24f, 0.80f, 1.0f};        // a hit zone (HP7)
+    // HS9, the AI overlay.
+    glm::vec4 aiAgent{0.80f, 0.80f, 0.80f, 1.0f};       // the cross on an agent
+    glm::vec4 aiPath{0.20f, 0.55f, 0.80f, 1.0f};        // the way it is going and where it ends
+    glm::vec4 aiLink{0.80f, 0.56f, 0.34f, 1.0f};        // a line to an entity its blackboard names
+    glm::vec4 aiPoint{0.80f, 0.80f, 0.45f, 1.0f};       // a point its blackboard holds
+    glm::vec4 aiVelocity{0.35f, 0.80f, 0.35f, 1.0f};    // where it is moving
+    glm::vec4 aiPreferred{0.20f, 0.60f, 0.45f, 1.0f};   // where the crowd says it wanted to move
+    glm::vec4 aiPerception{0.64f, 0.64f, 0.24f, 1.0f};  // its cone
 };
 
 // The last tick's contacts, kept for the view.

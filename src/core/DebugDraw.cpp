@@ -1,5 +1,6 @@
 #include "core/Activation.hpp"
 #include "core/DebugDraw.hpp"
+#include "core/AiDebug.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -684,6 +685,7 @@ DebugDrawStats Emit(entt::registry& registry, WorldShapes& shapes, const DebugDr
     if (settings.joints) stats.jointLines = EmitJoints(registry, shapes, settings, palette);
     if (settings.contacts && held != nullptr) stats.contactLines = EmitContacts(registry, shapes, settings, *held, palette);
     if (settings.hitboxes) stats.hitboxLines = emitHitboxLines(registry, shapes, settings, palette);
+    if (settings.ai) stats.aiLines = AiDebug::Emit(registry, shapes, settings, palette);
 
     stats.droppedVertices = static_cast<uint32_t>(shapes.DroppedVertices() - droppedBefore);
     return stats;
@@ -704,6 +706,7 @@ std::string FormatDebugDrawBlock(const std::vector<DebugDrawStats>& frames, cons
     if (settings.joints) row("Joint lines", &DebugDrawStats::jointLines);
     if (settings.contacts) row("Contact lines", &DebugDrawStats::contactLines);
     if (settings.hitboxes) row("Hitbox lines", &DebugDrawStats::hitboxLines);
+    if (settings.ai) row("AI lines", &DebugDrawStats::aiLines);
 
     // Left out when nothing was refused, as every other row that is zero all run is: its presence is the finding.
     if (columnOf(frames, &DebugDrawStats::droppedVertices).worst > 0) row("Dropped vertices", &DebugDrawStats::droppedVertices);

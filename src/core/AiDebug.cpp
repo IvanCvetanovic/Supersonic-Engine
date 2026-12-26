@@ -1,12 +1,22 @@
 #include "core/AiDebug.hpp"
 
+#include "core/Activation.hpp"
 #include "core/AtomicFile.hpp"
+#include "core/Components.hpp"
+#include "core/DetMath.hpp"
+#include "core/EntityIds.hpp"
 #include "core/Log.hpp"
+#include "core/NavAgentSystem.hpp"
+#include "core/SpatialIndex.hpp"
+#include "core/TransformSystem.hpp"
 
+#include <algorithm>
 #include <bit>
+#include <cmath>
 #include <iomanip>
 #include <locale>
 #include <sstream>
+#include <unordered_map>
 
 namespace Supersonic::AiDebug {
 
@@ -170,6 +180,145 @@ void world(std::ostringstream& out, const AiWorld& world, std::string_view label
 
 const char* const kHeading = "# Supersonic AI trace 1\n";
 
+// ---- in the world ---------------------------------------------------------------------------------------------------------------------------
+
+// The agents a picture is of: the watched ones of every published world, or, when none is watched anywhere, all of them.
+struct Shown {
+    const AiWorld* world{nullptr};
+    uint64_t id{0};
+    entt::entity entity{entt::null};
+};
+
+std::vector<Shown> shownAgents(const entt::registry& registry, bool watchedOnly) {
+    const auto published = AiWorld::Published(registry);
+    bool anyWatched = false;
+    for (const auto& [name, at] : published) anyWatched = anyWatched || !at->Trace().Empty();
+    std::vector<Shown> out;
+    for (const auto& [name, at] : published) {
+        const std::vector<uint64_t> ids = watchedOnly || anyWatched ? at->Trace().Watched() : at->Agents();
+        for (const uint64_t id : ids) {
+            if (!at->Has(id)) continue;
+            const entt::entity entity = EntityIds::Find(registry, id);
+            if (entity == entt::null || !registry.all_of<TransformComponent>(entity) || !Activation::IsActive(registry, entity)) continue;
+            out.push_back({at, id, entity});
+        }
+    }
+    return out;
+}
+
+glm::vec3 positionOf(const entt::registry& registry, entt::entity entity) { return glm::vec3(TransformSystem::GetWorldMatrix(registry, entity)[3]); }
+
+glm::vec2 planeOf(NavBounds::Plane plane, const glm::vec3& at) { return plane == NavBounds::Plane::XY ? glm::vec2(at.x, at.y) : glm::vec2(at.x, at.z); }
+
+// The point of the plane `at`, at the height of `from`.
+glm::vec3 onPlane(NavBounds::Plane plane, const glm::vec3& from, const glm::vec2& at) {
+    return plane == NavBounds::Plane::XY ? glm::vec3(at.x, at.y, from.z) : glm::vec3(at.x, from.y, at.y);
+}
+
+// Where the unit faces: the NavAgent's heading once it has one, else its transform's yaw, as NavAgentSystem reads it.
+glm::vec2 headingOf(const entt::registry& registry, entt::entity entity, NavBounds::Plane plane) {
+    if (const auto* agent = registry.try_get<NavAgentComponent>(entity)) {
+        if (agent->state.heading.x != 0.0f || agent->state.heading.y != 0.0f) return agent->state.heading;
+    }
+    const glm::vec3 rotation = registry.get<TransformComponent>(entity).rotation;
+    float s = 0.0f;
+    float c = 1.0f;
+    DetMath::sincos(plane == NavBounds::Plane::XY ? rotation.z : rotation.y, s, c);
+    return plane == NavBounds::Plane::XY ? glm::vec2(c, s) : glm::vec2(s, c);
+}
+
+glm::vec2 turned(const glm::vec2& v, float radians) {
+    float s = 0.0f;
+    float c = 1.0f;
+    DetMath::sincos(radians, s, c);
+    return glm::vec2(v.x * c - v.y * s, v.x * s + v.y * c);
+}
+
+// The Float key `name`'s value, or 0 when the brain has no such key or one of another type.
+float floatKey(const AiAgentView& view, const std::string& name) {
+    for (size_t k = 0; k < view.data->keys.size() && k < view.values.size(); ++k) {
+        const AiKeyDecl& key = view.data->keys[k];
+        if (key.name == name) return key.type == AiType::Float ? std::bit_cast<float>(view.values[k][0]) : 0.0f;
+    }
+    return 0.0f;
+}
+
+constexpr float kMarkHalf = 0.2f;
+constexpr float kEndRadius = 0.25f;
+constexpr int kEndSegments = 12;
+constexpr int kConeSegments = 16;
+constexpr int kCircleSegments = 32;
+
+struct Painter {
+    WorldShapes& shapes;
+    WorldShapePass pass;
+    const DebugDrawPalette& palette;
+    const Settings& settings;
+    glm::vec3 up;   // the plane's normal
+
+    glm::vec3 lifted(const glm::vec3& at) const { return at + up * settings.lift; }
+    void line(const glm::vec3& from, const glm::vec3& to, const glm::vec4& colour) { shapes.AddLine(lifted(from), lifted(to), colour, pass); }
+    void ring(const glm::vec3& at, const glm::vec4& colour) { shapes.AddCircle(lifted(at), kEndRadius, colour, kEndSegments, up, pass); }
+
+    void route(const glm::vec3& from, const NavAgentComponent::State& state) {
+        using Goal = NavAgentComponent::Goal;
+        using Status = NavAgentComponent::Status;
+        if (state.goal == Goal::None || state.status == Status::Idle || state.status == Status::Arrived) return;
+        glm::vec3 at = from;
+        if (state.goal == Goal::Path && state.cursor < state.path.size()) {
+            for (size_t i = state.cursor; i < state.path.size(); ++i) {
+                line(at, state.path[i], palette.aiPath);
+                at = state.path[i];
+            }
+        } else {
+            at = state.target;
+            line(from, at, palette.aiPath);
+        }
+        ring(at, palette.aiPath);
+    }
+
+    void velocity(const glm::vec3& from, const glm::vec2& planar, const glm::vec4& colour) {
+        if (!(std::fabs(planar.x) + std::fabs(planar.y) > 1e-4f)) return;
+        const glm::vec3 to = onPlane(settings.plane, from, planeOf(settings.plane, from) + planar * settings.velocitySeconds);
+        shapes.AddArrow(lifted(from), lifted(to), colour, 0.15f, pass);
+    }
+
+    void blackboard(const entt::registry& registry, const glm::vec3& from, const AiAgentView& view) {
+        for (size_t k = 0; k < view.data->keys.size() && k < view.values.size(); ++k) {
+            const AiKeyDecl& key = view.data->keys[k];
+            const AiCell& cell = view.values[k];
+            if (key.type == AiType::Id) {
+                const uint64_t id = static_cast<uint64_t>(cell[0]) | (static_cast<uint64_t>(cell[1]) << 32);
+                if (id == 0) continue;
+                const entt::entity named = EntityIds::Find(registry, id);
+                if (named != entt::null && registry.all_of<TransformComponent>(named)) line(from, positionOf(registry, named), palette.aiLink);
+            } else if (key.type == AiType::Vec3 && cell != key.initial) {
+                shapes.AddCross(lifted(glm::vec3(std::bit_cast<float>(cell[0]), std::bit_cast<float>(cell[1]), std::bit_cast<float>(cell[2]))), kMarkHalf, palette.aiPoint, pass);
+            }
+        }
+    }
+
+    void perception(const glm::vec3& from, const glm::vec2& heading, float range, float degrees) {
+        if (!(range > 0.0f) || !std::isfinite(range)) return;
+        if (!(degrees > 0.0f && degrees < 360.0f)) {
+            shapes.AddCircle(lifted(from), range, palette.aiPerception, kCircleSegments, up, pass);
+            return;
+        }
+        const float half = glm::radians(degrees) * 0.5f;
+        for (const float side : {-half, half}) {
+            const glm::vec2 edge = turned(heading, side) * range;
+            line(from, onPlane(settings.plane, from, planeOf(settings.plane, from) + edge), palette.aiPerception);
+        }
+        const glm::vec3 ahead = onPlane(settings.plane, from, planeOf(settings.plane, from) + heading) - from;
+        shapes.AddArc(lifted(from), range, up, ahead, -half, half, palette.aiPerception, kConeSegments, pass);
+    }
+};
+
+const Settings& settingsOf(const entt::registry& registry, const Settings& fallback) {
+    const Settings* found = registry.ctx().find<const Settings>();
+    return found != nullptr ? *found : fallback;
+}
+
 } // namespace
 
 std::string Describe(const AiWorld& source, uint64_t id) {
@@ -224,6 +373,79 @@ bool WriteDump(const std::string& path, const std::string& contents) {
     }
     SUPERSONIC_LOG_INFO("Ai") << "[AiDebug] wrote the trace to " << path << std::endl;
     return true;
+}
+
+uint32_t Emit(const entt::registry& registry, WorldShapes& shapes, const DebugDrawSettings& draw, const DebugDrawPalette& palette) {
+    const Settings defaults;
+    const Settings& settings = settingsOf(registry, defaults);
+    const size_t before = shapes.LineCount();
+    Painter paint{shapes, draw.throughGeometry ? WorldShapePass::Overlay : WorldShapePass::DepthTested, palette, settings,
+                  settings.plane == NavBounds::Plane::XY ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f)};
+
+    // What each unit wanted, by the key the crowd knows it by.
+    std::unordered_map<uint64_t, size_t> crowd;
+    if (settings.crowd != nullptr) {
+        for (size_t slot = 0; slot < settings.crowd->Size(); ++slot) crowd.emplace(settings.crowd->Key(slot), slot);
+    }
+
+    for (const Shown& shown : shownAgents(registry, false)) {
+        AiAgentView view;
+        if (!shown.world->Inspect(shown.id, view)) continue;
+        const glm::vec3 at = positionOf(registry, shown.entity);
+        shapes.AddCross(paint.lifted(at), kMarkHalf, palette.aiAgent, paint.pass);
+        if (const auto* agent = registry.try_get<NavAgentComponent>(shown.entity)) {
+            paint.route(at, agent->state);
+            paint.velocity(at, agent->state.velocity, palette.aiVelocity);
+        }
+        if (const auto found = crowd.find(SpatialKey(registry, shown.entity)); found != crowd.end()) {
+            paint.velocity(at, settings.crowd->Preferred(found->second), palette.aiPreferred);
+        }
+        paint.blackboard(registry, at, view);
+        const float range = floatKey(view, settings.rangeKey);
+        paint.perception(at, headingOf(registry, shown.entity, settings.plane), range, floatKey(view, settings.angleKey));
+    }
+    return static_cast<uint32_t>(shapes.LineCount() - before);
+}
+
+std::vector<Label> CollectLabels(const entt::registry& registry) {
+    const Settings defaults;
+    const Settings& settings = settingsOf(registry, defaults);
+    std::vector<Label> out;
+    for (const Shown& shown : shownAgents(registry, true)) {
+        AiAgentView view;
+        if (!shown.world->Inspect(shown.id, view)) continue;
+        const AiBrain& brain = *view.data;
+        std::string what;
+        if (brain.IsTree()) {
+            // The running nodes are a path from the root; the last one of it says what the agent is doing.
+            size_t node = 0;
+            if (!view.nodes.empty() && view.nodes[0] == AiStatus::Running) {
+                for (bool deeper = true; deeper;) {
+                    deeper = false;
+                    const AiNode& at = brain.nodes[node];
+                    for (size_t i = 0; i < at.count; ++i) {
+                        if (view.nodes[at.first + i] != AiStatus::Running) continue;
+                        node = at.first + i;
+                        deeper = true;
+                        break;
+                    }
+                }
+                const AiNode& at = brain.nodes[node];
+                what = at.leaf >= 0 ? brain.leaves[static_cast<size_t>(at.leaf)].name : std::string(typeName(at.type));
+                what += ' ';
+            }
+        } else if (view.entered && view.state < brain.states.size()) {
+            what = brain.states[view.state].name + " ";
+        }
+        Label label;
+        label.id = shown.id;
+        label.position = positionOf(registry, shown.entity) + glm::vec3(0.0f, settings.labelHeight, 0.0f);
+        const TagComponent* tag = registry.try_get<TagComponent>(shown.entity);
+        label.text = (tag != nullptr && !tag->tag.empty() ? tag->tag : "#" + std::to_string(shown.id)) + " | " + std::string(view.brainName) + ": " + what + "[" +
+                     statusName(view.status) + "]";
+        out.push_back(std::move(label));
+    }
+    return out;
 }
 
 } // namespace Supersonic::AiDebug
