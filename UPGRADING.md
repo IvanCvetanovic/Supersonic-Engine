@@ -112,6 +112,16 @@ Migrator:   none.
 Switch:     `FogHider::extras`.
 Verified:   `test_vision`, `test_weaponfx`, `test_light2d`, `test_lightselection`, `test_particles`, `test_selection`, `test_worldshapes`. The renderer's own two lines (the effects' lights) have run no suite. No game suite run.
 
+### HUD navigation can take the left stick, repeat a held direction, stop on text fields and follow named neighbours (S14)    the commit that carries this entry, 26 December 2026
+Level:      Additive: each is off or absent until a game asks. Compile for a program that builds `UINavCandidate` or switches over `UINavKind` itself.
+Changed:    `UINavigationSettings` gains `leftStick`, `repeatDelay`, `repeatInterval` and `textFields`; `UINavKind` gains `Field`; a new component `UINavigationNeighboursComponent` (scene key `UINavigationNeighbours`, Inspector) names the element each direction goes to; `Input::SetNavigationStickCapture`, `UIInput::SetNavigationFrameTime` and `NavigationCapturesStick` are new. With `leftStick` and `captureGameInput`, the left stick reads as at rest in the game's actions and axes while the ring shows.
+Affects:    No game until it sets one of them or adds the component: with the defaults navigation behaves as before.
+To do:      Nothing. A program that drives the UI itself (not through the editor layer) calls `SetNavigationFrameTime` before `PublishNavigationInput` for a held direction to repeat, and `Input::SetNavigationStickCapture` beside `SetNavigationCaptureActive`.
+Fallout:    none in hashes or pictures; a scene with no such component is written byte for byte as before. None of this is recorded: what it does (a click, a flip, a step, typed text as before) reaches a tick the way it did.
+Migrator:   none.
+Switch:     off by default. No script call sets them yet.
+Verified:   `test_uinav` (the stick's thresholds, repeat timing, named neighbours and their round trip, text fields). No pad, no game suite run.
+
 ### A recording stops at a limit instead of growing for as long as the run (S14, F4)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour only past nineteen hours at 60 Hz or 2^26 widget levels; Compile (additive).
 Changed:    The recorder takes no more ticks at `InputRecording::kMaxTicks` (2^22, now public) or `kMaxWidgetLevels`, the two things the reader refuses, or earlier at the new `--record-limit <ticks>` (`LaunchOptions::recordLimit`, `RecordingSession::SetRecordLimit`, `RecordingClosed`). The run goes on; the file is written when it ends, without a checkpoint at its end.

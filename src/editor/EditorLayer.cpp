@@ -593,6 +593,7 @@ void EditorLayer::buildGameView(entt::registry& registry) {
         registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{ gameRect, true });
 
         // The navigation's input for this frame (S14, stage 4): the six named actions and the pointer, assembled as the keyboard is. A packaged game always has the keys.
+        UIInput::SetNavigationFrameTime(registry, ImGui::GetIO().DeltaTime);
         UIInput::PublishNavigationInput(registry, true);
 
         UISystem::Render(registry, gameRect, uiPointer(true), uiKeyboard(true), uiViewProj);
@@ -1320,6 +1321,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
 
         // The navigation's input (S14, stage 4), only while a game is playing in a viewport that has the keyboard: in edit mode the arrow keys are the editor's (the
         // camera, a nudge), and a pad's A must not press a button the author is placing.
+        UIInput::SetNavigationFrameTime(registry, ImGui::GetIO().DeltaTime);
         UIInput::PublishNavigationInput(registry, m_viewportFocused && m_playMode && !m_playMode->IsEditing());
 
         UISystem::Render(registry, gameRect,

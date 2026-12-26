@@ -1833,6 +1833,7 @@ void SupersonicApp::Run() {
         // The same assignment every frame for the focus navigation (S14, stage 4): the game's keys and pad buttons are the navigation's while its ring shows. Read from the
         // state the PREVIOUS frame's UI pass left, so the press that first shows the ring is also the game's (Input::SetNavigationCaptureActive).
         Input::SetNavigationCaptureActive(UIInput::NavigationCapturesGameInput(m_registry));
+        Input::SetNavigationStickCapture(UIInput::NavigationCapturesStick(m_registry));
         // The game's cursor image (HS21), decided before the mode is applied because a drawn one needs the system's pointer hidden. Over the game view only (the
         // editor's Game panel; the whole window of a packaged game), while the window has focus and the host does not hold the pointer. The window is asked only for a game
         // that wants a cursor: the answers are round trips on some desktops.

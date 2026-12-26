@@ -716,6 +716,14 @@ entt::entity NavigateFocus(const std::vector<UINavCandidate>& candidates, entt::
     }
     if (origin == nullptr) return entt::null;
 
+    // A named neighbour (UINavigationNeighboursComponent) goes first, when it is something focus can rest on; itself holds the focus where it is.
+    const entt::entity named = origin->neighbours[static_cast<size_t>(direction)];
+    if (named != entt::null) {
+        for (const UINavCandidate& candidate : candidates) {
+            if (candidate.entity == named) return named;
+        }
+    }
+
     const glm::vec2 here = centreOf(origin->rect);
     Choice ahead;    // the nearest strictly in the half-plane the direction names
     Choice behind;   // for a wrap: the farthest strictly the other way, a sideways offset counting against it as it does for the near one
@@ -733,6 +741,56 @@ entt::entity NavigateFocus(const std::vector<UINavCandidate>& candidates, entt::
     if (ahead.entity != entt::null) return ahead.entity;
     if (wrap && behind.entity != entt::null) return behind.entity;
     return from;
+}
+
+std::optional<UINavDirection> StickNavDirection(const glm::vec2& stick, std::optional<UINavDirection> held) {
+    const auto along = [&stick](UINavDirection direction) {
+        switch (direction) {
+            case UINavDirection::Up: return -stick.y;
+            case UINavDirection::Down: return stick.y;
+            case UINavDirection::Left: return -stick.x;
+            case UINavDirection::Right: return stick.x;
+        }
+        return 0.0f;
+    };
+    if (held && along(*held) >= kNavStickRelease) return held;
+    const float x = std::fabs(stick.x);
+    const float y = std::fabs(stick.y);
+    if (x >= y && x >= kNavStickPress) return stick.x < 0.0f ? UINavDirection::Left : UINavDirection::Right;
+    if (y > x && y >= kNavStickPress) return stick.y < 0.0f ? UINavDirection::Up : UINavDirection::Down;
+    return std::nullopt;
+}
+
+void ApplyHeldNavigation(UINavHeld& held, const UINavigationSettings& settings, const UINavLevels& keys, const glm::vec2& stick, float deltaSeconds, UINavInput& input) {
+    bool* const edges[4] = {&input.up, &input.down, &input.left, &input.right};
+    bool levels[4] = {keys.up, keys.down, keys.left, keys.right};
+
+    const std::optional<UINavDirection> pushed = settings.leftStick ? StickNavDirection(stick, held.stick) : std::nullopt;
+    if (held.primed && pushed && pushed != held.stick) *edges[static_cast<size_t>(*pushed)] = true;
+    held.stick = pushed;
+    held.primed = true;
+    if (pushed) levels[static_cast<size_t>(*pushed)] = true;
+
+    if (!(settings.repeatDelay > 0.0f) || !(settings.repeatInterval > 0.0f)) {
+        held.repeating.reset();
+        return;
+    }
+    for (size_t direction = 0; direction < 4; ++direction) {
+        if (!*edges[direction]) continue;
+        held.repeating = static_cast<UINavDirection>(direction);
+        held.untilRepeat = settings.repeatDelay;
+        return;
+    }
+    if (!held.repeating || !levels[static_cast<size_t>(*held.repeating)]) {
+        held.repeating.reset();
+        return;
+    }
+    // One press a frame at most: a long frame does not pay out the repeats it swallowed.
+    held.untilRepeat -= deltaSeconds;
+    if (held.untilRepeat <= 1.0e-5f) {
+        *edges[static_cast<size_t>(*held.repeating)] = true;
+        held.untilRepeat = settings.repeatInterval;
+    }
 }
 
 entt::entity FirstFocusable(const std::vector<UINavCandidate>& candidates) {

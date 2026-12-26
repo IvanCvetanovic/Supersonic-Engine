@@ -8,6 +8,7 @@
 #include "core/CameraFollow.hpp"
 #include "core/CameraRig3D.hpp"
 #include "core/CameraViews.hpp"
+#include "core/UINavigationNeighbours.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "editor/CameraRigInspector.hpp"
 #include "editor/EmitterInspector.hpp"
@@ -3322,6 +3323,19 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         ImGui::Spacing();
     }
 
+    // 8b. UINavigationNeighboursComponent (S14): where each direction goes from this element, when the geometry's answer is not the wanted one.
+    if (registry.all_of<UINavigationNeighboursComponent>(entity)) {
+        if (removableHeader<UINavigationNeighboursComponent>("HUD Focus Neighbours", registry, entity)) {
+            auto& named = registry.get<UINavigationNeighboursComponent>(entity);
+            ImGuiFieldVisitor visitor(registry);
+            visitor.Entity("Up", named.up);
+            visitor.Entity("Down", named.down);
+            visitor.Entity("Left", named.left);
+            visitor.Entity("Right", named.right);
+            ImGui::TextDisabled("An empty direction, or one that cannot be focused, goes by the layout. Itself holds the focus.");
+        }
+    }
+
     // 8c. BoneAttachComponent (S18): a socket. The prop rides a named joint of a skinned entity's skeleton, on the PRESENTATION
     // side only (core/SocketSystem.hpp): where the model's hand is drawn, never where the simulation puts it.
     if (registry.all_of<BoneAttachComponent>(entity)) {
@@ -4385,6 +4399,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<UIStackComponent>(entity) && ImGui::MenuItem("HUD Stack")) {
             registry.emplace<UIStackComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<UINavigationNeighboursComponent>(entity) && ImGui::MenuItem("HUD Focus Neighbours")) {
+            registry.emplace<UINavigationNeighboursComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<UIOrderComponent>(entity) && ImGui::MenuItem("HUD Order")) {

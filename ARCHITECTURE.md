@@ -6643,7 +6643,18 @@ context and survives `registry.clear()`). Focus is LIVE state and is not recorde
 values, and the six actions' keys are held back from the game only by a live-frame flag read at `Input::Update` (the same shape as the text capture), so what a tick is handed, and a replay,
 are unaffected. While the ring shows and `captureGameInput` is true the keys and pad buttons of every other action, and the keyboard and the D-pad halves of every axis, read as not pressed (the mouse and the
 sticks are not held back), and the press that first shows the ring also reaches the game. The ring is an outline stood off the focused element on ITS layer, after everything else on it and
-inside its clip, following a button's corner radius and square round the rest; a button with a `skin.focused` picture draws it while the ring is on it. Left-stick navigation is not built.
+inside its clip, following a button's corner radius and square round the rest; a button with a `skin.focused` picture draws it while the ring is on it.
+
+Four things are further settings, each off by default:
+- `leftStick`: the left stick of any pad (the one pushed furthest) is a direction. A direction is entered at 0.5 of full throw and left at 0.35 (`kNavStickPress`, `kNavStickRelease`), the larger axis
+  wins, and a stick already over when navigation starts does nothing until it has been let go. While the ring shows and `captureGameInput` is true the left stick's two axes then read as at rest in every
+  action and axis but the six of the navigation (`Input::PadAxisValue`, the raw reading, is not held).
+- `repeatDelay` and `repeatInterval` (seconds): a direction held past the delay steps again every interval, at most once a frame; of two held directions the later one repeats. Zero is one step per
+  press. The frame's length is the one the editor gave `UIInput::SetNavigationFrameTime`.
+- `textFields`: a text field is a focus target. An accept on it gives it the keyboard with the caret at the end, which suspends navigation as typing always did; a cancel gives the keyboard back.
+- Neighbours by name: `UINavigationNeighboursComponent {up, down, left, right}` (`core/UINavigationNeighbours.hpp`, stable entity ids, saved, remapped by a Switch and an additive load, in the runtime
+  snapshot and the Inspector) says where a direction goes from that element. A neighbour that cannot be focused now (hidden, disabled, a lower layer, destroyed) is ignored and the geometric rule applies; a
+  slider keeps its own two directions for stepping.
 
 #### 10j. Script access to all of it (S14)
 

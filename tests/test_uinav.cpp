@@ -14,8 +14,10 @@
 #include "core/SceneSerializer.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UIInput.hpp"
+#include "core/UINavigationNeighbours.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -1195,6 +1197,7 @@ void resetInput() {
     Input::SetWindowFocused(true);
     Input::SetTextCaptureActive(false);
     Input::SetNavigationCaptureActive(false);
+    Input::SetNavigationStickCapture(false);
     Input::Update(RawInputState{});
     Input::Update(RawInputState{});
 }
@@ -1359,6 +1362,268 @@ static void testNothingIsPublishedWhenNavigationIsOffOrNotActive() {
     resetInput();
 }
 
+// ---- The pieces the card left out: the left stick, auto-repeat, named neighbours and text fields as targets. All off unless asked. ----------------------------------
+
+static void testTheStickNamesOneDirectionAndKeepsItUntilTheStickLetsGo() {
+    const auto at = [](float x, float y, std::optional<UINavDirection> held = std::nullopt) { return UICanvas::StickNavDirection(glm::vec2(x, y), held); };
+    CHECK_MSG(!at(0.0f, 0.0f).has_value() && !at(0.49f, -0.49f).has_value(), "a resting or half pushed stick names nothing");
+    CHECK_MSG(at(0.0f, -0.5f) == UINavDirection::Up, "the device reads up as negative");
+    CHECK(at(0.0f, 1.0f) == UINavDirection::Down);
+    CHECK(at(-1.0f, 0.0f) == UINavDirection::Left);
+    CHECK(at(0.9f, -0.6f) == UINavDirection::Right);
+    CHECK_MSG(at(0.4f, -0.9f) == UINavDirection::Up, "the larger component wins a diagonal");
+    CHECK_MSG(at(0.0f, -0.4f, UINavDirection::Up) == UINavDirection::Up, "a held direction is kept down to the release threshold");
+    CHECK_MSG(at(0.9f, -0.4f, UINavDirection::Up) == UINavDirection::Up, "and is not stolen by the other axis while it is held");
+    CHECK_MSG(at(0.9f, -0.3f, UINavDirection::Up) == UINavDirection::Right, "below it, the stick is read again");
+    CHECK_MSG(!at(0.0f, -0.3f, UINavDirection::Up).has_value(), "and may name nothing");
+    CHECK_MSG(at(0.0f, 0.8f, UINavDirection::Up) == UINavDirection::Down, "a flick across is the other direction");
+}
+
+static void testAHeldDirectionRepeatsOnlyWhenAskedAfterTheDelayAtTheInterval() {
+    UINavigationSettings settings;
+    settings.enabled = true;
+    UICanvas::UINavLevels keys;
+    keys.down = true;
+
+    // Off by default: a held key is one press, however long.
+    UICanvas::UINavHeld off;
+    for (int step = 0; step < 20; ++step) {
+        UINavInput input;
+        input.down = step == 0;
+        UICanvas::ApplyHeldNavigation(off, settings, keys, glm::vec2(0.0f), 0.25f, input);
+        CHECK_MSG(input.down == (step == 0), "with no repeat asked a held key is one press");
+    }
+
+    settings.repeatDelay = 0.5f;
+    settings.repeatInterval = 0.5f;
+    UICanvas::UINavHeld held;
+    std::vector<int> fired;
+    for (int step = 0; step < 9; ++step) {
+        UINavInput input;
+        input.down = step == 0;   // the edge the press makes
+        UICanvas::ApplyHeldNavigation(held, settings, keys, glm::vec2(0.0f), 0.25f, input);
+        if (input.down) fired.push_back(step);
+        CHECK(!input.up && !input.left && !input.right && !input.accept);
+    }
+    CHECK_MSG(fired == (std::vector<int>{0, 2, 4, 6, 8}), "the press, then after the delay, then every interval");
+
+    // A long frame makes one repeat, not a burst.
+    UINavInput stalled;
+    UICanvas::ApplyHeldNavigation(held, settings, keys, glm::vec2(0.0f), 100.0f, stalled);
+    CHECK(stalled.down);
+    UINavInput next;
+    UICanvas::ApplyHeldNavigation(held, settings, keys, glm::vec2(0.0f), 0.25f, next);
+    CHECK_MSG(!next.down, "and the interval starts again from it");
+
+    // Let go: nothing, and the next press counts its own delay.
+    UINavInput released;
+    UICanvas::ApplyHeldNavigation(held, settings, UICanvas::UINavLevels{}, glm::vec2(0.0f), 1.0f, released);
+    CHECK(!released.down);
+    UINavInput again;
+    again.down = true;
+    UICanvas::ApplyHeldNavigation(held, settings, keys, glm::vec2(0.0f), 0.25f, again);
+    UINavInput soon;
+    UICanvas::ApplyHeldNavigation(held, settings, keys, glm::vec2(0.0f), 0.25f, soon);
+    CHECK_MSG(!soon.down, "0.25 s after the press is inside the delay");
+
+    // The direction pressed last is the one that repeats.
+    UICanvas::UINavLevels both = keys;
+    both.right = true;
+    UINavInput right;
+    right.right = true;
+    UICanvas::ApplyHeldNavigation(held, settings, both, glm::vec2(0.0f), 0.25f, right);
+    int rights = 0;
+    int downs = 0;
+    for (int step = 0; step < 6; ++step) {
+        UINavInput input;
+        UICanvas::ApplyHeldNavigation(held, settings, both, glm::vec2(0.0f), 0.25f, input);
+        rights += input.right ? 1 : 0;
+        downs += input.down ? 1 : 0;
+    }
+    CHECK_EQ(rights, 3);
+    CHECK_EQ(downs, 0);
+}
+
+// The frame owner's assembly: the stick of any pad, off unless asked, a stick already pushed presses nothing, and held back from the game while the ring shows.
+static void testTheLeftStickNavigatesOnlyWhenAskedAndIsHeldBackFromTheGame() {
+    resetInput();
+    Input::BindAxisPad("MoveX", Pad::LeftX);
+    const auto stick = [](float x, float y) {
+        RawInputState state{};
+        state.pads[2].connected = true;   // not the first slot: any pad
+        state.pads[2].axes[Pad::LeftX] = x;
+        state.pads[2].axes[Pad::LeftY] = y;
+        state.pads[2].axes[Pad::LeftTrigger] = -1.0f;
+        state.pads[2].axes[Pad::RightTrigger] = -1.0f;
+        Input::Update(state);
+    };
+
+    entt::registry registry;
+    addButton(registry, glm::vec2(40.0f, 40.0f));
+    const auto two = addButton(registry, glm::vec2(40.0f, 140.0f));
+    turnNavigationOn(registry);
+    const auto pass = [&registry]() {
+        UIInput::SetNavigationFrameTime(registry, 0.25f);
+        UIInput::PublishNavigationInput(registry, true);
+        const UINavInput input = published(registry);
+        UIInput::Update(registry, screen(), away(), UICanvas::UIKeyboard{}, kNoStacks);
+        return input;
+    };
+
+    stick(0.0f, 0.0f);
+    pass();
+    stick(0.0f, 1.0f);
+    CHECK_MSG(!pass().down, "the control: off by default, the stick moves no focus");
+    CHECK(focusedOf(registry) == entt::null);
+    CHECK(!UIInput::NavigationCapturesStick(registry));
+
+    registry.ctx().get<UINavigationSettings>().leftStick = true;
+    stick(0.0f, 1.0f);
+    CHECK_MSG(!pass().down, "a stick already pushed when it is turned on presses nothing");
+    stick(0.0f, 0.0f);
+    pass();
+    stick(0.0f, 1.0f);
+    CHECK_MSG(pass().down, "a push is a press");
+    CHECK_MSG(ringOf(registry), "and it shows the ring");
+    stick(0.0f, 1.0f);
+    CHECK_MSG(!pass().down, "held, it is not pressed again");
+    stick(0.0f, 0.0f);
+    pass();
+    stick(0.0f, 1.0f);
+    CHECK(pass().down);
+    CHECK(focusedOf(registry) == two);
+
+    // While the ring shows, the left stick is the menu's.
+    CHECK(UIInput::NavigationCapturesStick(registry));
+    stick(1.0f, 0.0f);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+    Input::SetNavigationStickCapture(true);
+    stick(1.0f, 0.0f);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 0.0f);
+    CHECK_NEAR(Input::PadAxisValue(2, Pad::LeftX), 1.0f);   // the device query is not held back
+    Input::SetNavigationStickCapture(false);
+    stick(1.0f, 0.0f);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+    registry.ctx().get<UINavigationSettings>().captureGameInput = false;
+    CHECK(!UIInput::NavigationCapturesStick(registry));
+
+    // And the repeat through the same door, from the keys.
+    registry.ctx().get<UINavigationSettings>().repeatDelay = 0.25f;
+    registry.ctx().get<UINavigationSettings>().repeatInterval = 0.25f;
+    RawInputState key{};
+    key.keys[Key::Up] = true;
+    Input::Update(RawInputState{});
+    pass();
+    Input::Update(key);
+    CHECK(pass().up);
+    Input::Update(key);
+    CHECK_MSG(pass().up, "0.25 s held is the delay");
+    Input::Update(RawInputState{});
+    CHECK(!pass().up);
+
+    // Not this game's keyboard (the editor between plays) forgets what was held: coming back with the stick pushed presses nothing.
+    stick(0.0f, 0.0f);
+    pass();
+    UIInput::PublishNavigationInput(registry, false);
+    stick(0.0f, 1.0f);
+    CHECK(!pass().down);
+    resetInput();
+}
+
+static void testANamedNeighbourIsWhereADirectionGoesAndTheGeometryIsWhatIsLeft() {
+    entt::registry registry;
+    const auto first = addButton(registry, glm::vec2(40.0f, 40.0f));
+    const auto second = addButton(registry, glm::vec2(40.0f, 140.0f));
+    const auto third = addButton(registry, glm::vec2(40.0f, 240.0f));
+    registry.get<UIButtonComponent>(third).label = "Third";
+    for (const auto entity : {first, second, third}) EntityIds::Assign(registry, entity);
+    registry.emplace<UINavigationNeighboursComponent>(first);
+    const auto named = [&registry, first]() -> UINavigationNeighboursComponent& { return registry.get<UINavigationNeighboursComponent>(first); };
+    named().down = EntityRef{EntityIds::Of(registry, third)};
+    named().right = EntityRef{EntityIds::Of(registry, second)};
+    named().up = EntityRef{EntityIds::Of(registry, first)};   // itself: the direction goes nowhere
+    turnNavigationOn(registry, true);
+    const auto from = [&](const UINavInput& input) {
+        frame(registry, input);
+        return focusedOf(registry);
+    };
+    const auto backToFirst = [&]() { registry.ctx().get<UINavigationState>().focused = first; };
+    CHECK(from(pressed(false, true)) == first);
+    CHECK_MSG(from(pressed(false, true)) == third, "the named neighbour, over the nearer one below");
+    backToFirst();
+    CHECK_MSG(from(pressed(false, false, false, true)) == second, "a neighbour where the geometry has nothing");
+    backToFirst();
+    CHECK_MSG(from(pressed(true)) == first, "naming itself holds the focus, though wrap is on");
+    CHECK_MSG(from(pressed(false, false, true)) == first, "a direction with no name keeps the geometric rule");
+
+    registry.get<UIButtonComponent>(third).enabled = false;
+    CHECK_MSG(from(pressed(false, true)) == second, "a neighbour that cannot be focused is passed over for the geometry");
+    registry.get<UIButtonComponent>(third).enabled = true;
+    backToFirst();
+    named().down = EntityRef{999999};
+    CHECK_MSG(from(pressed(false, true)) == second, "and so is one that is not there");
+
+    // Saved with the scene.
+    named().down = EntityRef{EntityIds::Of(registry, third)};
+    registry.emplace<UINavigationNeighboursComponent>(second);
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"UINavigationNeighbours\"") != std::string::npos, "written");
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    int found = 0;
+    int empty = 0;
+    for (auto [entity, neighbours] : loaded.view<UINavigationNeighboursComponent>().each()) {
+        ++found;
+        if (neighbours.down.id == 0 && neighbours.right.id == 0 && neighbours.up.id == 0 && neighbours.left.id == 0) ++empty;
+        if (neighbours.down.id != 0) {
+            const entt::entity below = neighbours.down.Resolve(loaded);
+            CHECK_MSG(below != entt::null && loaded.get<UIButtonComponent>(below).label == "Third", "the name still finds its element");
+            CHECK(neighbours.left.id == 0);
+        }
+    }
+    CHECK_EQ(found, 2);
+    CHECK_EQ(empty, 1);
+}
+
+static void testATextFieldIsATargetOnlyWhenAskedAndAcceptTypesInItAndCancelLeaves() {
+    entt::registry registry;
+    const auto button = addButton(registry, glm::vec2(40.0f, 40.0f));
+    const auto field = registry.create();
+    {
+        auto& component = registry.emplace<UITextFieldComponent>(field);
+        component.anchor = UIAnchor::TopLeft;
+        component.offset = glm::vec2(40.0f, 140.0f);
+        component.size = glm::vec2(200.0f, 60.0f);
+        component.text = "ab";
+    }
+    const auto typing = [&registry, field]() { return registry.get<UITextFieldComponent>(field).focused; };
+    turnNavigationOn(registry);
+    const auto from = [&](const UINavInput& input) {
+        frame(registry, input);
+        return focusedOf(registry);
+    };
+    CHECK(from(pressed(false, true)) == button);
+    CHECK_MSG(from(pressed(false, true)) == button, "off by default a field is not a target");
+
+    registry.ctx().get<UINavigationSettings>().textFields = true;
+    CHECK(from(pressed(false, true)) == field);
+    CHECK_MSG(!typing(), "resting on it does not type in it");
+    from(pressed(false, false, false, false, true));
+    CHECK_MSG(typing(), "accept starts typing");
+    CHECK_EQ(registry.get<UITextFieldComponent>(field).caret, 2);
+
+    from(pressed(true));
+    CHECK_MSG(typing() && focusedOf(registry) == field, "while typing, the directions are the field's");
+    CHECK(!ringOf(registry));
+    UINavInput cancel;
+    cancel.cancel = true;
+    from(cancel);
+    CHECK_MSG(!typing(), "cancel (a pad's B) leaves it");
+    CHECK(registry.get<UITextFieldComponent>(field).text == "ab");
+    CHECK_MSG(from(pressed(true)) == field, "the first press after shows the ring where it was");
+    CHECK(from(pressed(true)) == button);
+}
+
 static void runTests()
 {
     testAColumnStepsToTheNextRowAndBack();
@@ -1420,7 +1685,12 @@ static void runTests()
     testThePadsDpadAndFaceButtonsPublishToo();
     testThePointerMovingOrPressedIsPublishedAndALockedOneIsNot();
     testNothingIsPublishedWhenNavigationIsOffOrNotActive();
+    testTheStickNamesOneDirectionAndKeepsItUntilTheStickLetsGo();
+    testAHeldDirectionRepeatsOnlyWhenAskedAfterTheDelayAtTheInterval();
+    testTheLeftStickNavigatesOnlyWhenAskedAndIsHeldBackFromTheGame();
+    testANamedNeighbourIsWhereADirectionGoesAndTheGeometryIsWhatIsLeft();
+    testATextFieldIsATargetOnlyWhenAskedAndAcceptTypesInItAndCancelLeaves();
 }
 
 // The floor is the count (GCC 13.3, Linux x64): raised in step with the cases, never lowered.
-TEST_MAIN("test_uinav", 347)
+TEST_MAIN("test_uinav", 438)

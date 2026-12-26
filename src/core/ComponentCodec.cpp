@@ -18,6 +18,7 @@
 #include "core/CameraRig3DCodec.hpp"
 #include "core/SplineCodec.hpp"
 #include "core/Components.hpp"
+#include "core/UINavigationNeighbours.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/NavAgentSystem.hpp"
@@ -1326,6 +1327,22 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Rotation\": "; writeVec3(out, attach->offsetRotation, "BoneAttachComponent.offsetRotation"); out << ",\n";
         out << indent << "  \"Scale\": ";    writeVec3(out, attach->offsetScale, "BoneAttachComponent.offsetScale");       out << "\n";
         out << indent << "},\n";
+    }
+
+    if (const auto* named = registry.try_get<UINavigationNeighboursComponent>(entity)) {
+        // Explicit focus neighbours (S14, core/UINavigationNeighbours.hpp). Written only when present, each direction only when it names something.
+        out << indent << "\"UINavigationNeighbours\": {";
+        const char* separator = " ";
+        const auto name = [&](const char* key, const EntityRef& neighbour) {
+            if (neighbour.id == EntityIds::kNone) return;
+            out << separator << "\"" << key << "\": " << neighbour.id;
+            separator = ", ";
+        };
+        name("Up", named->up);
+        name("Down", named->down);
+        name("Left", named->left);
+        name("Right", named->right);
+        out << " },\n";
     }
 
     if (const auto* ik = registry.try_get<IKComponent>(entity)) {
@@ -2679,6 +2696,21 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             registry.remove<SpriteEventsComponent>(entity);
         } else {
             registry.emplace_or_replace<SpriteEventsComponent>(entity, std::move(track));
+        }
+    }
+
+    if (node.Has("UINavigationNeighbours")) {
+        // A value that is not an object is no component; within one, a direction that is not an id names nothing.
+        const auto& n = node["UINavigationNeighbours"];
+        if (!n.IsObject()) {
+            registry.remove<UINavigationNeighboursComponent>(entity);
+        } else {
+            auto& named = registry.emplace_or_replace<UINavigationNeighboursComponent>(entity);
+            const auto read = [&n](const char* key) { return EntityRef{n[key].IsNumber() ? asId(n[key].AsNumber(0.0)) : EntityIds::kNone}; };
+            named.up = read("Up");
+            named.down = read("Down");
+            named.left = read("Left");
+            named.right = read("Right");
         }
     }
 

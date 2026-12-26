@@ -246,7 +246,7 @@ entt::entity ringedEntity(const entt::registry& registry) {
 }
 
 // Where the ring goes: the focused element's rectangle as it is drawn, and the corner radius to follow (a button's own; the box of a toggle and the bar of a slider are
-// square). False when the entity is not a button, toggle or slider, or is not drawn.
+// square; a field's own). False when the entity is not a button, toggle, slider or text field, or is not drawn.
 bool ringTargetOf(const entt::registry& registry, const UICanvas::StackedLayout& stacked, entt::entity entity, const UIRect& gameRect, float scale, UIRect& rect,
                   float& rounding) {
     if (stacked.Hidden(entity) || stacked.Clipped(entity)) return false;
@@ -266,6 +266,12 @@ bool ringTargetOf(const entt::registry& registry, const UICanvas::StackedLayout&
         if (!slider->visible) return false;
         rect = placedRect(stacked, entity, slider->anchor, slider->offset, slider->size, gameRect, scale);
         rounding = 0.0f;
+        return true;
+    }
+    if (const auto* field = registry.try_get<UITextFieldComponent>(entity)) {   // only ever focused where UINavigationSettings::textFields says so
+        if (!field->visible) return false;
+        rect = placedRect(stacked, entity, field->anchor, field->offset, field->size, gameRect, scale);
+        rounding = field->cornerRadius * scale;
         return true;
     }
     return false;

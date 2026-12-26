@@ -942,6 +942,9 @@ public:
     // and the tick's input is what a recording keeps, so a replay is unaffected. It is a frame-level flag set once per frame like the text capture, never recorded.
     // The press that REVEALS the ring is read before the flag goes up, so the game also hears that one press.
     static void SetNavigationCaptureActive(bool active);
+    // The left stick too (UINavigationSettings::leftStick): while raised, the LeftX and LeftY sources of every action but the six NavAction ones, and of every axis,
+    // contribute nothing. PadAxisValue and PadDevice, the device queries, still answer. Set and recorded as the flag above is.
+    static void SetNavigationStickCapture(bool active);
     static bool NavigationCaptureActive();
     // Whether `action` is one of the six NavAction names.
     static bool IsNavigationAction(const std::string& action);
