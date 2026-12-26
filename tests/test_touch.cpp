@@ -7,8 +7,11 @@
 #include "TestHarness.hpp"
 
 #include "core/Input.hpp"
+#include "core/InputRecording.hpp"
 #include "core/PointerGestures.hpp"
+#include "core/ViewportInfo.hpp"
 
+#include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 #include <cmath>
@@ -211,9 +214,293 @@ void testPinchAndTurn() {
     }
 }
 
+// ---- Once a tick --------------------------------------------------------------------------------------------------------------------------------
+
+// A recogniser run a tick at a time, on contacts the test states.
+struct Ticker {
+    TickGestures gestures;
+    std::vector<GestureEvent> events;
+
+    std::vector<GestureEvent> tick(std::initializer_list<Contact> contacts, float unit = 1.0f) {
+        const std::vector<Contact> list(contacts);
+        std::vector<GestureEvent> out;
+        gestures.Tick(list, unit, out);
+        events.insert(events.end(), out.begin(), out.end());
+        return out;
+    }
+    std::vector<GestureEvent> idle(int ticks) {
+        std::vector<GestureEvent> out;
+        for (int i = 0; i < ticks; ++i) {
+            for (const GestureEvent& e : tick({})) out.push_back(e);
+        }
+        return out;
+    }
+};
+
+void testHoldsCountTicks() {
+    Ticker t;
+    t.gestures.settings.holdTicks = 5;
+    t.tick({down(1, 10, 10)});
+    for (int i = 0; i < 4; ++i) CHECK_MSG(t.tick({at(1, 10, 10)}).empty(), "held " + std::to_string(i + 1) + " ticks after landing");
+    const auto fifth = t.tick({at(1, 10, 10)});
+    CHECK_MSG(fifth.size() == 1 && fifth[0].type == Type::Hold, "a hold on the fifth tick after the landing");
+}
+
+void testDoubleTapsCountTicks() {
+    const auto secondTapAfter = [](int gap) {
+        Ticker t;
+        t.gestures.settings.doubleTapTicks = 4;
+        t.tick({down(1, 10, 10)});
+        t.tick({up(1, 10, 10)});   // the release: tick 1
+        t.idle(gap - 1);
+        t.tick({down(1, 12, 10)});  // lands `gap` ticks after the release
+        t.tick({up(1, 12, 10)});
+        return t.events.empty() ? 0 : t.events.back().taps;
+    };
+    CHECK_EQ(secondTapAfter(4), 2);
+    CHECK_EQ(secondTapAfter(5), 1);
+}
+
+void testPhasesComeFromTheTicks() {
+    {
+        Ticker t;   // landed on a frame that ran no tick: the first tick sees it already moving
+        t.tick({at(1, 10, 10)});
+        const auto lifted = t.tick({up(1, 10, 10)});
+        CHECK(lifted.size() == 1 && lifted[0].type == Type::Tap);
+    }
+    {
+        Ticker t;   // lifted on a frame that ran no tick: simply gone
+        t.tick({down(1, 10, 10)});
+        t.tick({at(1, 11, 10)});
+        const auto gone = t.tick({});
+        CHECK(gone.size() == 1 && gone[0].type == Type::Tap && gone[0].position == glm::vec2(11, 10));
+    }
+    {
+        Ticker t;   // two catch-up ticks of one frame see the same list
+        t.tick({down(1, 10, 10)});
+        CHECK(t.tick({down(1, 10, 10)}).empty());
+        CHECK(!t.gestures.Idle());
+        const auto end = t.tick({up(1, 10, 10)});
+        CHECK(end.size() == 1 && end[0].type == Type::Tap && end[0].taps == 1);
+        CHECK_MSG(t.tick({up(1, 10, 10)}).empty(), "the second tick of the lift frame says nothing");
+        CHECK(t.gestures.Idle());
+    }
+    {
+        Ticker t;   // a finger no tick ever saw down is not a tap
+        CHECK(t.tick({up(1, 10, 10)}).empty() && t.gestures.Idle());
+    }
+}
+
+void testUnitsFollowTheView() {
+    entt::registry registry;
+    ViewportInfo view;
+    view.rect = UIRect{{0.0f, 0.0f}, {1920.0f, 540.0f}};
+    registry.ctx().emplace<ViewportInfo>(view);
+    CHECK_NEAR(TickGesturePixelsPerUnit(registry), 0.5f);
+    registry.ctx().get<ViewportInfo>().rect = UIRect{{0.0f, 0.0f}, {1920.0f, 1080.0f}};
+    CHECK_NEAR(TickGesturePixelsPerUnit(registry), 1.0f);
+    registry.ctx().get<ViewportInfo>().rect = UIRect{};
+    CHECK_NEAR(TickGesturePixelsPerUnit(registry), 1.0f);
+    registry.ctx().erase<ViewportInfo>();
+    CHECK_NEAR(TickGesturePixelsPerUnit(registry), 1.0f);
+
+    const auto movedSevenPixels = [](float unit) {
+        Ticker t;
+        t.gestures.settings.slop = 12.0f;
+        t.tick({down(1, 0, 0)}, unit);
+        const auto out = t.tick({at(1, 7, 0)}, unit);
+        return !out.empty() && out[0].type == Type::DragBegin;
+    };
+    CHECK_MSG(movedSevenPixels(0.5f), "at half the view's height the slop is six pixels");
+    CHECK_MSG(!movedSevenPixels(1.0f), "CONTROL: at full height it is twelve");
+
+    const auto swipedRight = [](float unit, float pixels) {
+        Ticker t;
+        t.gestures.settings.swipeDistance = 100.0f;
+        t.tick({down(1, 0, 0)}, unit);
+        t.tick({at(1, pixels, 0)}, unit);
+        t.tick({up(1, pixels, 0)}, unit);
+        return !t.events.empty() && t.events.back().swipe == SwipeDirection::Right;
+    };
+    CHECK(swipedRight(2.0f, 210.0f));
+    CHECK(!swipedRight(2.0f, 190.0f));
+
+    Ticker t;   // ticks, not seconds, limit a swipe
+    t.gestures.settings.swipeTicks = 3;
+    t.gestures.settings.swipeDistance = 20.0f;
+    t.tick({down(1, 0, 0)});
+    t.tick({at(1, 30, 0)});
+    t.tick({at(1, 30, 0)});
+    t.tick({at(1, 30, 0)});
+    const auto late = t.tick({up(1, 30, 0)});
+    CHECK_MSG(late.size() == 1 && late[0].type == Type::DragEnd && late[0].swipe == SwipeDirection::None, "four ticks are longer than three");
+}
+
+// A fresh Input with no bindings, the window focused, two quiet frames so nothing is a first observation.
+void quietInput() {
+    Input::ClearBindings();
+    Input::SetWindowFocused(true);
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+}
+
+// The fingers on the screen as a device snapshot.
+RawInputState fingers(std::initializer_list<RawContact> contacts) {
+    RawInputState state;
+    int count = 0;
+    for (const RawContact& contact : contacts) state.contacts[count++] = contact;
+    state.contactCount = count;
+    return state;
+}
+
+void testFromInputInATick() {
+    quietInput();
+    entt::registry registry;
+    ViewportInfo view;
+    view.rect = UIRect{{0.0f, 0.0f}, {1920.0f, 1080.0f}};
+    view.pointerOverGame = true;
+    registry.ctx().emplace<ViewportInfo>(view);
+
+    const auto tapAt = [&](glm::vec2 point) {
+        TickGestures gestures;
+        std::vector<GestureEvent> out;
+        Input::Update(fingers({RawContact{3, point}}));
+        TickGesturesFromInput(gestures, registry, out);
+        Input::Update(fingers({}));
+        TickGesturesFromInput(gestures, registry, out);
+        Input::Update(fingers({}));
+        return out.size() == 1 && out[0].type == Type::Tap;
+    };
+    CHECK(tapAt({100, 100}));
+    CHECK_MSG(!tapAt({2000, 100}), "outside the view");
+    registry.ctx().get<ViewportInfo>().pointerOverGame = false;
+    CHECK_MSG(!tapAt({100, 100}), "a lone finger over the UI");
+    registry.ctx().get<ViewportInfo>().pointerOverGame = true;
+    Input::SetWindowFocused(false);   // a tick's answer is the recording's: the window's live focus is not asked
+    CHECK(tapAt({100, 100}));
+    Input::SetWindowFocused(true);
+}
+
+// What a recogniser said, to the bit.
+std::string describe(const GestureEvent& e) {
+    return std::to_string(static_cast<int>(e.type)) + " " + std::to_string(e.taps) + " " + std::to_string(e.position.x) + "," +
+           std::to_string(e.position.y) + " " + std::to_string(static_cast<int>(e.swipe)) + " " + std::to_string(e.scale) + " " +
+           std::to_string(e.rotation) + (e.held ? " held" : "") + (e.cancelled ? " cancelled" : "") + (e.pinching ? " pinch" : "") + (e.rotating ? " rot" : "");
+}
+
+// A scripted touch session: a tap, a swipe, a hold, and two fingers spreading and turning. One entry a frame; an empty one is a frame with nothing down.
+std::vector<std::vector<RawContact>> touchScript() {
+    std::vector<std::vector<RawContact>> frames;
+    const auto add = [&](std::initializer_list<RawContact> contacts, int times = 1) {
+        for (int i = 0; i < times; ++i) frames.emplace_back(contacts);
+    };
+    add({RawContact{1, {200, 200}}}, 2);
+    add({}, 3);
+    add({RawContact{1, {200, 200}}});
+    add({RawContact{1, {260, 205}}});
+    add({RawContact{1, {420, 210}}});
+    add({}, 3);
+    add({RawContact{2, {600, 600}}}, 40);
+    add({RawContact{2, {600, 600}}, RawContact{3, {800, 600}}}, 4);
+    add({RawContact{2, {600, 600}}, RawContact{3, {900, 660}}}, 4);
+    add({RawContact{2, {600, 600}}, RawContact{3, {700, 820}}}, 4);
+    add({}, 3);
+    return frames;
+}
+
+std::vector<std::string> play(const std::vector<Input::TickInput>& ticks) {
+    TickGestures gestures;
+    entt::registry registry;
+    std::vector<std::string> log;
+    for (const Input::TickInput& tick : ticks) {
+        BeginReplayedTickViewport(registry, tick);
+        Input::BeginReplayedTick(tick);
+        std::vector<GestureEvent> out;
+        TickGesturesFromInput(gestures, registry, out);
+        for (const GestureEvent& e : out) log.push_back(describe(e));
+        Input::EndReplayedTick();
+    }
+    return log;
+}
+
+void testRecordedContactsReplayTheSameGestures() {
+    quietInput();
+    entt::registry registry;
+    ViewportInfo view;
+    view.rect = UIRect{{0.0f, 0.0f}, {1920.0f, 1080.0f}};
+    view.pointerOverGame = true;
+    registry.ctx().emplace<ViewportInfo>(view);
+
+    // Live: a tick every frame for the first half, every other frame for the rest (a slow machine catching up, or a fast display).
+    InputRecording recording;
+    recording.scenePath = "touch.scene";
+    TickGestures live;
+    std::vector<std::string> said;
+    int frame = 0;
+    for (const std::vector<RawContact>& contacts : touchScript()) {
+        RawInputState state;
+        for (std::size_t i = 0; i < contacts.size(); ++i) state.contacts[i] = contacts[i];
+        state.contactCount = static_cast<int>(contacts.size());
+        Input::Update(state);
+        const int ticks = frame < 30 ? 1 : (frame % 2 == 0 ? 2 : 0);
+        ++frame;
+        for (int i = 0; i < ticks; ++i) {
+            Input::BeginTickInput();
+            std::vector<GestureEvent> out;
+            TickGesturesFromInput(live, registry, out);
+            for (const GestureEvent& e : out) said.push_back(describe(e));
+            Input::TickInput tick = Input::CaptureTickInput();
+            CaptureViewportInto(registry, tick);
+            recording.ticks.push_back(tick);
+        }
+    }
+
+    const InputRecording read = InputRecording::Parse(InputRecording::Write(recording), "touch", InputRecording::kMaxWidgetLevels);
+    CHECK_MSG(read.ok, read.error);
+    CHECK_EQ(read.ticks.size(), recording.ticks.size());
+
+    const std::vector<std::string> replayed = play(read.ticks);
+    CHECK_MSG(replayed == said, "the replay said " + std::to_string(replayed.size()) + " things, the run " + std::to_string(said.size()));
+
+    // The script really did all of it (a recogniser that said nothing would replay equal).
+    const auto any = [&](Type type, const char* mark) {
+        for (const std::string& line : said) {
+            if (line.rfind(std::to_string(static_cast<int>(type)) + " ", 0) == 0 && line.find(mark) != std::string::npos) return true;
+        }
+        return false;
+    };
+    CHECK(any(Type::Tap, ""));
+    CHECK(any(Type::DragEnd, ""));
+    CHECK(any(Type::Hold, ""));
+    CHECK(any(Type::TwoFingerMove, " pinch"));
+    CHECK(any(Type::TwoFingerMove, " rot"));
+
+    // CONTROL: one finger moved by a few pixels in the recording and the gestures differ.
+    InputRecording changed = read;
+    bool moved = false;
+    for (Input::TickInput& tick : changed.ticks) {
+        for (Contact& contact : tick.contacts) {
+            if (contact.id == 3 && !moved) {
+                contact.position.x += 50.0f;
+                moved = true;
+            }
+        }
+    }
+    CHECK(moved);
+    CHECK(play(changed.ticks) != said);
+}
+
 void runTests() {
     testSwipes();
     testPinchAndTurn();
+    testHoldsCountTicks();
+    testDoubleTapsCountTicks();
+    testPhasesComeFromTheTicks();
+    testUnitsFollowTheView();
+    testFromInputInATick();
+    testRecordedContactsReplayTheSameGestures();
 }
 
 }   // namespace

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A gesture recogniser that runs once a tick (HU14)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Nothing changes unless a game calls it.
+Changed:    `core/PointerGestures.hpp` has `TickGestures` with `TickGestureSettings` (ticks for time, UI units for distance), `TickGesturePixelsPerUnit` and `TickGesturesFromInput`: the recogniser of HS11 run from a game's fixed update, reading only what a recording keeps (contacts, view, `pointerOverGame`), so a replay gives the same gestures. `UpdateFromInput` is unchanged (frame level).
+Affects:    A game that wants gestures in its simulation. Phases come from one tick's contacts against the last: a contact that lands and lifts between two ticks is not seen.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_touch` (a touch session written through `InputRecording` and replayed), `test_selection`. No game suite run.
+
 ### Swipes, pinches and turns in the gesture recogniser (HU14)    the commit that carries this entry, 26 December 2026
 Level:      Compile (additive). Every new threshold is 0 (off), and every event is then what it was.
 Changed:    `GestureSettings` has `swipePixels`, `swipeSeconds`, `pinchPixels`, `rotateRadians`; a `DragEnd` carries a `swipe` direction and the two-finger events carry `scale`, `rotation`, `pinching`, `rotating` (`core/PointerGestures.hpp`).
