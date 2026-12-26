@@ -1524,6 +1524,10 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS18: entities without a stable id | As built: a switch mints none, and such an entity is ordered by its slot number, which is history: a world wants ids on all (a saved scene carries them). Other way: a switch that mints ids when a scene loads, which would change what that scene saves. | [HS18](2026-11-27-plan/cards/HS18.md) |
 | HS18: what stays in view order | As built: particles, muzzle flashes and the other presentation, and UI hit testing among elements of one layer and z (it follows the draw order). Other way: order those too, moving what is drawn with what is pressed. | [HS18](2026-11-27-plan/cards/HS18.md) |
 | HS18: should the switches ever be on by default | As built: off, and no editor control. Other way: on for new scenes (no pin moves, since a written scene would carry it), or a checkbox beside the physics settings. | [HS18](2026-11-27-plan/cards/HS18.md) |
+| HS2: the persistent sweep and the static proxy cache | Not built: on the cloud box the sweep is 0.2 ms of a 0.6 ms step and its sort, all a persistent one could save, 0.085 ms. Other way: build them for a world far larger than the measured one. | [HS2](2026-11-27-plan/cards/HS2.md) |
+| HS2: who uses the query index | As built: only a caller that builds one; `PhysicsSystem`'s queries, the engine's systems and scripts walk every collider as before. Other way: the engine keeps one a tick so existing queries get faster, which needs it to know when a collider moved. | [HS2](2026-11-27-plan/cards/HS2.md) |
+| HS2: a stale index | As built: not detected; what was destroyed is left out and anything else moved or added is the caller's to rebuild for. Other way: watch the registry and refuse or rebuild. | [HS2](2026-11-27-plan/cards/HS2.md) |
+| HS2: a script block for the index | As built: none, and no ABI minor taken. Other way: calls to build it and query it from a hot-reloaded script. | [HS2](2026-11-27-plan/cards/HS2.md) |
 
 ## 6. What the cloud already ran
 
@@ -4229,3 +4233,12 @@ Card: [HS18.md](2026-11-27-plan/cards/HS18.md). Two physics switches, `"Canonica
 |---|---|---|---|---|
 | [ ] | PC | agent | BK.HS18.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_orderindependence`, `test_simdriver`, `test_serialize`, `test_statebreakdown`, `test_checkpoint`, `test_contacts` | No warning, 0 failures; `test_orderindependence` 712 checks (floor 690). Its three digests of worlds with no switch on were recorded under GCC 13.3 on Linux x64: one that differs on MSVC is a finding to report, not a value to move |
 | [ ] | PC and a laptop | agent | BK.HS18.02: a copy of `assets/scenes/MainScene.scene` whose `"Physics"` block also has `"CanonicalOrder": true` and `"CanonicalScriptOrder": true`; on one machine `SupersonicHeadless --scene <copy> --frames 600 --record hs18.replay`, on the other `SupersonicHeadless --scene <copy> --replay hs18.replay` | `Replay reproduced 600 of 600 recorded tick(s)`, result line `result=ok`. A divergence is a finding to report with the tick and `--state-dump` of both |
+
+#### HS2, the query index (branch `cloud/bk-determinism`)
+
+Card: [HS2.md](2026-11-27-plan/cards/HS2.md). `PhysicsQueryIndex` files every collider's bounds; its queries must answer as the walk over every collider does. Nothing in the engine builds one.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS2.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_queryindex`, `test_heightfield`, `test_queries`, `test_shapecast`, `test_raycast` | No warning, 0 failures; `test_queryindex` 84 checks and `test_heightfield` 240. A difference between the index and the walk is a finding to report with the scene number the suite names |
+| [ ] | PC and a laptop | agent | BK.HS2.02: build with `-DSUPERSONIC_BUILD_BENCHMARKS=ON`, Release, and run `build/tools/bench/broadphase_bench` on each machine with nothing else running | Exit 0 and `answers equal bit for bit` for both scenes. Record the step, the sweep's share and the walk and index times in the card; a sweep over half of the step there is a reason to look at the persistent sweep again |

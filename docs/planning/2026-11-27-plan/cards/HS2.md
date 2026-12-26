@@ -72,3 +72,40 @@ The reconstructed proxies find the pairs the step counted (8 and 8, 337 and 337)
 
 ## Not built
 Incremental updates of the grid, a 3D grid, a persistent broadphase, a static proxy cache, threads, a script block, a distance-sorted overlap (`RaycastAll` is already sorted).
+
+## As built (26 December 2026)
+
+The query half is built; the persistent sweep and the static proxy cache are not (the decision above).
+
+| Commit | What |
+|---|---|
+| 46df05b | this card |
+| 02f9f43 | `tools/bench/broadphase_bench.cpp`, the measurement |
+| b818ffc | `core/BoundsGrid` and the suite `test_queryindex` |
+| 5162eeb | the collider walk as one emitter a kind, the query bodies over a source |
+| 93478cf | a terrain ray straight up or down with no range returns (found here, see below) |
+| d844826 | `core/PhysicsQueryIndex` |
+| 791e1d7 | the bench times the index and checks its answers |
+| 38bfc4a | a case for a cast against a very large collider |
+
+**Where the build differs from the design above.** The grid's items are `{lo, hi, always}` and its answers are item numbers, not ids. A cell is never under twice the *median* box side. A collider the exact queries cannot see (not placeable) is an entry of the index, for the `approximateShapes` queries, and is left out of the grid only.
+
+**What it costs and saves** (`broadphase_bench --rounds 7`, the same box, load average about 2 to 3):
+
+| | field | strip |
+|---|---|---|
+| build the index, 2,300 shapes | 0.260 ms | 0.235 ms |
+| 200 raycasts: walk, index | 24.97, 0.137 ms | 25.28, 0.119 ms |
+| 50 overlaps: walk, index | 5.71, 0.025 ms | 5.86, 0.044 ms |
+
+The build costs about two walked rays, so an index pays for itself from about the third query of one state. The bench compares the two sets of answers byte for byte and exits 1 on a difference; a ray range halved on the index side only was seen to report `DIFFER`.
+
+**Found on the way: a hang older than this card.** `Heightfield::Raycast` looped for ever for a ray that does not move across the grid (straight up or down) with a range that is infinite or NaN, when it missed its cell. `PhysicsSystem`'s rays go through it: an `approximateShapes` `IsGrounded` beside one collider with a NaN centre was enough, since the NaN "hit" narrows the range. The differential met it on its 121st world. The march now ends at an axis that does not move; no call that returned before answers differently. `RaycastExact`, the terrain pick's, had the same loop.
+
+**Checks run** (cloud box, GCC 13.3, Release, `SUPERSONIC_WERROR`):
+- `test_queryindex`, 84 checks: the grid against a brute force on 900 random worlds; the index against the walk on 1,400 random worlds, 75,600 queries, byte for byte, the cast hooks' call sequence included.
+- Seen to fail first: the grid cases against a stub grid (18 of 33), the world cases against a stub index (33,858 differing answers), the terrain case against the old march (timed out).
+- Fifteen mutants of the grid and the index, each built and run: thirteen failed the suite at once. One (a cast box taken without the filed colliders' size) passed until the large-collider case was added and fails now. One (no `registry.valid` test) is equivalent: EnTT's pools compare versions, so a destroyed or recycled id has no components anyway.
+- The query, cast, character, physics, determinism, terrain, mesh, tile and compound suites pass; `physics_bench`'s four recorded checksums are equal, and `exact`, `casts` and `tiles` print what they printed before.
+
+**Left.** MSVC and a second machine have not run it (the queue's BK.HS2 rows). No script can reach the index, and no engine system uses one.

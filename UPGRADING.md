@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A query index for many queries over a still world (HS2)    the commit that carries this entry, 26 December 2026
+Level:      Compile (only additions)
+Changed:    New `PhysicsQueryIndex` (`core/PhysicsQueryIndex.hpp`) and `BoundsGrid` (`core/BoundsGrid.hpp`). `Build(registry)` files the colliders; its queries answer as `PhysicsSystem`'s filtered ones do, element for element and to the same bits, and much faster over many colliders (about 80 times for 200 rays and 50 overlaps over 2,300, the build included). `PhysicsSystem`'s own queries are unchanged and use no index.
+Affects:    No game until it builds one.
+To do:      Nothing. To use it: `Build` after the step, query, and `Build` again once anything has moved (`ARCHITECTURE.md` 7y).
+Fallout:    none.
+Migrator:   none.
+Switch:     do not use it.
+Verified:   not run against a game (no game sources here); `test_queryindex` (1,400 random worlds compared with the walk byte for byte), the query suites, and `physics_bench`'s four checksums unchanged.
+
 ### A terrain ray straight up or down with no range returns (found by HS2)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    `Heightfield::Raycast` and `RaycastExact` could loop for ever: a ray that does not move across the grid (straight up or down, no direction, a direction that is not a number) with a range that is infinite or not a number, and that misses the cell it is over. The march now ends at an axis that does not move. `PhysicsSystem`'s ray queries and `IsGrounded` against terrain go through `Raycast`, so a call with no range limit, or a legacy (`approximateShapes`) call beside a collider with a NaN centre, could hang the game.
