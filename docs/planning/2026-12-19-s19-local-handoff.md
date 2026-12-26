@@ -198,7 +198,7 @@ a reason to change the code on the spot.
 
 ### L8: Hot reload of `GameScripts` across a Switch (Windows, and one laptop)
 
-The card said `test_hotreload` held this and it does not (that suite never loads a scene, and it ends Skipped as root on the cloud box). The claim is that the scripts of a KEPT entity are bound by name, as at any time, so a reload after a Switch (or across one) swaps their code and keeps their state.
+The card said `test_hotreload` held this and it does not (that suite never loads a scene, and it ends Skipped as root on the cloud box). The claim is that the scripts of a KEPT entity are bound by name, as at any time, so a reload after a Switch (or across one) swaps their code and keeps their state. Since then `test_hotreload` holds it on Linux with its two test plugins (a Switch and a reload in either order), and no change to the engine was needed; this step stays for the real `GameScripts` on Windows.
 Copy `assets/scenes/LevelSwitchSwitch.scene` to a path of your own and add `"PersistOnLoad": true` to the entity that holds `LevelSwitchScript` (the conductor), so the plugin script is on a kept entity; open the copy in the editor and press Play. After the level change (about
 three quarters of a second), rebuild the plugin twice:
 
