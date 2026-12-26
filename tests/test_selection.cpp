@@ -600,8 +600,13 @@ void testAgainstTheOracle() {
 
         int inside = 0, disagreements = 0, controlDisagreements = 0;
         for (int i = 0; i < 100; ++i) {
-            const glm::vec2 a(between(kView.min.x - 100.0f, kView.max.x + 100.0f), between(kView.min.y - 100.0f, kView.max.y + 100.0f));
-            const glm::vec2 b(between(kView.min.x - 100.0f, kView.max.x + 100.0f), between(kView.min.y - 100.0f, kView.max.y + 100.0f));
+            // y before x, b after a: one draw a statement, in GCC's order (tools/draw_order.py).
+            const float ay = between(kView.min.y - 100.0f, kView.max.y + 100.0f);
+            const float ax = between(kView.min.x - 100.0f, kView.max.x + 100.0f);
+            const glm::vec2 a(ax, ay);
+            const float by = between(kView.min.y - 100.0f, kView.max.y + 100.0f);
+            const float bx = between(kView.min.x - 100.0f, kView.max.x + 100.0f);
+            const glm::vec2 b(bx, by);
             const glm::vec2 lo = glm::max(glm::min(a, b), kView.min);
             const glm::vec2 hi = glm::min(glm::max(a, b), kView.max);
             const auto expected = [&](const CameraComponent& view) {
@@ -624,7 +629,10 @@ void testAgainstTheOracle() {
 
         int clicks = 0, misses = 0, wrong = 0;
         for (int i = 0; i < 400; ++i) {
-            const glm::vec2 pixel(between(kView.min.x, kView.max.x), between(kView.min.y, kView.max.y));
+            // y before x.
+            const float py = between(kView.min.y, kView.max.y);
+            const float px = between(kView.min.x, kView.max.x);
+            const glm::vec2 pixel(px, py);
             double distance = 0.0;
             const entt::entity want = ownClick(camera, registry, units, 0.7f, pixel, &distance);
             const auto got = SelectionPick::ClickPickAt(index, registry, camera, kView, pixel);

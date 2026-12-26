@@ -790,15 +790,24 @@ static void testIncrementalCountsEqualARecomputation() {
     for (int round = 0; round < 60; ++round) {
         for (int change = 0; change < 6; ++change) {
             const uint32_t what = random.next(8);
-            const glm::vec3 where(float(random.next(440)) / 10.0f - 2.0f, 0.0f, float(random.next(340)) / 10.0f - 2.0f);
+            // Here and below, one draw a statement, the last argument first: see tools/draw_order.py.
+            const float z = float(random.next(340)) / 10.0f - 2.0f;
+            const float x = float(random.next(440)) / 10.0f - 2.0f;
+            const glm::vec3 where(x, 0.0f, z);
             if (what == 0 || units.size() < 20) {
-                units.push_back(unit(registry, where, random.next(4), float(random.next(70)) / 10.0f, float(random.next(40)) / 10.0f));
+                const float b = float(random.next(40)) / 10.0f;
+                const float a = float(random.next(70)) / 10.0f;
+                const uint32_t team = random.next(4);
+                units.push_back(unit(registry, where, team, a, b));
             } else if (what == 1) {
                 const size_t i = random.next(uint32_t(units.size()));
                 registry.destroy(units[i]);
                 units.erase(units.begin() + std::ptrdiff_t(i));
             } else if (what == 2) {
-                houses.push_back(building(registry, where, glm::vec2(float(random.next(30)) / 10.0f, float(random.next(30)) / 10.0f), float(random.next(60)) / 10.0f));
+                const float tall = float(random.next(60)) / 10.0f;
+                const float deep = float(random.next(30)) / 10.0f;
+                const float wide = float(random.next(30)) / 10.0f;
+                houses.push_back(building(registry, where, glm::vec2(wide, deep), tall));
             } else if (what == 3 && !houses.empty()) {
                 const size_t i = random.next(uint32_t(houses.size()));
                 if (random.next(2) == 0) {

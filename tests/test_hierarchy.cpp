@@ -822,9 +822,25 @@ float randomComponent(Bits& rng, float range) {
 
 TransformComponent randomTransform(Bits& rng) {
     TransformComponent transform;
-    transform.position = glm::vec3(randomComponent(rng, 100.0f), randomComponent(rng, 100.0f), randomComponent(rng, 100.0f));
-    transform.rotation = glm::vec3(randomComponent(rng, 7.0f), randomComponent(rng, 7.0f), randomComponent(rng, 7.0f));
-    transform.scale = glm::vec3(randomComponent(rng, 3.0f), randomComponent(rng, 3.0f), randomComponent(rng, 3.0f));
+    // One draw a statement, z first: the order GCC took (tools/draw_order.py).
+    {
+        const float z = randomComponent(rng, 100.0f);
+        const float y = randomComponent(rng, 100.0f);
+        const float x = randomComponent(rng, 100.0f);
+        transform.position = glm::vec3(x, y, z);
+    }
+    {
+        const float z = randomComponent(rng, 7.0f);
+        const float y = randomComponent(rng, 7.0f);
+        const float x = randomComponent(rng, 7.0f);
+        transform.rotation = glm::vec3(x, y, z);
+    }
+    {
+        const float z = randomComponent(rng, 3.0f);
+        const float y = randomComponent(rng, 3.0f);
+        const float x = randomComponent(rng, 3.0f);
+        transform.scale = glm::vec3(x, y, z);
+    }
     return transform;
 }
 

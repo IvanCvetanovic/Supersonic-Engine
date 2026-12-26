@@ -45,7 +45,13 @@ struct Lcg {
         return state >> 8;
     }
     float range(float low, float high) { return low + (high - low) * static_cast<float>(next() % 100000u) / 99999.0f; }
-    glm::vec3 point(float half) { return glm::vec3(range(-half, half), range(-half, half), range(-half, half)); }
+    // One draw a statement, z first: the order GCC took, which every world here was built with (tools/draw_order.py).
+    glm::vec3 point(float half) {
+        const float z = range(-half, half);
+        const float y = range(-half, half);
+        const float x = range(-half, half);
+        return glm::vec3(x, y, z);
+    }
 };
 
 struct Soup {
@@ -705,7 +711,10 @@ void testBoxContactsAgreeWithIntersection() {
         Level level;
         if (!level.mesh.Build(soup.positions, soup.indices).empty()) continue;
         CHECK(MeshCollision::Place(level.mesh, glm::mat4(1.0f), true, level.placed));
-        const CollisionSAT::Obb box = obbAt(rng.point(1.0f), glm::abs(rng.point(0.6f)) + 0.1f, randomRotation(rng));
+        // Here and below, the draws are statements of their own, in the order GCC took them.
+        const glm::mat3 turn = randomRotation(rng);
+        const glm::vec3 half = glm::abs(rng.point(0.6f)) + 0.1f;
+        const CollisionSAT::Obb box = obbAt(rng.point(1.0f), half, turn);
         CollisionSAT::Obb smaller = box;
         smaller.halfExtent *= 0.995f;
         CollisionSAT::Obb bigger = box;
@@ -1562,7 +1571,12 @@ TransformComponent placement(Lcg& rng, bool mirrored) {
     TransformComponent transform;
     transform.position = rng.point(1.5f);
     transform.rotation = rng.point(3.1f);
-    transform.scale = glm::vec3(rng.range(0.7f, 1.6f), rng.range(0.7f, 1.6f), rng.range(0.7f, 1.6f));
+    {
+        const float z = rng.range(0.7f, 1.6f);
+        const float y = rng.range(0.7f, 1.6f);
+        const float x = rng.range(0.7f, 1.6f);
+        transform.scale = glm::vec3(x, y, z);
+    }
     if (mirrored) transform.scale.x = -transform.scale.x;
     return transform;
 }
@@ -1729,7 +1743,11 @@ void testOverlapsAgreeWithEveryTriangle() {
             bool expected = false;
             double apart = 0.0;
             if (kind == 2) {
-                const CollisionSAT::Obb box = obbAt(centre, glm::vec3(rng.range(0.1f, 0.6f), rng.range(0.1f, 0.6f), rng.range(0.1f, 0.6f)), randomRotation(rng));
+                const glm::mat3 turn = randomRotation(rng);
+                const float hz = rng.range(0.1f, 0.6f);
+                const float hy = rng.range(0.1f, 0.6f);
+                const float hx = rng.range(0.1f, 0.6f);
+                const CollisionSAT::Obb box = obbAt(centre, glm::vec3(hx, hy, hz), turn);
                 CollisionSAT::Obb bigger = box;
                 CollisionSAT::Obb smaller = box;
                 bigger.halfExtent += glm::vec3(1e-3f);
@@ -1841,11 +1859,16 @@ void testCastsAgreeWithSteppedSweeps() {
         for (int i = 0; i < 90; ++i) {
             const int kind = i % 3;
             const glm::vec3 centre = rng.point(3.5f);
-            const glm::vec3 motion = (rng.point(1.5f) - centre) * rng.range(0.5f, 1.4f);
+            const float stretch = rng.range(0.5f, 1.4f);
+            const glm::vec3 motion = (rng.point(1.5f) - centre) * stretch;
             const float radius = rng.range(0.1f, 0.4f);
             const glm::vec3 axis = glm::normalize(rng.point(1.0f) + glm::vec3(1e-3f));
             const float length = kind == 1 ? rng.range(0.2f, 0.9f) : 0.0f;
-            const CollisionSAT::Obb box = obbAt(centre, glm::vec3(rng.range(0.1f, 0.4f), rng.range(0.1f, 0.4f), rng.range(0.1f, 0.4f)), randomRotation(rng));
+            const glm::mat3 turn = randomRotation(rng);
+            const float hz = rng.range(0.1f, 0.4f);
+            const float hy = rng.range(0.1f, 0.4f);
+            const float hx = rng.range(0.1f, 0.4f);
+            const CollisionSAT::Obb box = obbAt(centre, glm::vec3(hx, hy, hz), turn);
             const float travel = glm::length(motion);
             if (travel < 0.5f) continue;
 

@@ -218,8 +218,15 @@ void differential(entt::registry& registry, entt::entity terrain, const std::str
     const auto between = [&](float low, float high) { return low + (high - low) * static_cast<float>(random() % 100000u) / 100000.0f; };
     int hits = 0, misses = 0, disagreeOracle = 0, differs = 0, controlDiffers = 0;
     for (int i = 0; i < 600; ++i) {
-        const glm::vec3 local(between(-6.0f, 6.0f), between(0.5f, 14.0f), between(-6.0f, 6.0f));
-        const glm::vec3 aim(between(-4.5f, 4.5f), between(-1.0f, 6.0f), between(-3.5f, 3.5f));
+        // z, y, x, one draw a statement: GCC's order (tools/draw_order.py).
+        const float lz = between(-6.0f, 6.0f);
+        const float ly = between(0.5f, 14.0f);
+        const float lx = between(-6.0f, 6.0f);
+        const glm::vec3 local(lx, ly, lz);
+        const float az = between(-3.5f, 3.5f);
+        const float ay = between(-1.0f, 6.0f);
+        const float ax = between(-4.5f, 4.5f);
+        const glm::vec3 aim(ax, ay, az);
         const glm::vec3 origin(world * glm::vec4(local, 1.0f));
         glm::vec3 direction = glm::vec3(world * glm::vec4(aim, 1.0f)) - origin;
         if (i % 7 == 0) direction = -direction;   // away from the ground, mostly
@@ -448,7 +455,11 @@ void testRaysAimedAtVertices() {
     for (uint32_t z = 0; z < grid.depth; ++z) {
         for (uint32_t x = 0; x < grid.width; ++x) {
             for (int i = 0; i < 24; ++i) {
-                const glm::vec3 origin(between(-12.0f, 12.0f), between(9.0f, 24.0f), between(-12.0f, 12.0f));
+                // z, y, x again.
+                const float oz = between(-12.0f, 12.0f);
+                const float oy = between(9.0f, 24.0f);
+                const float ox = between(-12.0f, 12.0f);
+                const glm::vec3 origin(ox, oy, oz);
                 // Every third one is aimed at the vertex from straight above or along one axis: the rays with the fewest cells to walk.
                 const glm::vec3 from = i % 3 == 0 ? glm::vec3(grid.vertex(x, z).x, origin.y, i % 2 == 0 ? grid.vertex(x, z).z : origin.z) : origin;
                 const glm::vec3 direction = glm::normalize(grid.vertex(x, z) - from);
