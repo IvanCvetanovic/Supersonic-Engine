@@ -1338,6 +1338,84 @@ void testASwitchKeepsAPersistedRagdollsBodies() {
     CHECK(plan.kept.count(kept) == 1 && plan.kept.count(gone) == 0);
 }
 
+// How many of a ragdoll's pairs (body with body, and body with its character) the solver is told to let pass, out of how many there are.
+std::pair<std::size_t, std::size_t> ignoredPairs(const Town& town, entt::entity owner) {
+    std::vector<entt::entity> bodies;
+    for (const auto [body, bone] : town.registry.view<const RagdollBoneComponent>().each()) {
+        if (bone.owner == owner) bodies.push_back(body);
+    }
+    std::size_t ignored = 0;
+    std::size_t all = 0;
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        for (std::size_t j = i + 1; j < bodies.size(); ++j) {
+            ++all;
+            ignored += PhysicsSystem::IsCollisionIgnored(town.registry, bodies[i], bodies[j]) ? 1 : 0;
+        }
+        ++all;
+        ignored += PhysicsSystem::IsCollisionIgnored(town.registry, bodies[i], owner) ? 1 : 0;
+    }
+    return {ignored, all};
+}
+
+// A load empties the collision exceptions (PhysicsSettings.hpp) and a Switch is a load: a kept ragdoll gets its own back, or its limbs would collide with each other
+// and with the collider of the character they hang in. A pair a GAME set is not put back, as for any load.
+void testASwitchKeepsAKeptRagdollsExclusions() {
+    const fs::path folder = scratch("switch");
+    const std::string next = (folder / "next.scene").string();
+    {
+        entt::registry other;
+        const entt::entity ground = other.create();
+        other.emplace<TransformComponent>(ground, glm::vec3(0.0f, -0.5f, 0.0f));
+        other.emplace<BoxColliderComponent>(ground).size = glm::vec3(60.0f, 1.0f, 60.0f);
+        CHECK(SceneSerializer::Serialize(other, next).ok);
+    }
+
+    const auto build = [](Town& town, bool selfCollide) {
+        found(town);
+        const entt::entity kept = person(town, glm::vec3(0.0f, 0.3f, 0.0f));
+        town.registry.emplace<PersistOnLoadComponent>(kept);
+        town.registry.emplace<CapsuleColliderComponent>(kept).height = 1.9f;
+        if (selfCollide) town.registry.emplace<RagdollComponent>(kept).selfCollide = true;
+        CHECK(RagdollSystem::Activate(town.registry, kept));
+        run(town, 5);
+        return kept;
+    };
+
+    for (const bool selfCollide : {false, true}) {
+        Town town;
+        const entt::entity kept = build(town, selfCollide);
+        const entt::entity box = town.registry.create();
+        const entt::entity crate = town.registry.create();
+        for (const entt::entity entity : {box, crate}) {
+            town.registry.emplace<TransformComponent>(entity, glm::vec3(20.0f, 5.0f, 0.0f));
+            town.registry.emplace<PersistOnLoadComponent>(entity);
+        }
+        PhysicsSystem::IgnoreCollision(town.registry, box, crate);
+        const auto before = ignoredPairs(town, kept);
+        const std::size_t expected = selfCollide ? 15u : before.second;
+        CHECK_EQ(before.first, expected);
+        CHECK_EQ(before.second, 120u);
+
+        const SerializationResult result = SceneSerializer::Deserialize(town.registry, next, LoadMode::Switch);
+        CHECK_MSG(result.ok, result.message);
+        CHECK(town.registry.valid(kept));
+        const auto after = ignoredPairs(town, kept);
+        CHECK_MSG(after == before, "the ragdoll's exclusions: " + std::to_string(after.first) + " of " + std::to_string(after.second));
+        // CONTROL: a game's own pair is dropped by the Switch, as by any load.
+        CHECK(!PhysicsSystem::IsCollisionIgnored(town.registry, box, crate));
+
+        // And the ragdoll goes on as if nothing had happened: the same place as in a run with no switch (self-colliding limbs are pushed about, so only the plain one).
+        if (selfCollide) continue;
+        Town control;
+        const entt::entity same = build(control, selfCollide);
+        run(town, 60);
+        run(control, 60);
+        const glm::vec3 a = town.registry.get<TransformComponent>(bodyOf(town, kept, 0)).position;
+        const glm::vec3 b = control.registry.get<TransformComponent>(bodyOf(control, same, 0)).position;
+        CHECK_MSG(glm::length(a - b) < 0.1f, "not shoved by its own capsule: " + std::to_string(glm::length(a - b)));
+    }
+}
+
 // ---- the editor ------------------------------------------------------------------------------------------------------------------
 
 void testAGeneratedDefinitionCanBeWrittenOnce() {
@@ -1456,6 +1534,7 @@ static void runTests() {
     testTheHashSeesTheRagdoll();
     testTheCodecCarriesARagdollComponent();
     testASwitchKeepsAPersistedRagdollsBodies();
+    testASwitchKeepsAKeptRagdollsExclusions();
     testAGeneratedDefinitionCanBeWrittenOnce();
     testTheInspectorShowsARagdollAndAFrameChangesNothing();
 }

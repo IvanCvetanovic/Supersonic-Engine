@@ -867,8 +867,13 @@ SerializationResult SceneSerializer::Deserialize(entt::registry& registry, const
     }
     AssetVersion::Migrate(root, version);
 
+    // HP8: what a kept ragdoll holds about itself, read before the load empties the list (SceneSwitch.hpp).
+    std::vector<std::pair<entt::entity, entt::entity>> ragdollPairs;
+    if (mode == LoadMode::Switch) ragdollPairs = SceneSwitch::RagdollExclusions(registry);
+
     const SerializationResult result = applyScene(registry, root, filepath, mode);
     if (result.ok) applyPhysicsSettings(registry, root);
+    if (result.ok) SceneSwitch::RestoreExclusions(registry, ragdollPairs);
     if (result.ok) applyEnvironmentSettings(registry, root);
     return result;
 }

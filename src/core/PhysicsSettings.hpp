@@ -207,7 +207,8 @@ struct PhysicsSettings {
 
 // PER-PAIR COLLISION EXCEPTIONS (S1): pairs of entities that must pass through each other, a run-time statement by a game ("the thrown crate ignores the thrower for half a
 // second") and not scene data. In the registry's CONTEXT, which SURVIVES registry.clear(), so three guards keep a stale pair from reaching the solver or the hash:
-//   (i)   applyPhysicsSettings assigns an empty one on every file load, snapshot restore (Play and Stop, undo and redo) and New Scene, so they are never inherited;
+//   (i)   applyPhysicsSettings assigns an empty one on every file load, snapshot restore (Play and Stop, undo and redo) and New Scene, so they are never inherited.
+//         One thing is put back: a Switch keeps the pairs a KEPT ragdoll holds among its bodies and against its character (core/SceneSwitch.hpp, HP8);
 //   (ii)  PhysicsSystem::Update first drops every pair that holds a handle that is no longer valid (an entity destroyed, and a recycled handle is not the old entity), then
 //         joins the rest to the jointed pairs it already skips, so an ignored pair never reaches the narrowphase, the contact list or the approaching list, a trigger pair
 //         included;
