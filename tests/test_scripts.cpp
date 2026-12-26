@@ -38,6 +38,9 @@
 #include "core/Easing.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 #include "core/SpriteEvents.hpp"
+#include "core/SimAnimator.hpp"
+#include "core/AnimationLibrary.hpp"
+#include "core/AnimationGraphSystem.hpp"
 #include "core/TweenSystem.hpp"
 
 #include <algorithm>
@@ -1503,6 +1506,57 @@ static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// HP13: the sample GraphCharacterScript drives the graph in tests/smoke/graph_character.animgraph on a simulated animator: the stick's length is the
+// parameter `speed`, Jump the trigger `jump`, and it reads both back. The order is the tick's: the animation step, then the scripts.
+static void testTheSampleGraphScriptDrivesItsGraph() {
+    HotReloadEngine plugin;
+    CHECK_MSG(plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN), "the sample plugin loads");
+    CHECK_MSG(ScriptRegistry::Get().Find("GraphCharacterScript") != nullptr, "it registers GraphCharacterScript");
+    if (ScriptRegistry::Get().Find("GraphCharacterScript") == nullptr) return;
+
+    AnimationLibrary library;
+    entt::registry registry;
+    registry.ctx().insert_or_assign<AnimationLibrary*>(&library);
+    const entt::entity hero = registry.create();
+    registry.emplace<TransformComponent>(hero);
+    registry.emplace<MeshComponent>(hero).filePath = "assets/models/bender.gltf";
+    registry.emplace<SkinnedMeshComponent>(hero).skeletonID = library.Acquire("assets/models/bender.gltf");
+    registry.emplace<AnimatorComponent>(hero).simulated = true;
+    registry.emplace<AnimationGraphComponent>(hero).graphPath = "tests/smoke/graph_character.animgraph";
+    registry.emplace<ScriptComponent>(hero).scriptName = "GraphCharacterScript";
+    registry.get<ScriptComponent>(hero).parameters.emplace_back("topSpeed", 2.0f);
+    const auto tick = [&](float moveX, float moveY, bool jump) {
+        Input::TickInput input;
+        input.axes = {{"MoveX", moveX}, {"MoveY", moveY}};
+        if (jump) { input.pressed = {"Jump"}; input.down = {"Jump"}; }
+        Input::BeginReplayedTick(input);
+        SimAnimationSystem::Tick(registry, 1.0f / 60.0f);
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        Input::EndReplayedTick();
+    };
+    const auto state = [&](const char* name) {
+        for (const auto& [key, value] : registry.get<ScriptComponent>(hero).state) {
+            if (key == name) return value;
+        }
+        return -1.0f;
+    };
+    const auto layer = [&]() -> std::string {
+        const auto& layers = registry.get<AnimationGraphComponent>(hero).layers;
+        return layers.empty() ? std::string("none") : layers[0].state;
+    };
+    for (int i = 0; i < 10; ++i) tick(0.0f, 0.0f, false);
+    CHECK_MSG(layer() == "Idle" && state("speed") == 0.0f && state("jumping") == 0.0f, layer() + " at rest");
+    for (int i = 0; i < 30; ++i) tick(1.0f, 1.0f, false);
+    CHECK_MSG(state("speed") == 2.0f, "the stick's length, at most 1, times topSpeed: " + std::to_string(state("speed")));
+    CHECK_MSG(layer() == "Walk", layer() + " moving");
+    tick(1.0f, 0.0f, true);
+    for (int i = 0; i < 3; ++i) tick(1.0f, 0.0f, false);
+    CHECK_MSG(layer() == "Jump" && state("jumping") == 1.0f, layer() + " after Jump");
+    for (int i = 0; i < 300; ++i) tick(0.0f, 0.0f, false);
+    CHECK_MSG(layer() == "Idle" && state("jumping") == 0.0f && state("speed") == 0.0f, layer() + " once it has landed and stopped");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 // The default of `cut` (0.5) and what it does: Jump released while rising multiplies the upward speed by it. The tap case above releases on EVERY tick (which cuts again each tick) and asserts
 // only "under 0.7 of the held apex", which a default of 0.6 passes (a mutant of the review pass); this releases ONCE, the tick after the press, and holds the default to the explicit 0.5.
 static void testTheDefaultCutOfAReleasedJumpIsHalf() {
@@ -2676,6 +2730,7 @@ static void runTests() {
     testTheCharacterBlockWithNoBindingAnswersNothing();
     testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter();
     testTheSamplePluginsCoyoteBufferFallLimitAndLift();
+    testTheSampleGraphScriptDrivesItsGraph();
     testTheDefaultCutOfAReleasedJumpIsHalf();
     testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnded();
     testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInteract();
@@ -2722,7 +2777,7 @@ static void runTests() {
 // S26's review pass added one case that needs no plugin (an engine that opened no module unregisters nothing when it goes: six checks): 394 with GameScripts beside the suite and 240 without
 // (both measured at that pass, the second by compiling the suite without the plugin's path), and each floor is the count of its own tree.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 394)
+TEST_MAIN("test_scripts", 400)
 #else
 TEST_MAIN("test_scripts", 240)
 #endif

@@ -1654,6 +1654,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
     // HP13: what was authored of an animation graph, the graph and the parameters that differ from its defaults. Where the layers are is running state.
     if (const auto* driven = registry.try_get<AnimationGraphComponent>(entity)) {
         out << indent << "\"AnimationGraph\": { \"Asset\": \"" << Json::Escape(driven->graphPath) << "\"";
+        if (const std::string guid = AssetDatabase::Instance().GuidForPath(driven->graphPath); !guid.empty()) out << ", \"AssetGuid\": \"" << guid << "\"";
         if (!driven->parameters.empty()) {
             out << ", \"Parameters\": { ";
             bool first = true;
@@ -3098,7 +3099,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
     if (node.Has("AnimationGraph")) {
         const auto& g = node["AnimationGraph"];
         auto& driven = registry.emplace_or_replace<AnimationGraphComponent>(entity);
-        driven.graphPath = g["Asset"].AsString("");
+        driven.graphPath = readAssetRef(g, "Asset");
         if (g["Parameters"].IsObject()) {
             for (const auto& [name, value] : g["Parameters"].AsObject()) {
                 // A Bool is written true or false, as a .animgraph writes a Bool's default, or as 1 or 0.

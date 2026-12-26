@@ -5941,7 +5941,7 @@ An animator plays one clip and cross-fades to the next when its name changes. A 
 | Scripts | Script ABI 14.18, `ctx->animGraph`: `setParameter`, `setTrigger` (either clock), `getParameter`, `isInState` (simulated animators only, since a frame graph's state follows the frame rate) |
 | Edited | In a text editor; the file is a watched asset (`AssetReload`), and a layer whose current state was renamed or removed starts again from its entry. The Inspector lists parameters, layers, states and transitions and shows each layer's state now; there is no node editor |
 
-The sample is `tests/smoke/animgraph.scene` with `animgraph.animgraph`: two bending bars, one on the tick, each going round two states with a masked layer over the upper bone.
+The sample is `tests/smoke/animgraph.scene` with `animgraph.animgraph`: two bending bars, one on the tick, each going round two states with a masked layer over the upper bone. The sample plugin's `GraphCharacterScript` drives a graph from input (`speed` from the move stick, the trigger `jump`; `tests/smoke/graph_character.animgraph`), reading both back on a simulated animator. A `.animgraph` is an asset as a material is: an import gives it an identity, the scene carries it beside the path (`"AssetGuid"`), a rename is followed, and the content browser drags it onto the Graph box.
 
 Not built: interrupting a cross-fade, sub-state machines, per-transition curves and layers that keep each other's phase. (Root motion, from a clip or from a graph, and inverse kinematics are 8o; ragdolls, with a blend from the animation and partial ones, are 8x.)
 

@@ -45,9 +45,18 @@ const char* DragPayloadFor(const std::filesystem::path& path) {
     // HP14: a surface table's footstep and impact cues, and the table itself, are dropped on the Surface table's boxes in the inspector.
     if (ext == ".cue")                                    return "SUPERSONIC_CUE";
     if (ext == ".surfaces")                               return "SUPERSONIC_SURFACES";
+    // HP13: an animation graph, dropped on the Graph box of the inspector's Animation Graph section.
+    if (ext == ".animgraph")                              return "SUPERSONIC_ANIMGRAPH";
     // HU16: a data asset, dropped on an AssetLink field.
     if (ext == ".dataasset")                              return "SUPERSONIC_DATA";
     return nullptr;
+}
+
+std::span<const char* const> FileFieldPayloads() {
+    static const char* const kPayloads[] = {"SUPERSONIC_DATA", "SUPERSONIC_TEXTURE", "SUPERSONIC_MESH", "SUPERSONIC_AUDIO", "SUPERSONIC_MATERIAL",
+                                            "SUPERSONIC_PREFAB", "SUPERSONIC_SCENE", "SUPERSONIC_CUE", "SUPERSONIC_SURFACES",
+                                            "SUPERSONIC_ANIMGRAPH"};
+    return kPayloads;
 }
 
 namespace {
@@ -68,6 +77,7 @@ const char* iconForFile(const std::filesystem::path& path) {
     if (ext == ".inputmap")                                                return ICON_FA_GEAR;
     if (ext == ".r16" || ext == ".raw")                                    return ICON_FA_MOUNTAIN;
     if (ext == ".dataasset")                                               return ICON_FA_CHART;
+    if (ext == ".animgraph")                                               return ICON_FA_PERSON_RUNNING;
     return ICON_FA_FILE;
 }
 

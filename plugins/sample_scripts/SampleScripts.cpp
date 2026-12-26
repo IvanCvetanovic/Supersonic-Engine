@@ -517,6 +517,30 @@ void randomWalkScript(SupersonicScriptContext* ctx) {
 }
 
 
+// Drives the entity's animation graph (HP13, ABI 14.18): put it on an entity with an Animator and an Animation Graph. Each tick the graph's Float parameter
+// `speed` is the length of the MoveX and MoveY axes (at most 1) times `topSpeed`, and the Jump action sets the Trigger `jump`. On a SIMULATED animator the
+// graph also answers back: the script keeps the parameter in its state `speed`, and whether the first layer is in a state named `Jump` in `jumping`.
+// A name the graph does not declare is refused by the engine and changes nothing. tests/smoke/graph_character.animgraph is a graph it drives.
+//
+// Parameters: topSpeed 1.
+void graphCharacterScript(SupersonicScriptContext* ctx) {
+    if (!ctx->animGraph || !ctx->input || !ctx->data) return;
+    const SupersonicScriptAnimationGraph* graph = ctx->animGraph;
+    const SupersonicScriptInput* input = ctx->input;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+
+    const float x = input->axis(input->opaque, "MoveX");
+    const float y = input->axis(input->opaque, "MoveY");
+    const float stick = std::sqrt(x * x + y * y);
+    const float topSpeed = data->param(data->opaque, self, "topSpeed", 1.0f);
+    graph->setParameter(graph->opaque, self, "speed", (stick < 1.0f ? stick : 1.0f) * topSpeed);
+    if (input->wasPressed(input->opaque, "Jump")) graph->setTrigger(graph->opaque, self, "jump");
+
+    data->setState(data->opaque, self, "speed", graph->getParameter(graph->opaque, self, "speed", 0.0f));
+    data->setState(data->opaque, self, "jumping", graph->isInState(graph->opaque, self, nullptr, "Jump") ? 1.0f : 0.0f);
+}
+
 // A platformer character on the kinematic controller (S2): walks on the MoveX axis, jumps on the Jump action, and is moved by character->move, the engine's collide-and-slide.
 //
 // What a person feels in it, and where it lives: VARIABLE JUMP HEIGHT (Jump released while rising cuts the upward speed by `cut`), COYOTE TIME (a jump is still allowed for
@@ -1047,6 +1071,7 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "CameraDemoScript", &cameraDemoScript);
     host->registerScript(host->opaque, "EffectDemoScript", &effectDemoScript);
     host->registerScript(host->opaque, "LevelSwitchScript", &levelSwitchScript);
+    host->registerScript(host->opaque, "GraphCharacterScript", &graphCharacterScript);
 }
 
 } // extern "C"

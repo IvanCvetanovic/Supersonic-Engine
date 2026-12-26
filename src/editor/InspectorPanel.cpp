@@ -1,4 +1,5 @@
 #include "editor/InspectorPanel.hpp"
+#include "editor/ContentBrowserPanel.hpp"
 #include "core/Localisation.hpp"
 #include "core/TouchControls.hpp"
 #include "editor/AnimationGraphInspector.hpp"
@@ -779,8 +780,7 @@ public:
         std::string path = value.path;
         bool changed = drawPathBox(name, path);
         if (ImGui::BeginDragDropTarget()) {
-            for (const char* payloadType : { "SUPERSONIC_DATA", "SUPERSONIC_TEXTURE", "SUPERSONIC_MESH", "SUPERSONIC_AUDIO", "SUPERSONIC_MATERIAL",
-                                             "SUPERSONIC_PREFAB", "SUPERSONIC_SCENE", "SUPERSONIC_CUE", "SUPERSONIC_SURFACES" }) {
+            for (const char* payloadType : FileFieldPayloads()) {
                 if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(payloadType)) {
                     path.assign(static_cast<const char*>(payload->Data));
                     changed = path != value.path;

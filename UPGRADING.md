@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### An animation graph file is an asset, and a sample script drives one    the commit that carries this entry, 26 December 2026
+Level:      Data and Compile (only additions)
+Changed:    `.animgraph` is an asset (`AssetDatabase::IsAssetPath`), as a material or a surface table is: an import gives it an identity (a `.animgraph.meta` beside it), a scene or prefab written after that carries `"AssetGuid"` beside `"Asset"`, and a renamed graph is found by it. The content browser drags it (`SUPERSONIC_ANIMGRAPH`) onto the Animation Graph section's Graph box and onto a data asset's file field. New sample script `GraphCharacterScript` in `GameScripts` (the stick's length as `speed`, Jump as the trigger `jump`).
+Affects:    A game with `.animgraph` files under `assets/`: the editor counts them as unidentified until an import (`--import-assets` or the editor's), which writes the new `.meta` files; scenes saved afterwards gain the identity line. A scene with no identity is read and written as before.
+To do:      Nothing. Commit the new `.meta` files after an import, as for other assets.
+Fallout:    none: no hash, picture or recording moves; a scene saved after an import differs by the `AssetGuid` key.
+Migrator:   none (an import mints the identity).
+Switch:     none.
+Verified:   not run against a game (no game sources here); `test_animgraph`'s identity and drop cases and `test_scripts`' sample case (seen to fail first).
+
 ### A ragdoll can be partial, and blended into from the animation    the commit that carries this entry, 26 December 2026
 Level:      Compile (only additions) and Data (a new optional part of a Runtime checkpoint)
 Changed:    New `RagdollActivation::from` (a joint: bodies only at and below it, a limb or the upper body; the bones they hang from are kinematic anchors the animation moves) and `RagdollActivation::blendSeconds` (the pose read goes from the animation to the bodies over that long while a simulated animator plays on). New `RagdollSystem::Drive` (the tick calls it in its `physics` step before the solver), `RagdollSystem::IsPartial`, `SimAnimationSystem::AnimatedModelMatrices`, and `RagdollStateComponent::anchors`, `blendSeconds`, `blendFor`. A partial ragdoll is never frozen (`Freeze` answers false; the cap and a switched-off character let it go), an activation with no `from` replaces it, and a zone hit pushes one of its bones only where the bone's collider reaches the point. An activation without the two new fields is bit for bit what it was. Deactivate gives back only an animator the ragdoll itself stopped.

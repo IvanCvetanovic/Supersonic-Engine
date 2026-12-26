@@ -1,0 +1,23 @@
+{
+  "Version": 1,
+  "Parameters": [
+    { "Name": "speed", "Type": "Float", "Default": 0 },
+    { "Name": "jump", "Type": "Trigger" }
+  ],
+  "Layers": [
+    {
+      "Name": "Base",
+      "States": [
+        { "Name": "Idle", "Clip": "Bend", "Speed": 0.25 },
+        { "Name": "Walk", "Clip": "Bend", "SpeedParameter": "speed" },
+        { "Name": "Jump", "Clip": "Twist", "Loop": false }
+      ],
+      "Transitions": [
+        { "From": "*", "To": "Jump", "When": [ { "Param": "jump" } ], "Duration": 0.1 },
+        { "From": "Idle", "To": "Walk", "When": [ { "Param": "speed", "Op": ">", "Value": 0.1 } ], "Duration": 0.2 },
+        { "From": "Walk", "To": "Idle", "When": [ { "Param": "speed", "Op": "<=", "Value": 0.1 } ], "Duration": 0.2 },
+        { "From": "Jump", "To": "Idle", "ExitTime": 1.0, "Duration": 0.2 }
+      ]
+    }
+  ]
+}

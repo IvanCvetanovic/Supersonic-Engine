@@ -12,6 +12,7 @@
 #include <sstream>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,8 @@
 #include "core/Activation.hpp"
 #include "core/AnimationEvents.hpp"
 #include "core/AnimationGraphSystem.hpp"
+#include "core/AssetDatabase.hpp"
+#include "core/AssetRepointer.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/Application.hpp"
 #include "core/HeadlessRun.hpp"
@@ -30,6 +33,7 @@
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
 #include "editor/AnimationGraphInspector.hpp"
+#include "editor/ContentBrowserPanel.hpp"
 #include "editor/InspectorPanel.hpp"
 #include "core/Components.hpp"
 #include "core/EventQueue.hpp"
@@ -1635,6 +1639,115 @@ void testTheInspectorListsAGraphAndAFrameChangesNothing() {
     CHECK_EQ(StateHash::Compute(registry), before);
 }
 
+// ---- a graph file is an asset ----------------------------------------------------------------------------------------------------
+
+// As a surface table is: it gets an identity, a scene carries it beside the path, and a renamed file is found again by the scene saved before
+// and by the one that is open.
+void testAGraphFileIsAnAssetThatKeepsItsIdentityThroughARename() {
+    CHECK(AssetDatabase::IsAssetPath("assets/anim/walker.animgraph") && AssetDatabase::IsAssetPath("Walker.ANIMGRAPH"));
+    const fs::path root = scratch("identity");
+    const std::string first = AssetDatabase::NormalisePath((root / "walker.animgraph").generic_string());
+    const std::string renamed = AssetDatabase::NormalisePath((root / "runner.animgraph").generic_string());
+    std::ofstream(first, std::ios::binary) << benderGraph();
+
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TagComponent>(entity).tag = "walker";
+    registry.emplace<AnimationGraphComponent>(entity).graphPath = first;
+    AssetDatabase& database = AssetDatabase::Instance();
+    database.Clear();
+    const std::string before = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(before.find("AssetGuid") == std::string::npos, "with no identity the scene is written as it always was");
+
+    CHECK(database.Import(root.generic_string()).minted == 1);
+    const std::string guid = database.GuidForPath(first);
+    const std::string saved = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(!guid.empty() && saved.find("\"AssetGuid\": \"" + guid + "\"") != std::string::npos, "the scene carries the graph's identity");
+
+    fs::rename(first, renamed);
+    const auto again = database.Import(root.generic_string());
+    CHECK_MSG(again.adopted == 1 && again.moved.size() == 1, "the renamed graph is adopted by its contents");
+    entt::registry loaded;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, saved);
+    CHECK_MSG(result.ok, result.message);
+    const entt::entity found = tagged(loaded, "walker");
+    CHECK_MSG(found != entt::null && loaded.get<AnimationGraphComponent>(found).graphPath == renamed,
+              "a scene saved before the rename finds the graph at its new name");
+    CHECK(RepointAssets(registry, nullptr, again.moved).componentFields == 1);
+    CHECK(registry.get<AnimationGraphComponent>(entity).graphPath == renamed);
+    database.Clear();
+}
+
+// The content browser carries it, the inspector's Graph box and the file fields take it.
+void testAGraphFileIsDraggedFromTheContentBrowserOntoTheGraphBox() {
+    const char* carried = DragPayloadFor("anim/walker.animgraph");
+    CHECK_MSG(carried != nullptr && std::string(carried) == "SUPERSONIC_ANIMGRAPH", "the content browser carries a graph file");
+    bool taken = false;
+    for (const char* type : FileFieldPayloads()) taken = taken || (carried != nullptr && std::string(type) == carried);
+    CHECK_MSG(taken, "and a field that names a project file takes it");
+
+    HeadlessUi context;
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    auto& driven = registry.emplace<AnimationGraphComponent>(entity);
+    driven.graphPath = "graphs/old.animgraph";
+    driven.layers.push_back(at("Bending", 0.5));
+    const char* payloadType = nullptr;
+    std::string payload;
+    ImGuiID hovered = 0;
+    const auto frame = [&] {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(500.0f, 900.0f));
+        ImGui::Begin("Driven");
+        AnimationGraphInspector::Draw(registry, entity, nullptr);
+        ImGui::End();
+        if (payloadType != nullptr && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern)) {
+            ImGui::SetDragDropPayload(payloadType, payload.c_str(), payload.size() + 1);
+            ImGui::EndDragDropSource();
+        }
+        hovered = ImGui::GetCurrentContext()->HoveredId;
+        ImGui::Render();
+    };
+    for (int i = 0; i < 3; ++i) frame();
+    const ImGuiWindow* window = ImGui::FindWindowByName("Driven");
+    CHECK(window != nullptr);
+    if (window == nullptr) return;
+    const ImGuiID box = ImHashStr("Graph", 0, window->ID);
+    bool pointed = false;
+    for (float y = 0.0f; y < 300.0f && !pointed; y += 4.0f) {
+        ImGui::GetIO().AddMousePosEvent(40.0f, y);
+        frame();
+        pointed = hovered == box;
+    }
+    CHECK_MSG(pointed, "the Graph box");
+    if (!pointed) return;
+    const ImVec2 over = ImGui::GetIO().MousePos;
+    const auto drop = [&](const char* type, const std::string& path) {
+        ImGui::GetIO().AddMousePosEvent(1100.0f, 1100.0f);
+        frame();
+        ImGui::GetIO().AddMouseButtonEvent(0, true);
+        payloadType = type;
+        payload = path;
+        frame();
+        frame();
+        ImGui::GetIO().AddMousePosEvent(over.x, over.y);
+        frame();
+        frame();
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        frame();
+        frame();
+        payloadType = nullptr;
+        frame();
+    };
+    drop("SUPERSONIC_TEXTURE", "drop/picture.png");
+    CHECK_MSG(registry.get<AnimationGraphComponent>(entity).graphPath == "graphs/old.animgraph", "the control: a picture is not a graph");
+    CHECK(!registry.get<AnimationGraphComponent>(entity).layers.empty());
+    drop("SUPERSONIC_ANIMGRAPH", "drop/walker.animgraph");
+    CHECK_MSG(registry.get<AnimationGraphComponent>(entity).graphPath == "drop/walker.animgraph", registry.get<AnimationGraphComponent>(entity).graphPath);
+    CHECK_MSG(registry.get<AnimationGraphComponent>(entity).layers.empty(), "another graph starts from its entry states");
+}
+
 // The scene a person looks at (tests/smoke/animgraph.scene): two benders, the left one on the tick, whose graph goes round by itself.
 void testTheSmokeSceneGoesRoundItsGraph() {
     std::uint64_t first = 0;
@@ -1706,9 +1819,11 @@ void runTests() {
     testARuntimeSlotCarriesATickedGraphMidFade();
     testTheInspectorsLinesSayWhatTheGraphSays();
     testTheInspectorListsAGraphAndAFrameChangesNothing();
+    testAGraphFileIsAnAssetThatKeepsItsIdentityThroughARename();
+    testAGraphFileIsDraggedFromTheContentBrowserOntoTheGraphBox();
     testTheSmokeSceneGoesRoundItsGraph();
 }
 
 } // namespace
 
-TEST_MAIN("animgraph", 455)
+TEST_MAIN("animgraph", 475)
