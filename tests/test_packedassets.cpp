@@ -483,6 +483,33 @@ void mountedAssetsAnchorTheAssetRoot() {
     CHECK_MSG(fs::equivalent(fs::current_path(), ExecutableDirectory()), "relative paths resolve beside the program: " + fs::current_path().string());
 }
 
+// A string table with a letter outside ASCII in its file name, loose and out of a mount (queue BK.HU12.06: only Windows, where a narrow string is the ANSI code page, can
+// tell the two ways of naming it apart).
+void stringTableNamesOutsideAscii() {
+    const Scratch temp("supersonic_packed_lang");
+    const fs::path loose = temp.path / "loose";
+    const std::string name = "fran\xc3\xa7" "ais.json";
+    const fs::path relative = fs::path("assets/lang") / fs::path(std::u8string(name.begin(), name.end()));
+    write(loose / relative, "{\"language\": \"fr\", \"strings\": {\"menu.play\": \"Jouer\"}}\n");
+    fs::create_directories(temp.path / "empty");
+
+    const auto read = [] {
+        StringTable table;
+        std::string error;
+        if (!table.LoadFolder("assets/lang", error)) return "failed: " + error;
+        return table.Text("fr", "menu.play", {});
+    };
+    {
+        const CurrentDir in(loose);
+        const std::string alone = read();
+        CHECK_MSG(alone == "Jouer", alone);
+    }
+    const CurrentDir in(temp.path / "empty");
+    const AssetIO::ScopedMount mount(std::make_shared<AssetIO::FolderSource>(loose));
+    const std::string mounted = read();
+    CHECK_MSG(mounted == "Jouer", mounted);
+}
+
 void runTests() {
     g_repo = fs::current_path();
     CHECK(RegisterDataType<PackedUnit>("packedunit", ComponentFields::Field("health", &PackedUnit::health)));
@@ -490,6 +517,7 @@ void runTests() {
     everyLoader();
     prefetchFromAPack();
     looseModelWithSomethingElseMounted();
+    stringTableNamesOutsideAscii();
     mountedAssetsAnchorTheAssetRoot();
 }
 

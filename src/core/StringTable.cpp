@@ -130,12 +130,17 @@ bool StringTable::LoadFolder(const std::filesystem::path& folder, std::string& e
     for (std::filesystem::directory_iterator at(folder, ec), end; !ec && at != end; at.increment(ec)) {
         if (at->path().extension() == ".json" && at->is_regular_file(ec)) files.push_back(at->path());
     }
-    // A folder a mounted source holds (HU12): its files with the disk's, a mounted one winning, and a disk folder that is not there is no error then.
-    const std::string logical = folder.generic_string();
-    if (AssetIO::MountedFolder(logical)) {
+    // A folder a mounted source holds (HU12): its files with the disk's, a mounted one winning, and a disk folder that is not there is no error then. A mount's names are
+    // UTF-8, and only when something is mounted is a path turned into one: a narrow string of a wide path is the ANSI code page on Windows and throws for a name it lacks.
+    const bool mounts = AssetIO::HasMounts();
+    const auto utf8 = [](const std::filesystem::path& path) {
+        const std::u8string text = path.generic_u8string();
+        return std::string(text.begin(), text.end());
+    };
+    if (mounts && AssetIO::MountedFolder(utf8(folder))) {
         ec.clear();
-        for (const std::string& name : AssetIO::MountedFiles(logical, false)) {
-            const std::filesystem::path path = folder / std::filesystem::path(name).filename();
+        for (const std::string& name : AssetIO::MountedFiles(utf8(folder), false)) {
+            const std::filesystem::path path = folder / std::filesystem::path(std::u8string(name.begin(), name.end())).filename();
             if (path.extension() != ".json") continue;
             if (std::find(files.begin(), files.end(), path) == files.end()) files.push_back(path);
         }
@@ -148,9 +153,9 @@ bool StringTable::LoadFolder(const std::filesystem::path& folder, std::string& e
     for (const std::filesystem::path& path : files) {
         std::string problem;
         std::string text;
-        if (AssetIO::Mounted(path.generic_string())) {
+        if (mounts && AssetIO::Mounted(utf8(path))) {
             std::vector<std::uint8_t> bytes;
-            if (AssetIO::Read(path.generic_string(), bytes, problem)) text.assign(bytes.begin(), bytes.end());
+            if (AssetIO::Read(utf8(path), bytes, problem)) text.assign(bytes.begin(), bytes.end());
         } else {
             std::ifstream file(path, std::ios::binary);
             if (!file.is_open()) problem = "it cannot be opened";
