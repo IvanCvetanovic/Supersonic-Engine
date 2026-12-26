@@ -13,7 +13,7 @@ namespace {
 namespace fs = std::filesystem;
 
 const char* const kUsage =
-    "usage: SupersonicPack create <pack> <root> [<subtree>...]   every file under root, or under each subtree of it\n"
+    "usage: SupersonicPack create <pack> <root> [<subtree>...]   every file under root, or under each subtree of it (linked folders followed)\n"
     "       SupersonicPack list <pack>                           size, CRC-32 and path of each file\n"
     "       SupersonicPack verify <pack>                         reads every file and checks its CRC-32\n"
     "       SupersonicPack index <root> [<subtree>...]           writes root/supersonic.assetindex for an APK's listing\n";
@@ -29,27 +29,51 @@ bool sameFile(const fs::path& a, const fs::path& b) {
     return !b.empty() && fs::equivalent(a, b, ec);
 }
 
-// Every regular file under `folder`, named by its path relative to `root`.
-bool collect(const fs::path& root, const fs::path& folder, const fs::path& skip, std::vector<PackInput>& out, std::string& error) {
+// How deep below the root a walk follows. An asset tree is a handful deep; this is what stands between a link into a folder above it and a walk that never ends (which is
+// caught by identity first).
+constexpr std::size_t kMaxTreeDepth = 32;
+
+// Every file under `folder`, named by its path relative to `root`. Linked files and folders are what they hold, as the packager says (walkTree): `chain` is the folders
+// the walk is inside, by identity, so that a link into one of them is refused and not followed for ever.
+bool collect(const fs::path& root, const fs::path& folder, const fs::path& skip, std::vector<fs::path>& chain, std::vector<PackInput>& out, std::string& error) {
     std::error_code ec;
-    fs::recursive_directory_iterator at(folder, ec);
-    const fs::recursive_directory_iterator end;
-    for (; !ec && at != end; at.increment(ec)) {
-        std::error_code entry;
-        if (!at->is_regular_file(entry)) continue;
-        if (sameFile(at->path(), skip)) continue;
-        const std::string name = utf8(at->path().lexically_relative(root));
-        if (name == kAssetIndexName) continue;
+    std::vector<fs::path> entries;
+    for (fs::directory_iterator at(folder, ec), end; !ec && at != end; at.increment(ec)) entries.push_back(at->path());
+    if (ec) {
+        error = "'" + utf8(folder) + "' cannot be read: " + ec.message();
+        return false;
+    }
+    std::sort(entries.begin(), entries.end());
+
+    for (const fs::path& entry : entries) {
+        const std::string name = utf8(entry.lexically_relative(root));
+        std::error_code statError;
+        const fs::file_status status = fs::status(entry, statError);
+        if (fs::is_directory(status)) {
+            if (std::any_of(chain.begin(), chain.end(), [&](const fs::path& above) { return sameFile(entry, above); })) {
+                error = "a link loop at '" + name + "'";
+                return false;
+            }
+            if (chain.size() > kMaxTreeDepth) {
+                error = "folders nested too deep at '" + name + "'";
+                return false;
+            }
+            chain.push_back(entry);
+            if (!collect(root, entry, skip, chain, out, error)) return false;
+            chain.pop_back();
+            continue;
+        }
+        if (!fs::is_regular_file(status)) {
+            error = "'" + name + "' is not a file or a folder (a link to nothing?)";
+            return false;
+        }
+        if (sameFile(entry, skip) || name == kAssetIndexName) continue;
         std::string logical;
         if (!AssetIO::LogicalPath(name, logical) || logical != name) {
             error = "'" + name + "' is not a name a pack can hold";
             return false;
         }
-        out.push_back({name, at->path()});
-    }
-    if (ec) {
-        error = "'" + folder.string() + "' cannot be read: " + ec.message();
-        return false;
+        out.push_back({name, entry});
     }
     return true;
 }
@@ -74,8 +98,9 @@ bool CollectPackInputs(const fs::path& root, const std::vector<std::string>& sub
         error = "there is no folder '" + root.string() + "'";
         return false;
     }
+    std::vector<fs::path> chain{root};
     if (subtrees.empty()) {
-        if (!collect(root, root, skip, out, error)) return false;
+        if (!collect(root, root, skip, chain, out, error)) return false;
     }
     for (const std::string& subtree : subtrees) {
         std::string logical;
@@ -88,7 +113,9 @@ bool CollectPackInputs(const fs::path& root, const std::vector<std::string>& sub
             error = "there is no folder '" + subtree + "' in '" + root.string() + "'";
             return false;
         }
-        if (!collect(root, folder, skip, out, error)) return false;
+        std::vector<fs::path> inside{root};
+        if (!logical.empty()) inside.push_back(folder);
+        if (!collect(root, folder, skip, inside, out, error)) return false;
     }
     std::sort(out.begin(), out.end(), [](const PackInput& a, const PackInput& b) { return a.path < b.path; });
     out.erase(std::unique(out.begin(), out.end(), [](const PackInput& a, const PackInput& b) { return a.path == b.path; }), out.end());

@@ -7,7 +7,7 @@
 //   SupersonicPack verify <pack>                         reads every file and checks its CRC-32
 //   SupersonicPack index <root> [<subtree>...]           writes root/supersonic.assetindex, the list of files an APK's listing needs
 //
-// A symlink to a directory is not followed; one to a file is its file. Exit status 0 done, 1 failed (nothing written over), 2 a usage error.
+// A link to a file or a folder is what it holds, as in a package; a link loop or a link to nothing fails. Exit status 0 done, 1 failed (nothing written over), 2 a usage error.
 
 #include <filesystem>
 #include <ostream>
@@ -22,7 +22,8 @@ namespace Supersonic {
 inline constexpr const char* kAssetIndexName = "supersonic.assetindex";
 
 // The files of `root`, or of each of `subtrees` in it, as a pack would name them, sorted by bytes. A file at `skip` (the pack being written, when it is inside the root)
-// and the index file are left out. False with `error` for a root or a subtree that is not a folder, a subtree that is not a logical path, or a file name no pack can hold.
+// and the index file are left out. False with `error` for a root or a subtree that is not a folder, a subtree that is not a logical path, a file name no pack can hold,
+// a link loop, or an entry that is not a file or a folder.
 bool CollectPackInputs(const std::filesystem::path& root, const std::vector<std::string>& subtrees, const std::filesystem::path& skip,
                        std::vector<PackInput>& out, std::string& error);
 

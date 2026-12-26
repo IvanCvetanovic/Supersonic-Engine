@@ -826,6 +826,51 @@ void packTool() {
     CHECK(read.HasFile("assets/sub/b.txt") && read.HasFolder("assets/sub") && !read.HasFile("assets/sub"));
 }
 
+// A linked folder is what it holds, as the packager says (walkTree): a pack made by hand, or an APK's index, from a tree with one must not leave it out.
+void packToolLinks() {
+    const Scratch scratch;
+    scratch.write("root/assets/a.txt", "alpha");
+    scratch.write("shared/x.txt", "ex");
+    scratch.write("shared/deep/y.txt", "why");
+    const fs::path root = scratch.root / "root";
+    std::error_code folder;
+    std::error_code file;
+    fs::create_directory_symlink(scratch.root / "shared", root / "assets" / "shared", folder);
+    fs::create_symlink(scratch.root / "shared" / "x.txt", root / "assets" / "f.txt", file);
+    if (folder || file) {
+        ::test::notChecked("a symlink cannot be made here: links inside the tree the pack tool packs");
+        return;
+    }
+    const std::vector<std::string> expected = {"assets/a.txt", "assets/f.txt", "assets/shared/deep/y.txt", "assets/shared/x.txt"};
+    const std::string pack = (scratch.root / "out.sspk").string();
+    ToolRun run = tool({"create", pack, root.string()});
+    CHECK_MSG(run.status == 0, run.err);
+    CHECK_MSG(pathsIn(pack) == expected, run.out);
+    run = tool({"create", pack, root.string(), "assets"});
+    CHECK_MSG(run.status == 0 && pathsIn(pack) == expected, run.err);
+    run = tool({"index", root.string()});
+    CHECK_MSG(run.status == 0, run.err);
+    CHECK_TEXT(textOf(bytesOfFile(root / kAssetIndexName)), std::string("assets/a.txt\nassets/f.txt\nassets/shared/deep/y.txt\nassets/shared/x.txt\n"));
+    fs::remove(root / kAssetIndexName);
+
+    // A link into a folder above it is a loop, and a link to nothing is not a file: both are said and nothing is written, not left out or walked for ever.
+    const std::string never = (scratch.root / "never.sspk").string();
+    std::error_code loop;
+    fs::create_directory_symlink(root / "assets", root / "assets" / "back", loop);
+    CHECK(!loop);
+    run = tool({"create", never, root.string()});
+    CHECK_EQ(run.status, 1);
+    CHECK_MSG(run.err.find("loop") != std::string::npos && run.err.find("assets/back") != std::string::npos, run.err);
+    fs::remove(root / "assets" / "back");
+
+    fs::create_symlink(scratch.root / "nowhere", root / "assets" / "dangling", loop);
+    CHECK(!loop);
+    run = tool({"create", never, root.string()});
+    CHECK_EQ(run.status, 1);
+    CHECK_MSG(run.err.find("assets/dangling") != std::string::npos, run.err);
+    CHECK(!fs::exists(never));
+}
+
 // The file list an APK's assets are listed by (core/AssetIndex.hpp): AAssetDir names no folder, so the index says what there is.
 void assetIndex() {
     AssetIndex index;
@@ -878,6 +923,7 @@ void runTests() {
     packRefusals();
     packDamage();
     packTool();
+    packToolLinks();
     assetIndex();
 }
 

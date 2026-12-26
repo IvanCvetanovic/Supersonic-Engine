@@ -124,7 +124,7 @@ Verified:   `test_packaging`, `test_exportpreset`, `tools/verify-package.sh` (th
 
 ### A pack tool, `SupersonicPack` (HU12)    the commit that carries this entry, 26 December 2026
 Level:      Build (a new target and option).
-Changed:    `SUPERSONIC_BUILD_PACK_TOOL` (ON only when the engine is the top-level project) builds `SupersonicPack`: `create <pack> <root> [<subtree>...]`, `list`, `verify` and `index` (writes `supersonic.assetindex`, the file list an APK's listing needs). Its logic is `core/PackTool.hpp`.
+Changed:    `SUPERSONIC_BUILD_PACK_TOOL` (ON only when the engine is the top-level project) builds `SupersonicPack`: `create <pack> <root> [<subtree>...]`, `list`, `verify` and `index` (writes `supersonic.assetindex`, the file list an APK's listing needs). A linked file or folder is what it holds, as in a package; a link loop or a link to nothing fails the command. Its logic is `core/PackTool.hpp`.
 Affects:    A game that builds the engine as a subproject gets the target only when it asks for it.
 To do:      Nothing.
 Fallout:    none.
