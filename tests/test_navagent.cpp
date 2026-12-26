@@ -1654,7 +1654,10 @@ Soak soak(uint32_t ticks, uint32_t changeAt) {
     for (uint32_t tick = 0; tick < ticks; ++tick) {
         if (tick % 23 == 0) {
             const entt::entity unit = units[next(40)];
-            const glm::vec3 goal(static_cast<float>(next(32)) + 0.5f, 0.0f, static_cast<float>(next(32)) + 0.5f);
+            // z first: see tools/draw_order.py.
+            const float z = static_cast<float>(next(32)) + 0.5f;
+            const float x = static_cast<float>(next(32)) + 0.5f;
+            const glm::vec3 goal(x, 0.0f, z);
             switch (next(8)) {
             case 0: NavAgentSystem::Stop(registry, unit); break;
             case 1:

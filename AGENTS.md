@@ -23,9 +23,10 @@ Exact commands for building, testing and running **Supersonic Engine**.
 - **CMake**: 3.20+.
 - **A JDK** (optional; 9 or newer for `javac --release`, measured on 17 only): only for
   `test_reporttext`, which is Skipped without one (see Test below).
-- **Python** (optional; 3.8 or newer, standard library only, run as `python` or `python3`): only for
-  `tools/fixtures.py`, `tools/speed.py` and their `tools/check.sh` steps (`fixtures`, `speed`), which print `NOT CHECKED
-  - no python3` without it (a skip, never a pass). Nothing else in the build or the suites needs it.
+- **Python** (optional; 3.8 or newer, standard library only, run as `python` or `python3`): for
+  `tools/fixtures.py`, `tools/speed.py` and their `tools/check.sh` steps (`fixtures`, `speed`), and for the parts of the
+  `docs` step that are Python (the golden tables, the draw order), which print `NOT CHECKED - no python3` without it (a skip,
+  never a pass). Nothing in the build or the suites needs it.
 - **Graphics**: a Vulkan-capable driver.
 - **Vulkan SDK**: strongly recommended, and effectively required for development.
   Without it you get no validation layers and no shader compiler — see below.
@@ -701,7 +702,7 @@ and is refused without a path. Both work headless and windowed, and without them
 
 ```bash
 tools/check.sh                # docs, shaders, build + every suite
-tools/check.sh docs           # the documented counts, the badge, the Testing table, every path a doc names, the shader pin, the golden tables, the tick's twenty step names (tools/verify-tick-steps.sh) and the third-party notices (tools/verify-notices.sh)
+tools/check.sh docs           # the documented counts, the badge, the Testing table, every path a doc names, the shader pin, the golden tables, the tick's twenty step names (tools/verify-tick-steps.sh), the third-party notices (tools/verify-notices.sh) and the draw order (tools/draw_order.py)
 tools/check.sh asan           # ASan + UBSan + LSan over every suite
 tools/check.sh --help         # all of them: tsan, tidy, options, terrain, mingw, package, all
 tools/check.sh package        # the engine's own project packaged by `SupersonicEngine --package` (S33, tools/verify-package.sh): refusals that write nothing, one JSON line whose file count is the manifest's, licenses/ there, two packages byte for byte equal, the packaged game run from an empty folder (NOT CHECKED without a display), with controls that must fail
@@ -729,6 +730,29 @@ code CI itself runs, not a copy of it. Build trees go under `build-check/`
 The replay round trip below is its `replay` step, outside the default set: it
 needs a Vulkan device and somewhere to open a window, and is the slowest step by
 far on a software device.
+
+#### One random draw a statement (`tools/draw_order.py`)
+
+```bash
+python3 tools/draw_order.py              # src, tests, plugins and tools (tools/check.sh docs runs it, after its selftest)
+python3 tools/draw_order.py selftest     # its controls: orders it must find, and ordered pairs it must not report
+```
+
+C++ does not say which argument of a call, or which side of `+` or `*`, is evaluated first. `wall(rng.below(10), rng.below(10))`
+therefore builds one world under GCC 13 (the last argument's draw first, on x86-64) and its mirror under Clang 18, and every run
+under either alone agrees with itself: `test_crowd`'s soak control and `test_formations`' pin failed under Clang for that reason
+while GCC passed. Neither compiler warns. Give each draw its own statement; where a pin or a checksum was recorded under GCC,
+keep GCC's order (check it in `-fdump-tree-gimple`, not by rule: of two operands of one operator GCC took the left first in one
+place here and the right first in another). The braces of `Cell{a(), b()}` order the two draws inside them and not the draws of two
+such arguments.
+
+The check reads spelling and not types. What it takes for a generator: a name like `rng` or `random`; a variable declared as `Rng`,
+`RandomStream`, `PresentationStream`, a standard engine, or a class of any file whose method takes a generator's step; in the same
+file, a class, function or lambda that updates a `seed` or `state` it holds, or takes such a step on any member, capture or reference
+parameter (`x ^= x << n`, `x += <large>`, `x = x * <multiplier> + c`); a lambda that hands out `n++`; `rand()`. It MISSES a generator
+passed on under another name, a step written another way (through a helper, with a named constant) and a function of another file that
+draws from a generator of its own, so a clean run is not proof: a build and run under Clang is the only full check. A line holding
+`draw-order-ok:` and a reason is not reported.
 
 #### The tick's twenty step names, held to the driver (HU17, C8)
 

@@ -1071,8 +1071,17 @@ static void testMixerSurvivesConcurrentParameterChanges() {
                 const auto id = mixer.Add(clips[next() & 1u], params);
                 if (id != AudioMixer::kInvalidVoice) live.push_back(id);
             }},
-            {"SetParameters", 1, [&] { mixer.SetParameters(anyLive(), (next() % 9 == 0) ? nan : unit(), 0.5f + 1.5f * unit(), unit() * 2.0f - 1.0f); }},
-            {"SetGroupGain(group, gain)", 1, [&] { mixer.SetGroupGain(static_cast<uint8_t>(next() % 8u), unit()); }},
+            // Draws are statements of their own, the last argument's first: GCC's order (tools/draw_order.py).
+            {"SetParameters", 1, [&] {
+                const float pan = unit() * 2.0f - 1.0f;
+                const float pitch = 0.5f + 1.5f * unit();
+                const float volume = (next() % 9 == 0) ? nan : unit();
+                mixer.SetParameters(anyLive(), volume, pitch, pan);
+            }},
+            {"SetGroupGain(group, gain)", 1, [&] {
+                const float gain = unit();
+                mixer.SetGroupGain(static_cast<uint8_t>(next() % 8u), gain);
+            }},
             {"Remove", 2, [&] {
                 if (live.empty()) return;
                 const size_t at = next() % live.size();
@@ -1086,17 +1095,48 @@ static void testMixerSurvivesConcurrentParameterChanges() {
             {"Pause", 1, [&] { mixer.Pause(anyLive()); }},
             {"Resume", 1, [&] { mixer.Resume(anyLive()); }},
             {"IsPaused", 1, [&] { (void)mixer.IsPaused(anyLive()); }},
-            {"SeekSeconds", 1, [&] { (void)mixer.SeekSeconds(anyLive(), (next() % 11 == 0) ? nan : static_cast<double>(unit()) * 0.02); }},
-            {"SetLoop", 1, [&] { mixer.SetLoop(anyLive(), (next() & 1u) != 0); }},
-            {"SetLoopPointsSeconds", 1, [&] { mixer.SetLoopPointsSeconds(anyLive(), static_cast<double>(unit()) * 0.005, static_cast<double>(unit()) * 0.02); }},
-            {"FadeTo", 1, [&] { mixer.FadeTo(anyLive(), unit(), unit() * 0.01f, (next() & 1u) ? FadeShape::Linear : FadeShape::EqualPower); }},
-            {"StopWithFade", 1, [&] { mixer.StopWithFade(anyLive(), unit() * 0.005f); }},
+            {"SeekSeconds", 1, [&] {
+                const double to = (next() % 11 == 0) ? nan : static_cast<double>(unit()) * 0.02;
+                (void)mixer.SeekSeconds(anyLive(), to);
+            }},
+            {"SetLoop", 1, [&] {
+                const bool loop = (next() & 1u) != 0;
+                mixer.SetLoop(anyLive(), loop);
+            }},
+            {"SetLoopPointsSeconds", 1, [&] {
+                const double end = static_cast<double>(unit()) * 0.02;
+                const double start = static_cast<double>(unit()) * 0.005;
+                mixer.SetLoopPointsSeconds(anyLive(), start, end);
+            }},
+            {"FadeTo", 1, [&] {
+                const FadeShape shape = (next() & 1u) ? FadeShape::Linear : FadeShape::EqualPower;
+                const float seconds = unit() * 0.01f;
+                const float to = unit();
+                mixer.FadeTo(anyLive(), to, seconds, shape);
+            }},
+            {"StopWithFade", 1, [&] {
+                const float seconds = unit() * 0.005f;
+                mixer.StopWithFade(anyLive(), seconds);
+            }},
             {"PositionSecondsOf", 1, [&] { (void)mixer.PositionSecondsOf(anyLive()); }},
             {"DurationSecondsOf", 1, [&] { (void)mixer.DurationSecondsOf(anyLive()); }},
-            {"SetGroupPaused", 1, [&] { mixer.SetGroupPaused(static_cast<uint8_t>(next() % 8u), (next() & 1u) != 0, unit() * 0.005f); }},
+            {"SetGroupPaused", 1, [&] {
+                const float fade = unit() * 0.005f;
+                const bool paused = (next() & 1u) != 0;
+                mixer.SetGroupPaused(static_cast<uint8_t>(next() % 8u), paused, fade);
+            }},
             {"IsGroupPaused", 1, [&] { (void)mixer.IsGroupPaused(static_cast<uint8_t>(next() % 8u)); }},
-            {"SetGroupGain(group, gain, seconds)", 1, [&] { mixer.SetGroupGain(static_cast<uint8_t>(next() % 8u), unit(), unit() * 0.01f); }},
-            {"SetVoiceMode", 1, [&] { mixer.SetVoiceMode(anyLive(), (next() & 1u) != 0, static_cast<uint8_t>(next() % 8u), static_cast<uint8_t>(next() & 0xFFu)); }},
+            {"SetGroupGain(group, gain, seconds)", 1, [&] {
+                const float seconds = unit() * 0.01f;
+                const float gain = unit();
+                mixer.SetGroupGain(static_cast<uint8_t>(next() % 8u), gain, seconds);
+            }},
+            {"SetVoiceMode", 1, [&] {
+                const uint8_t priority = static_cast<uint8_t>(next() & 0xFFu);
+                const uint8_t group = static_cast<uint8_t>(next() % 8u);
+                const bool virtualises = (next() & 1u) != 0;
+                mixer.SetVoiceMode(anyLive(), virtualises, group, priority);
+            }},
             {"SetMaxVoices", 1, [&] { mixer.SetMaxVoices(2u + next() % 40u); }},
             {"MaxVoices", 1, [&] { (void)mixer.MaxVoices(); }},
             {"Stats", 1, [&] { (void)mixer.Stats(); }},

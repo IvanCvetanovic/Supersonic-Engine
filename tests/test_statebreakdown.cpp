@@ -437,7 +437,10 @@ void testRandomWorldsAddUp() {
             if (has & 16u) registry.emplace<InactiveComponent>(entity);
             if (has & 32u) {
                 auto& tiles = registry.emplace<TilemapComponent>(entity);
-                tiles.Resize(random.Below(70), random.Below(5));
+                // The second argument first: see tools/draw_order.py.
+                const uint32_t high = random.Below(5);
+                const uint32_t wide = random.Below(70);
+                tiles.Resize(wide, high);
                 if (!tiles.cells.empty()) tiles.cells[random.Below(static_cast<uint32_t>(tiles.cells.size()))] = static_cast<int32_t>(random.Below(9));
                 if (random.Below(2) == 0 && !tiles.cells.empty()) tiles.cells.resize(tiles.cells.size() - 1);
             }

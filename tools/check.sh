@@ -448,7 +448,7 @@ EXTERNAL
     # generator also asserts the public SplitMix64 and FNV-1a vectors before it prints anything.
     # `python3` is what Linux and macOS call it; Git Bash on Windows has `python`, which is checked to be a 3 before
     # it is trusted (the Microsoft Store stub answers `python` too, and exits non-zero without running anything).
-    local py="" golden_checked=0
+    local py="" golden_checked=0 draws_checked=0
     for candidate in python3 python; do
         if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)' >/dev/null 2>&1; then
             py="$candidate"
@@ -493,6 +493,17 @@ EXTERNAL
             fail=1
         fi
         golden_checked=1
+        # Two random draws in one expression whose order C++ leaves to the compiler (tools/draw_order.py): GCC 13 and Clang 18 take them in different
+        # orders, so a suite that passes under one builds another world under the other. Its own controls run first.
+        if ! "$py" -I tools/draw_order.py selftest; then
+            fail_msg tools/draw_order.py "a control of the draw-order check is broken (the lines above say which)"
+            fail=1
+        fi
+        if ! "$py" -I tools/draw_order.py; then
+            fail_msg tools/draw_order.py "two random draws share an expression whose order the compiler chooses (the lines above say where)"
+            fail=1
+        fi
+        draws_checked=1
         # The character tables of the UI's text shaping (HU5): tools/gen_text_tables.py writes them from unicodedata 15.1.0, so only that version can check them and
         # any other says NOT CHECKED (77), which is neither a failure nor an agreement.
         local tables_code=0
@@ -504,7 +515,7 @@ EXTERNAL
             fail=1
         fi
     else
-        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py, tools/easing_ref.py, tools/cue_ref.py, tools/terrain_ref.py, tools/aim_ref.py, tools/spline_ref.py or tools/make_heightmap.py."
+        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py, tools/easing_ref.py, tools/cue_ref.py, tools/terrain_ref.py, tools/aim_ref.py, tools/spline_ref.py or tools/make_heightmap.py, and tools/draw_order.py was not run."
     fi
 
     # The tick's twenty step names (ARCHITECTURE.md 8f) are the hook points other cards cite instead of a line of SupersonicApp.cpp, so the table that gives each its place
@@ -536,6 +547,7 @@ EXTERNAL
         local missing=""
         if [ "$pin_checked" -eq 1 ]; then agreed+=("the shader pin"); else missing="the shader pin was NOT checked: no cmake"; fi
         if [ "$golden_checked" -eq 1 ]; then agreed+=("the golden tables"); else missing="${missing:+$missing; }the golden tables were NOT CHECKED, see above"; fi
+        if [ "$draws_checked" -eq 1 ]; then agreed+=("the draw order"); else missing="${missing:+$missing; }the draw order was NOT CHECKED, see above"; fi
         local list="" i
         for i in "${!agreed[@]}"; do
             if [ "$i" -eq 0 ]; then list="${agreed[$i]}"

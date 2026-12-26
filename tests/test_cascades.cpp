@@ -390,7 +390,10 @@ static FogRay makeRay(std::mt19937& rng, RayKind kind) {
     ray.falloff = between(rng, 0.02f, 1.5f);
     ray.density = between(rng, 0.005f, 0.05f);
     const auto at = [&](float height) {
-        return glm::vec3(between(rng, -30.0f, 30.0f), height, between(rng, -30.0f, 30.0f));
+        // One draw a statement, z before x: see tools/draw_order.py.
+        const float z = between(rng, -30.0f, 30.0f);
+        const float x = between(rng, -30.0f, 30.0f);
+        return glm::vec3(x, height, z);
     };
     const float below = ray.base - between(rng, 0.0f, 15.0f);
     const float above = ray.base + between(rng, 0.0f, 25.0f);

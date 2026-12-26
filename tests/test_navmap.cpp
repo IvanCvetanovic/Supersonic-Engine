@@ -998,8 +998,9 @@ void testACellOnTheTerrainIsJudgedByWhatTheSolverCollides() {
         }
         NavBounds bounds;
         bounds.cellSize = cellSize;
-        bounds.origin = glm::vec3(-8.0f + 0.25f * static_cast<float>(rng.below(8)), 0.0f,
-                                  -8.0f + 0.25f * static_cast<float>(rng.below(8)));
+        // z drawn first: see tools/draw_order.py.
+        const float originZ = -8.0f + 0.25f * static_cast<float>(rng.below(8));
+        bounds.origin = glm::vec3(-8.0f + 0.25f * static_cast<float>(rng.below(8)), 0.0f, originZ);
         NavGrid grid = openGrid(12, 12);
         NavSystem::StampHeightfield(bounds, field, world, grid, slopes ? slopeLimit(1500) : waterAt(-1100));
 

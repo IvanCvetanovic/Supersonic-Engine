@@ -751,7 +751,10 @@ void testAManyDrawSortWithNaNsIsStillOrdered() {
     std::vector<RenderSystem::TransparentDraw> draws;
     for (uint32_t i = 0; i < 4000; ++i) {
         const bool isNaN = rng() % 10 == 0;
-        draws.push_back(blended(isNaN ? nan : depth(rng), static_cast<int32_t>(rng() % 3), i));
+        // Here and below, one draw a statement, the last argument first: see tools/draw_order.py.
+        const int32_t key = static_cast<int32_t>(rng() % 3);
+        const float z = isNaN ? nan : depth(rng);
+        draws.push_back(blended(z, key, i));
     }
     RenderSystem::SortTransparentDraws(draws);
 
@@ -775,8 +778,9 @@ void testFiniteDepthsSortExactlyAsTheyAlwaysDid() {
     std::mt19937 rng(7u);
     std::vector<RenderSystem::TransparentDraw> draws;
     for (uint32_t i = 0; i < 3000; ++i) {
-        draws.push_back(blended(static_cast<float>(rng() % 40) * 0.5f - 3.0f,
-                                static_cast<int32_t>(rng() % 4), i));
+        const int32_t key = static_cast<int32_t>(rng() % 4);
+        const float z = static_cast<float>(rng() % 40) * 0.5f - 3.0f;
+        draws.push_back(blended(z, key, i));
     }
     std::vector<RenderSystem::TransparentDraw> reference = draws;
     std::sort(reference.begin(), reference.end(),
@@ -899,8 +903,9 @@ void testLayerZeroEverywhereIsTodaysBlendedOrder() {
     std::mt19937 rng(15u);
     std::vector<RenderSystem::TransparentDraw> draws;
     for (uint32_t i = 0; i < 3000; ++i) {
-        draws.push_back(layered(static_cast<float>(rng() % 40) * 0.5f - 3.0f, 0,
-                                static_cast<int32_t>(rng() % 4), kInf, i));
+        const int32_t key = static_cast<int32_t>(rng() % 4);
+        const float z = static_cast<float>(rng() % 40) * 0.5f - 3.0f;
+        draws.push_back(layered(z, 0, key, kInf, i));
     }
     std::vector<RenderSystem::TransparentDraw> reference = draws;
     std::sort(reference.begin(), reference.end(),
@@ -924,8 +929,10 @@ void testTheLayeredBlendedOrderMatchesALonghandReference() {
     std::vector<RenderSystem::TransparentDraw> draws;
     for (uint32_t i = 0; i < 2000; ++i) {
         const float rank = (rng() % 3 == 0) ? kInf : static_cast<float>(static_cast<int>(rng() % 9) - 4);
-        draws.push_back(layered(static_cast<float>(rng() % 5), static_cast<int32_t>(rng() % 3) - 1,
-                                static_cast<int32_t>(rng() % 3), rank, i));
+        const int32_t key = static_cast<int32_t>(rng() % 3);
+        const int32_t layer = static_cast<int32_t>(rng() % 3) - 1;
+        const float z = static_cast<float>(rng() % 5);
+        draws.push_back(layered(z, layer, key, rank, i));
     }
     std::vector<RenderSystem::TransparentDraw> reference = draws;
     std::stable_sort(reference.begin(), reference.end(),
@@ -1111,7 +1118,9 @@ void testTheLayeredOpaqueOrderMatchesALonghandReference() {
     std::vector<RenderSystem::OpaqueDraw> draws;
     for (uint32_t i = 0; i < 2000; ++i) {
         const float rank = (rng() % 3 == 0) ? kInf : static_cast<float>(static_cast<int>(rng() % 9) - 4);
-        draws.push_back(opaqueDraw(i, static_cast<int32_t>(rng() % 3) - 1, static_cast<int32_t>(rng() % 3), rank));
+        const int32_t key = static_cast<int32_t>(rng() % 3);
+        const int32_t layer = static_cast<int32_t>(rng() % 3) - 1;
+        draws.push_back(opaqueDraw(i, layer, key, rank));
     }
     std::vector<RenderSystem::OpaqueDraw> reference = draws;
     std::stable_sort(reference.begin(), reference.end(),

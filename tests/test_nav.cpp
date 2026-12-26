@@ -1510,7 +1510,12 @@ static void testLineOfSightOnRandomGridsAgreesWithTheGeometryAndIsSymmetric() {
     }
     NavGrid big = navfix::RandomGrid(40, 30, 207, 12, 10, 5);
     navfix::SplitMix64 pick(207);
-    for (int i = 0; i < 3000; ++i) compare(big, Cell{ pick.below(40), pick.below(30) }, Cell{ pick.below(40), pick.below(30) });
+    for (int i = 0; i < 3000; ++i) {
+        // A statement each: braces order a cell's two draws and not the two cells, which GCC 13 and Clang 18 took in different orders.
+        const Cell to{ pick.below(40), pick.below(30) };  // drawn first, GCC's order
+        const Cell from{ pick.below(40), pick.below(30) };
+        compare(big, from, to);
+    }
 
     CHECK_MSG(mismatches == 0, std::to_string(mismatches) + " disagreements, the first " + first);
     CHECK_EQ(asymmetric, size_t{ 0 });

@@ -759,10 +759,17 @@ void testTheGridDeduplicationKeepsTheSamePointsInTheSameOrder() {
             // Draw from a pool a fifth the size so duplicates and near-duplicates are common.
             if (!cloud.empty() && (rng() % 5) != 0) {
                 glm::vec3 p = cloud[rng() % cloud.size()];
-                p += glm::vec3(unit(rng), unit(rng), unit(rng)) * c.jitter;
+                // One draw a statement, z first: the order GCC took, which this suite ran under (tools/draw_order.py).
+                const float z = unit(rng);
+                const float y = unit(rng);
+                const float x = unit(rng);
+                p += glm::vec3(x, y, z) * c.jitter;
                 cloud.push_back(p);
             } else {
-                cloud.push_back(glm::vec3(unit(rng), unit(rng), unit(rng)) * c.scale);
+                const float z = unit(rng);
+                const float y = unit(rng);
+                const float x = unit(rng);
+                cloud.push_back(glm::vec3(x, y, z) * c.scale);
             }
         }
         // Non-finite points are skipped, wherever they sit.

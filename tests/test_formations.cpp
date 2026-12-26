@@ -68,7 +68,9 @@ entt::entity makeUnit(entt::registry& registry, float x, float z, float yaw = 0.
 
 EntityIds::Id idOf(const entt::registry& registry, entt::entity e) { return EntityIds::Of(registry, e); }
 
-// A deterministic jitter in [-1, 1).
+// A deterministic jitter in [-1, 1). One draw a statement: the order of two in one call's arguments is the compiler's to choose, GCC 13 and
+// Clang 18 choose differently, and the other order is another world. Where GCC took the last argument's draw first, the statements keep that
+// order, which the pins here were read with.
 float jitter(uint32_t& seed) {
     seed = seed * 1103515245u + 12345u;
     return static_cast<float>((seed >> 16) % 2001u) / 1000.0f - 1.0f;
@@ -429,7 +431,11 @@ void testALargeGroupDoesNotCross() {
         entt::registry registry;
         uint32_t seed = 7u + static_cast<uint32_t>(shape);
         std::vector<entt::entity> units;
-        for (int i = 0; i < 40; ++i) units.push_back(makeUnit(registry, 30.0f * jitter(seed), 30.0f * jitter(seed)));
+        for (int i = 0; i < 40; ++i) {
+            const float z = 30.0f * jitter(seed);  // z first: see jitter
+            const float x = 30.0f * jitter(seed);
+            units.push_back(makeUnit(registry, x, z));
+        }
         FormationStore store;
         const uint32_t group = store.Form(registry, units, shaped(shape, 1.5f, shape == FormationShape::Column ? 2u : 0u));
         NavAgentWorld world;
@@ -451,7 +457,11 @@ void testTheCrossingOracleCanFail() {
     entt::registry registry;
     uint32_t seed = 7u + static_cast<uint32_t>(FormationShape::Line);
     std::vector<entt::entity> units;
-    for (int i = 0; i < 40; ++i) units.push_back(makeUnit(registry, 30.0f * jitter(seed), 30.0f * jitter(seed)));
+    for (int i = 0; i < 40; ++i) {
+        const float z = 30.0f * jitter(seed);  // z first: see jitter
+        const float x = 30.0f * jitter(seed);
+        units.push_back(makeUnit(registry, x, z));
+    }
     FormationSettings nearest;
     nearest.smallGroup = 1000;
     FormationStore store(nearest);
@@ -540,7 +550,11 @@ void testMembersArriveInTheirSlots() {
     entt::registry registry;
     uint32_t seed = 3u;
     std::vector<entt::entity> units;
-    for (int i = 0; i < 9; ++i) units.push_back(makeUnit(registry, 3.0f * jitter(seed), 3.0f * jitter(seed)));
+    for (int i = 0; i < 9; ++i) {
+        const float z = 3.0f * jitter(seed);  // z first: see jitter
+        const float x = 3.0f * jitter(seed);
+        units.push_back(makeUnit(registry, x, z));
+    }
     FormationStore store;
     const uint32_t group = store.Form(registry, units, shaped(FormationShape::Box, 2.0f));
     NavAgentWorld world;
@@ -576,7 +590,11 @@ void testAGroupFormsUpWhereItIs() {
     entt::registry registry;
     uint32_t seed = 11u;
     std::vector<entt::entity> units;
-    for (int i = 0; i < 6; ++i) units.push_back(makeUnit(registry, 5.0f * jitter(seed), 5.0f * jitter(seed)));
+    for (int i = 0; i < 6; ++i) {
+        const float z = 5.0f * jitter(seed);  // z first: see jitter
+        const float x = 5.0f * jitter(seed);
+        units.push_back(makeUnit(registry, x, z));
+    }
     FormationStore store;
     const uint32_t group = store.Form(registry, units, shaped(FormationShape::Circle, 2.0f));
     NavAgentWorld world;
@@ -1597,7 +1615,8 @@ Soaked soak(bool backwards, int slowedAt = -1) {
             } else if (what == 6) {
                 store.Release(idOf(registry, units[static_cast<size_t>(pick(kUnits))]));
             } else if (what == 7) {
-                NavAgentSystem::MoveTo(registry, units[static_cast<size_t>(pick(kUnits))], openCell());
+                const glm::vec3 to = openCell();  // drawn before the unit: see jitter
+                NavAgentSystem::MoveTo(registry, units[static_cast<size_t>(pick(kUnits))], to);
             } else if (pick(2) == 0) {
                 store.Disband(group);
             } else {
