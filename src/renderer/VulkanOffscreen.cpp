@@ -9,8 +9,9 @@
 
 namespace Supersonic {
 
-VulkanOffscreen::VulkanOffscreen(VulkanDevice& device, uint32_t width, uint32_t height, vk::SampleCountFlagBits maxSamples)
-    : m_deviceRef(device), m_width(width > 0 ? width : 1), m_height(height > 0 ? height : 1) {
+VulkanOffscreen::VulkanOffscreen(VulkanDevice& device, uint32_t width, uint32_t height, vk::SampleCountFlagBits maxSamples,
+                                 vk::PipelineCache pipelineCache)
+    : m_deviceRef(device), m_width(width > 0 ? width : 1), m_height(height > 0 ? height : 1), m_pipelineCache(pipelineCache) {
     
     // Chosen before anything else: the render pass, the images and every
     // pipeline drawing into this target all have to agree on it.
@@ -371,6 +372,15 @@ void VulkanOffscreen::RecordOverlay(vk::CommandBuffer commandBuffer,
 
 vk::Image VulkanOffscreen::GetPresentedImage() const {
     return m_bloom ? m_bloom->GetOutputImage() : vk::Image{};
+}
+
+vk::ImageView VulkanOffscreen::GetSceneImageView() const {
+    if (m_resolveImage) return m_resolveImage->GetImageView();
+    return m_colorImage ? m_colorImage->GetImageView() : vk::ImageView{};
+}
+
+vk::ImageView VulkanOffscreen::GetPresentedImageView() const {
+    return m_bloom ? m_bloom->GetOutputView() : vk::ImageView{};
 }
 
 } // namespace Supersonic

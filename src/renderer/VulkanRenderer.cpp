@@ -234,8 +234,10 @@ void VulkanRenderer::SetOffscreenRenderPass(vk::RenderPass pass, vk::SampleCount
 
     // The texture registry allocates against the pipeline's material set layout,
     // so it cannot exist until the pipeline does.
+    m_renderTextures.reset();   // its ids are the old registry's
     m_textureRegistry = std::make_unique<TextureRegistry>(
         m_deviceRef, m_commandPool, m_pipeline->GetMaterialSetLayout());
+    m_renderTextures = std::make_unique<RenderTextureTargets>(m_deviceRef, *m_textureRegistry);
 
     createDescriptorSets();
 }
@@ -266,6 +268,8 @@ VulkanRenderer::~VulkanRenderer() {
         SUPERSONIC_LOG_WARN("VulkanRenderer")
             << "waitIdle failed during shutdown (" << error.what() << "); tearing down anyway.";
     }
+    // The render textures' targets give their ImGui descriptors back through the flush below, while the backend is there to take them.
+    m_renderTextures.reset();
     m_deviceRef.FlushDeferredDestroys();
 
     // The device is idle, so no frame is still writing a timestamp pool.
@@ -2039,7 +2043,7 @@ vk::DescriptorSet VulkanRenderer::prepareOverlayView(std::size_t view, const Uni
     OverlayViewResources& own = m_overlayViews[m_currentFrame][view];
     if (!own.set) {
         if (!m_overlayPool) {
-            constexpr uint32_t kSets = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * static_cast<uint32_t>(CameraViews::kMaxOverlayViews);
+            constexpr uint32_t kSets = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * static_cast<uint32_t>(kViewSlots);
             const std::array<vk::DescriptorPoolSize, 4> sizes = {
                 vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, kSets},
                 vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, kSets * VulkanPipeline::kSamplersPerSceneSet},
@@ -2105,6 +2109,126 @@ vk::DescriptorSet VulkanRenderer::prepareOverlayView(std::size_t view, const Uni
     write(VulkanPipeline::kSceneDepthBinding, vk::DescriptorType::eSampledImage, nullptr, &standIn);
     device.updateDescriptorSets(writes, copies);
     return own.set;
+}
+
+std::vector<VulkanRenderer::RenderTextureView> VulkanRenderer::planRenderTextures(entt::registry& registry, const VulkanOffscreen& offscreen,
+                                                                                  const CameraComponent& presented,
+                                                                                  std::span<const CameraComponent> overlays,
+                                                                                  const UniformBufferObject& scene) {
+    std::vector<RenderTextureView> views;
+    if (!m_renderTextures) return views;
+    std::vector<RenderTextures::Refused> refused;
+    const std::vector<RenderTextures::Target> wanted = RenderTextures::Select(registry, &refused);
+
+    std::string summary;
+    for (const RenderTextures::Refused& one : refused) {
+        summary += (summary.empty() ? "'" : ", '") + one.name + "' (" +
+                   (one.why == RenderTextures::Refusal::BadName ? "not a name" : one.why == RenderTextures::Refusal::TooMany ? "too many" : "over the pixel budget") + ")";
+    }
+    if (summary != m_renderTextureRefusals) {   // said once per change, as the other budgets are
+        m_renderTextureRefusals = summary;
+        if (!summary.empty()) {
+            SUPERSONIC_LOG_WARN("VulkanRenderer") << "Render textures without a picture (they stay black): " << summary << ". At most " << RenderTextures::kMaxTargets
+                                                  << " and " << RenderTextures::kMaxPixels << " pixels in all, names of letters, digits, '_', '.' and '-'." << std::endl;
+        }
+    }
+
+    m_renderTextures->Sync(wanted, offscreen.GetSampleCount(), GetPipelineCache());
+    if (wanted.empty()) return views;
+
+    // What shows them this frame: the views on screen, over their layers and inside their frustums.
+    std::vector<RenderTextures::SampleView> seen;
+    seen.push_back({Frustum::FromMatrix(presented.getProjectionMatrix() * presented.getViewMatrix()), presented.renderLayerMask});
+    for (const CameraComponent& overlay : overlays) {
+        seen.push_back({Frustum::FromMatrix(overlay.getProjectionMatrix() * overlay.getViewMatrix()), overlay.renderLayerMask});
+    }
+    std::vector<uint32_t> ids;
+    for (const RenderTextures::Target& target : wanted) ids.push_back(m_renderTextures->Find(target.name)->ids.scene);
+    const std::vector<bool> sampled = RenderTextures::Sampled(registry, seen, ids);
+
+    for (std::size_t i = 0; i < wanted.size(); ++i) {
+        const RenderTextures::Target& target = wanted[i];
+        const RenderTextureTargets::Picture& picture = *m_renderTextures->Find(target.name);
+        if (target.camera == entt::null || !sampled[i] || !RenderTextures::Due(picture.everDrawn, m_absoluteFrame, picture.lastDrawn, target.interval)) {
+            ++m_renderStats.renderTextureSkipped;
+            continue;
+        }
+        RenderTextureView view{target.name, RenderTextures::View(registry.get<CameraComponent>(target.camera), target, presented), {}};
+        view.set = prepareOverlayView(CameraViews::kMaxOverlayViews + views.size(), scene, view.camera, picture.width, picture.height);
+        views.push_back(std::move(view));
+    }
+    return views;
+}
+
+void VulkanRenderer::recordRenderTextures(vk::CommandBuffer cmd, entt::registry& registry, VulkanOffscreen& main, const ScenePipelines& pipelines,
+                                          const std::vector<RenderTextureView>& views) {
+    if (!m_renderTextures || m_renderTextures->Pictures().empty()) return;
+
+    const RenderSettings* settings = registry.ctx().find<RenderSettings>();
+    const bool drawSky = settings == nullptr || settings->drawsSky();
+    const std::array<float, 3> sceneClear = RenderSettings::SceneClearColor(settings);
+
+    const auto begin = [&cmd](const VulkanOffscreen& target, const std::array<float, 3>& color) {
+        std::array<vk::ClearValue, 2> clears{};
+        clears[0].color = vk::ClearColorValue{std::array<float, 4>{color[0], color[1], color[2], 1.0f}};
+        clears[1].depthStencil = vk::ClearDepthStencilValue{1.0f, 0};
+        vk::RenderPassBeginInfo pass{};
+        pass.renderPass = target.GetRenderPass();
+        pass.framebuffer = target.GetFramebuffer();
+        pass.renderArea.extent = vk::Extent2D{target.GetWidth(), target.GetHeight()};
+        pass.clearValueCount = static_cast<uint32_t>(clears.size());
+        pass.pClearValues = clears.data();
+        cmd.beginRenderPass(pass, vk::SubpassContents::eInline);
+    };
+    // The composite with the main view's look, so a picture on a surface and the view around it are graded alike.
+    const auto composite = [&cmd, &main](VulkanOffscreen& target) {
+        BloomPass* own = target.GetBloom();
+        BloomPass* look = main.GetBloom();
+        if (own != nullptr && look != nullptr) own->SetSettings(look->GetSettings());
+        target.RecordPostProcess(cmd);
+    };
+
+    // A picture made since the last frame and not drawn now is cleared to black, so that no sampler ever meets an undefined image.
+    for (RenderTextureTargets::Picture& picture : m_renderTextures->Pictures()) {
+        const bool drawn = std::any_of(views.begin(), views.end(), [&picture](const RenderTextureView& view) { return view.name == picture.name; });
+        if (picture.fresh && !drawn) {
+            begin(*picture.target, {0.0f, 0.0f, 0.0f});
+            cmd.endRenderPass();
+            composite(*picture.target);
+        }
+        picture.fresh = false;
+    }
+
+    // While a picture is drawn every render texture reads black, so that none samples itself or another.
+    struct Hidden {
+        TextureRegistry& textures;
+        explicit Hidden(TextureRegistry& t) : textures(t) { textures.HideRenderTextures(true); }
+        ~Hidden() { textures.HideRenderTextures(false); }
+    } hidden(*m_textureRegistry);
+
+    bool first = true;
+    for (const RenderTextureView& view : views) {
+        RenderTextureTargets::Picture& picture = *m_renderTextures->Find(view.name);
+        DebugLabels::Scope label(m_labels, cmd, "Render texture");
+        begin(*picture.target, sceneClear);
+        const vk::Viewport viewport{0.0f, 0.0f, static_cast<float>(picture.width), static_cast<float>(picture.height), 0.0f, 1.0f};
+        const vk::Rect2D scissor{{0, 0}, {picture.width, picture.height}};
+        cmd.setViewport(0, 1, &viewport);
+        cmd.setScissor(0, 1, &scissor);
+        const uint32_t drawnBefore = m_renderStats.drawn;
+        // A quarter of the frame's instance records at most, between them.
+        RenderSystem::Render(registry, pipelines, drawSky ? m_skyPipeline.get() : nullptr, *m_meshRegistry, *m_textureRegistry, cmd, view.set,
+                             Frustum::FromMatrix(view.camera.getProjectionMatrix() * view.camera.getViewMatrix()), view.camera.position, m_renderStats,
+                             m_instanceScratch, kMaxInstances / 4, view.camera.renderLayerMask, first);
+        first = false;
+        cmd.endRenderPass();
+        composite(*picture.target);
+        ++m_renderStats.renderTextureViews;
+        m_renderStats.renderTextureDrawn += m_renderStats.drawn - drawnBefore;
+        m_renderStats.renderTexturePixels += picture.width * picture.height;
+        picture.everDrawn = true;
+        picture.lastDrawn = m_absoluteFrame;
+    }
 }
 
 void VulkanRenderer::DrawFrame(entt::registry& registry,
@@ -2482,8 +2606,12 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     m_uniformBuffers[m_currentFrame]->UploadData(&ubo, sizeof(ubo));
     m_lastSceneUniforms = ubo;
 
+    // HP3: the render textures this frame draws, made and bound before anything asks for a material set, each with view resources of its own as an overlay has.
+    const std::size_t overlayCountAsked = std::min(overlays.size(), CameraViews::kMaxOverlayViews);
+    const std::vector<RenderTextureView> renderViews = planRenderTextures(registry, offscreen, camera, overlays.first(overlayCountAsked), ubo);
+
     // HP2: each view drawn over this one, its own UBO, froxels and set, made before anything binds them.
-    const std::size_t overlayCount = std::min(overlays.size(), CameraViews::kMaxOverlayViews);
+    const std::size_t overlayCount = overlayCountAsked;
     std::array<vk::DescriptorSet, CameraViews::kMaxOverlayViews> overlaySets{};
     for (std::size_t i = 0; i < overlayCount; ++i) {
         overlaySets[i] = prepareOverlayView(i, ubo, overlays[i], offscreen.GetWidth(), offscreen.GetHeight());
@@ -2731,6 +2859,12 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     shadowZone.Stop();
     stamp(GpuTimer::ShadowDone);
 
+    const ScenePipelines pipelines(*m_pipeline, *m_transparentPipeline, *m_additivePipeline, *m_premultipliedPipeline,
+                                   *m_biasedPipelines, m_surfaceShaders.get());
+
+    // HP3: the render textures, before the main view's passes, which may sample them; their time counts in the Scene row.
+    recordRenderTextures(cmd, registry, offscreen, pipelines, renderViews);
+
     // The depth prepass, in a frame something asked for the scene's depth and in no other. Before the scene pass, in the same command buffer, so
     // that pass can read what it wrote; its time counts in the Scene row.
     if (wantsSceneDepth) {
@@ -2798,14 +2932,13 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // The sky goes in with the scene rather than after it. It has to be drawn
     // between the opaque and transparent passes, and only RenderSystem knows
     // where the boundary is - see the note on Render.
-    const ScenePipelines pipelines(*m_pipeline, *m_transparentPipeline, *m_additivePipeline, *m_premultipliedPipeline,
-                                   *m_biasedPipelines, m_surfaceShaders.get());
+    // The instance records of a frame are one vector (HP2): the render textures started it when any was drawn.
     RenderSystem::Render(registry, pipelines,
                          drawSky ? m_skyPipeline.get() : nullptr,
                          *m_meshRegistry, *m_textureRegistry,
                          cmd, m_descriptorSets[m_currentFrame],
                          cameraFrustum, glm::vec3(ubo.cameraPosition), m_renderStats,
-                         m_instanceScratch, kMaxInstances, camera.renderLayerMask);
+                         m_instanceScratch, kMaxInstances, camera.renderLayerMask, renderViews.empty());
 
     // Ground grid last so it blends over the scene it is depth-tested against -
     // and only where there is an editor to want one. It is a construction

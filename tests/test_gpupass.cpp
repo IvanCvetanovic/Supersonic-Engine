@@ -4136,6 +4136,241 @@ void testAnOverlayViewIsLitAndShadowedAsTheMainViewWouldBe(DeviceFixture& f) {
 
 // A texture whose .meta says Nearest shows its texels whole on a surface, however large or squashed it is drawn: every pixel of a quad with a 2 x 2 checker is one
 // of the four texel colours, never a mixture. (Anisotropy left on the sampler made lavapipe filter it bilinearly.) The control: with no .meta the same quad mixes.
+// ---- HP3: render textures --------------------------------------------------------------------------------------------------------------------------
+
+// A camera drawing into a picture: the suite's own lens, looking down -Z from `position`.
+entt::entity addTargetCamera(entt::registry& registry, const glm::vec3& position, const std::string& name, uint32_t side = 64) {
+    const entt::entity entity = registry.create();
+    CameraComponent& camera = registry.emplace<CameraComponent>(entity, sceneCamera());
+    camera.position = position;
+    camera.targetTexture = name;
+    camera.targetWidth = side;
+    camera.targetHeight = side;
+    return entity;
+}
+
+// A surface wearing a picture, unlit: what it shows is the texel.
+MaterialComponent wearing(const std::string& path) {
+    MaterialComponent material = flatColor(glm::vec3(1.0f));
+    material.albedoTexturePath = path;
+    return material;
+}
+
+void checkHdr(const ImageF& image, uint32_t x, uint32_t y, const glm::vec3& want, const std::string& what) {
+    bool near = true;
+    for (uint32_t c = 0; c < 3; ++c) near = near && std::fabs(image.At(x, y, c) - want[static_cast<int>(c)]) < 0.02f;
+    CHECK_MSG(near, what + ": pixel (" + std::to_string(x) + ", " + std::to_string(y) + ") is (" + std::to_string(image.At(x, y, 0)) + ", " + std::to_string(image.At(x, y, 1)) +
+                        ", " + std::to_string(image.At(x, y, 2)) + "), wanted (" + std::to_string(want.x) + ", " + std::to_string(want.y) + ", " + std::to_string(want.z) + ")");
+}
+
+const glm::vec3 kRed(1.0f, 0.0f, 0.0f), kGreen(0.0f, 1.0f, 0.0f), kBlue(0.0f, 0.0f, 1.0f), kNone(0.0f);
+
+// The thing a camera at (100, 0, 10) looks at, far outside the main view: a square wider than its picture.
+entt::entity addSubject(entt::registry& registry, const glm::vec3& color) {
+    return addQuad(registry, glm::vec2(100.0f, 0.0f), glm::vec2(10.0f), flatColor(color));
+}
+const glm::vec3 kWatcher(100.0f, 0.0f, 10.0f);
+
+void testAMonitorShowsWhatItsCameraSees(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize);
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    addSubject(registry, kRed);
+    addQuad(registry, glm::vec2(0.0f), glm::vec2(2.0f), wearing("rt:t"));   // pixels 16 to 48
+
+    h.Render(sceneCamera(), 2);
+    checkHdr(h.SceneHdr(), 32, 32, kNone, "no camera names the picture: black, not a failed file's checkerboard");
+    CHECK_EQ(h.Renderer().GetRenderStats().renderTextureViews, 0u);
+
+    const entt::entity camera = addTargetCamera(registry, kWatcher, "t");
+    h.Render(sceneCamera());
+    checkHdr(h.SceneHdr(), 32, 32, kRed, "the monitor shows what the camera sees");
+    checkHdr(h.SceneHdr(), 20, 44, kRed, "all over it");
+    checkHdr(h.SceneHdr(), 4, 4, kNone, "and the rest of the main view is untouched");
+    const RenderSystem::Stats& stats = h.Renderer().GetRenderStats();
+    CHECK_EQ(stats.renderTextureViews, 1u);
+    CHECK_EQ(stats.renderTextureSkipped, 0u);
+    CHECK_EQ(stats.renderTextureDrawn, 1u);
+    CHECK_EQ(stats.renderTexturePixels, 64u * 64u);
+    TextureRegistry& textures = h.Renderer().GetTextureRegistry();
+    const uint32_t id = textures.Acquire("rt:t", true, textures.GetCheckerTexture());
+    uint32_t width = 0, height = 0;
+    CHECK_MSG(textures.PixelSize(id, width, height) && width == 64 && height == 64, "the picture has the camera's size");
+
+    // What the target's camera sees nothing of is the scene's background, as the main view's is.
+    RenderSettings settings = registry.ctx().get<RenderSettings>();
+    settings.backgroundColor[2] = 0.5f;
+    registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
+    registry.get<CameraComponent>(camera).position = glm::vec3(300.0f, 0.0f, 10.0f);
+    h.Render(sceneCamera());
+    checkHdr(h.SceneHdr(), 32, 32, glm::vec3(0.0f, 0.0f, 0.5f), "cleared to the scene's colour");
+    registry.get<CameraComponent>(camera).position = kWatcher;
+    settings.backgroundColor[2] = 0.0f;
+    registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
+    h.Render(sceneCamera());
+    checkHdr(h.SceneHdr(), 32, 32, kRed, "and back");
+
+    // CONTROL: a camera of another name draws nothing this monitor shows.
+    registry.get<CameraComponent>(camera).targetTexture = "u";
+    h.Render(sceneCamera());
+    checkHdr(h.SceneHdr(), 32, 32, kNone, "another name is another picture");
+    registry.get<CameraComponent>(camera).targetTexture = "rt:t";   // the prefix may be written
+    h.Render(sceneCamera());
+    checkHdr(h.SceneHdr(), 32, 32, kRed, "the name again, with its prefix");
+
+    const uint64_t generation = textures.Generation();
+    registry.destroy(camera);
+    h.Render(sceneCamera());
+    checkHdr(h.SceneHdr(), 32, 32, kNone, "with the camera gone the picture is black");
+    CHECK_EQ(h.Renderer().GetRenderStats().renderTextureViews, 0u);
+    CHECK_MSG(textures.Generation() != generation, "whoever cached a set of the old picture is told");
+    addTargetCamera(registry, kWatcher, "t");
+    h.Render(sceneCamera());
+    checkHdr(h.SceneHdr(), 32, 32, kRed, "and a new camera makes it again");
+}
+
+void testATargetNothingShowsIsNotDrawn(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize);
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    addSubject(registry, kRed);
+    const entt::entity camera = addTargetCamera(registry, kWatcher, "t");
+    const auto drawn = [&](const CameraComponent& main, const char* what, uint32_t views) {
+        h.Render(main);
+        const RenderSystem::Stats& stats = h.Renderer().GetRenderStats();
+        CHECK_MSG(stats.renderTextureViews == views && stats.renderTextureSkipped == 1u - views,
+                  std::string(what) + ": drawn " + std::to_string(stats.renderTextureViews) + ", skipped " + std::to_string(stats.renderTextureSkipped));
+    };
+    drawn(sceneCamera(), "no surface names it", 0);
+
+    const entt::entity monitor = addQuad(registry, glm::vec2(50.0f, 0.0f), glm::vec2(2.0f), wearing("rt:t"));
+    drawn(sceneCamera(), "a surface outside the view names it", 0);
+    registry.get<TransformComponent>(monitor).position.x = 0.0f;
+    drawn(sceneCamera(), "CONTROL: in the view it is drawn", 1);
+    registry.get<RenderableComponent>(monitor).isVisible = false;
+    drawn(sceneCamera(), "a hidden surface", 0);
+    registry.get<RenderableComponent>(monitor).isVisible = true;
+    registry.get<RenderableComponent>(monitor).renderLayers = 2u;
+    CameraComponent narrow = sceneCamera();
+    narrow.renderLayerMask = 1u;
+    drawn(narrow, "a surface on a layer the main view does not draw", 0);
+    drawn(sceneCamera(), "which a view of every layer does", 1);
+    registry.get<RenderableComponent>(monitor).renderLayers = 1u;
+    // A view over the main one counts as much as the main one.
+    CameraComponent above = sceneCamera();
+    above.renderLayerMask = 4u;
+    CameraComponent below = sceneCamera();
+    below.renderLayerMask = 1u;
+    registry.get<RenderableComponent>(monitor).renderLayers = 4u;
+    h.Render(below, {above}, 1);
+    CHECK_EQ(h.Renderer().GetRenderStats().renderTextureViews, 1u);
+
+    registry.destroy(monitor);
+    drawn(sceneCamera(), "destroyed", 0);
+    const entt::entity smoke = registry.create();
+    registry.emplace<TransformComponent>(smoke);
+    registry.emplace<ParticleEmitterComponent>(smoke).texturePath = "rt:t";
+    drawn(sceneCamera(), "a particle emitter wearing it", 1);
+    Activation::SetActive(registry, smoke, false);
+    drawn(sceneCamera(), "an inactive one does not", 0);
+    Activation::SetActive(registry, smoke, true);
+    registry.destroy(smoke);
+    // The camera's own state: a switched-off camera draws nothing at all.
+    addQuad(registry, glm::vec2(0.0f), glm::vec2(2.0f), wearing("rt:t"));
+    drawn(sceneCamera(), "a surface again", 1);
+    registry.get<CameraComponent>(camera).enabled = false;
+    drawn(sceneCamera(), "a disabled camera", 0);
+    checkHdr(h.SceneHdr(), 32, 32, kRed, "whose picture keeps what it had");
+}
+
+void testTheIntervalKeepsTheOldPicture(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize);
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    const entt::entity subject = addSubject(registry, kRed);
+    addQuad(registry, glm::vec2(0.0f), glm::vec2(2.0f), wearing("rt:t"));
+    const entt::entity camera = addTargetCamera(registry, kWatcher, "t");
+    registry.get<CameraComponent>(camera).targetInterval = 3;
+
+    const auto paint = [&](const glm::vec3& color) { registry.get<MaterialComponent>(subject).albedoColor = glm::vec4(color, 1.0f); };
+    const auto step = [&](const glm::vec3& want, uint32_t views, const std::string& what) {
+        h.Render(sceneCamera());
+        checkHdr(h.SceneHdr(), 32, 32, want, what);
+        CHECK_MSG(h.Renderer().GetRenderStats().renderTextureViews == views, what + ": views " + std::to_string(h.Renderer().GetRenderStats().renderTextureViews));
+    };
+    step(kRed, 1, "a new picture is drawn at once");
+    paint(kGreen);
+    step(kRed, 0, "one frame later, the old one");
+    step(kRed, 0, "two frames later");
+    step(kGreen, 1, "three frames later it is drawn again");
+
+    // CONTROL: at an interval of one every frame draws.
+    registry.get<CameraComponent>(camera).targetInterval = 1;
+    paint(kBlue);
+    step(kBlue, 1, "interval one");
+    paint(kRed);
+    step(kRed, 1, "and again");
+}
+
+void testATargetSeesNoTargetAndSurvivesAResize(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize);
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    addSubject(registry, kRed);
+    // In front of the subject, inside the watcher's picture (16 pixels to a unit there too): a surface wearing the watcher's own picture, in the middle, and one
+    // wearing another target's, to its right.
+    const entt::entity itself = addQuadAt(registry, glm::vec3(100.0f, 0.0f, 1.0f), glm::vec2(1.0f), wearing("rt:t"));
+    addQuadAt(registry, glm::vec3(101.25f, 0.0f, 1.0f), glm::vec2(1.0f), wearing("rt:u"));
+    addQuad(registry, glm::vec2(200.0f, 0.0f), glm::vec2(10.0f), flatColor(kGreen));
+    addQuad(registry, glm::vec2(0.0f), glm::vec2(2.0f), wearing("rt:t"));
+    addQuad(registry, glm::vec2(0.0f, 1.5f), glm::vec2(0.5f), wearing("rt:u"));   // the main view shows the other one too, so it is drawn
+    const entt::entity camera = addTargetCamera(registry, kWatcher, "t");
+    addTargetCamera(registry, glm::vec3(200.0f, 0.0f, 10.0f), "u");
+
+    h.Render(sceneCamera(), 3);   // several frames: a picture of itself would be seen a frame late
+    ImageF picture = h.SceneHdr();
+    checkHdr(picture, 32, 32, kNone, "the surface in the middle of the watcher's view shows black, not the watcher's own picture");
+    checkHdr(picture, 42, 32, kNone, "and the one showing the other picture too: pictures do not see pictures");
+    checkHdr(picture, 20, 32, kRed, "beside them the subject");
+    checkHdr(picture, 32, 8, kGreen, "CONTROL: the other picture is drawn, and the main view shows it");
+    CHECK_EQ(h.Renderer().GetRenderStats().renderTextureViews, 2u);
+
+    registry.get<MaterialComponent>(itself).albedoTexturePath.clear();
+    h.Render(sceneCamera());
+    checkHdr(h.SceneHdr(), 32, 32, glm::vec3(1.0f), "CONTROL: the same surface without a picture is white");
+    registry.get<MaterialComponent>(itself).albedoTexturePath = "rt:t";
+
+    TextureRegistry& textures = h.Renderer().GetTextureRegistry();
+    const uint64_t generation = textures.Generation();
+    registry.get<CameraComponent>(camera).targetWidth = 128;
+    registry.get<CameraComponent>(camera).targetHeight = 128;
+    h.Render(sceneCamera(), 3);
+    picture = h.SceneHdr();
+    checkHdr(picture, 32, 32, kNone, "after a resize the picture is right: the surface showing itself");
+    checkHdr(picture, 20, 32, kRed, "and the subject");
+    CHECK_EQ(h.Renderer().GetRenderStats().renderTexturePixels, 128u * 128u + 64u * 64u);
+    CHECK(textures.Generation() != generation);
+    uint32_t width = 0, height = 0;
+    CHECK(textures.PixelSize(textures.Acquire("rt:t", true, textures.GetCheckerTexture()), width, height) && width == 128 && height == 128);
+}
+
+void testAScopeFollowsTheMainView(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize);
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    addQuad(registry, glm::vec2(0.0f), glm::vec2(0.5f), flatColor(kRed));       // the middle of the main view
+    addQuad(registry, glm::vec2(1.25f, 0.0f), glm::vec2(1.0f), wearing("rt:s"));   // to its right: pixels 44 to 60
+    const entt::entity camera = addTargetCamera(registry, glm::vec3(100.0f, 0.0f, 10.0f), "s");
+    registry.get<CameraComponent>(camera).orthoHeight = 0.5f;   // a zoom: the red square fills it
+    registry.get<CameraComponent>(camera).targetFollowsMain = true;
+    h.Render(sceneCamera(), 2);
+    checkHdr(h.SceneHdr(), 46, 26, kRed, "the scope shows the middle of the view, magnified");
+    checkHdr(h.SceneHdr(), 58, 38, kRed, "all of it");
+    registry.get<CameraComponent>(camera).targetFollowsMain = false;
+    h.Render(sceneCamera(), 2);
+    checkHdr(h.SceneHdr(), 46, 26, kNone, "CONTROL: not following, it looks from where the camera component is, at nothing");
+}
+
 void testANearestTextureShowsItsTexelsWholeOnASurface(FrameHarness& h) {
     // Red and green on the top row, blue and white below: 0 and 255 only, so the sRGB round trip changes none of them.
     const std::vector<uint8_t> checker = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
@@ -4260,6 +4495,11 @@ int main() {
         guarded("depth prepass", [&] { testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(f); });
         guarded("view layers", [&] { testAViewGathersAndDrawsTheLayersOfItsMaskOnly(f); });
         guarded("overlay view lighting", [&] { testAnOverlayViewIsLitAndShadowedAsTheMainViewWouldBe(f); });
+        guarded("render texture", [&] { testAMonitorShowsWhatItsCameraSees(f); });
+        guarded("render texture skip", [&] { testATargetNothingShowsIsNotDrawn(f); });
+        guarded("render texture interval", [&] { testTheIntervalKeepsTheOldPicture(f); });
+        guarded("render texture feedback and resize", [&] { testATargetSeesNoTargetAndSurvivesAResize(f); });
+        guarded("render texture scope", [&] { testAScopeFollowsTheMainView(f); });
     });
 
     CheckValidationSilent();

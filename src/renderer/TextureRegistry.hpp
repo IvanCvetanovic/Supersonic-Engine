@@ -188,6 +188,26 @@ public:
                      uint32_t width, uint32_t height, bool srgb = true);
 
 
+    // ---- Render textures (HP3, core/RenderTextures.hpp) ----------------------
+    //
+    // A path "rt:<name>" names a picture the renderer draws into, not a file, so Acquire answers it without reading anything. Each name has two ids, made on the first ask
+    // and kept for the registry's life: the SCENE one, the HDR image of the target (linear), which materials sample, and the DISPLAY one, the composited picture, which a
+    // screen overlay quad shows. Acquire answers the scene one.
+    struct RenderTextureIds {
+        uint32_t scene{0};
+        uint32_t display{0};
+    };
+    RenderTextureIds RenderTexture(const std::string& name);
+
+    // What the picture is now: views in eShaderReadOnlyOptimal when sampled and the sampler they are read with. Drops the material sets naming either id and bumps
+    // Generation() when anything changed. Unbound ids, and every one while HideRenderTextures(true), stand for the slot's neutral in a set (black for an albedo and an
+    // overlay, so a picture nothing draws is black), and have no PixelSize.
+    void BindRenderTexture(const std::string& name, vk::ImageView scene, vk::ImageView display, vk::Sampler sampler, uint32_t width, uint32_t height);
+    void UnbindRenderTexture(const std::string& name);
+
+    // While the targets themselves are drawn: no view of one may sample one, so nothing samples its own image.
+    void HideRenderTextures(bool hidden) { m_renderTexturesHidden = hidden; }
+
     // Bumped whenever an id stops meaning what it meant.
     //
     // Anything that caches "this path resolves to this id" has to be told when
@@ -246,7 +266,15 @@ private:
         std::unique_ptr<VulkanImage> image;
         uint32_t width{0};
         uint32_t height{0};
+        // HP3: a render texture has no image of its own; its view and sampler are a target's (BindRenderTexture), null until one is bound.
+        bool renderTexture{false};
+        vk::ImageView view{};
+        vk::Sampler sampler{};
     };
+
+    void rebind(uint32_t id, vk::ImageView view, vk::Sampler sampler, uint32_t width, uint32_t height);
+    std::unordered_map<std::string, RenderTextureIds> m_renderTextures;
+    bool m_renderTexturesHidden{false};
 
     // The pool and what it has handed out, SHARED so that a free queued on the
     // device can outlive this registry. The renderer destroys the registry -

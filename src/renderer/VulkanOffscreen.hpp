@@ -24,9 +24,10 @@ public:
     // been built, which is why every caller has to check.
     BloomPass* GetBloom() { return m_bloom.get(); }
 
-    // `maxSamples` caps the multisampling: the device's best up to it (4, the default, is the engine as it was).
+    // `maxSamples` caps the multisampling: the device's best up to it (4, the default, is the engine as it was). `pipelineCache` is what SetPipelineCache sets, given at
+    // once so that the first bloom chain uses it too.
     VulkanOffscreen(VulkanDevice& device, uint32_t width, uint32_t height,
-                    vk::SampleCountFlagBits maxSamples = vk::SampleCountFlagBits::e4);
+                    vk::SampleCountFlagBits maxSamples = vk::SampleCountFlagBits::e4, vk::PipelineCache pipelineCache = nullptr);
     ~VulkanOffscreen();
 
     // The renderer's persistent pipeline cache, handed down so the bloom chain
@@ -66,6 +67,11 @@ public:
 
     // The composited image, for --screenshot. Null before the first resize.
     vk::Image GetPresentedImage() const;
+
+    // What a render texture (HP3) samples: the HDR scene image (the resolve), the composited one and the sampler for both (linear, clamped).
+    vk::ImageView GetSceneImageView() const;
+    vk::ImageView GetPresentedImageView() const;
+    vk::Sampler GetSampler() const { return m_sampler; }
 
     // Whether the HDR scene image can be COPIED FROM (eTransferSrc), so a test can read the radiance the scene
     // pass wrote before the tone map: a value above 1.0 is only visible there, the picture --screenshot reads

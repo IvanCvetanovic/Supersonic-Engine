@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Render textures are drawn (HP3, second part)    the commit that carries this entry, 26 December 2026
+Level:      API, Behaviour
+Changed:    A camera with a `targetTexture` is drawn into its own picture (one `VulkanOffscreen` a name, at the scene's sample count, composited with the main view's bloom settings), before the main view, when something on screen shows it and its interval has come. A material path `rt:<name>` samples that picture; while the pictures themselves are drawn every `rt:` path reads black, so none samples another. `TextureRegistry` has `RenderTexture`, `BindRenderTexture`, `UnbindRenderTexture` and `HideRenderTextures`; `VulkanOffscreen` takes a pipeline cache as an optional last constructor argument and offers its views and sampler; `RenderSystem::Stats` has four `renderTexture*` fields at the end.
+Affects:    Only a scene with a camera that has a target or a material that names `rt:`. With neither, the frame records what it recorded before.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     `targetTexture` empty, the default, is off.
+Verified:   `test_gpupass` (the monitor shows the camera's view; nothing showing it, nothing drawn; the interval; no picture of a picture; resize and removal; the scope that follows the main view), with the synchronization layer forced on: no report.
+
 ### A camera can name a picture of its own to draw into (HP3, first part)    the commit that carries this entry, 26 December 2026
 Level:      API, Data
 Changed:    `CameraComponent` has `targetTexture`, `targetWidth`, `targetHeight`, `targetInterval` and `targetFollowsMain` (scene keys `TargetTexture` and the rest, written only when not the default). A camera with a non-empty `targetTexture` is no longer the main camera and no longer an overlay, whatever its other fields; `CameraViews::Role` has a `Texture` value. A material or HUD path that starts `rt:` names such a picture and is no longer treated as a file (`AssetRefs` does not visit it). The drawing is the next part.

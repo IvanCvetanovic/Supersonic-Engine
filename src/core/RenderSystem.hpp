@@ -156,6 +156,13 @@ public:
         uint32_t layerHidden{0};
         uint32_t overlayViews{0};
         uint32_t overlayDrawn{0};
+
+        // HP3: render textures (core/RenderTextures.hpp): the pictures drawn this frame, the ones with a camera that were not (nothing shows it, not due, switched off), the
+        // renderables drawn into them (`drawn` counts theirs too) and the pixels drawn. LAST, as above; printed only when a frame had one.
+        uint32_t renderTextureViews{0};
+        uint32_t renderTextureSkipped{0};
+        uint32_t renderTextureDrawn{0};
+        uint32_t renderTexturePixels{0};
     };
 
     // How many of a frame's gathered particles the instance buffer has room for

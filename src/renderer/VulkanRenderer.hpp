@@ -26,6 +26,7 @@
 #include "renderer/DepthPrepass.hpp"
 #include "renderer/VulkanImage.hpp"
 #include "renderer/VulkanOffscreen.hpp"
+#include "renderer/RenderTextureTargets.hpp"
 #include "core/EnvironmentBake.hpp"
 #include "core/JobSystem.hpp"
 #include "core/RenderSystem.hpp"
@@ -353,6 +354,9 @@ public:
     const EnvironmentSlots<VulkanPipeline::kMaxEnvironmentProbes>& GetEnvironmentSlots() const { return m_environmentSlots; }
 
 private:
+    // The views with resources of their own beside the main one: HP2's overlays first, then HP3's render textures.
+    static constexpr std::size_t kViewSlots = CameraViews::kMaxOverlayViews + RenderTextures::kMaxTargets;
+
     void createRenderPass();
     void createFramebuffers();
     void createCommandPool();
@@ -664,7 +668,7 @@ private:
 
     // Said once per change rather than once per frame, like the light cap.
     // One per view of a frame: the camera's own first, then each overlay's (HP2).
-    std::array<uint32_t, 1 + CameraViews::kMaxOverlayViews> m_clusterOverflowReportedFor{};
+    std::array<uint32_t, 1 + kViewSlots> m_clusterOverflowReportedFor{};
 
     // The same, for the texture coordinate transform buffer. Separate counter
     // because the two run out for unrelated reasons and either one silencing
@@ -764,7 +768,22 @@ private:
         vk::DescriptorSet set{};
     };
     vk::DescriptorPool m_overlayPool{nullptr};
-    std::array<std::array<OverlayViewResources, CameraViews::kMaxOverlayViews>, MAX_FRAMES_IN_FLIGHT> m_overlayViews{};
+    std::array<std::array<OverlayViewResources, kViewSlots>, MAX_FRAMES_IN_FLIGHT> m_overlayViews{};
+
+    // HP3: the render textures (core/RenderTextures.hpp), made with the texture registry. A view is one of them drawn this frame.
+    struct RenderTextureView {
+        std::string name;
+        CameraComponent camera;
+        vk::DescriptorSet set{};
+    };
+    std::unique_ptr<RenderTextureTargets> m_renderTextures;
+    std::string m_renderTextureRefusals;
+    // Makes and sizes the pictures, and picks the ones this frame draws: those something shows whose interval has come.
+    std::vector<RenderTextureView> planRenderTextures(entt::registry& registry, const VulkanOffscreen& offscreen, const CameraComponent& presented,
+                                                      std::span<const CameraComponent> overlays, const UniformBufferObject& scene);
+    // Draws them, each in its own passes, and clears a new one that nothing draws.
+    void recordRenderTextures(vk::CommandBuffer cmd, entt::registry& registry, VulkanOffscreen& main, const ScenePipelines& pipelines,
+                              const std::vector<RenderTextureView>& views);
 
     // ImGui Dedicated Descriptor Pool
     vk::DescriptorPool m_imguiPool{nullptr};
