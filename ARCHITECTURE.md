@@ -5896,7 +5896,7 @@ Mechanism for a game that selects units; the gestures' meaning, the hotkeys and 
 | Picks | `SelectionPick` (`core/SelectionPick.hpp`) over an HS1 `SpatialIndex` of the units the game lets be selected: `ClickPick` (nearest sphere along a ray, a minimum radius and a farthest distance), `BoxPick` (centres that project into a screen rectangle), `SameTypeOnScreen`. It walks `SpatialGrid::Entries` and skips the dead and switched off. `Raycast::PickEntity`, which walks every drawable, stays the editor's |
 | Gestures (optional) | `PointerGestures` (`core/PointerGestures.hpp`): tap and double tap, hold, drag (flagged when held first), two-finger drag, over `Input::Contact`; thresholds in `GestureSettings`. `UpdateFromInput` refuses a contact outside the view or over a panel and cancels on lost focus, a locked or a held pointer. Frame level: from a layer's `OnUpdate`, never a tick. S12's action mapping has no gestures |
 | Pictures | `SelectionDraw` (`core/SelectionDraw.hpp`): rings and order lines as `WorldShapes`, a marquee as overlay lines in the world or as four `UIShapeComponent` lines on the game's own entities, mirrored for a right-to-left HUD |
-| Not built | Outlines through walls (HS20), a minimap's clicks (HS13), the commands (HS10), a script verb (no ABI block), pinch and three-finger gestures |
+| Not built | Outlines through walls (HS20), a minimap's clicks (8u), the commands (HS10), a script verb (no ABI block), pinch and three-finger gestures |
 
 ### 8t. Visibility and fog of war (HS12)
 
@@ -5910,6 +5910,18 @@ Who sees what, computed in the simulation so that hidden enemies can be gated an
 | State | A world term "vision" in `StateHash`, only while the store exists; `RuntimeState` carries the whole store in a `SnapshotMode::Runtime` save; a replacing scene load removes it (an additive one keeps it). A Gameplay-mode save does not carry explored memory |
 | Presentation | `core/VisionPresentation.hpp`: `FogHider` (units and their children hidden by writing `RenderableComponent::isVisible`), `ComposeFog` (an RGBA8 picture, for `UIImageStore` or a texture) and `BuildFogOverlayMesh` (a mesh that follows the ground, for `MeshRegistry::Replace`). Never hashed |
 | Not built | The scene shader sampling the fog by world position (stage 2: shader work), last-seen ghosts, vision cones, turned footprints, a script ABI block, terrain on an XY grid |
+
+### 8u. The minimap (HS13)
+
+A picture of the map built on the CPU from simulation data, not a second render of the scene, and a click on it turned into a world point. Presentation only: a game calls it from its own frame a few times a second; nothing is a component, saved or hashed, and nothing in the engine calls it.
+
+| | |
+|---|---|
+| Picture | `core/Minimap.hpp` (pure): `MinimapMapping` puts a world rectangle (`MinimapArea`: the `NavBounds` corner, XZ or XY) on a picture at one scale, letterboxed, north up. `MinimapBuilder::Compose` draws the ground colour, layers (RGBA8 pictures over their own areas, sampled at each pixel's middle), unit dots and closed outlines clipped to the map; straight alpha, whole numbers |
+| Terrain | `ColourHeights` (height bands, slope shading lit from the top left) and `MinimapScene::BakeTerrain` (once at load, XZ). Which terrain is ground, and its height under a point, is `core/TerrainGround.hpp`, which the vision grid reads too |
+| From the world | `core/MinimapScene.hpp`: `UnitDots` from a `SpatialIndex` (a team's unseen vision units left out, as `FogHider` hides them), `FogLayer` (8t's `ComposeFog`), `CameraOnGround`/`CameraOnTerrain` (the view's four corners; a sky corner is put a given distance along its ray) |
+| On the screen | The game uploads with `UIImageStore` (`Create` once, `Update` after; since HK13 it does not wait on the queue) and puts the handle in a `UIImageComponent`. `ImageRect` is where `UISystem` draws it (not one in a stack or under a clipping panel), `PickPoint` turns a pointer there into a world point with the terrain's height, for `StrategyCamera::Focus` or an order the game quantises |
+| Not built | A render-to-texture minimap, turning with the camera, pings and waypoints, icons other than discs, an engine refresh clock, a component or script ABI block, orders (HS10's) |
 
 ### 9. Game runtime and packaging
 
