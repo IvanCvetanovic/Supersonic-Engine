@@ -272,7 +272,8 @@ void BloomPass::describeStages(vk::ImageView sceneView, vk::Sampler sceneSampler
 
     const vk::Extent2D half{m_halfWidth, m_halfHeight};
     const vk::Extent2D full{m_width, m_height};
-    constexpr uint32_t kPush = sizeof(Params);
+    constexpr uint32_t kPush = sizeof(glm::vec4);   // what bright, blur and the plain composite declare
+    constexpr uint32_t kFinishingPush = sizeof(Params);
 
     m_stages.assign(kPostStageCount, Stage{});
     const auto row = [this](PostStage step) -> Stage& { return m_stages[static_cast<std::size_t>(step)]; };
@@ -293,6 +294,12 @@ void BloomPass::describeStages(vk::ImageView sceneView, vk::Sampler sceneSampler
     // layout to sample in at all. The shader does not read binding 1 when the intensity it is pushed is zero.
     row(PostStage::CompositeSceneOnly) = Stage{"composite, no bloom", "assets/shaders/bloom_composite.spv", m_outputPass,
                                                m_outputFramebuffer, full, {scene, scene}, 2, kPush};
+    // The finishing composite, bound as the plain one is, into the same image. A push block of its own, so it has a pipeline layout of its own and the
+    // other rows' stays the four floats their shaders declare.
+    row(PostStage::FinishingWithBloom) = Stage{"finishing composite", "assets/shaders/bloom_composite_fx.spv", m_outputPass,
+                                               m_outputFramebuffer, full, {scene, bright}, 2, kFinishingPush};
+    row(PostStage::FinishingSceneOnly) = Stage{"finishing composite, no bloom", "assets/shaders/bloom_composite_fx.spv", m_outputPass,
+                                               m_outputFramebuffer, full, {scene, scene}, 2, kFinishingPush};
 
     for (std::size_t i = 0; i < m_stages.size(); ++i) {
         if (!m_stages[i].name) {
@@ -499,6 +506,12 @@ BloomPass::Params BloomPass::paramsFor(PostStage step) const {
     case PostStage::CompositeWithBloom:
     case PostStage::CompositeSceneOnly:
         params.value = CompositeValue(m_settings);
+        break;
+    case PostStage::FinishingWithBloom:
+    case PostStage::FinishingSceneOnly:
+        params.value = CompositeValue(m_settings);
+        params.effects = EffectsValue(m_settings);
+        params.finish = FinishValue(m_settings);
         break;
     case PostStage::Count:
         break;   // not a pass: PlanFor names none

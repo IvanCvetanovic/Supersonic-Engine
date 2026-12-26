@@ -1133,8 +1133,9 @@ There is no cross-fade, no simplifier and no per-section choice: a level is auth
 
 There is exactly **one** sRGB encode in the chain. It used to happen at the end of
 `shader.frag`, which was correct while that shader produced the final image; it
-now happens in `bloom_composite.frag`, at the end of the bloom chain, and nowhere
-else.
+now happens in the composite, at the end of the bloom chain, and nowhere else:
+`bloom_composite.frag`, or the finishing composite `bloom_composite_fx.frag` when a
+scene asks for one of its additions (below).
 
 `shader.frag` writes linear radiance, unbounded and un-encoded. It has to: the
 bright pass thresholds at `kThreshold`, which is 1.0, so tone mapping before it
@@ -1292,6 +1293,23 @@ render pass, framebuffer, extent, fragment shader, the images it samples and the
 bytes it is pushed), from which the descriptor pool, the sets, the pipeline layouts
 and the pipelines are all made. A pass that is added is a row there and a name in the
 plan, and a pass that needs more than the 16 bytes pushes them from its own row.
+
+**The finishing composite** (card S21 B1) is one of those: two rows, with and without
+bloom, running `bloom_composite_fx.frag` with 48 bytes pushed. `NeedsFinishing`
+(`renderer/PostPlan.hpp`) picks it only when the settings ask for something the plain
+composite cannot draw: a tone-map operator other than Reinhard (in `LinearHdr`), the
+exact sRGB transfer (in either linear encoding), chromatic aberration, a vignette, film
+grain, or dithering (never with `Rgb565`). A scene at the defaults runs the plain
+shader, which was not edited, so its picture cannot move. The order is aberration (red
+and blue sampled either side of the pixel, for scene and bloom alike), bloom, exposure,
+operator, transfer, vignette, grain, a 4x4 Bayer step of one 8-bit level, quantise.
+The operators are Narkowicz's ACES fit, Khronos PBR Neutral and AgX, copied from the
+sources in `third_party/tonemapping`. The grain is an unsigned integer hash of the pixel
+and a seed, so the CPU twin (`renderer/CompositeMath.hpp`, `CompositeFx`) makes the same
+bits; the seed is `SurfaceClock::real` in sixtieths, so a fixed-step capture draws the
+same grain every run and it holds still where the clock does. A render texture is
+composited without the vignette, the grain and the aberration
+(`BloomPass::ForRenderTexture`): those belong to the screen it is shown on.
 
 **Transparency, and where its alpha stops mattering.** A material marked
 transparent is diverted out of the opaque walk and drawn afterwards, sorted back
@@ -6473,7 +6491,7 @@ folder outranks the baked root because the root is an absolute path on the
 machine that built the game; a packaged copy has to ignore it.
 
 It moves the directory rather than resolving each path against a root because
-the engine opens its files by relative path from many places — twenty-one `.spv`
+the engine opens its files by relative path from many places — twenty-two `.spv`
 in two renderers, the pipeline cache, the scene and prefab folders, the asset
 database's scan, every path inside a scene — and a game passes relative paths of
 its own. One move keeps all of them agreeing; a root applied per call site is a
@@ -7609,7 +7627,7 @@ layout built from two draws in one list differed between them; `test_speed` pins
 
 ### The shader build path: one compiler, a lock, and what a cloud session may do
 
-The renderer reads twenty-one `.spv` files from `assets/shaders`, and they are COMMITTED: a game ships them as they are, and the games
+The renderer reads twenty-two `.spv` files from `assets/shaders`, and they are COMMITTED: a game ships them as they are, and the games
 never build the engine's `Shaders` target. So a blob that is stale, or made by a compiler that is not the one the others
 were made by, reaches players unseen. Three things hold that line (`AGENTS.md`, "Shaders", has the commands).
 

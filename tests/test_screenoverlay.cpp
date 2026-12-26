@@ -27,6 +27,7 @@
 #include <array>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <regex>
 #include <sstream>
@@ -672,6 +673,248 @@ void testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero() {
     }
 }
 
+// ---- The finishing composite (card S21 B1) ---------------------------------------
+//
+// Which frames take bloom_composite_fx.frag, what it is pushed, what a render texture keeps, its CPU twin, and the constants it copies from the
+// operators' sources (third_party/tonemapping). test_gpupass holds its pictures to the twin.
+
+std::string textOf(const char* path) {
+    std::ifstream file(path);
+    CHECK_MSG(file.good(), std::string(path) + " opens (the suite runs from the project root)");
+    std::stringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+void testOnlyWhatIsAskedForTakesTheFinishingComposite() {
+    using Encoding = RenderSettings::SceneEncoding;
+    using ToneMap = RenderSettings::ToneMap;
+    using Transfer = RenderSettings::OutputTransfer;
+    const auto with = [](const auto& change) {
+        BloomPass::Settings settings{};
+        change(settings);
+        return settings;
+    };
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+
+    const std::vector<std::pair<const char*, BloomPass::Settings>> asked{
+        {"a vignette, however faint", with([](auto& s) { s.vignette = 1e-9f; })},
+        {"grain", with([](auto& s) { s.grain = 0.01f; })},
+        {"aberration", with([](auto& s) { s.chromaticAberration = 1.0f; })},
+        {"dithering", with([](auto& s) { s.dither = true; })},
+        {"ACES", with([](auto& s) { s.toneMap = ToneMap::Aces; })},
+        {"Khronos PBR Neutral", with([](auto& s) { s.toneMap = ToneMap::KhronosNeutral; })},
+        {"AgX", with([](auto& s) { s.toneMap = ToneMap::AgX; })},
+        {"the sRGB transfer in LinearHdr", with([](auto& s) { s.transfer = Transfer::Srgb; })},
+        {"the sRGB transfer in LinearNoToneMap",
+         with([](auto& s) { s.transfer = Transfer::Srgb; s.encoding = Encoding::LinearNoToneMap; })},
+        {"a vignette on a DisplayEncoded scene",
+         with([](auto& s) { s.vignette = 0.5f; s.encoding = Encoding::DisplayEncoded; })},
+        {"dithering a DisplayEncoded scene",
+         with([](auto& s) { s.dither = true; s.encoding = Encoding::DisplayEncoded; })},
+    };
+    for (const auto& [name, settings] : asked) CHECK_MSG(NeedsFinishing(settings), std::string("takes the finishing composite: ") + name);
+
+    const std::vector<std::pair<const char*, BloomPass::Settings>> notAsked{
+        {"the defaults", BloomPass::Settings{}},
+        {"an operator in LinearNoToneMap, which has no tone map",
+         with([](auto& s) { s.toneMap = ToneMap::AgX; s.encoding = Encoding::LinearNoToneMap; })},
+        {"an operator and a transfer in DisplayEncoded, whose numbers are display values",
+         with([](auto& s) { s.toneMap = ToneMap::Aces; s.transfer = Transfer::Srgb; s.encoding = Encoding::DisplayEncoded; })},
+        {"dithering under Rgb565, where it is never done",
+         with([](auto& s) { s.dither = true; s.quantize = RenderSettings::OutputQuantize::Rgb565; })},
+        {"negative strengths", with([](auto& s) { s.vignette = -1.0f; s.grain = -0.1f; s.chromaticAberration = -2.0f; })},
+        {"strengths that are not numbers", with([nan](auto& s) { s.vignette = nan; s.grain = nan; s.chromaticAberration = nan; })},
+        {"a softness or a seed alone, which change nothing without their effect",
+         with([](auto& s) { s.vignetteSoftness = 0.1f; s.grainSeed = 123u; })},
+        {"the bloom, exposure and quantising, which the plain composite draws",
+         with([](auto& s) { s.intensity = 2.0f; s.exposure = 0.25f; s.quantize = RenderSettings::OutputQuantize::Rgb565; })},
+    };
+    for (const auto& [name, settings] : notAsked) CHECK_MSG(!NeedsFinishing(settings), std::string("stays on the plain composite: ") + name);
+
+    // The plan takes the answer: the same passes, with the other composite at the end.
+    BloomPass::Settings finishing{};
+    finishing.vignette = 0.5f;
+    CHECK_MSG((plannedFor(finishing) == std::vector<PostStage>{PostStage::Bright, PostStage::BlurAcross, PostStage::BlurDown,
+                                                               PostStage::FinishingWithBloom}),
+              "with bloom: the bloom passes and then the finishing composite");
+    finishing.intensity = 0.0f;
+    CHECK_MSG((plannedFor(finishing) == std::vector<PostStage>{PostStage::FinishingSceneOnly}), "a bloom of nothing: the finishing composite alone");
+    finishing.intensity = 0.55f;
+    finishing.encoding = Encoding::DisplayEncoded;
+    CHECK_MSG((plannedFor(finishing) == std::vector<PostStage>{PostStage::FinishingSceneOnly}), "a DisplayEncoded scene too");
+}
+
+void testTheFinishingCompositeIsPushedItsSettings() {
+    BloomPass::Settings settings{};
+    settings.toneMap = RenderSettings::ToneMap::AgX;
+    settings.transfer = RenderSettings::OutputTransfer::Srgb;
+    settings.chromaticAberration = 2.5f;
+    settings.dither = true;
+    settings.vignette = 0.75f;
+    settings.vignetteSoftness = 0.25f;
+    settings.grain = 0.02f;
+    settings.grainSeed = 0x01000007u;
+    CHECK_MSG(BloomPass::EffectsValue(settings) == glm::vec4(3.0f, 1.0f, 2.5f, 1.0f), "the operator, the transfer, the pixels and the dithering");
+    CHECK_MSG(BloomPass::FinishValue(settings) == glm::vec4(0.75f, 0.25f, 0.02f, 7.0f),
+              "the vignette, its softness, the grain and the seed, kept below 2^24 so a float holds it");
+    settings.quantize = RenderSettings::OutputQuantize::Rgb565;
+    CHECK_MSG(BloomPass::EffectsValue(settings).w == 0.0f, "no dithering under Rgb565");
+    settings.vignette = -0.5f;
+    settings.grain = std::numeric_limits<float>::quiet_NaN();
+    settings.chromaticAberration = -1.0f;
+    CHECK_MSG(BloomPass::EffectsValue(settings).z == 0.0f && BloomPass::FinishValue(settings).x == 0.0f && BloomPass::FinishValue(settings).z == 0.0f,
+              "a strength that is not above zero is pushed as zero");
+
+    CHECK_EQ(BloomPass::GrainSeed(0.0), 0u);
+    CHECK_EQ(BloomPass::GrainSeed(1.0), 60u);
+    CHECK_EQ(BloomPass::GrainSeed(0.5), 30u);
+    CHECK_EQ(BloomPass::GrainSeed(4095.0), 245700u);
+    CHECK_EQ(BloomPass::GrainSeed(-1.0), 0u);
+    CHECK_EQ(BloomPass::GrainSeed(std::numeric_limits<double>::infinity()), 0u);
+}
+
+void testThePostSettingsCarryEverySceneSetting() {
+    RenderSettings scene;
+    scene.bloomThreshold = 2.0f;
+    scene.bloomSoftKnee = 0.25f;
+    scene.bloomIntensity = 0.125f;
+    scene.exposure = 1.5f;
+    scene.encoding = RenderSettings::SceneEncoding::LinearNoToneMap;
+    scene.quantize = RenderSettings::OutputQuantize::Rgb565;
+    scene.toneMap = RenderSettings::ToneMap::KhronosNeutral;
+    scene.transfer = RenderSettings::OutputTransfer::Srgb;
+    scene.vignette = 0.5f;
+    scene.vignetteSoftness = 0.75f;
+    scene.grain = 0.03f;
+    scene.chromaticAberration = 1.25f;
+    scene.dither = true;
+    const BloomPass::Settings s = PostSettingsFor(&scene, 2.0);
+    CHECK(s.threshold == 2.0f && s.softKnee == 0.25f && s.intensity == 0.125f && s.exposure == 1.5f);
+    CHECK(s.encoding == scene.encoding && s.quantize == scene.quantize);
+    CHECK(s.toneMap == scene.toneMap && s.transfer == scene.transfer);
+    CHECK(s.vignette == 0.5f && s.vignetteSoftness == 0.75f && s.grain == 0.03f && s.chromaticAberration == 1.25f && s.dither);
+    CHECK_EQ(s.grainSeed, 120u);
+    const BloomPass::Settings none = PostSettingsFor(nullptr, 2.0);
+    CHECK_MSG(!NeedsFinishing(none) && none.intensity == BloomPass::Settings{}.intensity, "a registry with no look takes the pass's defaults");
+}
+
+void testARenderTextureKeepsTheLookAndDropsTheScreensEffects() {
+    BloomPass::Settings main{};
+    main.exposure = 0.5f;
+    main.toneMap = RenderSettings::ToneMap::Aces;
+    main.transfer = RenderSettings::OutputTransfer::Srgb;
+    main.dither = true;
+    main.vignette = 0.5f;
+    main.grain = 0.1f;
+    main.chromaticAberration = 3.0f;
+    const BloomPass::Settings texture = BloomPass::ForRenderTexture(main);
+    CHECK(texture.vignette == 0.0f && texture.grain == 0.0f && texture.chromaticAberration == 0.0f);
+    CHECK_MSG(texture.exposure == 0.5f && texture.toneMap == main.toneMap && texture.transfer == main.transfer && texture.dither,
+              "and keeps the exposure, the operator, the transfer and the dithering");
+}
+
+// The operators against their sources' formulae, worked outside the engine (python, from the files in third_party/tonemapping).
+void testTheToneOperatorsAreTheirSourcesFormulae() {
+    const struct {
+        glm::vec3 in, aces, neutral, agx;
+    } rows[] = {
+        {{0.18f, 0.18f, 0.18f}, {0.266899f, 0.266899f, 0.266899f}, {0.14f, 0.14f, 0.14f}, {0.214549f, 0.214502f, 0.214499f}},
+        {{1.0f, 1.0f, 1.0f}, {0.803797f, 0.803797f, 0.803797f}, {0.869091f, 0.869091f, 0.869091f}, {0.590229f, 0.590136f, 0.590102f}},
+        {{4.0f, 0.5f, 0.1f}, {0.973417f, 0.616307f, 0.125840f}, {0.983256f, 0.382473f, 0.313812f}, {0.986347f, 0.524875f, 0.354265f}},
+        {{0.01f, 0.02f, 0.03f}, {0.003770f, 0.010499f, 0.019758f}, {0.000625f, 0.010625f, 0.020625f}, {0.005867f, 0.019272f, 0.032725f}},
+        {{2.0f, 0.5f, 0.1f}, {0.914855f, 0.616307f, 0.125840f}, {0.96f, 0.321136f, 0.150772f}, {0.816277f, 0.453794f, 0.263061f}},
+    };
+    const auto close = [](const glm::vec3& a, const glm::vec3& b, float eps) {
+        return std::fabs(a.r - b.r) <= eps && std::fabs(a.g - b.g) <= eps && std::fabs(a.b - b.b) <= eps;
+    };
+    for (const auto& row : rows) {
+        const std::string at = "at (" + std::to_string(row.in.r) + ", " + std::to_string(row.in.g) + ", " + std::to_string(row.in.b) + ")";
+        CHECK_MSG(close(CompositeMath::ToneAces(row.in), row.aces, 2e-6f), "ACES " + at);
+        CHECK_MSG(close(CompositeMath::ToneKhronosNeutral(row.in), row.neutral, 2e-6f), "Khronos PBR Neutral " + at);
+        CHECK_MSG(close(CompositeMath::ToneAgX(row.in), row.agx, 5e-5f), "AgX " + at);
+        CHECK_MSG(close(CompositeMath::ToneReinhard(row.in), row.in / (row.in + 1.0f), 1e-7f), "Reinhard " + at);
+    }
+}
+
+void testTheFinishingTwinWithNothingAskedIsThePlainComposite() {
+    using Encoding = RenderSettings::SceneEncoding;
+    const glm::vec3 scenes[] = {{0.0f, 0.0f, 0.0f}, {0.01f, 0.2f, 0.9f}, {1.0f, 3.0f, 12.0f}};
+    const glm::vec3 bloom(0.25f, 0.5f, 0.125f);
+    bool same = true;
+    for (const Encoding encoding : {Encoding::LinearHdr, Encoding::LinearNoToneMap, Encoding::DisplayEncoded}) {
+        for (const auto quantize : {RenderSettings::OutputQuantize::None, RenderSettings::OutputQuantize::Rgb565}) {
+            BloomPass::Settings settings{};
+            settings.encoding = encoding;
+            settings.quantize = quantize;
+            settings.exposure = 1.25f;
+            for (const glm::vec3& scene : scenes) {
+                const glm::vec4 value = BloomPass::CompositeValue(settings);
+                const glm::vec3 plain = CompositeMath::Composite(scene, bloom, value);
+                const glm::vec3 fx = CompositeMath::CompositeFx(scene, bloom, value, BloomPass::EffectsValue(settings),
+                                                                BloomPass::FinishValue(settings), glm::vec2(0.1f, 0.9f), 3u, 5u);
+                same = same && glm::clamp(plain, 0.0f, 1.0f) == fx;
+            }
+        }
+    }
+    CHECK_MSG(same, "with nothing asked for, the finishing composite writes what the plain one writes, every encoding and quantising");
+
+    // And the effects are applied after the encoding: a full vignette makes a corner black whatever the radiance, and the grain is then added to it.
+    BloomPass::Settings settings{};
+    settings.vignette = 1.0f;
+    settings.vignetteSoftness = 0.5f;
+    const auto corner = [&](const BloomPass::Settings& s, std::uint32_t x, std::uint32_t y) {
+        return CompositeMath::CompositeFx(glm::vec3(4.0f), glm::vec3(0.0f), BloomPass::CompositeValue(s), BloomPass::EffectsValue(s),
+                                          BloomPass::FinishValue(s), glm::vec2(1.0f, 1.0f), x, y);
+    };
+    CHECK_MSG(corner(settings, 0u, 0u) == glm::vec3(0.0f), "a full vignette at a corner is black");
+    settings.grain = 0.1f;
+    settings.grainSeed = 9u;
+    const float noise = CompositeMath::Grain(2u, 3u, 9u, 0.1f);
+    CHECK_MSG(corner(settings, 2u, 3u) == glm::vec3(std::clamp(noise, 0.0f, 1.0f)), "and the grain goes on top of the darkened picture");
+    settings.vignette = 0.0f;
+    settings.grain = 0.0f;
+    settings.dither = true;
+    const glm::vec3 flat = CompositeMath::Composite(glm::vec3(0.5f), glm::vec3(0.0f), BloomPass::CompositeValue(settings));
+    const glm::vec3 dithered = CompositeMath::CompositeFx(glm::vec3(0.5f), glm::vec3(0.0f), BloomPass::CompositeValue(settings),
+                                                          BloomPass::EffectsValue(settings), BloomPass::FinishValue(settings),
+                                                          glm::vec2(0.5f), 1u, 2u);
+    CHECK_MSG(dithered == flat + glm::vec3(CompositeMath::DitherOffset(1u, 2u)), "dithering adds the Bayer step of the pixel");
+}
+
+void testTheFinishingShaderCarriesItsSourcesConstants() {
+    const std::string fx = textOf("assets/shaders/bloom_composite_fx.frag");
+    const std::string neutral = textOf("third_party/tonemapping/pbrNeutral.glsl");
+    const std::string three = textOf("third_party/tonemapping/three-tonemapping_pars_fragment.glsl.js");
+    const std::string bgfx = textOf("third_party/tonemapping/bgfx-shaderlib.sh");
+    const auto both = [&fx](const std::string& source, const char* number, const char* where) {
+        CHECK_MSG(source.find(number) != std::string::npos, std::string(where) + " has " + number);
+        CHECK_MSG(fx.find(number) != std::string::npos, std::string("and bloom_composite_fx.frag copies it: ") + number);
+    };
+    for (const char* number : {"0.8 - 0.04", "0.15", "6.25 * x * x", "0.08", "0.04"}) both(neutral, number, "pbrNeutral.glsl");
+    for (const char* number : {"0.856627153315983", "0.137318972929847", "0.11189821299995", "0.0951212405381588", "0.761241990602591",
+                               "0.0767994186031903", "0.0482516061458583", "0.101439036467562", "0.811302368396859", "1.1271005818144368",
+                               "0.1413297634984383", "0.14132976349843826", "0.11060664309660323", "1.157823702216272",
+                               "0.11060664309660294", "0.016493938717834573", "0.016493938717834257", "1.2519364065950405", "12.47393",
+                               "4.026069", "15.5", "40.14", "31.96", "6.868", "0.4298", "0.1191", "0.00232", "0.6274", "0.0691", "0.0164",
+                               "0.3293", "0.9195", "0.0880", "0.0433", "0.0113", "0.8956", "1.6605", "0.1246", "0.0182", "0.5876", "1.1329",
+                               "0.1006", "0.0728", "0.0083", "1.1187"}) {
+        both(three, number, "three's tone mapping");
+    }
+    for (const char* number : {"2.51", "0.03", "2.43", "0.59", "0.14"}) both(bgfx, number, "bgfx's toAcesFilmic");
+
+    // And the engine's own parts, which the CPU twin mirrors.
+    for (const char* text : {"0x8DA6B343u", "0xD8163841u", "0xCB1AB31Fu", "0x27D4EB2Fu", "0x7FEB352Du", "0x846CA68Bu",
+                             "float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0)",
+                             "vec3(1.0 / 2.2)", "vec3(0.0031308)", "12.92 * linear", "1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055",
+                             "params.value.w > 0.5", "vec3(31.0, 63.0, 31.0)", "params.effects.x < 0.5", "params.effects.x < 1.5",
+                             "params.effects.x < 2.5", "params.effects.y < 0.5", "params.value.z < 0.5", "params.value.z < 1.5"}) {
+        CHECK_MSG(fx.find(text) != std::string::npos, std::string("bloom_composite_fx.frag has ") + text);
+    }
+    CHECK_EQ(static_cast<int>(RenderSettings::ToneMap::AgX), 3);
+    CHECK_EQ(static_cast<int>(RenderSettings::OutputTransfer::Srgb), 1);
+}
+
 void testThePlacementDecidesWhereTheOverlayIsDrawn() {
     // A game that sets nothing draws into the picture, whatever the picture's
     // size; WindowWhenScaled leaves the picture only when it is not the image's
@@ -854,6 +1097,13 @@ static void runTests() {
     testAColourMatrixIsAppliedToTheLight();
     testThePlanRunsTheBloomPassesOnlyWhereTheyAddSomething();
     testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero();
+    testOnlyWhatIsAskedForTakesTheFinishingComposite();
+    testTheFinishingCompositeIsPushedItsSettings();
+    testThePostSettingsCarryEverySceneSetting();
+    testARenderTextureKeepsTheLookAndDropsTheScreensEffects();
+    testTheToneOperatorsAreTheirSourcesFormulae();
+    testTheFinishingTwinWithNothingAskedIsThePlainComposite();
+    testTheFinishingShaderCarriesItsSourcesConstants();
 
     testThePlacementDecidesWhereTheOverlayIsDrawn();
     testTheWindowRectIsWhereThePictureIsShown();

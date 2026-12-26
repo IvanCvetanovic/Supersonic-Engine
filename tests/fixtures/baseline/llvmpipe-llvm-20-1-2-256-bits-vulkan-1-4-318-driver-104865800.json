@@ -126,6 +126,12 @@
       "frames": 12,
       "window": "640x360",
       "size": [640, 360]
+    },
+    "finishing": {
+      "md5": "a20885576406ec592df2f3bf2c44d737",
+      "frames": 12,
+      "window": "640x360",
+      "size": [640, 360]
     }
   }
 }

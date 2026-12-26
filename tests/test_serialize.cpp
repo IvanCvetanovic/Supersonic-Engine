@@ -3084,6 +3084,75 @@ static void testTheHeightFogKeysAreWrittenOnlyWithAFalloffAndAnOldFileReadsNone(
     CHECK_EQ(stale.ctx().get<RenderSettings>().fogHeightFalloff, 0.0f);
 }
 
+static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
+    // Card S21 B1: the composite's finishing. Each key written only when a scene chose it, the two choices as words, an unknown word the default.
+    const std::string path = "test_finishing_tmp.scene";
+    const auto write = [&](const RenderSettings& look) {
+        entt::registry registry;
+        registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(look));
+        CHECK_MSG(SceneSerializer::Serialize(registry, path).ok, "the scene must save");
+        const std::string text = readWholeFile(path);
+        std::remove(path.c_str());
+        return text;
+    };
+    const char* keys[] = {"\"ToneMap\"", "\"Transfer\"", "\"Vignette\"", "\"VignetteSoftness\"", "\"Grain\"", "\"ChromaticAberration\"", "\"Dither\""};
+    const std::string plain = write(RenderSettings{});
+    for (const char* key : keys) CHECK_MSG(plain.find(key) == std::string::npos, std::string("a scene at the defaults has no ") + key);
+
+    // Each on its own writes its own key and no other.
+    const std::vector<std::pair<const char*, void (*)(RenderSettings&)>> one{
+        {"\"ToneMap\": \"Aces\"", [](RenderSettings& r) { r.toneMap = RenderSettings::ToneMap::Aces; }},
+        {"\"ToneMap\": \"KhronosNeutral\"", [](RenderSettings& r) { r.toneMap = RenderSettings::ToneMap::KhronosNeutral; }},
+        {"\"ToneMap\": \"AgX\"", [](RenderSettings& r) { r.toneMap = RenderSettings::ToneMap::AgX; }},
+        {"\"Transfer\": \"Srgb\"", [](RenderSettings& r) { r.transfer = RenderSettings::OutputTransfer::Srgb; }},
+        {"\"Vignette\": 0.25", [](RenderSettings& r) { r.vignette = 0.25f; }},
+        {"\"VignetteSoftness\": 0.75", [](RenderSettings& r) { r.vignetteSoftness = 0.75f; }},
+        {"\"Grain\": 0.02", [](RenderSettings& r) { r.grain = 0.02f; }},
+        {"\"ChromaticAberration\": 1.5", [](RenderSettings& r) { r.chromaticAberration = 1.5f; }},
+        {"\"Dither\": true", [](RenderSettings& r) { r.dither = true; }},
+    };
+    for (const auto& [text, change] : one) {
+        RenderSettings look;
+        change(look);
+        const std::string written = write(look);
+        CHECK_MSG(written.find(text) != std::string::npos, std::string("writes ") + text);
+        std::size_t found = 0;
+        for (const char* key : keys) found += written.find(key) != std::string::npos ? 1 : 0;
+        CHECK_MSG(found == 1, std::string("and no other finishing key beside ") + text);
+    }
+
+    // A snapshot (Play, undo, a checkpoint) gives every one back to the bit.
+    RenderSettings fine;
+    fine.toneMap = RenderSettings::ToneMap::AgX;
+    fine.transfer = RenderSettings::OutputTransfer::Srgb;
+    fine.vignette = 0.123456789f;
+    fine.vignetteSoftness = 0.987654321f;
+    fine.grain = 0.0123456789f;
+    fine.chromaticAberration = 1.23456789f;
+    fine.dither = true;
+    entt::registry snapshotted;
+    snapshotted.ctx().insert_or_assign<RenderSettings>(RenderSettings(fine));
+    entt::registry restored;
+    CHECK(SceneSerializer::DeserializeFromString(restored, SceneSerializer::SerializeSnapshot(snapshotted)).ok);
+    const RenderSettings& back = restored.ctx().get<RenderSettings>();
+    CHECK(back.toneMap == fine.toneMap && back.transfer == fine.transfer && back.dither);
+    CHECK(back.vignette == fine.vignette && back.vignetteSoftness == fine.vignetteSoftness && back.grain == fine.grain &&
+          back.chromaticAberration == fine.chromaticAberration);
+
+    // A word nobody knows is the default, and a scene without the keys loads with none of the finishing over a registry that had it.
+    entt::registry stale;
+    stale.ctx().insert_or_assign<RenderSettings>(RenderSettings(fine));
+    {
+        std::ofstream out(path);
+        out << "{\n  \"Version\": 2,\n  \"Scene\": \"Old\",\n  \"Rendering\": { \"ToneMap\": \"Filmic\", \"Transfer\": \"Pq\" },\n  \"Entities\": []\n}\n";
+    }
+    CHECK(SceneSerializer::Deserialize(stale, path).ok);
+    std::remove(path.c_str());
+    const RenderSettings& read = stale.ctx().get<RenderSettings>();
+    CHECK(read.toneMap == RenderSettings::ToneMap::Reinhard && read.transfer == RenderSettings::OutputTransfer::Gamma22);
+    CHECK(read.vignette == 0.0f && read.vignetteSoftness == 0.5f && read.grain == 0.0f && read.chromaticAberration == 0.0f && !read.dither);
+}
+
 static void testA2DLightSurvivesARoundTripUnderItsOwnKey() {
     // A 2D light is its own component under its own key. Saved as a "Light" it
     // would come back a PBR point light, lit by the froxel grid and lighting
@@ -5962,6 +6031,7 @@ static void runTests() {
     testTheEncodingSurvivesARoundTripAsWordsWrittenOnlyWhenChosen();
     testTheShadowSettingsAreWrittenOnlyWhenChosenAndAnOldFileReadsTheDefaults();
     testTheHeightFogKeysAreWrittenOnlyWithAFalloffAndAnOldFileReadsNone();
+    testTheFinishingKeysAreWrittenOnlyWhenChosen();
     testA2DLightSurvivesARoundTripUnderItsOwnKey();
     testTheClearFollowsTheEncoding();
     testAShapeWithAKindFromTheFutureLoadsAsARing();

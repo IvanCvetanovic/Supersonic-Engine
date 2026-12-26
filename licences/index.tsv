@@ -38,5 +38,8 @@ Apache-2.0.txt	third_party/Vulkan-Headers-1.3.290/LICENSES/Apache-2.0.txt	-	-	Vu
 MIT.txt	third_party/Vulkan-Headers-1.3.290/LICENSES/MIT.txt	-	-	Vulkan-Headers
 Android-NDK.txt	third_party/Vulkan-Headers-1.3.290/LICENSES/Apache-2.0.txt	-	-	Android NDK
 MoltenVK.txt	third_party/Vulkan-Headers-1.3.290/LICENSES/Apache-2.0.txt	-	-	MoltenVK
+Khronos-PBR-Neutral.txt	third_party/tonemapping/Khronos-LICENSE.md	-	-	Khronos PBR Neutral tone mapper
+three.js.txt	third_party/tonemapping/three-LICENSE	-	-	three.js
+bgfx.txt	third_party/tonemapping/bgfx-LICENSE	-	-	bgfx
 Inter-OFL.txt	src/editor/fonts/Inter-OFL.txt	-	-	Inter
 FontAwesome.txt	src/editor/fonts/FontAwesome-LICENSE.txt	-	-	Font Awesome Free

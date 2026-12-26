@@ -129,6 +129,37 @@ struct RenderSettings {
     // upload and the signature that decides when to re-resolve must agree.
     bool decodesColourTextures() const { return encoding != SceneEncoding::DisplayEncoded; }
 
+    // ---- Finishing ---------------------------------------------------------
+    //
+    // What the composite may add to the picture (card S21 B1). At these defaults it adds nothing and the composite that always ran runs
+    // (assets/shaders/bloom_composite.frag); any of them asked for runs bloom_composite_fx.frag instead (renderer/PostPlan.hpp, NeedsFinishing).
+    // Written to a scene only when not the default. The shader reads the two enums as their values, so a new one goes at the end.
+
+    // How radiance is brought into range, in LinearHdr only: Reinhard (today's), Narkowicz's fit of ACES, Khronos PBR Neutral, or AgX
+    // (third_party/tonemapping).
+    enum class ToneMap : uint8_t { Reinhard, Aces, KhronosNeutral, AgX };
+    ToneMap toneMap{ToneMap::Reinhard};
+
+    // How linear values are encoded for the screen, in LinearHdr and LinearNoToneMap: today's 2.2 power, or the sRGB transfer of
+    // IEC 61966-2-1.
+    enum class OutputTransfer : uint8_t { Gamma22, Srgb };
+    OutputTransfer transfer{OutputTransfer::Gamma22};
+
+    // Darkens towards the corners: 0 none, 1 black at a corner. The softness is how far in from a corner the darkening starts, as a
+    // fraction of the distance from the middle to a corner.
+    float vignette{0.0f};
+    float vignetteSoftness{0.5f};
+
+    // Film grain added to the encoded picture, in display units (0.02 is about 5 of 255 either way). It moves with the frame clock
+    // (core/SurfaceClock.hpp), so it holds still where that does.
+    float grain{0.0f};
+
+    // Red and blue pulled apart, in pixels at a corner of the picture.
+    float chromaticAberration{0.0f};
+
+    // Ordered 4x4 Bayer dithering of one 8-bit step before the store. Never with Rgb565, which is there to show its own levels.
+    bool dither{false};
+
     // ---- The sun's shadows -----------------------------------------------
     //
     // How far from the camera the sun's cascades reach, in world units (a fragment past it is lit as if nothing stood between

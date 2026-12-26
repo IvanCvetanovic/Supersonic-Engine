@@ -106,6 +106,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -2277,8 +2278,268 @@ void testTheChainRecordsThePassesOfItsPlan(DeviceFixture& f) {
     settings = {};
     settings.intensity = 0.0f;
     CHECK_MSG(passesOf(settings) == alone, "and so does a bloom of exactly nothing");
+    // A scene that asks for finishing records the finishing composite in the plain one's place.
+    const std::vector<PostStage> finished{PostStage::Bright, PostStage::BlurAcross, PostStage::BlurDown, PostStage::FinishingWithBloom};
+    settings = {};
+    settings.vignette = 0.5f;
+    CHECK_MSG(passesOf(settings) == finished, "a scene with a vignette records the finishing composite");
+    settings.intensity = 0.0f;
+    CHECK_MSG(passesOf(settings) == std::vector<PostStage>{PostStage::FinishingSceneOnly}, "and without bloom, the finishing composite alone");
     // And back, on the same pass: the plan is read at every record and not once.
     CHECK_MSG(passesOf(BloomPass::Settings{}) == chain, "turning the bloom on again records the chain again");
+}
+
+// The picture sampled at `uv` as the composite's sampler does it: bilinear between texel centres, clamped to the edge.
+glm::vec3 bilinearAt(const KnownPicture& picture, const glm::vec2& uv) {
+    const glm::vec2 at = uv * glm::vec2(static_cast<float>(picture.width), static_cast<float>(picture.height)) - glm::vec2(0.5f);
+    const glm::vec2 low = glm::floor(at);
+    const glm::vec2 blend = at - low;
+    const auto texel = [&picture](int x, int y) {
+        return picture.At(static_cast<uint32_t>(std::clamp(x, 0, static_cast<int>(picture.width) - 1)),
+                          static_cast<uint32_t>(std::clamp(y, 0, static_cast<int>(picture.height) - 1)));
+    };
+    const int x = static_cast<int>(low.x);
+    const int y = static_cast<int>(low.y);
+    return glm::mix(glm::mix(texel(x, y), texel(x + 1, y), blend.x), glm::mix(texel(x, y + 1), texel(x + 1, y + 1), blend.x), blend.y);
+}
+
+// What the finishing composite writes over `scene` (CompositeMath::CompositeFx), with the same bloom under every pixel; alpha 255.
+Image8 twinOfFinishing(const KnownPicture& scene, const glm::vec3& bloom, const BloomPass::Settings& settings) {
+    const glm::vec4 value = BloomPass::CompositeValue(settings);
+    const glm::vec4 effects = BloomPass::EffectsValue(settings);
+    const glm::vec4 finish = BloomPass::FinishValue(settings);
+    const glm::vec2 size(static_cast<float>(scene.width), static_cast<float>(scene.height));
+    Image8 out{scene.width, scene.height, 4, std::vector<uint8_t>(static_cast<size_t>(scene.width) * scene.height * 4, 255)};
+    for (uint32_t y = 0; y < scene.height; ++y) {
+        for (uint32_t x = 0; x < scene.width; ++x) {
+            const glm::vec2 uv = (glm::vec2(static_cast<float>(x), static_cast<float>(y)) + glm::vec2(0.5f)) / size;
+            glm::vec3 sampled = scene.At(x, y);
+            if (effects.z > 0.0f) {
+                const glm::vec2 offset = CompositeMath::AberrationOffset(uv, size, effects.z);
+                sampled = glm::vec3(bilinearAt(scene, uv + offset).r, sampled.g, bilinearAt(scene, uv - offset).b);
+            }
+            const glm::vec3 color = CompositeMath::CompositeFx(sampled, bloom, value, effects, finish, uv, x, y);
+            for (uint32_t c = 0; c < 3; ++c) out.data[(static_cast<size_t>(y) * scene.width + x) * 4 + c] = CompositeMath::ToUnorm8(color[static_cast<int>(c)]);
+        }
+    }
+    return out;
+}
+
+// The finishing composite (bloom_composite_fx.frag, card S21 B1) against its CPU twin: each operator, the sRGB transfer, the vignette, the grain and the
+// aberration, each with a picture that must NOT be it.
+void testTheFinishingCompositeAgreesWithItsCpuTwin(DeviceFixture& f) {
+    using Encoding = RenderSettings::SceneEncoding;
+    using ToneMap = RenderSettings::ToneMap;
+    constexpr uint32_t kSide = 16;
+    KnownPicture radiance(kSide, kSide);   // 0 to 2, 0 to 4 falling, 0 to a quarter, as the plain composite's case
+    for (uint32_t i = 0; i < kSide * kSide; ++i) {
+        const float t = static_cast<float>(i) / 255.0f;
+        radiance.Set(i % kSide, i / kSide, halfNearest(t * 2.0f), halfNearest((1.0f - t) * 4.0f), halfNearest(t * 0.25f));
+    }
+
+    // Held to `settings`' twin within 2 levels, and not to `other`'s.
+    const auto holds = [&](const char* name, const KnownPicture& scene, const BloomPass::Settings& settings, const BloomPass::Settings& other) {
+        CHECK_MSG(NeedsFinishing(settings), std::string(name) + ": the finishing composite is the one that runs");
+        const Image8 picture = postChainOf(f, scene, settings);
+        const ImageDiff diff = DiffImages(twinOfFinishing(scene, glm::vec3(0.0f), settings), picture, 2.0);
+        CHECK_MSG(diff.Identical(), std::string(name) + ": " + diff.Describe());
+        const ImageDiff control = DiffImages(twinOfFinishing(scene, glm::vec3(0.0f), other), picture, 2.0);
+        CHECK_MSG(!control.Identical(), std::string("control: ") + name + " is not the other picture: " + control.Describe());
+        std::printf("  finishing %s: largest difference from the twin %g; the control %g\n", name, diff.maxDelta, control.maxDelta);
+    };
+
+    const BloomPass::Settings plain = compositeOnly(Encoding::LinearHdr);
+    BloomPass::Settings settings = plain;
+    settings.toneMap = ToneMap::Aces;
+    holds("ACES", radiance, settings, plain);
+    settings.toneMap = ToneMap::KhronosNeutral;
+    holds("Khronos PBR Neutral", radiance, settings, plain);
+    settings.toneMap = ToneMap::AgX;
+    holds("AgX", radiance, settings, plain);
+
+    settings = plain;
+    settings.transfer = RenderSettings::OutputTransfer::Srgb;
+    holds("the sRGB transfer", radiance, settings, plain);
+    BloomPass::Settings noTone = compositeOnly(Encoding::LinearNoToneMap);
+    BloomPass::Settings noToneSrgb = noTone;
+    noToneSrgb.transfer = RenderSettings::OutputTransfer::Srgb;
+    holds("the sRGB transfer without tone mapping", radiance, noToneSrgb, noTone);
+
+    settings = noTone;
+    settings.vignette = 0.6f;
+    settings.vignetteSoftness = 0.8f;
+    holds("a vignette", radiance, settings, noTone);
+
+    settings = plain;
+    settings.grain = 0.1f;
+    settings.grainSeed = 1234;
+    BloomPass::Settings reseeded = settings;
+    reseeded.grainSeed = 1235;
+    holds("grain", radiance, settings, reseeded);
+
+    // Red and blue sampled either side of the pixel: a ramp in all three channels alike, so what differs between them is where each was sampled.
+    KnownPicture ramp(32, 32);
+    for (uint32_t y = 0; y < ramp.height; ++y) {
+        for (uint32_t x = 0; x < ramp.width; ++x) {
+            const uint16_t level = halfNearest(static_cast<float>(x) / 31.0f);
+            ramp.Set(x, y, level, level, level);
+        }
+    }
+    const BloomPass::Settings flatDisplay = compositeOnly(Encoding::DisplayEncoded);
+    settings = flatDisplay;
+    settings.chromaticAberration = 3.0f;
+    holds("chromatic aberration", ramp, settings, flatDisplay);
+    const Image8 split = postChainOf(f, ramp, settings);
+    CHECK_MSG(split.At(30, 16, 0) > split.At(30, 16, 1) && split.At(30, 16, 1) > split.At(30, 16, 2),
+              "at the right, red is sampled further out and blue further in: " + describePixel(split, 30, 16));
+    CHECK_MSG(split.At(1, 16, 0) < split.At(1, 16, 1) && split.At(1, 16, 1) < split.At(1, 16, 2),
+              "and at the left the other way round: " + describePixel(split, 1, 16));
+
+    // All of them at once, under an exposure that is not 1.
+    settings = compositeOnly(Encoding::LinearHdr, 0.8f);
+    settings.toneMap = ToneMap::Aces;
+    settings.transfer = RenderSettings::OutputTransfer::Srgb;
+    settings.vignette = 0.5f;
+    settings.grain = 0.05f;
+    settings.grainSeed = 77;
+    settings.dither = true;
+    BloomPass::Settings unvignetted = settings;
+    unvignetted.vignette = 0.0f;
+    holds("all of them at once", radiance, settings, unvignetted);
+
+    // With bloom: the closed form of the flat picture, through ACES, at half exposure so that the bloom is worth several levels.
+    KnownPicture flat(32, 32);
+    for (uint32_t y = 0; y < flat.height; ++y) {
+        for (uint32_t x = 0; x < flat.width; ++x) {
+            const uint16_t two = halfAtOrAbove(2.0f);
+            flat.Set(x, y, two, two, two);
+        }
+    }
+    BloomPass::Settings bloomed{};
+    bloomed.exposure = 0.5f;
+    bloomed.toneMap = ToneMap::Aces;
+    const float sum = CompositeMath::BlurWeightSum();
+    const glm::vec3 bloom = CompositeMath::BrightPass(flat.At(0, 0), bloomed.threshold, bloomed.softKnee) * sum * sum;
+    const Image8 picture = postChainOf(f, flat, bloomed);
+    const ImageDiff diff = DiffImages(twinOfFinishing(flat, bloom, bloomed), picture, 2.0);
+    CHECK_MSG(diff.Identical(), "a flat 2.0 blooms into the finishing composite: " + diff.Describe());
+    const ImageDiff without = DiffImages(twinOfFinishing(flat, glm::vec3(0.0f), bloomed), picture, 2.0);
+    CHECK_MSG(!without.Identical(), "control: and not as though there were no bloom: " + without.Describe());
+    std::printf("  finishing with bloom: largest difference from the twin %g; without the bloom %g\n", diff.maxDelta, without.maxDelta);
+
+    // Aberration splits the bloom as it splits the scene. A bright square in the middle of black: beside it the scene is black at all three sample points,
+    // so only the bloom is there, and it falls with distance from the square. Red is sampled further out and blue further in, so red is below green below
+    // blue on either side. A bloom read unsplit would leave the three equal.
+    KnownPicture square(32, 32);
+    for (uint32_t y = 0; y < square.height; ++y) {
+        for (uint32_t x = 0; x < square.width; ++x) {
+            const bool inside = x >= 12 && x < 20 && y >= 12 && y < 20;
+            const uint16_t level = halfAtOrAbove(inside ? 8.0f : 0.0f);
+            square.Set(x, y, level, level, level);
+        }
+    }
+    BloomPass::Settings glow = compositeOnly(Encoding::LinearNoToneMap);
+    glow.intensity = 1.0f;
+    glow.chromaticAberration = 6.0f;
+    BloomPass::Settings unsplit = glow;
+    unsplit.chromaticAberration = 0.0f;
+    const Image8 splitGlow = postChainOf(f, square, glow);
+    const Image8 whole = postChainOf(f, square, unsplit);
+    for (const uint32_t x : {7u, 24u}) {
+        CHECK_MSG(whole.At(x, 16, 0) == whole.At(x, 16, 2) && whole.At(x, 16, 1) > 8,
+                  "control: without aberration the bloom beside the square is grey: " + describePixel(whole, x, 16));
+        CHECK_MSG(splitGlow.At(x, 16, 1) > splitGlow.At(x, 16, 0) + 2 && splitGlow.At(x, 16, 2) > splitGlow.At(x, 16, 1) + 2,
+                  "aberration splits the bloom too, red below green below blue: " + describePixel(splitGlow, x, 16));
+        std::printf("  aberration on bloom at x %u: %s, unsplit %s\n", x, describePixel(splitGlow, x, 16).c_str(), describePixel(whole, x, 16).c_str());
+    }
+}
+
+// A vignette too small to change a float forces the finishing composite, which then writes what the plain one writes: the two shaders cannot drift apart
+// without one of these failing.
+void testTheFinishingCompositeWithNothingToAddIsThePlainOne(DeviceFixture& f) {
+    using Encoding = RenderSettings::SceneEncoding;
+    constexpr uint32_t kSide = 16;
+    KnownPicture radiance(kSide, kSide);
+    KnownPicture levels(kSide, kSide);
+    for (uint32_t i = 0; i < kSide * kSide; ++i) {
+        const float t = static_cast<float>(i) / 255.0f;
+        radiance.Set(i % kSide, i / kSide, halfNearest(t * 2.0f), halfNearest((1.0f - t) * 4.0f), halfNearest(t * 0.25f));
+        levels.Set(i % kSide, i / kSide, halfAtOrAbove(t), halfAtOrAbove(1.0f - t), halfAtOrAbove(static_cast<float>((i * 7u) % 256u) / 255.0f));
+    }
+
+    const auto same = [&](const char* name, const KnownPicture& scene, const BloomPass::Settings& settings) {
+        BloomPass::Settings forced = settings;
+        forced.vignette = 1e-9f;
+        CHECK_MSG(!NeedsFinishing(settings) && NeedsFinishing(forced), std::string(name) + ": one is the plain composite and one the finishing one");
+        const Image8 plain = postChainOf(f, scene, settings);
+        const ImageDiff diff = DiffImages(plain, postChainOf(f, scene, forced), 1.0);
+        CHECK_MSG(diff.Identical(), std::string(name) + ": the finishing composite with nothing to add is the plain one: " + diff.Describe());
+        BloomPass::Settings visible = settings;
+        visible.vignette = 0.5f;
+        const ImageDiff control = DiffImages(plain, postChainOf(f, scene, visible), 1.0);
+        CHECK_MSG(!control.Identical(), std::string("control: ") + name + " with a vignette that shows is not: " + control.Describe());
+        std::printf("  finishing with nothing to add, %s: %g from the plain composite\n", name, diff.maxDelta);
+    };
+
+    same("LinearHdr", radiance, compositeOnly(Encoding::LinearHdr, 1.1f));
+    same("LinearNoToneMap", radiance, compositeOnly(Encoding::LinearNoToneMap));
+    same("DisplayEncoded", levels, compositeOnly(Encoding::DisplayEncoded));
+    BloomPass::Settings cut = compositeOnly(Encoding::DisplayEncoded);
+    cut.quantize = RenderSettings::OutputQuantize::Rgb565;
+    same("DisplayEncoded to 5/6/5", levels, cut);
+    KnownPicture flat(32, 32);
+    for (uint32_t y = 0; y < flat.height; ++y) {
+        for (uint32_t x = 0; x < flat.width; ++x) {
+            const uint16_t two = halfAtOrAbove(2.0f);
+            flat.Set(x, y, two, two, two);
+        }
+    }
+    same("LinearHdr with bloom", flat, BloomPass::Settings{});
+}
+
+// Dithering a slope of two levels over 64 pixels: the means of 4x4 blocks take more values, and lie nearer the slope, than without it.
+void testDitheringSpreadsAShallowSlope(DeviceFixture& f) {
+    constexpr uint32_t kSide = 64;
+    KnownPicture slope(kSide, kSide);
+    const auto levelAt = [](uint32_t x) { return 100.0f + 2.0f * static_cast<float>(x) / 63.0f; };
+    for (uint32_t y = 0; y < kSide; ++y) {
+        for (uint32_t x = 0; x < kSide; ++x) {
+            const uint16_t level = halfNearest(levelAt(x) / 255.0f);
+            slope.Set(x, y, level, level, level);
+        }
+    }
+    const BloomPass::Settings plain = compositeOnly(RenderSettings::SceneEncoding::DisplayEncoded);
+    BloomPass::Settings dithered = plain;
+    dithered.dither = true;
+
+    const auto blocks = [&levelAt](const Image8& picture, std::set<int>& sums, float& worst) {
+        worst = 0.0f;
+        for (uint32_t by = 0; by < kSide / 4; ++by) {
+            for (uint32_t bx = 0; bx < kSide / 4; ++bx) {
+                int sum = 0;
+                float truth = 0.0f;
+                for (uint32_t y = 0; y < 4; ++y) {
+                    for (uint32_t x = 0; x < 4; ++x) {
+                        sum += picture.At(bx * 4 + x, by * 4 + y, 0);
+                        truth += levelAt(bx * 4 + x);
+                    }
+                }
+                sums.insert(sum);
+                worst = std::max(worst, std::fabs(static_cast<float>(sum) - truth) / 16.0f);
+            }
+        }
+    };
+    std::set<int> before, after;
+    float worstBefore = 0.0f, worstAfter = 0.0f;
+    blocks(postChainOf(f, slope, plain), before, worstBefore);
+    const Image8 picture = postChainOf(f, slope, dithered);
+    blocks(picture, after, worstAfter);
+    CHECK_MSG(after.size() > before.size(), "dithered block means take more values: " + std::to_string(after.size()) + " against " + std::to_string(before.size()));
+    CHECK_MSG(worstAfter < worstBefore, "and lie nearer the slope: " + std::to_string(worstAfter) + " against " + std::to_string(worstBefore));
+    const ImageDiff diff = DiffImages(twinOfFinishing(slope, glm::vec3(0.0f), dithered), picture, 1.0);
+    CHECK_MSG(diff.Identical(), "and the dithered slope is the twin's: " + diff.Describe());
+    std::printf("  finishing dither: %zu block means against %zu without it, at most %g levels from the slope against %g; %g from the twin\n", after.size(),
+                before.size(), worstAfter, worstBefore, diff.maxDelta);
 }
 
 // An edge through the middle of a pixel, drawn at four samples: the scene's resolve averages the radiance BEFORE the composite tone maps it, so a half covered
@@ -5966,6 +6227,40 @@ void testATargetSeesNoTargetAndSurvivesAResize(DeviceFixture& f) {
 }
 
 // The composited picture: what a screen overlay quad and a HUD image show. A quad or a UI command drawing it is enough to have it drawn.
+// A render texture is composited with the main view's look and not the screen's effects (BloomPass::ForRenderTexture), through the renderer: the
+// operator reaches it, the vignette does not.
+void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize);
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    RenderSettings settings = registry.ctx().get<RenderSettings>();
+    settings.bloomIntensity = 0.0f;
+    settings.toneMap = RenderSettings::ToneMap::Aces;
+    settings.vignette = 0.9f;
+    settings.vignetteSoftness = 1.0f;
+    registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
+    addQuad(registry, glm::vec2(0.0f), glm::vec2(10.0f), flatColor(glm::vec3(0.6f)));   // the whole main view
+    addSubject(registry, glm::vec3(0.6f));
+    addTargetCamera(registry, kWatcher, "t");
+    h.Render(sceneCamera(), 2);
+    const Image8 main = h.Composited();
+    CHECK_MSG(main.At(32, 32, 0) - main.At(1, 1, 0) > 30, "control: the main view is vignetted, its corner darker than its middle: " +
+                                                              describePixel(main, 1, 1) + " against " + describePixel(main, 32, 32));
+
+    ScreenOverlay::Quad quad;
+    quad.texture = "rt:t";
+    h.Overlay().Add(quad);   // the whole view shows the picture, in this frame only
+    h.Render(sceneCamera());
+    CHECK_EQ(h.Renderer().GetRenderStats().renderTextureViews, 1u);
+    const Image8 shown = h.Composited();
+    const float radiance = CompositeMath::ToneAces(glm::vec3(0.6f)).r;
+    const int want = CompositeMath::ToUnorm8(std::pow(radiance, 1.0f / 2.2f));
+    CHECK_MSG(std::abs(shown.At(32, 32, 0) - want) <= 2, "the picture is tone mapped with the main view's operator: " + describePixel(shown, 32, 32) +
+                                                            ", wanted " + std::to_string(want));
+    CHECK_MSG(std::abs(shown.At(1, 1, 0) - shown.At(32, 32, 0)) <= 1,
+              "and its corner is not vignetted: " + describePixel(shown, 1, 1) + " against " + describePixel(shown, 32, 32));
+}
+
 void testAPictureReachesTheOverlayAndTheHud(DeviceFixture& f) {
     FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, true);   // the window can be read back, for the HUD's picture
     entt::registry& registry = h.Registry();
@@ -6237,6 +6532,10 @@ int main() {
         guarded("bloom against its twin", [&] { testTheBloomChainAddsWhatTheTwinSays(f); });
         guarded("resolve before the tone map", [&] { testAHalfCoveredEdgeIsResolvedBeforeTheToneMap(f); });
         guarded("passes of the plan", [&] { testTheChainRecordsThePassesOfItsPlan(f); });
+        guarded("finishing against its twin", [&] { testTheFinishingCompositeAgreesWithItsCpuTwin(f); });
+        guarded("finishing with nothing to add", [&] { testTheFinishingCompositeWithNothingToAddIsThePlainOne(f); });
+        guarded("finishing dither", [&] { testDitheringSpreadsAShallowSlope(f); });
+        guarded("finishing and render textures", [&] { testAPictureIsCompositedWithoutTheScreensEffects(f); });
         guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });
         guarded("shadow resize", [&] { testTheShadowMapsAreReplacedAtRunTime(f); });
         guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -112,6 +113,20 @@ public:
 
         // Applied after the encoding, before the screen overlay.
         RenderSettings::OutputQuantize quantize{RenderSettings::OutputQuantize::None};
+
+        // The finishing (card S21 B1; RenderSettings says what each is). At these
+        // defaults the composite that always ran runs (NeedsFinishing,
+        // renderer/PostPlan.hpp).
+        RenderSettings::ToneMap toneMap{RenderSettings::ToneMap::Reinhard};
+        RenderSettings::OutputTransfer transfer{RenderSettings::OutputTransfer::Gamma22};
+        float vignette{0.0f};
+        float vignetteSoftness{0.5f};
+        float grain{0.0f};
+        float chromaticAberration{0.0f};
+        bool dither{false};
+
+        // Which grain pattern, taken from the frame clock by whoever sets these (GrainSeed). The pass has no registry to read it from.
+        std::uint32_t grainSeed{0};
     };
 
     // Whether the bright and blur passes are recorded. A scene of display
@@ -133,6 +148,39 @@ public:
                          settings.quantize == RenderSettings::OutputQuantize::Rgb565 ? 1.0f : 0.0f);
     }
 
+    // bloom_composite_fx.frag's second and third numbers; its first is CompositeValue. x the operator's enum value, y the transfer's, z the aberration in
+    // pixels, w 1 to dither - never with Rgb565, which the C++ side decides here so the shader need not.
+    static glm::vec4 EffectsValue(const Settings& settings) {
+        const bool dither = settings.dither && settings.quantize != RenderSettings::OutputQuantize::Rgb565;
+        return glm::vec4(static_cast<float>(settings.toneMap), static_cast<float>(settings.transfer),
+                         AsStrength(settings.chromaticAberration), dither ? 1.0f : 0.0f);
+    }
+
+    // x the vignette's strength, y its softness, z the grain's strength, w its seed: a whole number below 2^24, which a float holds exactly.
+    static glm::vec4 FinishValue(const Settings& settings) {
+        return glm::vec4(AsStrength(settings.vignette), settings.vignetteSoftness, AsStrength(settings.grain),
+                         static_cast<float>(settings.grainSeed & 0xFFFFFFu));
+    }
+
+    // A finishing strength as the shader takes it: zero for anything that is not above zero, a NaN included, so a hand-edited scene cannot brighten
+    // the corners or poison a pixel.
+    static float AsStrength(float value) { return value > 0.0f ? value : 0.0f; }
+
+    // The grain's seed for a frame clock of `realSeconds` (SurfaceClock::real): a new one every sixtieth of a second, so a capture at a fixed step
+    // draws the same grain every run. The clock wraps at 4096 s, far below where this would lose a whole number.
+    static std::uint32_t GrainSeed(double realSeconds) {
+        return realSeconds > 0.0 && std::isfinite(realSeconds) ? static_cast<std::uint32_t>(std::llround(realSeconds * 60.0)) : 0u;
+    }
+
+    // What a render texture is composited with: the main view's look, less what belongs to the screen it is shown on - the vignette, the grain and the
+    // aberration. The operator, the transfer, the dithering and the exposure stay, so the picture on a surface matches the view around it.
+    static Settings ForRenderTexture(Settings settings) {
+        settings.vignette = 0.0f;
+        settings.grain = 0.0f;
+        settings.chromaticAberration = 0.0f;
+        return settings;
+    }
+
     void SetSettings(const Settings& settings) { m_settings = settings; }
     const Settings& GetSettings() const { return m_settings; }
     Settings& MutableSettings() { return m_settings; }
@@ -141,12 +189,14 @@ private:
     Settings m_settings{};
     std::function<void(PostStage)> m_passObserver;
 
-    // 16 bytes, well inside the guaranteed push constant range. Every stage in
-    // the chain takes four floats and interprets them for itself; a stage is
-    // pushed the first pushSize bytes of it.
+    // Well inside the guaranteed push constant range of 128 bytes. A stage is pushed the first pushSize bytes of it: the bright, blur and plain composite
+    // stages the first four floats, as their shaders declare, and the finishing composite all twelve.
     struct Params {
         glm::vec4 value{0.0f};
+        glm::vec4 effects{0.0f};
+        glm::vec4 finish{0.0f};
     };
+    static_assert(sizeof(Params) <= 128, "the push constant range Vulkan guarantees");
 
     // One row of the stage table, in PostStage's order: what the constructor
     // makes the stage's descriptor set and pipeline from, and what Record needs

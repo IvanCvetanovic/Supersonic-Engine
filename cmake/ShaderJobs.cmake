@@ -34,6 +34,8 @@ set(SUPERSONIC_SHADER_JOBS
     "bloom_bright.frag|bloom_bright.spv|"
     "bloom_blur.frag|bloom_blur.spv|"
     "bloom_composite.frag|bloom_composite.spv|"
+    # The composite with the finishing a scene may ask for (card S21 B1); the plain one above is not edited.
+    "bloom_composite_fx.frag|bloom_composite_fx.spv|"
     "screen_overlay.vert|screen_overlay_vert.spv|"
     "screen_overlay.frag|screen_overlay_frag.spv|"
     # The sample surface shaders (HK9), which a material names by their .spv path. Their CPU twins are src/renderer/SurfaceSamples.hpp.

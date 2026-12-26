@@ -1352,6 +1352,36 @@ static void testTheHeightFogIsAStepEachAndSurvivesUndoRedoAndPlayStop() {
     CHECK_MSG(now().fogBaseHeight == 7.0f && now().fogHeightFalloff == 0.2f, "Stop restores the mist the scene had at Play");
 }
 
+// Card S21 B1: the finishing settings, edited in place like the fog.
+static void testTheFinishingSettingsSurviveUndoRedoAndPlayStop() {
+    entt::registry registry;
+    addEntity(registry, "Cube");
+    registry.ctx().insert_or_assign<RenderSettings>(RenderSettings{});
+    const auto now = [&]() { return registry.ctx().get<RenderSettings>(); };
+
+    EditHistory history;
+    history.Reset(registry);
+    registry.ctx().get<RenderSettings>().toneMap = RenderSettings::ToneMap::AgX;
+    CHECK_MSG(history.CommitIfChanged(registry), "choosing a tone map is a step");
+    registry.ctx().get<RenderSettings>().vignette = 0.5f;
+    CHECK_MSG(history.CommitIfChanged(registry), "and so is a vignette");
+
+    CHECK(history.Undo(registry));
+    CHECK_MSG(now().vignette == 0.0f && now().toneMap == RenderSettings::ToneMap::AgX, "undo gives the vignette back and leaves the tone map");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(now().toneMap == RenderSettings::ToneMap::Reinhard, "and a second the tone map");
+    CHECK(history.Redo(registry));
+    CHECK(history.Redo(registry));
+    CHECK_MSG(now().vignette == 0.5f && now().toneMap == RenderSettings::ToneMap::AgX, "redo puts both back");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    registry.ctx().get<RenderSettings>().grain = 0.1f;
+    registry.ctx().get<RenderSettings>().dither = true;
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(now().grain == 0.0f && !now().dither && now().vignette == 0.5f, "Stop restores the finishing the scene had at Play");
+}
+
 // S2: the RigidBody's three opt-in fields and the character controller's authored fields survive an undo, a redo and a Play/Stop (which all work by serialising the registry), and the
 // controller's runtime State does not: it is reset by each, like a sleeping flag, because a scene saved with a character "grounded on" an entity that no longer exists would be wrong.
 static void testTheBodyFieldsAndTheControllerSurviveAnUndoAndPlayStop() {
@@ -2294,6 +2324,7 @@ static void runTests() {
     // HK5.
     testTheShadowSettingsAreAStepEachAndSurviveUndoRedoAndPlayStop();
     testTheHeightFogIsAStepEachAndSurvivesUndoRedoAndPlayStop();
+    testTheFinishingSettingsSurviveUndoRedoAndPlayStop();
     // HK2.
     testAnAnimatorsStartPhaseSurvivesAnUndoAndPlayStop();
     testTheCompoundColliderSurvivesAnUndoAndPlayStop();

@@ -831,6 +831,18 @@ Fallout:    none.
 Migrator:   none.
 Switch:     do not use it.
 Verified:   not run against a game (no game sources here); `test_highlight`; `test_gpupass` (`testAHighlightOnASpriteStopsAtWhite`, lavapipe); `tests/highlight_host.cpp` under Xvfb on lavapipe (the pictures with and without it differ only at the highlighted units, their rings and their bars). Not seen on a real GPU.
+### A finishing composite: tone-map operators, exact sRGB, vignette, grain, aberration, dithering (S21)    the commit that carries this entry, 26 December 2026
+
+Level: Additive, Build.
+
+Changed:    Data: a scene's `"Rendering"` block may hold `"ToneMap"` (`"Aces"`, `"KhronosNeutral"`, `"AgX"`; unknown words read as Reinhard), `"Transfer": "Srgb"`, `"Vignette"`, `"VignetteSoftness"`, `"Grain"`, `"ChromaticAberration"` (pixels at a corner) and `"Dither": true`, each written only when not the default; the inspector has a Finishing section. Build: a new shader job, `bloom_composite_fx.frag` -> `bloom_composite_fx.spv` (22 jobs); `BloomPass` builds its pipeline at start, so the engine needs that blob, as it needs every other. C++: `RenderSettings::ToneMap`, `OutputTransfer` and six fields; `BloomPass::Settings` has the same and `grainSeed`; `BloomPass::Params` is 48 bytes (`value`, `effects`, `finish`); `PostStage` has `FinishingWithBloom` and `FinishingSceneOnly`; `renderer/PostPlan.hpp` has `NeedsFinishing` and `PostSettingsFor`, which the app and the suites' frame harness now push through.
+Affects:    Every game: the engine loads `bloom_composite_fx.spv` at start whether or not a scene asks for any of this, and does not start without it. The picture changes only for a game that asks: `bloom_composite.frag` is not edited and runs as before. A render texture is composited with the main view's look less the vignette, grain and aberration.
+To do:      Copy `bloom_composite_fx.spv` with the other blobs; a game whose packager or wiring test lists shader blobs by name adds it.
+Fallout:    None.
+Migrator:   None.
+Switch:     The scene keys above.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (which settings take it; the operators against values worked from their sources; `NeedsFinishing` stubbed to always and to never say yes both fail), `test_serialize`, `test_undo`, `test_gpupass` (each operator and effect within 2/255 of the CPU twin, dithering, the plain composite reproduced by the finishing one, a render texture), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set; the fixture `finishing` and its flips; every older fixture and reference picture unchanged against the lavapipe baseline. The pinned compiler's blobs have not been made. No game suite run.
+
 ### Three sample surface shaders (HK9)    the commit that carries this entry, 26 December 2026
 
 Level: Additive.

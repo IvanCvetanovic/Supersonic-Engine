@@ -284,6 +284,32 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
             file << ", \"FogBaseHeight\": " << rendering.fogBaseHeight
                  << ", \"FogHeightFalloff\": " << rendering.fogHeightFalloff;
         }
+        // The finishing (card S21 B1), each key only when a scene chose it, the two words as words.
+        if (rendering.toneMap != kRenderDefaults.toneMap) {
+            file << ", \"ToneMap\": \""
+                 << (rendering.toneMap == RenderSettings::ToneMap::Aces              ? "Aces"
+                     : rendering.toneMap == RenderSettings::ToneMap::KhronosNeutral ? "KhronosNeutral"
+                                                                                    : "AgX")
+                 << "\"";
+        }
+        if (rendering.transfer == RenderSettings::OutputTransfer::Srgb) {
+            file << ", \"Transfer\": \"Srgb\"";
+        }
+        if (rendering.vignette != kRenderDefaults.vignette) {
+            file << ", \"Vignette\": " << rendering.vignette;
+        }
+        if (rendering.vignetteSoftness != kRenderDefaults.vignetteSoftness) {
+            file << ", \"VignetteSoftness\": " << rendering.vignetteSoftness;
+        }
+        if (rendering.grain != kRenderDefaults.grain) {
+            file << ", \"Grain\": " << rendering.grain;
+        }
+        if (rendering.chromaticAberration != kRenderDefaults.chromaticAberration) {
+            file << ", \"ChromaticAberration\": " << rendering.chromaticAberration;
+        }
+        if (rendering.dither) {
+            file << ", \"Dither\": true";
+        }
         file << " },\n";
     }
 
@@ -597,6 +623,19 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         rendering.quantize = node["Quantize"].AsString("None") == "Rgb565"
                                  ? RenderSettings::OutputQuantize::Rgb565
                                  : RenderSettings::OutputQuantize::None;
+
+        const std::string toneMap = node["ToneMap"].AsString("Reinhard");
+        rendering.toneMap = toneMap == "Aces"             ? RenderSettings::ToneMap::Aces
+                            : toneMap == "KhronosNeutral" ? RenderSettings::ToneMap::KhronosNeutral
+                            : toneMap == "AgX"            ? RenderSettings::ToneMap::AgX
+                                                          : RenderSettings::ToneMap::Reinhard;
+        rendering.transfer = node["Transfer"].AsString("Gamma22") == "Srgb" ? RenderSettings::OutputTransfer::Srgb
+                                                                            : RenderSettings::OutputTransfer::Gamma22;
+        rendering.vignette = node["Vignette"].AsFloat(rendering.vignette);
+        rendering.vignetteSoftness = node["VignetteSoftness"].AsFloat(rendering.vignetteSoftness);
+        rendering.grain = node["Grain"].AsFloat(rendering.grain);
+        rendering.chromaticAberration = node["ChromaticAberration"].AsFloat(rendering.chromaticAberration);
+        rendering.dither = node["Dither"].AsBool(rendering.dither);
     }
     registry.ctx().insert_or_assign<RenderSettings>(std::move(rendering));
 }

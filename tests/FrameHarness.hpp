@@ -60,8 +60,10 @@
 #include "core/RenderSettings.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/ScreenOverlay.hpp"
+#include "core/SurfaceClock.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/WorldShapes.hpp"
+#include "renderer/PostPlan.hpp"
 #include "renderer/ScreenCapture.hpp"
 #include "renderer/VulkanOffscreen.hpp"
 #include "renderer/VulkanRenderer.hpp"
@@ -217,16 +219,8 @@ private:
     void applyRenderSettings() {
         BloomPass* bloom = m_offscreen->GetBloom();
         if (bloom == nullptr) return;
-        BloomPass::Settings applied;
-        if (const auto* rendering = m_registry.ctx().find<RenderSettings>()) {
-            applied.threshold = rendering->bloomThreshold;
-            applied.softKnee = rendering->bloomSoftKnee;
-            applied.intensity = rendering->bloomIntensity;
-            applied.exposure = rendering->exposure;
-            applied.encoding = rendering->encoding;
-            applied.quantize = rendering->quantize;
-        }
-        bloom->SetSettings(applied);
+        const auto* clock = m_registry.ctx().find<SurfaceClock>();
+        bloom->SetSettings(PostSettingsFor(m_registry.ctx().find<RenderSettings>(), clock != nullptr ? clock->real : 0.0));
     }
 
     // What the app publishes into the registry's context for the renderer and the
