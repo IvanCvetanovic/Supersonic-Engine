@@ -63,7 +63,7 @@ struct Outcome {
 // picture. True for "x.png.meta", false for "x.png" and for ".meta" alone.
 bool IsMetaPath(const std::string& path);
 
-// Tells every owner a path may concern, in this order: editor, texture, mesh, UI image, environment, material, animation, audio, hull, heightmap, mesh collider, then the prefab cache.
+// Tells every owner a path may concern, in this order: editor, texture, mesh, UI image, environment, material, animation, audio, hull, heightmap, mesh collider, animation graph, ragdoll, data, then the prefab cache.
 // A `.meta` path tells only the texture and the UI image, of the asset it sits beside, and nobody else (not the editor, and not the prefab cache). Every owner
 // is asked whatever the others answered: an `||` here would be a reload that stopped at the first owner to say yes.
 Outcome Dispatch(const std::string& path, Targets& targets);

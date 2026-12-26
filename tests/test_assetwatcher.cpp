@@ -1820,7 +1820,7 @@ static void testTheMetaIsWatchedInTheEditorOnly() {
 
 namespace {
 
-// Twelve owners in the engine (S25 added the heightmap cache, HP11 the mesh collider cache, HP13 the graph library, HP8 the ragdoll library; HU16's data registry is test_dataasset's), and one fake that records which of them a path reached and in what order. Each owner answers true only for a path that is in
+// Thirteen owners in the engine (S25 added the heightmap cache, HP11 the mesh collider cache, HP13 the graph library, HP8 the ragdoll library, HU16 the data registry), and one fake that records which of them a path reached and in what order. Each owner answers true only for a path that is in
 // its own set, as a registry answers for what it holds, so what a call's answer does to the outcome is held too.
 class RecordingTargets : public AssetReload::Targets {
 public:
@@ -1840,6 +1840,7 @@ public:
     bool InvalidateMeshCollider(const std::string& path) override { return ask("meshcollider", path); }
     bool ReloadAnimationGraph(const std::string& path) override { return ask("animgraph", path); }
     bool ReloadRagdoll(const std::string& path) override { return ask("ragdoll", path); }
+    bool ReloadData(const std::string& path) override { return ask("data", path); }
     void ClearPrefabCache() override { calls.push_back("prefabs"); }
 
     bool called(const std::string& call) const { return std::find(calls.begin(), calls.end(), call) != calls.end(); }
@@ -1865,7 +1866,8 @@ static void testAFileKindReachesTheRegistryThatOwnsIt() {
             "uiimage:assets/models/crate.gltf",      "environment:assets/models/crate.gltf", "material:assets/models/crate.gltf",
             "animation:assets/models/crate.gltf",    "audio:assets/models/crate.gltf",   "hull:assets/models/crate.gltf",
             "heightmap:assets/models/crate.gltf", "meshcollider:assets/models/crate.gltf", "animgraph:assets/models/crate.gltf",
-            "ragdoll:assets/models/crate.gltf", "prefabs"};
+            "ragdoll:assets/models/crate.gltf",
+            "data:assets/models/crate.gltf",         "prefabs"};
         CHECK_MSG(targets.calls == expected, "every owner is told, in the order the engine always told them, and the prefab cache last");
         CHECK_MSG(!outcome.reloaded, "nobody held it: nothing reloaded, so no 'changed on disk' line");
     }
@@ -1885,13 +1887,14 @@ static void testAFileKindReachesTheRegistryThatOwnsIt() {
         {"meshcollider", "assets/models/c.obj", "assets/models/c.obj"},
         {"animgraph", "assets/animation/a.animgraph", "assets/animation/a.animgraph"},
         {"ragdoll", "assets/animation/a.ragdoll", "assets/animation/a.ragdoll"},
+        {"data", "assets/data/a.dataasset", "assets/data/a.dataasset"},
     };
     for (const Kind& kind : kinds) {
         RecordingTargets targets;
         targets.held[kind.owner].insert(kind.key);
         const AssetReload::Outcome outcome = AssetReload::Dispatch(kind.path, targets);
         CHECK_MSG(outcome.reloaded, std::string("a path only the ") + kind.owner + " holds still reloads");
-        CHECK_MSG(targets.calls.size() == size_t{14}, std::string("and the owners after the ") + kind.owner + " are still told: an || would have stopped");
+        CHECK_MSG(targets.calls.size() == size_t{15}, std::string("and the owners after the ") + kind.owner + " are still told: an || would have stopped");
         CHECK_MSG(targets.called(std::string(kind.owner) + ":" + kind.key), std::string("the ") + kind.owner + " is asked with its own key");
     }
 
@@ -1903,7 +1906,7 @@ static void testAFileKindReachesTheRegistryThatOwnsIt() {
         targets.held["hull"].insert("assets/models/a.gltf");
         const AssetReload::Outcome outcome = AssetReload::Dispatch("assets/models/a.gltf", targets);
         CHECK(outcome.reloaded);
-        CHECK_MSG(targets.calls.size() == size_t{14} && targets.called("hull:assets/models/a.gltf") && targets.called("prefabs"),
+        CHECK_MSG(targets.calls.size() == size_t{15} && targets.called("hull:assets/models/a.gltf") && targets.called("prefabs"),
                   "a .gltf held by three owners is still sent to all of them and to the prefab cache");
     }
 
@@ -1945,7 +1948,7 @@ static void testAMetaFileReloadsOnlyItsTexture() {
     // The path that is only SHAPED like a sidecar goes through the whole list.
     RecordingTargets lookalike;
     AssetReload::Dispatch("assets/a.meta.png", lookalike);
-    CHECK_MSG(lookalike.calls.size() == size_t{14}, "a.meta.png is a picture");
+    CHECK_MSG(lookalike.calls.size() == size_t{15}, "a.meta.png is a picture");
 }
 
 static void testTheOpenSceneRule() {
