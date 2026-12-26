@@ -5,11 +5,21 @@
 #include "core/Activation.hpp"
 #include "core/AiBrain.hpp"
 #include "core/AiWorld.hpp"
+#include "core/Application.hpp"
 #include "core/Components.hpp"
+#include "core/EngineLayer.hpp"
 #include "core/EntityIds.hpp"
+#include "core/HeadlessRun.hpp"
+#include "core/Input.hpp"
+#include "core/LaunchOptions.hpp"
+#include "core/NavAgentSystem.hpp"
 #include "core/OrderSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/RuntimeState.hpp"
+#include "core/SaveGame.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/SimulationHost.hpp"
 #include "core/SpatialIndex.hpp"
 #include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
@@ -18,6 +28,7 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -26,11 +37,13 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
 
 using namespace Supersonic;
+namespace sg = Supersonic::SaveGame;
 
 namespace {
 
@@ -1281,6 +1294,385 @@ void testTheStateHashHoldsTheAgents() {
     StateHash::RegisterExtendedCoverage();
 }
 
+
+// ---- a game with units that think: a runtime checkpoint, a replay and a long run ----------------------------------------------------------------
+
+constexpr float kTick = 1.0f / 60.0f;
+
+bool foeNear(AiContext& c) {
+    const AiKey foes = c.Key("foes"), foe = c.Key("foe");
+    const uint64_t seen = c.Nearest(static_cast<float>(c.Arg(0)), static_cast<uint32_t>(c.Int(foes)));
+    c.SetId(foe, seen);
+    return seen != 0;
+}
+
+AiStatus charge(AiContext& c) {
+    glm::vec3 at;
+    if (!c.PositionOf(c.Id(c.Key("foe")), at)) return AiStatus::Failure;
+    if (c.Entering() || c.Tick() % 16 == 0) c.Issue(CommandType::AttackMove, at);
+    return glm::length(at - c.Position()) > 1.5f ? AiStatus::Running : AiStatus::Success;
+}
+
+AiStatus wander(AiContext& c) {
+    const float x = c.Random().Range(2.0f, 30.0f);
+    const float z = c.Random().Range(2.0f, 30.0f);
+    c.Issue(CommandType::Move, glm::vec3(x, 0.0f, z));
+    return AiStatus::Success;
+}
+
+AiStatus flee(AiContext& c) {
+    glm::vec3 at;
+    if (!c.PositionOf(c.Id(c.Key("foe")), at)) return AiStatus::Failure;
+    const glm::vec3 here = c.Position();
+    const glm::vec3 away = here + (here - at) * 2.0f + glm::vec3(1.0f, 0.0f, 1.0f);
+    c.Issue(CommandType::Move, glm::vec3(std::clamp(away.x, 2.0f, 30.0f), 0.0f, std::clamp(away.z, 2.0f, 30.0f)));
+    return AiStatus::Success;
+}
+
+const char* const kFoeKeys = "\"Blackboard\": [{\"Key\": \"foes\", \"Type\": \"Int\"}, {\"Key\": \"foe\", \"Type\": \"Id\"}], ";
+
+std::string soldierBrain(int rest = 40) {
+    return std::string("{\"Version\": 1, \"Period\": 4, ") + kFoeKeys + "\"Tree\": {\"Type\": \"Selector\", \"Reactive\": true, \"Children\": ["
+           "{\"Type\": \"Sequence\", \"Reactive\": true, \"Children\": [{\"Type\": \"Condition\", \"Leaf\": \"foe_near\", \"Args\": [6]}, {\"Type\": \"Action\", \"Leaf\": \"charge\"}]},"
+           "{\"Type\": \"Sequence\", \"Children\": [{\"Type\": \"Action\", \"Leaf\": \"wander\"}, {\"Type\": \"Wait\", \"Ticks\": " + std::to_string(rest) + "}]}]}}";
+}
+
+std::string scoutBrain() {
+    return std::string("{\"Version\": 1, \"Period\": 3, ") + kFoeKeys + "\"States\": ["
+           "{\"Name\": \"Idle\", \"Transitions\": [{\"To\": \"Flee\", \"When\": [{\"Leaf\": \"foe_near\", \"Args\": [5]}]}, {\"To\": \"Roam\", \"AfterTicks\": 30}]},"
+           "{\"Name\": \"Roam\", \"Enter\": \"wander\", \"Transitions\": [{\"To\": \"Flee\", \"When\": [{\"Leaf\": \"foe_near\", \"Args\": [5]}]}, {\"To\": \"Idle\", \"AfterTicks\": 90}]},"
+           "{\"Name\": \"Flee\", \"Enter\": \"flee\", \"Transitions\": [{\"To\": \"Idle\", \"When\": [{\"Leaf\": \"foe_near\", \"Args\": [7], \"Not\": true}], \"AfterTicks\": 20},"
+           " {\"To\": \"Flee\", \"AfterTicks\": 60}]}]}";
+}
+
+void registerGameLeaves(AiLeafRegistry& leaves) {
+    CHECK(leaves.RegisterCondition("foe_near", foeNear));
+    CHECK(leaves.RegisterAction("charge", charge));
+    CHECK(leaves.RegisterAction("wander", wander));
+    CHECK(leaves.RegisterAction("flee", flee));
+}
+
+// Units of two sides in a room, every one an agent; soldiers run a tree and every fourth unit a state machine. `addBackwards` adds them in the other order.
+struct AiGame {
+    AiLeafRegistry leaves;
+    std::unique_ptr<AiWorld> world;
+    SpatialIndex index;
+    OrderWorld orders;
+    std::vector<Command> commands;
+    uint64_t thoughts{0};
+    uint64_t issued{0};
+    bool addBackwards{false};
+
+    explicit AiGame(int rest = 40) {
+        registerGameLeaves(leaves);
+        world = std::make_unique<AiWorld>(leaves, AiSettings{6});
+        CHECK(loads(*world, "soldier", soldierBrain(rest)));
+        CHECK(loads(*world, "scout", scoutBrain()));
+        SpatialGrid::Config config;
+        config.bounds.origin = glm::vec3(0.0f);
+        config.bounds.cellSize = 4.0f;
+        config.width = config.height = 8;
+        CHECK(index.Configure(config));
+    }
+
+    static uint32_t side(const entt::registry& registry, entt::entity e) {
+        const OwnerComponent* owner = registry.try_get<OwnerComponent>(e);
+        return owner != nullptr ? owner->team : 0u;
+    }
+
+    void add(entt::registry& registry, std::vector<entt::entity> units) {
+        std::sort(units.begin(), units.end(), [&registry](entt::entity a, entt::entity b) { return EntityIds::Before(registry, a, b); });
+        for (size_t i = 0; i < units.size(); ++i) {
+            const size_t at = addBackwards ? units.size() - 1 - i : i;
+            CHECK(world->Add(registry, units[at], at % 4 == 3 ? "scout" : "soldier"));
+        }
+        for (const entt::entity e : units) {
+            CHECK(world->SetInt(EntityIds::Of(registry, e), world->Key("foes"), side(registry, e) == 1 ? 2 : 1));
+        }
+    }
+
+    void step(entt::registry& registry) {
+        std::vector<entt::entity> units;
+        for (const entt::entity e : registry.view<const NavAgentComponent>()) units.push_back(e);
+        index.Rebuild(registry, units, [&](entt::entity e) { return std::optional<SpatialShape>{{0.4f, 1u << (side(registry, e) == 2 ? 1u : 0u)}}; });
+        commands.clear();
+        AiInputs inputs;
+        inputs.spatial = &index;
+        inputs.commands = &commands;
+        thoughts += world->Update(registry, inputs).thought;
+        issued += commands.size();
+        OrderSystem::Update(registry, commands, orders);
+        NavAgentSystem::Update(registry, orders.nav, kTick);
+    }
+};
+
+entt::entity makeSoldier(entt::registry& registry, int i, bool assign) {
+    const entt::entity e = makeUnit(registry, 3.0f + static_cast<float>(2 * (i % 8)), i % 2 == 0 ? 4.0f + static_cast<float>(i / 8) : 26.0f - static_cast<float>(i / 8));
+    registry.emplace<NavAgentComponent>(e).maxSpeed = 2.0f + 0.5f * static_cast<float>(i % 3);
+    registry.emplace<OwnerComponent>(e, OwnerComponent{static_cast<PlayerId>(1 + i % 2), static_cast<TeamId>(1 + i % 2)});
+    if (assign) EntityIds::Assign(registry, e);
+    return e;
+}
+
+struct AiLayer final : EngineLayer {
+    AiGame* game;
+    explicit AiLayer(AiGame& g) : game(&g) {}
+    const char* Name() const override { return "Ai"; }
+    void OnAttach(entt::registry& registry) override { AiWorld::Publish(registry, "game.ai", game->world.get()); }
+    void OnDetach(entt::registry& registry) override { AiWorld::Publish(registry, "game.ai", nullptr); }
+    void OnSceneChanged(entt::registry&) override { game->world->Clear(); }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const auto* clock = registry.ctx().find<const SimulationClock>();
+        if (clock != nullptr && clock->tick == 1) {
+            std::vector<entt::entity> units;
+            for (const entt::entity e : registry.view<const NavAgentComponent>()) units.push_back(e);
+            game->add(registry, units);
+        }
+        game->step(registry);
+    }
+};
+
+void restProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+LaunchOptions headlessOptions(const std::filesystem::path& scene) {
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene.string();
+    options.maxFrames = 100000;
+    options.fixedDelta = kTick;
+    return options;
+}
+
+std::filesystem::path scratch(const std::string& name) {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("ss_hs8_ai_" + name);
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+    std::filesystem::create_directories(folder, ec);
+    return folder;
+}
+
+// The room of sixteen units, and an empty scene to restore into.
+void writeScenes(const std::filesystem::path& world, const std::filesystem::path& start) {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    for (int i = 0; i < 16; ++i) makeSoldier(registry, i, true);
+    CHECK(SceneSerializer::Serialize(registry, world.string()).ok);
+    entt::registry empty;
+    EntityIds::Attach(empty);
+    CHECK(SceneSerializer::Serialize(empty, start.string()).ok);
+}
+
+struct Trail {
+    std::vector<uint64_t> hashes;   // at the save (or after the restoring frame), then after each frame
+    std::string bytes;
+};
+
+Trail runGame(const std::filesystem::path& scene, const std::filesystem::path& folder, int saveAt, int frames, sg::SnapshotMode mode, bool restore) {
+    restProcess();
+    Trail trail;
+    {
+        AiGame game;
+        SimulationHost host(headlessOptions(scene));
+        host.PushLayer(std::make_unique<AiLayer>(game));
+        if (restore) {
+            sg::RestoreOptions options;
+            options.mode = mode;
+            options.recover = false;
+            const sg::RestoreResult restored = sg::Restore(host.Registry(), folder, "checkpoint", options);
+            CHECK_MSG(restored.queued, restored.error);
+            host.RunFrames(1);
+        } else {
+            host.RunFrames(saveAt);
+            CHECK_MSG(game.world->Size() == 16 && game.issued > 0, "the game did not think");
+            sg::WriteOptions options;
+            options.mode = mode;
+            options.slot.name = "checkpoint";
+            options.slot.savedAt = 1798000000.0;
+            const sg::WriteResult written = sg::Write(folder, "checkpoint", host.Registry(), options);
+            CHECK_MSG(written.ok, written.error);
+        }
+        trail.hashes.push_back(host.Hash());
+        for (int i = 0; i < frames; ++i) {
+            host.RunFrames(1);
+            trail.hashes.push_back(host.Hash());
+        }
+        trail.bytes = game.world->Encode();
+    }
+    restProcess();
+    return trail;
+}
+
+int differing(const Trail& a, const Trail& b, size_t from) {
+    int count = a.hashes.size() == b.hashes.size() ? 0 : 1000000;
+    for (size_t i = from; i < std::min(a.hashes.size(), b.hashes.size()); ++i) count += a.hashes[i] != b.hashes[i] ? 1 : 0;
+    return count;
+}
+
+// A checkpoint taken while units think resumes tick for tick; a gameplay save, which does not carry the agents, does not.
+void testACheckpointResumesTheAgents() {
+    StateHash::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+    RuntimeState::ClearContributors();
+    CHECK(AiWorld::RegisterContributor("game.ai"));
+    const std::filesystem::path root = scratch("resume");
+    const std::filesystem::path world = root / "world.scene";
+    const std::filesystem::path start = root / "start.scene";
+    writeScenes(world, start);
+    for (const int saveAt : {45, 213}) {
+        const std::string label = "saved at " + std::to_string(saveAt);
+        const Trail original = runGame(world, root / "slot", saveAt, 150, sg::SnapshotMode::Runtime, false);
+        const Trail restored = runGame(start, root / "slot", saveAt, 150, sg::SnapshotMode::Runtime, true);
+        CHECK_MSG(differing(original, restored, 1) == 0, label + ": " + std::to_string(differing(original, restored, 1)) + " hashes differ");
+        CHECK_MSG(original.bytes == restored.bytes && !original.bytes.empty(), label + ": the agents at the end differ");
+
+        const Trail before = runGame(world, root / "gameplay", saveAt, 150, sg::SnapshotMode::Gameplay, false);
+        const Trail after = runGame(start, root / "gameplay", saveAt, 150, sg::SnapshotMode::Gameplay, true);
+        CHECK_MSG(differing(before, after, 1) > 0, label + ": the Gameplay control brought the agents back");
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    StateHash::ClearContributors();
+    RuntimeState::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+}
+
+// A run recorded through the driver replays to the same hashes; a game whose brain differs does not.
+void testARunReplays() {
+    StateHash::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+    RuntimeState::ClearContributors();
+    CHECK(AiWorld::RegisterContributor("game.ai"));
+    const std::filesystem::path root = scratch("replay");
+    const std::filesystem::path world = root / "world.scene";
+    writeScenes(world, root / "start.scene");
+    const auto run = [&](const LaunchOptions& options, int rest, std::string& said) {
+        restProcess();
+        AiGame game(rest);
+        std::ostringstream outText;
+        std::ostringstream errText;
+        const int code = RunHeadless(options, nullptr, [&](SimulationHost& host) { host.PushLayer(std::make_unique<AiLayer>(game)); }, {&outText, &errText});
+        said = outText.str() + errText.str();
+        restProcess();
+        return code;
+    };
+    LaunchOptions record = headlessOptions(world);
+    record.maxFrames = 300;
+    record.recordPath = (root / "run.replay").string();
+    std::string said;
+    CHECK_MSG(run(record, 40, said) == 0, said);
+    LaunchOptions replay = headlessOptions(world);
+    replay.maxFrames = 0;
+    replay.replayPath = record.recordPath;
+    CHECK_MSG(run(replay, 40, said) == 0, said);
+    CHECK_MSG(said.find("Replay reproduced 300 of 300") != std::string::npos, said);
+    CHECK_MSG(run(replay, 41, said) == 1, said);
+    CHECK_MSG(said.find("Replay diverged at tick 60") != std::string::npos, said);
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    StateHash::ClearContributors();
+    RuntimeState::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+}
+
+struct Soaked {
+    std::vector<std::string> states;   // every 500 ticks: the agents' bytes and every unit's place, to the bit
+    uint64_t thoughts{0};
+    uint64_t issued{0};
+    int broken{0};     // an invariant that did not hold
+    std::set<std::string> stateNames;
+};
+
+// 32 units for 50,000 ticks. `backwards` creates the entities and adds the agents in the other order. `blindAt` takes one scout's foes away at that
+// tick: the control of the comparison.
+Soaked soak(bool backwards, int blindAt = -1) {
+    constexpr int kUnits = 32;
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    std::vector<entt::entity> units(kUnits, entt::entity{entt::null});
+    for (int i = 0; i < kUnits; ++i) {
+        const int at = backwards ? kUnits - 1 - i : i;
+        units[static_cast<size_t>(at)] = makeSoldier(registry, at, false);
+    }
+    for (const entt::entity unit : units) EntityIds::Assign(registry, unit);
+    AiGame game;
+    game.addBackwards = backwards;
+    game.add(registry, units);
+    AiBrain tree;
+    std::string error;
+    CHECK(ParseAiBrain("soldier", soldierBrain(), tree, error));
+
+    Soaked soaked;
+    for (int tick = 0; tick < 50000; ++tick) {
+        if (tick == blindAt) CHECK(game.world->SetInt(EntityIds::Of(registry, units[3]), game.world->Key("foes"), 0));
+        game.step(registry);
+        if (tick % 97 == 0) {
+            for (size_t i = 0; i < units.size(); ++i) {
+                const uint64_t id = EntityIds::Of(registry, units[i]);
+                if (i % 4 == 3) {
+                    // (empty until its first think)
+                    if (const std::string_view name = game.world->StateName(id); !name.empty()) soaked.stateNames.insert(std::string(name));
+                }
+                else if (!runningIsAPath(*game.world, id, tree)) ++soaked.broken;
+            }
+        }
+        if (tick % 500 == 499) {
+            std::string state = game.world->Encode();
+            for (const entt::entity unit : units) {
+                const glm::vec3 at = registry.get<TransformComponent>(unit).position;
+                if (!std::isfinite(at.x) || !std::isfinite(at.z)) ++soaked.broken;
+                state += std::to_string(std::bit_cast<uint32_t>(at.x)) + "," + std::to_string(std::bit_cast<uint32_t>(at.z)) + ";";
+            }
+            soaked.states.push_back(std::move(state));
+        }
+    }
+    soaked.thoughts = game.thoughts;
+    soaked.issued = game.issued;
+    return soaked;
+}
+
+// The long run's snapshots folded (FNV-1a), read on GCC 13.3, Linux x64: the value the same run must give on another compiler or CPU. It moves only when
+// the AI, the orders or the agents' movement move.
+constexpr uint64_t kAiPin = 16013081584268420012ull;
+
+uint64_t folded(const std::vector<std::string>& states) {
+    uint64_t hash = 14695981039346656037ull;
+    for (const std::string& state : states) {
+        for (const char c : state) hash = (hash ^ static_cast<uint8_t>(c)) * 1099511628211ull;
+    }
+    return hash;
+}
+
+void testALongRunIsTheSameRun() {
+    const Soaked once = soak(false);
+    const Soaked again = soak(false);
+    const Soaked backwards = soak(true);
+    CHECK(once.states.size() == 100);
+    CHECK_MSG(once.broken == 0, std::to_string(once.broken) + " invariants broken");
+    CHECK_MSG(once.thoughts > 200000 && once.issued > 10000, std::to_string(once.thoughts) + " thoughts, " + std::to_string(once.issued) + " commands");
+    CHECK(once.stateNames == (std::set<std::string>{"Flee", "Idle", "Roam"}));
+    int moved = 0;
+    for (size_t i = 0; i < once.states.size(); ++i) {
+        CHECK_MSG(i < again.states.size() && once.states[i] == again.states[i], "the second run differs at tick " + std::to_string(500 * i + 499));
+        CHECK_MSG(i < backwards.states.size() && once.states[i] == backwards.states[i], "the run made backwards differs at tick " + std::to_string(500 * i + 499));
+        if (i > 0 && once.states[i] != once.states[i - 1]) ++moved;
+    }
+    CHECK_MSG(moved > 90, std::to_string(moved) + " of 99 snapshots differ from the one before: the run stood still");
+    CHECK_MSG(folded(once.states) == kAiPin, "the long run is " + std::to_string(folded(once.states)) + ", not the pinned " + std::to_string(kAiPin));
+    const Soaked blind = soak(false, 25000);
+    CHECK_MSG(blind.states.size() == 100 && blind.states[49] == once.states[49] && blind.states[50] != once.states[50], "a scout that stops seeing is not seen by the comparison");
+}
+
 } // namespace
 
 static void runTests() {
@@ -1314,6 +1706,9 @@ static void runTests() {
     testTheBytesCarryEveryAgent();
     testBytesThatAreNotOursChangeNothing();
     testTheStateHashHoldsTheAgents();
+    testACheckpointResumesTheAgents();
+    testARunReplays();
+    testALongRunIsTheSameRun();
 }
 
-TEST_MAIN("test_ai", 11300)
+TEST_MAIN("test_ai", 12200)
