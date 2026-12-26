@@ -941,6 +941,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     // False only for a replay file that did not load, which the session has logged and which leaves the run a plain one.
     m_recordingSession.SetStateDump(m_options.stateDumpPath, m_options.stateDumpTick);
+    m_recordingSession.SetRecordLimit(m_options.recordLimit);
     m_recordingSession.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, startupScene);
 }
 

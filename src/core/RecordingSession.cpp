@@ -3,6 +3,7 @@
 
 #include "core/AtomicFile.hpp"
 #include "core/AudioLedger.hpp"
+#include "core/Components.hpp"
 #include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/SceneLoadInfo.hpp"
@@ -107,6 +108,9 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
                                                                     : kDefaultGameTick;
 
         m_input = std::make_unique<RecordingInputProvider>(*m_recording);
+        m_recordLimit = m_askedRecordLimit == 0 || m_askedRecordLimit > InputRecording::kMaxTicks ? InputRecording::kMaxTicks : m_askedRecordLimit;
+        m_widgetLevels = 0;
+        m_recordingClosed = false;
         DataAssetRegistry::For(registry).Freeze();
 
         SUPERSONIC_LOG_INFO("Record")
@@ -247,7 +251,8 @@ void RecordingSession::NoteSceneOperation(const entt::registry& registry) {
 
 void RecordingSession::noteLoadLine(const entt::registry& registry, uint64_t tick, const ReplaySceneLoad& load) {
     if (m_recording) {
-        m_recording->sceneLoads.push_back(load);
+        // A closed recording is over: what the run loads after it is none of it.
+        if (!m_recordingClosed) m_recording->sceneLoads.push_back(load);
         return;
     }
     if (!m_replay || m_replayDiverged) return;
@@ -293,6 +298,27 @@ bool RecordingSession::ReplayExhausted(uint64_t tick) const {
 // Returns false when a replay has run out of recorded ticks, which is what
 // stops the loop rather than letting it carry on feeding the run nothing and
 // calling the result a reproduction.
+// The recording's limits, looked at before a tick is taken: the ticks it keeps, and the widget levels as the reader counts them (one per widget per tick, which is what the
+// provider is about to capture). At either it takes no more and the run is handed to the devices; what is kept is written by Finish.
+bool RecordingSession::closeRecordingAtItsLimit(const entt::registry& registry) {
+    const uint64_t widgets = registry.view<const UIToggleComponent>().size() + registry.view<const UISliderComponent>().size();
+    if (m_recording->ticks.size() < m_recordLimit && m_widgetLevels + widgets <= m_maxWidgetLevels) {
+        m_widgetLevels += widgets;
+        return false;
+    }
+    m_recordingClosed = true;
+    m_input = std::make_unique<LiveInputProvider>();
+    // No checkpoint at the end of what is kept: one taken here, at the top of a tick, would be compared after a replay's last frame, which is not the same moment
+    // (a drawn pose, contacts not yet cleared). The periodic checkpoints before it are what a replay holds the file to. The data the run had read by now is the file's.
+    if (const DataAssetRegistry* data = DataAssetRegistry::Find(registry)) {
+        m_recording->dataAssets.clear();
+        for (const DataUse& use : data->Used()) m_recording->dataAssets.push_back(ReplayDataAsset{use.path, use.hash});
+    }
+    SUPERSONIC_LOG_WARN("Record") << "The recording reached its limit at " << m_recording->ticks.size()
+                                  << " tick(s) and takes no more; the run goes on and the file is written when it ends." << std::endl;
+    return true;
+}
+
 bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
     // The checkpoint is taken BEFORE the tick runs, so checkpoint N is the
     // world after N ticks - which makes checkpoint zero the state the run
@@ -336,7 +362,7 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
                 }
             }
         }
-    } else if (m_recording) {
+    } else if (m_recording && !m_recordingClosed && !closeRecordingAtItsLimit(registry)) {
         // THE RUN SEED, taken once, on the first tick RECORDED: after every layer's OnAttach (where a game claims
         // one, RandomService::ClaimRunSeed) and before anything has drawn. It is the seed the game claimed, which
         // a replay pins and hands back to the game's own claim. Written only if one was claimed; a recording that
@@ -382,6 +408,17 @@ const char* RecordingSession::InputKind() const {
 // only useful whole - a file flushed per tick would cost a write at 60 Hz and
 // still be truncated if the process died, which is the case the end marker
 // already refuses to read.
+bool RecordingSession::save(const std::string& recordPath) const {
+    std::string error;
+    if (!InputRecording::Save(*m_recording, recordPath, error)) {
+        SUPERSONIC_LOG_ERROR("Record") << error << std::endl;
+        return false;
+    }
+    SUPERSONIC_LOG_INFO("Record") << "Wrote " << m_recording->ticks.size() << " tick(s) and " << m_recording->checkpoints.size() << " checkpoint(s) to " << recordPath
+                                  << "." << std::endl;
+    return true;
+}
+
 bool RecordingSession::Finish(entt::registry& registry, const std::string& recordPath, std::ostream& out) {
     // The tick the run stopped at, which Step never reaches: the last one a dump can be asked for.
     noteStateAt(registry, runTickOf(registry));
@@ -390,6 +427,7 @@ bool RecordingSession::Finish(entt::registry& registry, const std::string& recor
     }
 
     if (m_recording) {
+        if (m_recordingClosed) return save(recordPath);
         // A final checkpoint at whatever tick the run stopped on, so the end of
         // the session is checked even when it does not land on the interval.
         // Without it the last few seconds of every recording are unverified,
@@ -407,17 +445,7 @@ bool RecordingSession::Finish(entt::registry& registry, const std::string& recor
             for (const DataUse& use : data->Used()) m_recording->dataAssets.push_back(ReplayDataAsset{use.path, use.hash});
         }
 
-        std::string error;
-        if (InputRecording::Save(*m_recording, recordPath, error)) {
-            SUPERSONIC_LOG_INFO("Record")
-                << "Wrote " << m_recording->ticks.size() << " tick(s) and "
-                << m_recording->checkpoints.size() << " checkpoint(s) to "
-                << recordPath << "." << std::endl;
-        } else {
-            SUPERSONIC_LOG_ERROR("Record") << error << std::endl;
-            return false;
-        }
-        return true;
+        return save(recordPath);
     }
 
     if (m_replay) {

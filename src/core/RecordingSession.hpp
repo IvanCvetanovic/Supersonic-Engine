@@ -61,6 +61,14 @@ public:
     // breakdown of the state. Called before the first Step, of any kind of run; while no path is set nothing is hashed for it.
     void SetStateDump(std::string path, std::optional<uint64_t> tick);
 
+    // How far a recording goes, said before SetUp: the most ticks it keeps (--record-limit; 0 for no limit but the file's own, InputRecording::kMaxTicks) and the most
+    // widget levels (what the reader takes, InputRecording::kMaxWidgetLevels; a suite passes a small one). At either the recording is closed and the run goes on, and
+    // Finish writes what was kept. A replay ignores both.
+    void SetRecordLimit(uint64_t ticks, uint64_t widgetLevels = InputRecording::kMaxWidgetLevels) {
+        m_askedRecordLimit = ticks;
+        m_maxWidgetLevels = widgetLevels;
+    }
+
     // Open the recording, or the file being replayed, once the scene is loaded.
     //
     // AFTER the load and after Play, deliberately: the clock a replay pins and the tick-zero hash it checks are both
@@ -115,6 +123,8 @@ public:
     const char* InputKind() const;
 
     bool Recording() const { return m_recording != nullptr; }
+    // Whether the recording reached its limit and takes no more ticks (it is still written by Finish).
+    bool RecordingClosed() const { return m_recordingClosed; }
     bool Replaying() const { return m_replay != nullptr; }
     // How many ticks the file being replayed holds; 0 when nothing is being replayed.
     size_t ReplayTickCount() const { return m_replay ? m_replay->ticks.size() : 0; }
@@ -146,6 +156,15 @@ private:
     // The run being written down, or the one being played back. At most one is ever set.
     std::unique_ptr<InputRecording> m_recording{};
     std::unique_ptr<InputRecording> m_replay{};
+    // The limits of a recording (Paths), the levels kept so far, and whether it has stopped at one of them.
+    uint64_t m_askedRecordLimit{0};
+    uint64_t m_recordLimit{InputRecording::kMaxTicks};
+    uint64_t m_maxWidgetLevels{InputRecording::kMaxWidgetLevels};
+    uint64_t m_widgetLevels{0};
+    bool m_recordingClosed{false};
+    // True when the recording has just stopped at one of its limits (or counts the tick about to be taken and returns false).
+    bool closeRecordingAtItsLimit(const entt::registry& registry);
+    bool save(const std::string& recordPath) const;
     // Who hands each tick its input. Live until SetUp makes a recording or a replay, or SetInputProvider installs another. The two files above are borrowed by theirs.
     std::unique_ptr<TickInputProvider> m_input{std::make_unique<LiveInputProvider>()};
     // SetInputProvider put one in, which a later SetUp to record or replay would silently replace.

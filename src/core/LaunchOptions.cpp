@@ -4,6 +4,8 @@
 #include "core/FramePacer.hpp"
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
+
+#include "core/InputRecording.hpp"
 #include "core/ShadowSettings.hpp"
 #include "core/UICanvas.hpp"
 #include "core/Log.hpp"
@@ -133,6 +135,8 @@ const char* LaunchOptions::Usage() {
                     "                    follows the real clock\n"
            "  --record <path>   write every tick's input, and a state hash every\n"
            "                    second, so the run can be replayed elsewhere\n"
+           "  --record-limit <ticks>  stop recording at that many ticks and let the run go\n"
+           "                    on; needs --record\n"
            "  --replay <path>   run a recorded session's input back and check it\n"
            "                    against the hashes it stored; exits non-zero on\n"
            "                    the first tick that disagrees\n"
@@ -528,6 +532,15 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
         } else if (arg == "--record") {
             if (!value(options.recordPath)) return fail("--record needs a path");
             if (options.recordPath.empty()) return fail("--record needs a path");
+        } else if (arg == "--record-limit") {
+            std::string next;
+            if (!value(next)) return fail("--record-limit needs a number of ticks");
+            uint64_t ticks = 0;
+            const auto [end, error] = std::from_chars(next.data(), next.data() + next.size(), ticks);
+            if (next.empty() || error != std::errc{} || end != next.data() + next.size() || ticks == 0 || ticks > InputRecording::kMaxTicks) {
+                return fail("--record-limit wants a number of ticks from 1 to " + std::to_string(InputRecording::kMaxTicks) + ", got '" + next + "'");
+            }
+            options.recordLimit = ticks;
         } else if (arg == "--replay") {
             if (!value(options.replayPath)) return fail("--replay needs a path");
             if (options.replayPath.empty()) return fail("--replay needs a path");
@@ -558,6 +571,10 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
     if (!options.recordPath.empty() && !options.replayPath.empty()) {
         return fail("--record and --replay cannot both be given: a run cannot "
                     "record the input it is being fed");
+    }
+
+    if (options.recordLimit != 0 && options.recordPath.empty()) {
+        return fail("--record-limit needs --record <path>: there is no recording to limit");
     }
 
     // Refused where the file asked for would never be written (card HS17).

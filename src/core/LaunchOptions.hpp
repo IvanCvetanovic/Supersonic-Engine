@@ -254,6 +254,10 @@ struct LaunchOptions {
     // rather than what the devices did.
     std::string recordPath;
 
+    // --record-limit <ticks>: the most ticks the recording keeps, 0 (the default) for no limit but the file's own (InputRecording::kMaxTicks, about nineteen hours at 60 Hz).
+    // At the limit the recording is closed and the run goes on. Refused without --record.
+    uint64_t recordLimit{0};
+
     // Feed a recorded run back in, and check it against the hashes it stored.
     //
     // Exclusive with recordPath, and the parser says so rather than picking

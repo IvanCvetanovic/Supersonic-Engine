@@ -112,6 +112,16 @@ Migrator:   none.
 Switch:     `FogHider::extras`.
 Verified:   `test_vision`, `test_weaponfx`, `test_light2d`, `test_lightselection`, `test_particles`, `test_selection`, `test_worldshapes`. The renderer's own two lines (the effects' lights) have run no suite. No game suite run.
 
+### A recording stops at a limit instead of growing for as long as the run (S14, F4)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour only past nineteen hours at 60 Hz or 2^26 widget levels; Compile (additive).
+Changed:    The recorder takes no more ticks at `InputRecording::kMaxTicks` (2^22, now public) or `kMaxWidgetLevels`, the two things the reader refuses, or earlier at the new `--record-limit <ticks>` (`LaunchOptions::recordLimit`, `RecordingSession::SetRecordLimit`, `RecordingClosed`). The run goes on; the file is written when it ends, without a checkpoint at its end.
+Affects:    A recording that long used to be written and then refused by `--replay`; it is now a shorter file that replays. A program that embeds `RecordingSession` and sets nothing gets the same two limits.
+To do:      Nothing.
+Fallout:    none: a run within the limits writes the same file byte for byte.
+Migrator:   none.
+Switch:     none for the two limits; `--record-limit` is off unless given.
+Verified:   `test_replay`, `test_launchoptions`, a `SupersonicHeadless` record at `--record-limit 130` over 180 frames and its replay. No game suite run.
+
 ### A picture taken from the editor shows the scene's own materials    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    A `--frames` run of the engine binary that is not a packaged game checks itself at frame N/2, which included making two of the scene's materials half transparent and one emissive. A run that takes a picture (`--screenshot`, `--screenshot-ui`) no longer touches materials: every such capture of 2 frames or more used to show them rewritten (one object cream, two translucent with the editor's grid through them). A run with no picture does as before.

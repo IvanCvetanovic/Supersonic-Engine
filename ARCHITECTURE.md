@@ -5196,6 +5196,12 @@ reads before the run, they reach no hash and no recording, and a replay of a gam
 disagrees and exiting non-zero. The two are refused together: a run recording
 the input it is being fed writes a file that agrees with itself by construction.
 
+**A recording has a length.** The reader refuses a file of more than `InputRecording::kMaxTicks` (2^22 ticks, about nineteen hours at 60 Hz) or
+`kMaxWidgetLevels` widget levels, so the recorder stops taking ticks there, and earlier at `--record-limit <ticks>` (or `RecordingSession::SetRecordLimit`,
+before `SetUp`). The run goes on reading its devices, one warning is logged, and what was kept is written when the run ends. Such a file replays on its own
+and holds the periodic checkpoints and none at its end (one taken at the top of a tick would be compared after a replay's last frame, another moment), so its
+last up to 59 ticks are not checked. A run that ends within the limit writes the file it wrote before.
+
 **What is recorded is what the tick was handed, not what the devices did.** The
 obvious alternative — store the keys and stick positions, re-derive the rest —
 cannot work, and the reason is easy to miss: some of what a tick reads is
@@ -6610,7 +6616,7 @@ because of it, `test_serialize`). `hovered`, `pressed`,
 A toggle or a slider moves in the UI pass, once per FRAME and after the ticks, so a script reading it inside a tick read the last frame's value and, in a replay, whatever the person
 watching did with the mouse. The tick is therefore HANDED the values as it is handed clicks (§8e): `Input::TickInput::uiValues` is one `Input::UiValue {key, bits, changed, slider}`
 for every toggle and slider the world has, every tick, filled by `RecordingSession::Step` through `UIInput::ValuesThisTick` (16 bytes a widget a tick, held in the live recorder until it is saved, so a long session with many widgets costs
-widgets x ticks x 16 bytes; the reader refuses a file whose widgets carried through its ticks come to more than `InputRecording::kMaxWidgetLevels`, 2^26 levels, before it builds a tick); on a replay `UIInput::BeginReplayedTickValues`
+widgets x ticks x 16 bytes; the reader refuses a file whose widgets carried through its ticks come to more than `InputRecording::kMaxWidgetLevels`, 2^26 levels, before it builds a tick, and the recorder stops there, 8e); on a replay `UIInput::BeginReplayedTickValues`
 installs each listed widget's VALUE (a slider's exact bits, neither clamped nor snapped) and its EDGE from the file and never by comparing levels, so a mouse dragged over a slider
 while a recording plays changes neither the value a script reads nor the number of ticks on which it hears a change. Nothing here is in `StateHash` (no UI component is); a script's
 own state is, so a script that copies a slider's value into itself is hashed, and the replay agrees because it was handed the recorded value. Hover, a text field's text, a submit and

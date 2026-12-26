@@ -668,6 +668,11 @@ The windowed app refuses the flag: a `SupersonicApp` constructed with it throws 
 `--record` and `--replay` are refused together: a run recording the input it is
 being fed writes a file that agrees with itself by construction.
 
+A recording stops at what the reader accepts (2^22 ticks, about nineteen hours at
+60 Hz, or 2^26 widget levels), or earlier with `--record-limit <ticks>` (needs
+`--record`); the run goes on and the file holds what was kept, with the periodic
+checkpoints and none at its end.
+
 The file is text and delta-encoded — three seconds of the demo scene is about
 2 KB — so it can be read, diffed and hand-edited. `ARCHITECTURE.md` §8e explains
 the two rules that make it work: levels persist between ticks and edges do not,

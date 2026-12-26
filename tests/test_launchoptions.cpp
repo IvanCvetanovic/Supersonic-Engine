@@ -350,6 +350,21 @@ static void testRecordAndReplayTakePaths() {
     CHECK_MSG(!parse({"--replay"}).ok, "for either of them");
 }
 
+static void testARecordLimitBoundsARecordingAndNeedsOne() {
+    CHECK_MSG(parse({"--record", "a.replay"}).recordLimit == 0, "no limit unless one is asked for");
+    const auto limited = parse({"--record", "a.replay", "--record-limit", "600"});
+    CHECK_MSG(limited.ok && limited.recordLimit == 600, limited.error);
+    CHECK_MSG(parse({"--record-limit", "600", "--record", "a.replay"}).ok, "in either order");
+    CHECK(parse({"--record", "a.replay", "--record-limit", "4194304"}).ok);
+    for (const char* bad : {"0", "-1", "4194305", "12x", ""}) {
+        const auto refused = parse({"--record", "a.replay", "--record-limit", bad});
+        CHECK_MSG(!refused.ok && refused.error.find("--record-limit") != std::string::npos, std::string("refused: '") + bad + "'");
+    }
+    const auto alone = parse({"--record-limit", "600"});
+    CHECK_MSG(!alone.ok && alone.error.find("--record") != std::string::npos, "with nothing to limit it is refused");
+    CHECK(!parse({"--record", "a.replay", "--record-limit"}).ok);
+}
+
 static void testRecordingAReplayIsRefused() {
     // Not resolved by picking one. A run being fed its input while writing that
     // input down produces a file that agrees with itself by construction - a
@@ -1701,6 +1716,7 @@ static void runTests() {
     // "Nothing given, nothing set" is a statement about a process with no SUPERSONIC_USER_DATA: an ambient one is taken away for the run and put back.
     ::test::ScopedUnsetEnv ambientOverride("SUPERSONIC_USER_DATA");
     testRecordAndReplayTakePaths();
+    testARecordLimitBoundsARecordingAndNeedsOne();
     testRecordingAReplayIsRefused();
     testAReplayCanBePinnedAndFramed();
     testFixedStepDefaultsToSixtyHertz();
@@ -1785,5 +1801,5 @@ static void runTests() {
 // The floor is the count (6576 on Linux since S29 added --fail-on-ensure, four checks; 6572 since S29 added the log-level case, fifteen checks; 6557 since X4 step 3 added the decode-cache case, six checks; one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
 // case fall out of runTests() and stay green, which is what a floor of 202 did for the ten headless cases of HU17's C6. Raised in step with the cases, never lowered.
 // (HK5 step 5: --shadow-maps and its headless refusal; the count is 6621 on Linux.) (HK8 step 1: --shadow-casters and its headless refusal; 6653.)
-// (S21 and HS17 merged: the background-load case and --state-dump with its tick; 6700.)
-TEST_MAIN("test_launchoptions", 6700)
+// (S21 and HS17 merged: the background-load case and --state-dump with its tick; 6700.) (--record-limit and its refusals; 6755.)
+TEST_MAIN("test_launchoptions", 6755)

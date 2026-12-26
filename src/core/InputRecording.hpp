@@ -184,6 +184,9 @@ struct InputRecording {
     // numbers. The default holds a menu of 300 widgets for an hour at 60 Hz with room to spare (64M levels, 1 GiB, as the tick cap is about a gigabyte of ticks); a test
     // passes a small one to put the boundary where it can be read.
     static constexpr uint64_t kMaxWidgetLevels = uint64_t{1} << 26;
+    // The most ticks a file may declare: about nineteen hours at sixty a second, and about a gigabyte of TickInput once materialised. A recorder stops there
+    // (RecordingSession), so that it never writes a file this refuses.
+    static constexpr uint64_t kMaxTicks = uint64_t{1} << 22;
     static InputRecording Parse(const std::string& text, const std::string& source, uint64_t maxWidgetLevels = kMaxWidgetLevels);
     static std::string Write(const InputRecording& recording);
 

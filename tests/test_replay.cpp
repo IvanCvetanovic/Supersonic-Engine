@@ -2315,6 +2315,71 @@ static void testASessionThatTurnsNavigationOnMidRecordingReplaysInAProcessThatNe
     CHECK_MSG(!Input::IsDown("UIDown"), "and the replaying process never had the actions bound");
 }
 
+// A recorder with a limit (--record-limit) stops at it and the run goes on; so does one whose widget levels would pass what the reader takes. What is written is a whole file
+// that replays on its own. It holds the periodic checkpoints and none at its end: a checkpoint there would be taken at the top of a tick and compared after a frame.
+static void testARecordingStopsAtItsLimitAndTheRunGoesOn() {
+    {
+        restDevices();
+        SessionWorld world;
+        RecordingSession session;
+        const fs::path file = sessionFile("limited");
+        std::error_code ec;
+        fs::remove(file, ec);
+        session.SetRecordLimit(130);
+        CHECK(session.SetUp(world.registry, {"", file.string()}, kSessionScene));
+        bool every = true;
+        for (int i = 0; i < 200; ++i) every = every && world.tick(session, true);
+        CHECK_MSG(every, "the run goes on past the limit");
+        CHECK_EQ(world.clockTick(), uint64_t{200});
+        CHECK_EQ(session.RecordingTickCount(), size_t{130});
+        CHECK_MSG(session.Recording(), "still a recording run: it is written at the end");
+        std::ostringstream said;
+        CHECK(session.Finish(world.registry, file.string(), said));
+        const InputRecording read = InputRecording::Load(file.string());
+        CHECK_MSG(read.ok, "the limited recording reads: " + read.error);
+        CHECK_EQ(read.ticks.size(), size_t{130});
+        CHECK_EQ(read.checkpoints.size(), size_t{3});
+        if (read.checkpoints.size() == 3) CHECK_EQ(read.checkpoints.back().tick, uint64_t{120});
+
+        ReplayRig rig(read, "limited_replay");
+        CHECK_EQ(rig.runTo(200), uint64_t{130});
+        std::ostringstream verdict;
+        CHECK(rig.session.Finish(rig.world.registry, "", verdict));
+        CHECK_MSG(!rig.session.Diverged() && verdict.str() == "Replay reproduced 130 of 130 recorded tick(s) across 3 checkpoint(s).\n", verdict.str());
+    }
+    {   // a limit the run never reaches changes nothing: the file of the same run with none
+        const Recorded free = recordASession("limit_free", 70);
+        restDevices();
+        SessionWorld world;
+        RecordingSession session;
+        const fs::path file = sessionFile("limit_far");
+        session.SetRecordLimit(1000);
+        CHECK(session.SetUp(world.registry, {"", file.string()}, kSessionScene));
+        for (int i = 0; i < 70; ++i) world.tick(session, true);
+        std::ostringstream said;
+        CHECK(session.Finish(world.registry, file.string(), said));
+        CHECK_MSG(textOf(file) == textOf(sessionFile("limit_free")), "byte for byte");
+        CHECK(free.file.ticks.size() == 70);
+    }
+    {   // the widget budget: a slider is one level a tick, so a budget of 50 keeps 50 ticks, a file that reads under that very budget
+        restDevices();
+        SessionWorld world;
+        world.registry.emplace<UISliderComponent>(world.registry.create());
+        RecordingSession session;
+        const fs::path file = sessionFile("limit_widgets");
+        session.SetRecordLimit(0, 50);
+        CHECK(session.SetUp(world.registry, {"", file.string()}, kSessionScene));
+        for (int i = 0; i < 80; ++i) world.tick(session, true);
+        CHECK_EQ(session.RecordingTickCount(), size_t{50});
+        std::ostringstream said;
+        CHECK(session.Finish(world.registry, file.string(), said));
+        const InputRecording read = InputRecording::Parse(textOf(file), "limit_widgets", 50);
+        CHECK_MSG(read.ok, "read under the budget it was kept to: " + read.error);
+        CHECK_EQ(read.ticks.size(), size_t{50});
+    }
+    resetDevices();
+}
+
 static void testARecordingSessionStepsAndStopsWhereTheAppDid() {
     // A session with neither path is the plain run: nothing recorded, nothing replayed, every tick accepted, nothing said.
     {
@@ -4387,6 +4452,7 @@ static void runTests() {
     testACaptureCarriesThePadsAndAReplayedTickReadsThemBack();
     testATickCanCarryPadsAndWidgetValuesAndASeedAtOnce();   // Wave 2 merge
     testARecordingSessionStepsAndStopsWhereTheAppDid();
+    testARecordingStopsAtItsLimitAndTheRunGoesOn();
     testASessionThatTurnsNavigationOnMidRecordingReplaysInAProcessThatNeverDid();
     testReplayExhaustedIsTheOneRuleTheEndOfAReplayIsDecidedBy();
     testAMidRunCheckpointIsComparedBeforeItsTick();
@@ -4504,4 +4570,5 @@ static void runTests() {
 // S26's review pass: the queue's window (a tick far past the run is refused and the tick the run waits for is always taken, the window follows the run) and a provider that is handed
 // before SetUp is not replaced by a recording or a replay: 3641 (GCC 13.3, Release); the mutation pass's check that the window only moves up makes it 3643. Nothing in the suite depends on the machine.
 // Wave 5 integration: the two lanes' counts add (3098 + 292 from S24 + 545 from S26 = 3935, measured on the merged tree).
-TEST_MAIN("test_replay", 3981)
+// The recorder's limit (--record-limit and the reader's own limits, one case) brings the count to 4079 (GCC 13.3, Release).
+TEST_MAIN("test_replay", 4079)
