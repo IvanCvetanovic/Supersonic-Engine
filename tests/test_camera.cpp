@@ -38,6 +38,7 @@
 #include <cstring>
 #include <limits>
 #include <set>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -1558,6 +1559,38 @@ static void testADroppedTextureBecomesAnUnlitTransparentQuad() {
     CHECK(found);
 }
 
+// The sprite takes the picture's shape: the longer side stays one unit and the other shrinks. Only the file's header is read; one that cannot be read gives the square.
+static void testADroppedTextureTakesThePicturesShape() {
+    const auto writeTga = [](const std::string& path, int width, int height) {
+        std::ofstream out(path, std::ios::binary);
+        const unsigned char header[18] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                          static_cast<unsigned char>(width & 0xff), static_cast<unsigned char>(width >> 8),
+                                          static_cast<unsigned char>(height & 0xff), static_cast<unsigned char>(height >> 8), 32, 0x28};
+        out.write(reinterpret_cast<const char*>(header), sizeof(header));
+        const std::vector<char> pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4, 0x7f);
+        out.write(pixels.data(), static_cast<std::streamsize>(pixels.size()));
+    };
+    const auto scaleFor = [](const std::string& path) {
+        entt::registry registry;
+        const Placement::PlaceResult placed = Placement::PlaceAsset(registry, Placement::AssetKind::Texture, path, glm::vec3(0.0f));
+        CHECK_MSG(placed.ok, "placed: " + path);
+        return placed.ok ? registry.get<TransformComponent>(placed.entity).scale : glm::vec3(0.0f);
+    };
+    SceneFile wide("test_camera_wide.tga");
+    SceneFile tall("test_camera_tall.tga");
+    SceneFile square("test_camera_square.tga");
+    SceneFile broken("test_camera_broken.png");
+    writeTga(wide.path, 4, 2);
+    writeTga(tall.path, 2, 8);
+    writeTga(square.path, 3, 3);
+    std::ofstream(broken.path, std::ios::binary) << "not a picture";
+    CHECK_MSG(scaleFor(wide.path) == glm::vec3(1.0f, 0.5f, 1.0f), "a picture twice as wide as high is half as high");
+    CHECK_MSG(scaleFor(tall.path) == glm::vec3(0.25f, 1.0f, 1.0f), "a picture four times as high as wide is a quarter as wide");
+    CHECK_MSG(scaleFor(square.path) == glm::vec3(1.0f), "a square picture is the unit quad");
+    CHECK_MSG(scaleFor(broken.path) == glm::vec3(1.0f), "a file that is no picture is still placed, square");
+    CHECK_MSG(scaleFor("no/such/picture.png") == glm::vec3(1.0f), "and so is one that is not there");
+}
+
 static void testADroppedPrefabIsPlacedAtThePointAndAMissingOneIsRefused() {
     entt::registry authoring;
     const entt::entity source = authoring.create();
@@ -2361,6 +2394,7 @@ static void runTests() {
     testOnlyThreeKindsOfPayloadArePlaced();
     testADroppedMeshBecomesAnEntityThatImportsItsMaterial();
     testADroppedTextureBecomesAnUnlitTransparentQuad();
+    testADroppedTextureTakesThePicturesShape();
     testADroppedPrefabIsPlacedAtThePointAndAMissingOneIsRefused();
     testADropIsOneUndoStep();
     testWorldBoundsAreTheRenderBoundsElseTheColliders();
@@ -2398,4 +2432,5 @@ static void runTests() {
 
 // The floor is the measured count: 911 checks. 895 (S23 and its review pass) were the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on
 // Linux (MSVC has not run it); HK6's 16 were counted in GCC 13.3 Release. None of the cases branches on the configuration, a compiler or a window.
-TEST_MAIN("test_camera", 911)
+// (The dropped picture's shape: 10 checks, 921.)
+TEST_MAIN("test_camera", 921)

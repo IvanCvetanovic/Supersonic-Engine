@@ -112,6 +112,16 @@ Migrator:   none.
 Switch:     `FogHider::extras`.
 Verified:   `test_vision`, `test_weaponfx`, `test_light2d`, `test_lightselection`, `test_particles`, `test_selection`, `test_worldshapes`. The renderer's own two lines (the effects' lights) have run no suite. No game suite run.
 
+### A picture dropped on the editor's viewport becomes a sprite of its shape (S23)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour of the editor only; Compile (additive: `ImageFile::Size`).
+Changed:    The sprite a texture drop makes is scaled to the picture's aspect: the longer side stays 1 unit, the other shrinks. It was always 1 x 1.
+Affects:    Nothing already in a scene; only drops made from now on.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none; set the entity's scale back to 1, 1, 1.
+Verified:   `test_camera`. Not dropped by hand (a hidden window has no pointer): queue W4.125.
+
 ### HUD navigation can take the left stick, repeat a held direction, stop on text fields and follow named neighbours (S14)    the commit that carries this entry, 26 December 2026
 Level:      Additive: each is off or absent until a game asks. Compile for a program that builds `UINavCandidate` or switches over `UINavKind` itself.
 Changed:    `UINavigationSettings` gains `leftStick`, `repeatDelay`, `repeatInterval` and `textFields`; `UINavKind` gains `Field`; a new component `UINavigationNeighboursComponent` (scene key `UINavigationNeighbours`, Inspector) names the element each direction goes to; `Input::SetNavigationStickCapture`, `UIInput::SetNavigationFrameTime` and `NavigationCapturesStick` are new. With `leftStick` and `captureGameInput`, the left stick reads as at rest in the game's actions and axes while the ring shows.

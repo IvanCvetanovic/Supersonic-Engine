@@ -35,10 +35,11 @@ struct PlaceResult {
 //   Prefab:  PrefabSerializer::InstantiatePrefab, then the root's position is `point` (the rest of the tree keeps its offsets).
 //   Mesh:    one entity tagged with the file's stem, a MeshComponent naming the file (the primitive cleared, as the inspector's drop
 //            does) with importMaterialOnResolve, a default material and a RenderableComponent.
-//   Texture: one entity tagged with the file's stem, a 1 x 1 Quad (the size the sprite fixtures use), an unlit, transparent,
-//            alpha-blended, clamped material whose albedo texture is the file.
-// A file that is not there for a prefab is a result with ok = false, a message and no entity; the other two read nothing at placement
-// (the renderer resolves the file on the next frame, as it does for any entity). Every entity made gets an id (EntityIds::AssignIfInUse).
+//   Texture: one entity tagged with the file's stem, a 1 x 1 Quad (the size the sprite fixtures use) scaled to the picture's shape
+//            (the longer side stays 1), an unlit, transparent, alpha-blended, clamped material whose albedo texture is the file.
+// A file that is not there for a prefab is a result with ok = false, a message and no entity; a mesh reads nothing at placement and a
+// texture only its header (one that cannot be read is placed square; the renderer resolves the file on the next frame, as it does for
+// any entity). Every entity made gets an id (EntityIds::AssignIfInUse).
 // It does not select, commit history or mark the scene dirty: that is the caller's, once, so that a drop is ONE undo step.
 PlaceResult PlaceAsset(entt::registry& registry, AssetKind kind, const std::string& path, const glm::vec3& point);
 

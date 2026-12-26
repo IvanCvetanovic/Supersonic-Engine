@@ -10,6 +10,7 @@
 #include "core/CompoundCollider.hpp"
 #include "core/Activation.hpp"
 #include "core/EntityIds.hpp"
+#include "core/ImageFile.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/PrefabSerializer.hpp"
 #include "core/SceneSerializer.hpp"
@@ -84,7 +85,8 @@ PlaceResult PlaceAsset(entt::registry& registry, AssetKind kind, const std::stri
         mesh.importMaterialOnResolve = true;
     } else {
         // A sprite, the way the fixtures write one (tests/fixtures/sprites_displayencoded.scene): a unit Quad with an unlit, transparent,
-        // alpha-blended material whose edges are clamped. Square: the file's own size is not read here.
+        // alpha-blended material whose edges are clamped. It takes the picture's shape: the longer side stays one unit and the other shrinks (the header alone is read;
+        // a file that cannot be read gives the square).
         mesh.primitiveType = "Quad";
         material.albedoTexturePath = path;
         material.unlit = true;
@@ -92,6 +94,11 @@ PlaceResult PlaceAsset(entt::registry& registry, AssetKind kind, const std::stri
         material.blend = MaterialComponent::BlendMode::Alpha;
         material.clampToEdge = true;
         renderable.castsShadow = false;
+        int width = 0, height = 0;
+        if (ImageFile::Size(path, &width, &height)) {
+            const float longer = static_cast<float>(std::max(width, height));
+            registry.get<TransformComponent>(entity).scale = glm::vec3(static_cast<float>(width) / longer, static_cast<float>(height) / longer, 1.0f);
+        }
     }
     registry.emplace<MeshComponent>(entity, std::move(mesh));
     registry.emplace<MaterialComponent>(entity, std::move(material));
