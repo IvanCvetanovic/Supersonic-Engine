@@ -1178,8 +1178,8 @@ and one out, and the runs differ only in whether the probe names a file —
 
 The first version of that fixture removed the probe *entity* rather than
 blanking its path, and the control came back 474 instead of 0: changing the
-entity count changes which two entities the headless self-check mutates at frame
-N/2. The fixture was wrong, not the feature — and a control that was merely
+entity count changed which two entities the headless self-check mutated at frame
+N/2 (it rewrote materials in a run that took a picture then, and no longer does). The fixture was wrong, not the feature — and a control that was merely
 small would have hidden it.
 
 ## Terrain from a heightmap

@@ -1674,16 +1674,19 @@ void SupersonicApp::Run() {
                 << "; both will be re-acquired next frame.";
 
             // The two material checks below run in the ENGINE's own --frames
-            // run, never in a game's. They rewrite whatever materials the
-            // registry holds, and in a game binary those are the game's: a
-            // headless Magic Portals render showed its exit and one crystal
-            // half transparent and another crystal glowing white, and HUSK and
-            // Wolf Brigade were altered the same way. A game's smoke run is
-            // there to show the game as it draws itself, and a screenshot of
-            // one is only worth taking if it does. The engine's run - CI's
-            // `SupersonicEngine --frames 120`, and --scene runs of it - still
-            // exercises both pipelines.
-            if (!m_manifest.isGame) {
+            // run, never in a game's and never in one that takes a picture. They
+            // rewrite whatever materials the registry holds. In a game binary
+            // those are the game's: a headless Magic Portals render showed its
+            // exit and one crystal half transparent and another crystal glowing
+            // white, and HUSK and Wolf Brigade were altered the same way. In the
+            // editor a picture is taken to see the scene: the rewrite drew one
+            // cube cream and two objects translucent with the grid through them,
+            // and was read for a driver fault. The engine's run that takes no
+            // picture - CI's `SupersonicEngine --frames 120`, and --scene runs
+            // of it - still exercises both pipelines
+            // (LaunchOptions::restylesMaterialsForSelfCheck, held on this app by
+            // tools/verify-capture-scene.sh).
+            if (!m_manifest.isGame && m_options.restylesMaterialsForSelfCheck()) {
                 // Drive something through the transparent pipeline as well. It
                 // has its own blend state, its own depth-write setting and its
                 // own sort, and none of that is reachable from a test without a

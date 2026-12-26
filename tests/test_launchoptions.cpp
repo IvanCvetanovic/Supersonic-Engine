@@ -1397,6 +1397,23 @@ static void testOnlyARunAPersonWatchesLoadsEnvironmentsInTheBackground() {
     CHECK_MSG(!headless.loadsEnvironmentsInBackground(), "and a headless run has no renderer to load anything into");
 }
 
+static void testARunThatTakesAPictureLeavesTheMaterialsAlone() {
+    // The mid-run self-check rewrites materials (two half transparent, one emissive) so that a --frames run draws the blended and bright passes. A picture of the
+    // scene must be of the scene, so a run that was asked for one does not: it was the "cream cube" of the editor viewport.
+    CHECK_MSG(parse({"--frames", "12"}).restylesMaterialsForSelfCheck(), "the run CI makes under validation");
+    CHECK_MSG(parse({"--scene", "assets/scenes/MainScene.scene", "--frames", "12"}).restylesMaterialsForSelfCheck(), "and of a named scene");
+    CHECK_MSG(parse({"--hidden", "--frames", "12", "--fixed-step", "--record", "session.replay"}).restylesMaterialsForSelfCheck(), "a recording takes no picture");
+    CHECK_MSG(!LaunchOptions{}.restylesMaterialsForSelfCheck(), "a run a person ends is not a self-check");
+    const std::initializer_list<std::pair<const char*, LaunchOptions>> pictures = {
+        {"--screenshot", parse({"--frames", "12", "--screenshot", "shot.png"})},
+        {"--screenshot-ui", parse({"--frames", "12", "--screenshot-ui", "ui.png"})},
+        {"--screenshot-every", parse({"--frames", "12", "--screenshot", "shot.png", "--screenshot-every", "1"})},
+    };
+    for (const auto& [flag, options] : pictures) {
+        CHECK_MSG(!options.restylesMaterialsForSelfCheck(), std::string(flag) + " is a picture of the scene as it is");
+    }
+}
+
 static void testTheVerdictOfAHeadlessRunIsAPureFunctionOfWhatItKnew() {
     HeadlessFacts ran;
     ran.framesGiven = true;
@@ -1760,6 +1777,7 @@ static void runTests() {
     testUserDataFlagIsMadeAbsoluteAndAppliedWithoutClearing();
     testARunAPersonPlaysSwitchesTheDecodeCacheOnAndACapturedOrReproducedOneDoesNot();
     testOnlyARunAPersonWatchesLoadsEnvironmentsInTheBackground();
+    testARunThatTakesAPictureLeavesTheMaterialsAlone();
     testLogLevelFlagAndEnvironmentSetTheThreshold();
     testFailOnEnsureIsOffUnlessAsked();
 }

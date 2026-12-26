@@ -36,11 +36,9 @@ THE PICTURE IS A GAME'S. The engine is run as a packaged game: the tool copies t
 (and the shared libraries beside it, the script plugin among them) into a directory of its
 own with a game.manifest, and runs the copy from the repository root, where the assets
 are. A capture is then the scene's own picture at the window's size: 640x360 is 640x360.
-It used to be the editor's viewport panel, which is a different picture: its size followed
+It used to be the editor's viewport panel, which is a different picture: its size follows
 the editor's layout (and imgui.ini, which the editor reads from the working directory),
-and it had the editor's grid drawn through the scene and a cream drawable over one of its
-objects, none of which a game's picture has (measured on lavapipe: the same scene as a
-game shows opaque objects and every shadow). Every run must say it started as a game
+and the editor draws its own grid into it. Every run must say it started as a game
 (GAME_LINE below), or the manifest was not read and the picture is the editor's.
 Exit codes: 0 pass, 1 failure, 2 usage, 77 not checked.
 

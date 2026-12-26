@@ -250,6 +250,13 @@ not rely on it without reading `SupersonicApp.cpp` first. `--screenshot` capture
 viewport shows, already tone-mapped and encoded - so a rendering change can be
 looked at rather than only reasoned about.
 
+A `--frames` run that is not a packaged game and takes no picture also checks
+itself half way: it drops a texture and a mesh that are live, makes two materials
+half transparent and one emissive, so that the deferred destroy, the blended pass
+and the bright pass run under validation (the `[SelfCheck]` lines). A run that
+takes a picture (`--screenshot`, `--screenshot-ui`) still drops the two assets and
+leaves every material as the scene has it: the picture is of the scene.
+
 ```bash
 # Every 30th frame of one reproducible run: shot_f30.png ... shot_f420.png,
 # fourteen files, and the last frame still written to shot.png itself.
@@ -709,7 +716,7 @@ tools/check.sh docs           # the documented counts, the badge, the Testing ta
 tools/check.sh asan           # ASan + UBSan + LSan over every suite
 tools/check.sh --help         # all of them: tsan, tidy, options, terrain, mingw, package, all
 tools/check.sh package        # the engine's own project packaged by `SupersonicEngine --package` (S33, tools/verify-package.sh): refusals that write nothing, one JSON line whose file count is the manifest's, licenses/ there, two packages byte for byte equal, the packaged game and the same game in one pack (HU12) with one state hash and one picture, the packaged game run from an empty folder (NOT CHECKED without a display), with controls that must fail
-tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; a subtree switched off (`"Active": false`) drawn byte for byte as the scene without it, and the control with it on differing (`tools/verify-activation.sh`); and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg); and `--no-audio` read by the app (`tools/verify-no-audio.sh`, S10), and the UI font table through the real app (`tools/verify-ui-fonts.sh`, S13: loaded at startup, drawn in the faces, a game that lost its fonts stopped naming them), and the decode cache's windowed path (`tools/verify-prefetch-host.sh`, X4, below), and the app's background loading of environments (`tools/verify-background-environment.sh`, S21, below)
+tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; a subtree switched off (`"Active": false`) drawn byte for byte as the scene without it, and the control with it on differing (`tools/verify-activation.sh`); and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg); and `--no-audio` read by the app (`tools/verify-no-audio.sh`, S10), and the UI font table through the real app (`tools/verify-ui-fonts.sh`, S13: loaded at startup, drawn in the faces, a game that lost its fonts stopped naming them), and the decode cache's windowed path (`tools/verify-prefetch-host.sh`, X4, below), and the app's background loading of environments (`tools/verify-background-environment.sh`, S21, below), and a picture from the editor being of the scene as it is (`tools/verify-capture-scene.sh`, below)
 tools/check.sh corpus         # the 29 corpus lines run by the windowed trace host AND the headless one on one tree, every trace column but vp and asp equal, and every recording replayed across the two modes (the windowed half needs a display)
 tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (MainScene's pin), and a game's view of the engine: tests/subproject
 tools/check.sh headless       # the window-less run held by real processes, NO display needed (one control, (b) of the two-process leg, opens a window where it can: NOT CHECKED without one, a failure under SUPERSONIC_REQUIRE_DISPLAY=1): the four pins and K9 to K12 through SupersonicHeadless, two processes beside one plugin, the exit-code table, the link check (about fifteen seconds with the tree built)
@@ -1037,9 +1044,8 @@ python3 tools/fixtures.py selftest --exe build-check/validation/SupersonicEngine
   itself is identical while `--compact-scene` on either side alone is not (so a diff that compared the base with itself,
   or dropped a per-side argument, is caught).
 - **The picture is a game's, not the editor's viewport.** The viewport panel's size follows the editor's layout and
-  `imgui.ini` (read from the working directory, where this tool runs the engine), so one dragged panel moved every md5; and
-  on lavapipe it draws one lit drawable cream and the rest translucent, with the editor's grid showing through them, which a
-  game's picture of the same scene does not. A capture is therefore the scene at exactly the window's size (the size is
+  `imgui.ini` (read from the working directory, where this tool runs the engine), so one dragged panel moved every md5, and
+  the editor draws its own grid into it. A capture is therefore the scene at exactly the window's size (the size is
   recorded beside each md5), every run must say `[GameRuntime] Running as a packaged game` or the tool refuses it, and the
   `selftest` plants a skewed `imgui.ini` in a scratch project folder and requires the capture to be the same picture.
 - `record --only` adds to an existing baseline only at the same commit, build and validation state (the file carries one
@@ -1110,6 +1116,20 @@ renderer's background path is `test_device`'s, but the one line that connects th
 `--hidden --frames` run loads the HDRI and keeps nothing; a watched run keeps a `.ibl`; the next says it read it `from the cache.`. A watched run has no end of its own, so
 the script stops the engine it started, by its process id, once what it waits for has happened (or 30 s after the HDRI was loaded without it, or after
 `SUPERSONIC_BACKGROUND_WAIT` seconds, 180). Stand-ins that must fail run first. About twenty seconds on lavapipe with the tree built.
+
+#### `frames`' capture leg: a picture from the editor is of the scene
+
+```bash
+tools/verify-capture-scene.sh --exe build-check/release/SupersonicEngine    # `tools/check.sh frames` runs it; NOT CHECKED (77) with nowhere to open a window
+```
+
+The half-way self-check above rewrites materials, and until it left captured runs alone every editor capture of 2 frames or more showed
+them rewritten from the half-way frame on (on `spot_shadow`: one cube cream, two objects translucent with the editor's grid through them);
+it was read for a fault of the viewport's resize or of lavapipe. The rule is `test_launchoptions`'; no suite can construct the app, so the script runs the editor on
+`tests/fixtures/spot_shadow.scene` in a scratch project folder: every frame captured (the frame after the viewport has settled and the last one
+must be the same file, and no material may be rewritten), `--screenshot-ui` alone (no material rewritten), and no picture at all (both
+rewrites must still happen, so the validation runs keep them). Stand-ins that must fail run first. About five seconds on lavapipe with the
+tree built.
 
 ### Checking the determinism claim before a push
 

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A picture taken from the editor shows the scene's own materials    the commit that carries this entry, 26 December 2026
+Level:      Behaviour
+Changed:    A `--frames` run of the engine binary that is not a packaged game checks itself at frame N/2, which included making two of the scene's materials half transparent and one emissive. A run that takes a picture (`--screenshot`, `--screenshot-ui`) no longer touches materials: every such capture of 2 frames or more used to show them rewritten (one object cream, two translucent with the editor's grid through them). A run with no picture does as before.
+Affects:    Anyone who captures a scene with the engine's own binary and no `game.manifest` beside it. A packaged game never did the rewrite.
+To do:      Nothing. A picture recorded from an editor capture with `--frames` has to be taken again.
+Fallout:    editor captures differ from earlier ones of the same scene. No hash, recording or replay moves (materials are not hashed) and no recorded picture in this repository is an editor capture.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game (no game sources here); `tools/verify-capture-scene.sh` (red before, green after), `test_launchoptions`, `tools/verify-frames.sh`.
+
 ### A switch that keeps a ragdoll's limb out of the floor, off (HP8)    the commit that carries this entry, 26 December 2026
 Level:      Compile (only additions)
 Changed:    New `RagdollSettings::keepLimbsOutOfLevel` (registry context), false. A ragdoll's soft swing limit can turn a limb into the floor, where its joint pulls it back after every contact correction, so it can rest several centimetres inside the floor. With the switch on, a bone that is in a static or kinematic collider by more than the solver's slop, on a surface that faces up against gravity (within about 45 degrees: a floor, not a wall), on a joint past its swing cone by more than about a degree, is not pulled back into it by that joint: the other end takes the share. It does not act on walls, the world ground plane, other dynamic bodies, or joints inside their cone.
