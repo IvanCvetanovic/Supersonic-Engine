@@ -2801,6 +2801,34 @@ void testAKillingShotOverABlendDoesNotJump() {
     }
 }
 
+// A character turning on the spot with a limp arm: the anchor the arm hangs from carries the turn as its angular velocity, which the joints' solve reads, and
+// loses it when the character stops.
+void testAnAnchorTurnsWithItsCharacter() {
+    Town town;
+    found(town);
+    const entt::entity character = soldier(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    RagdollActivation arm;
+    arm.from = "arm.L";
+    CHECK(RagdollSystem::Activate(town.registry, character, arm));
+    tickAll(town, 60);
+    const entt::entity chest = bodyOf(town, character, 2);
+    CHECK(chest != entt::null);
+    if (chest == entt::null) return;
+    const auto spin = [&] { return town.registry.get<RigidBodyComponent>(chest).angularVelocity; };
+    const auto told = [](const glm::vec3& v) { return std::to_string(v.x) + " " + std::to_string(v.y) + " " + std::to_string(v.z); };
+
+    constexpr float kRate = 6.0f;  // radians a second
+    float yaw = 0.0f;
+    for (int i = 0; i < 30; ++i) {
+        yaw += kRate * kStep;
+        town.registry.get<TransformComponent>(character).rotation = glm::vec3(0.0f, yaw, 0.0f);
+        tickAll(town, 1);
+    }
+    CHECK_MSG(glm::distance(spin(), glm::vec3(0.0f, kRate, 0.0f)) < 0.05f, "the anchor turns as its character does: " + told(spin()));
+    tickAll(town, 2);
+    CHECK_MSG(glm::length(spin()) < 0.05f, "and stops when it does: " + told(spin()));
+}
+
 void testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll() {
     const fs::path folder = scratch("partial_slot");
     fs::path scene = folder / "partial.scene";
@@ -2833,6 +2861,8 @@ void testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll() {
     };
 
     std::uint64_t atEnd = 0;
+    std::uint64_t midBlend = 0;
+    float savedBlendFor = 0.0f;
     {
         restProcess();
         SimulationHost host(headlessOptions(scene));
@@ -2866,7 +2896,11 @@ void testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll() {
         options.slot.savedAt = 1798000000.0;
         const sg::WriteResult written = sg::Write(folder, "checkpoint", host.Registry(), options);
         CHECK_MSG(written.ok, written.error);
-        host.RunFrames(60);
+        savedBlendFor = host.Registry().get<RagdollStateComponent>(character).blendFor;
+        CHECK(savedBlendFor > 0.1f && savedBlendFor < 0.4f);  // in the middle of the blend
+        host.RunFrames(5);
+        midBlend = host.Hash();
+        host.RunFrames(55);
         atEnd = host.Hash();
         // A Gameplay slot takes no ragdoll along, and keeps the animator of a partial one as the game has it: it was never stopped.
         host.Registry().get<AnimatorComponent>(character).playing = false;
@@ -2901,7 +2935,11 @@ void testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll() {
         const entt::entity character = tagged(host.Registry(), "person");
         CHECK(RagdollSystem::IsPartial(host.Registry(), character));
         CHECK(RagdollSystem::IsRagdoll(host.Registry(), character) && host.Registry().get<RagdollStateComponent>(character).blendSeconds == 0.5f);
-        host.RunFrames(60);
+        // The blend goes on from where it was, and not from its start: what a run at the end would not show.
+        CHECK(RagdollSystem::IsRagdoll(host.Registry(), character) && host.Registry().get<RagdollStateComponent>(character).blendFor == savedBlendFor);
+        host.RunFrames(5);
+        CHECK_EQ(host.Hash(), midBlend);
+        host.RunFrames(55);
         CHECK_EQ(host.Hash(), atEnd);
     }
 
@@ -3021,6 +3059,7 @@ static void runTests() {
     testAPartialRagdollPassesThroughTheBodyItsCharacterHangsIn();
     testACharactersQueriesPassThroughItsPartialRagdoll();
     testAKillingShotOverABlendDoesNotJump();
+    testAnAnchorTurnsWithItsCharacter();
     testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll();
     testADeadCharactersColliderStaysUntilTheGameSwitchesItOff();
 }
