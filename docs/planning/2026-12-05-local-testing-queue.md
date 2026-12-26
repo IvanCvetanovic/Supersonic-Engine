@@ -1465,6 +1465,12 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HU16: is a replay with other data a failure? | As built: Yes: it diverges at the first tick after the changed file is read, and exits 1. Other way: warn and go on to the checkpoints. | [HU16](2026-11-27-plan/cards/HU16.md) |
 | HU16: what does an unknown field or a wrong-typed value do? | As built: A warning, and the field takes its default; an unknown top-level member of the file is an error. Other way: refuse the file. | [HU16](2026-11-27-plan/cards/HU16.md) |
 | HU16: arrays, nested records and row tables? | As built: None: a list is several files, or several `AssetLink` fields. Other way: add an array field kind (additive). | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU13: is anything unloaded without being asked? | As built: No: only a game's `Trim` or scene budget, or the editor's button. Other way: an automatic trim as usage nears the driver's budget. | [HU13](2026-11-27-plan/cards/HU13.md) |
+| HU13: one budget per kind of asset? | As built: Two pools, GPU (textures, meshes, HUD pictures) and audio. Other way: a budget each (additive fields). | [HU13](2026-11-27-plan/cards/HU13.md) |
+| HU13: can a game pin an asset it will need again? | As built: No call; a component that names it keeps it. Other way: a pin by path. | [HU13](2026-11-27-plan/cards/HU13.md) |
+| HU13: are HUD pictures unloaded? | As built: No, reported only: a HUD holds their handles. Other way: unload the unreferenced ones named by path. | [HU13](2026-11-27-plan/cards/HU13.md) |
+| HU13: is `VK_EXT_memory_budget` on for every run? | As built: Yes, where offered; it changes no picture. Other way: only when asked, which device creation would have to know early. | [HU13](2026-11-27-plan/cards/HU13.md) |
+| HU13: should a reload after a trim be read in a job? | As built: On the main thread at first use, unless `Prepare` decoded it ahead. Other way: route restores through the prefetch jobs. | [HU13](2026-11-27-plan/cards/HU13.md) |
 | HU16: where are data types declared? | As built: In code (`RegisterDataType`), with no schema files; an editor edits only the types its own process registered. Other way: schema files the editor reads. | [HU16](2026-11-27-plan/cards/HU16.md) |
 | HU16: is data part of the state hash? | As built: No: it is read-only and the recording names each file it read with a content hash. Other way: fold it into the state hash, which moves hashes of games that use data. | [HU16](2026-11-27-plan/cards/HU16.md) |
 | HU16: which data assets does a package hold? | As built: Every `.dataasset` under `assets/`, whatever trees the preset lists, unless an exclude matches. Other way: only the listed trees. | [HU16](2026-11-27-plan/cards/HU16.md) |
@@ -4101,3 +4107,14 @@ Card: [HU16.md](2026-11-27-plan/cards/HU16.md). The engine's own editor register
 | [ ] | a laptop, then the other | agent | BK.HU16.02: when a game (or a host) reads a data asset in a tick: record 600 ticks on one machine with `--record` and replay them on the other | Every tick reproduced, the `data` line's hash the same on both; a changed value on one side diverges and names the file |
 | [ ] | one laptop | person | BK.HU16.03: in such an editor: double click a `.dataasset` in the content browser, drag a number, type a text, undo, redo, save; edit the file outside the editor once with no unsaved edits and once with some | A drag is one undo step; the save is the file; the outside edit is taken when the window is clean and kept off with a notice when it is not; the running game sees the new values |
 | [ ] | one laptop | person | BK.HU16.04: drag a `.dataasset` from the content browser onto an `AssetLink` field in the Inspector, save the scene, move the file, open the scene again | The field shows the file and finds it after the move |
+
+#### HU13, resource lifetime (branch `cloud/bk-universal`)
+
+Card: [HU13.md](2026-11-27-plan/cards/HU13.md). Neither game asks for a trim yet, so the eyes rows use the editor's button and the report flag.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HU13.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_resourceledger`, `test_launchoptions`, and with a GPU `test_device` | No warning; 0 failures; `test_resourceledger` 161 checks, `test_device` at least its floor of 367 |
+| [ ] | both | agent | BK.HU13.02: with the validation layers on, run `SupersonicEngine --hidden --frames 300 --fixed-step --scene assets/scenes/MainScene.scene --report-resources` and `ctest -L device` | No validation message; the `[Resources]` blocks show the same counts on both; each heap line says "(the driver's figures)" or "(estimated)". Record the device-local budget of each (integrated shares system memory, discrete does not) |
+| [ ] | both | person | BK.HU13.03: in the editor with `MainScene`, open RESOURCES in the statistics panel, delete the textured entities (and the audio source), press "Unload unused", then undo the deletions | After the deletions the unused counts rise; at the press the resident counts fall, and the heap figure after a few frames; the undone entities look and sound as they did; no validation message |
+| [ ] | a laptop, then a phone when a game opts in | person | BK.HU13.04: a game (or a host) sets `SetSceneLoadBudget` and goes through several levels and back | No missing picture, mesh or sound on return; record the longest frame at a level change (a reload after a trim is read on the main thread) |

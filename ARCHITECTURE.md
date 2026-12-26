@@ -5954,6 +5954,23 @@ A game keeps its tables of numbers (a unit's health, a weapon's damage) in files
 | Held by | `test_dataasset`; `test_componentfields` and `test_undo` for the field; `test_packaging` for the package |
 | Not built | Arrays and nested tables, references checked against a type, a "New data asset" button, the script ABI, script-defined components (HU1), a type registry the engine's own editor knows |
 
+### 8x. Unloading unused assets and the memory figures (HU13)
+
+A game that moves through many levels can let go of what no level names any more, and read what is resident and in what memory. Nothing is unloaded unless asked. GPU and cache state only: nothing here is a component, saved, hashed or read by the simulation.
+
+| | |
+|---|---|
+| What a game calls | `ResourceControl*` in the registry context (`core/ResourceControl.hpp`; none in a headless run): `Trim(budget)` once, `SetSceneLoadBudget` at every change of the loaded world, `RequestReport`, `LastReport`, `LastTrim`. A `ResourceBudget` is two pools, `gpuBytes` (textures, meshes, HUD pictures) and `audioBytes` (whole clips), unlimited by default |
+| When it runs | The app's safe point: after `SyncResources` and pose evaluation, before the frame is recorded, so the census is of a resolved world. A changed world is `AssetRefs::SweepSignal` (load, additive load or unload, Stop, undo) |
+| The ledger | `core/ResourceLedger.hpp`: each `ResourceSource` (texture, mesh and UI image registries, the audio engine) reports its entries. The plan takes, oldest use first, only an entry that is evictable and that nothing names, and never a texture a resident mesh's surfaces hold, until its pool is within budget |
+| Who names what | `core/ResourceCensus.hpp`: every asset path `AssetRefs` finds (cues and derived paths too), the ids on renderables, levels of detail, emitters, beams and decal looks, in the loaded world, the effects world and the screen overlay. An inactive entity holds what it names |
+| Evictable | A texture or model read from a file, and a whole clip read from a file that no voice reads. Never built-ins, the cube, primitives, a game's own uploads (`UploadRGBA`, `Upload`, `AddClip`), a slot `ReplaceRGBA` or `Replace` wrote, or a HUD picture (reported only) |
+| Ids stay good | An evicted texture or mesh keeps its id (a texture its size, a mesh its bounds and material) and is read back on its next use: `Acquire`, `Prewarm`, a material set naming it, or `SyncResources` for one a renderable holds. No registry generation moves; the shadow cache also mixes the eviction count. An evicted clip keeps its length in `AudioClipInfo` and is read whole again on its next play, never streamed |
+| Memory | `VulkanDevice::MemoryHeaps()` (`vmaGetHeapBudgets`); `VK_EXT_memory_budget` is enabled where offered on a 1.1+ device and instance, and the figures say whether they are the driver's or an estimate |
+| Seen | `--report-resources` (a `[Resources]` block at each change of world, after a trim and at the end of a `--frames` run); the editor's statistics panel, RESOURCES, with "Unload unused" |
+| Held by | `test_resourceledger` (planner, census, audio, control); `test_device` (bytes freed as VMA counts them, ids and pixels back, the figures); `test_launchoptions` |
+| Not built | Environments and probes, surface shaders, font atlases, animation-library models, the prefetch cache and prefab templates are not in the ledger; no script ABI call, no pin call, no automatic trim; a reload after a trim is read on the main thread unless a prefetch had decoded it |
+
 ### 9. Game runtime and packaging
 
 #### The manifest
