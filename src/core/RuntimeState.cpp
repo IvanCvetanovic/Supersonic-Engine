@@ -30,6 +30,7 @@
 #include "core/PhysicsSettings.hpp"
 #include "core/CameraFeel.hpp"
 #include "core/PlayerAim.hpp"
+#include "core/ViewSway.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RagdollSystem.hpp"
 #include "core/NavAgentSystem.hpp"
@@ -529,6 +530,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(PlayerAimComponent, "PlayerAim", Carry::Scene, ""),
         SS_STORAGE(RecoilComponent, "Recoil", Carry::Scene, ""),
         SS_STORAGE(CameraFeelComponent, "CameraFeel", Carry::Scene, ""),
+        SS_STORAGE(ViewSwayComponent, "ViewSway", Carry::Scene, ""),
         SS_STORAGE(HitboxSetComponent, "HitboxSet", Carry::Scene, ""),
         SS_STORAGE(SpriteAnimationComponent, "SpriteAnimation", Carry::Scene, ""),
         SS_STORAGE(SpriteEventsComponent, "SpriteEvents", Carry::Scene, ""),

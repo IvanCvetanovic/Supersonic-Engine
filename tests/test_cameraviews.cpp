@@ -9,7 +9,9 @@
 #include "core/Components.hpp"
 #include "core/EcsUtils.hpp"
 #include "core/EntityIds.hpp"
+#include "core/PlayerAim.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/ViewSway.hpp"
 #include "editor/CameraListPanel.hpp"
 #include "editor/EditHistory.hpp"
 #include "editor/InspectorPanel.hpp"
@@ -17,6 +19,7 @@
 #include "imgui_internal.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -539,6 +542,119 @@ void testTheInspectorEditsAViewsCameraAndARenderablesLayers() {
         CHECK(inspector.click("1", "Render Layers##renderable"));
         CHECK_EQ(registry.get<RenderableComponent>(thing).renderLayers, 3u);
     }
+    // HP10: the sway's section on the overlay camera, and the recoil pattern's rows.
+    registry.emplace<ViewSwayComponent>(view);
+    registry.emplace<PlayerAimComponent>(thing);
+    registry.emplace<RecoilComponent>(thing);
+    {
+        InspectorFrames inspector(registry, view);
+        CHECK_MSG(inspector.click("Look Lag##sway"), "the view sway section has its look lag");
+    }
+    {
+        InspectorFrames inspector(registry, thing);
+        CHECK_MSG(inspector.click("Add Shot##recoil"), "the recoil section adds a shot to the pattern");
+        CHECK_EQ(registry.get<RecoilComponent>(thing).pattern.size(), size_t{1});
+    }
+}
+
+// ---- view-model sway (HP10) --------------------------------------------------------------------------------------------------------
+
+glm::vec3 heading(float yaw, float pitch = 0.0f) { return glm::vec3(std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)); }
+
+// The main view turned `yaw` right of -Z, `pitch` up, at `position`.
+CameraComponent viewAt(float yaw, float pitch = 0.0f, const glm::vec3& position = glm::vec3(0.0f)) {
+    CameraComponent view;
+    view.position = position;
+    view.front = heading(yaw, pitch);
+    view.right = glm::normalize(glm::cross(view.front, glm::vec3(0.0f, 1.0f, 0.0f)));
+    view.up = glm::normalize(glm::cross(view.right, view.front));
+    return view;
+}
+
+void testAViewModelSwaysBehindTheViewAndCatchesUp() {
+    entt::registry registry;
+    const entt::entity main = camera(registry, "Main", true);
+    const entt::entity hands = camera(registry, "Hands", false, CameraClearMode::DepthOnly);
+    const entt::entity other = camera(registry, "Other", false, CameraClearMode::DepthOnly);
+    cameraOf(registry, other).priority = 1;   // drawn after the hands, and with no sway
+    auto& sway = registry.emplace<ViewSwayComponent>(hands);
+    sway.maxAngle = 0.1f;
+
+    std::vector<CameraComponent> views;
+    const auto frame = [&](const CameraComponent& presented, float step = 1.0f / 60.0f) {
+        views = CameraViews::ComposeOverlays(registry, main, presented);
+        ViewSway::PresentOverlays(registry, main, presented, step, views);
+        CHECK_EQ(views.size(), size_t{2});
+    };
+    const auto untouched = [&](const CameraComponent& view, const CameraComponent& presented) {
+        return view.front == presented.front && view.right == presented.right && view.up == presented.up && view.position == presented.position;
+    };
+
+    // The first frame knows no earlier view: nothing moves.
+    frame(viewAt(0.0f));
+    CHECK(views.size() == 2 && untouched(views[0], viewAt(0.0f)) && untouched(views[1], viewAt(0.0f)));
+
+    // Turning right, the hands' view is turned further right than the main one (so they trail on screen), by less than the turn.
+    frame(viewAt(0.06f));
+    const CameraComponent turned = viewAt(0.06f);
+    float past = glm::dot(views[0].front, turned.right);
+    CHECK_MSG(past > 0.005f && past < std::sin(0.06f), std::to_string(past));
+    CHECK(test::nearly(glm::length(views[0].front), 1.0f, 1e-5f) && test::nearly(glm::dot(views[0].front, views[0].right), 0.0f, 1e-5f));
+    CHECK(untouched(views[1], turned));   // the other overlay has no sway
+    CHECK(views[0].position == turned.position);
+
+    // Still, it catches up and is at last the main view bit for bit.
+    for (int i = 0; i < 40; ++i) frame(viewAt(0.06f));
+    CHECK(glm::dot(views[0].front, turned.right) < past * 0.1f);
+    for (int i = 0; i < 200; ++i) frame(viewAt(0.06f));
+    CHECK(untouched(views[0], turned));
+
+    // Looking up, it lags the same way; the limit holds however fast the turn.
+    frame(viewAt(0.06f, 0.05f));
+    CHECK(glm::dot(views[0].front, viewAt(0.06f, 0.05f).up) > 0.005f);
+    frame(viewAt(1.3f, 0.05f));
+    CHECK_MSG(std::fabs(sway.angle.x) <= sway.maxAngle + 1e-6f && sway.angle.x > 0.05f, std::to_string(sway.angle.x));
+
+    // No time: nothing moves (a pause), and the next frame carries on from the view it saw.
+    const glm::vec2 held = sway.angle;
+    frame(viewAt(1.3f, 0.05f), 0.0f);
+    CHECK(sway.angle == held);
+
+    // A cut (a turn past a right angle, a jump of metres) starts again at nothing.
+    frame(viewAt(-1.8f, 0.05f));
+    CHECK(sway.angle == glm::vec2(0.0f) && untouched(views[0], viewAt(-1.8f, 0.05f)));
+    frame(viewAt(-1.8f, 0.05f, {10.0f, 0.0f, 0.0f}));
+    CHECK(sway.offset == glm::vec3(0.0f));
+
+    // Stepping right, the hands' view goes on further right (they trail left), no further than the limit.
+    const CameraComponent stepped = viewAt(-1.8f, 0.05f, glm::vec3(10.0f, 0.0f, 0.0f) + viewAt(-1.8f, 0.05f).right * 0.05f);
+    frame(stepped);
+    const float along = glm::dot(views[0].position - stepped.position, stepped.right);
+    CHECK_MSG(along > 0.005f && along <= sway.maxOffset + 1e-6f, std::to_string(along));
+    frame(viewAt(-1.8f, 0.05f, glm::vec3(10.0f, 0.0f, 0.0f) + viewAt(-1.8f, 0.05f).right * 1.5f));
+    CHECK(glm::dot(views[0].position, stepped.right) - glm::dot(viewAt(-1.8f, 0.05f, glm::vec3(10.0f, 0.0f, 0.0f) + viewAt(-1.8f, 0.05f).right * 1.5f).position, stepped.right) <=
+          sway.maxOffset + 1e-5f);
+
+    // Written to a scene without its running state, and not at all without the component.
+    entt::registry scene;
+    const entt::entity eye = camera(scene, "Hands", false, CameraClearMode::DepthOnly);
+    CHECK(SceneSerializer::SerializeToString(scene).find("ViewSway") == std::string::npos);
+    auto& authored = scene.emplace<ViewSwayComponent>(eye);
+    authored.lookLag = 0.25f;
+    authored.moveLag = 0.75f;
+    authored.maxAngle = 0.2f;
+    authored.maxOffset = 0.1f;
+    authored.recovery = 5.0f;
+    authored.angle = {0.1f, 0.1f};
+    entt::registry back;
+    CHECK(SceneSerializer::DeserializeFromString(back, SceneSerializer::SerializeToString(scene)).ok);
+    size_t read = 0;
+    for (auto [entity, s] : back.view<ViewSwayComponent>().each()) {
+        ++read;
+        CHECK(s.lookLag == 0.25f && s.moveLag == 0.75f && s.maxAngle == 0.2f && s.maxOffset == 0.1f && s.recovery == 5.0f);
+        CHECK(s.angle == glm::vec2(0.0f) && !s.seen);
+    }
+    CHECK_EQ(read, size_t{1});
 }
 
 void runTests() {
@@ -557,6 +673,7 @@ void runTests() {
     testTheListSaysWhatEachCameraDoes();
     testAClickInTheListSelectsTheCamera();
     testTheInspectorEditsAViewsCameraAndARenderablesLayers();
+    testAViewModelSwaysBehindTheViewAndCatchesUp();
 }
 
 } // namespace

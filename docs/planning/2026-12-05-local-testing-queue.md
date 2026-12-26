@@ -1293,7 +1293,8 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS4: hierarchical pathfinding and a navmesh | Both stay out, as the row says, and the 1,048,576-cell cap stays. Other way: a row of their own when a game needs bigger maps. | [HS4](2026-11-27-plan/cards/HS4.md) |
 | HP10: where the aim lives | As built: on the camera's own entity, beside its `CameraComponent`. Other way: an `EntityRef` to a separate aim entity (a body that turns), null meaning this one. | HP10 card |
 | HP10: does recoil recovery take back the player's compensation? | As built: no; the offset springs back apart from the aim, so pulling down against a kick is kept. Other way: recovery moves the aim itself, as some shooters do. | HP10 card |
-| HP10: a recoil pattern table in the component? | As built: no; a spring, and a game's own table indexed by `RecoilComponent::shots`. Other way: an authored list of kicks on the component. | HP10 card |
+| HP10: a recoil pattern table in the component? | Built later: an authored list of kicks on the component (`pattern`), fired by `PlayerAimSystem::Fire`, the last entry repeating; `Kick` and a game's own table still work. Other way: the pattern loops instead of repeating its last entry. | HP10 card |
+| HP10: where the view model's sway goes | As built: on the overlay camera's composed view (`ViewSwayComponent`), so it needs no entity to move; it follows the drawn main view, shake and bob included. Other way: offset the weapon's own transform, or follow the view without the feel. | HP10 card, BK.HP10.05 |
 | HP10: turn the fly camera off on an aimed camera? | As built: no; the authored flag is left alone and the inspector warns. Other way: `Attach` switches `flyControlsEnabled` off. | HP10 card |
 | HP10: the look between ticks at high frame rates | As built: nothing new; `InterpolatedCameraComponent` when a game wants it (one tick of latency). Other way: a view prediction from the pending mouse movement each frame. | HP10 card, BK.HP10.04 |
 | HP10: the defaults | As built: 0.12 degrees a pixel, 180 degrees a second on a stick, pitch 89 degrees; recoil recovery 12, reset 15 ticks; shake 0.05 rad at 18, decay 1.5; bob 0.05 by 0.03 over 1.6 units. Rotation only (no roll, no positional shake). Other way: other numbers, before a game saves a scene that leaves them out. | HP10 card, BK.HP10.03 |
@@ -3956,10 +3957,11 @@ Card: [HP10.md](2026-11-27-plan/cards/HP10.md). No sample game calls the aim yet
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HP10.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_playeraim`, `test_checkpoint`, `test_assetwatcher`, `test_camera2d`, `test_replay` | No warning, 0 failures; `test_playeraim` 1,604 checks. A golden row (forward, spread, spring) that differs on MSVC is a finding about floating point, never a value to move |
+| [ ] | PC | agent | BK.HP10.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_playeraim`, `test_checkpoint`, `test_assetwatcher`, `test_camera2d`, `test_replay` | No warning, 0 failures; `test_playeraim` 1,627 checks. A golden row (forward, spread, spring) that differs on MSVC is a finding about floating point, never a value to move |
 | [ ] | one laptop | person | BK.HP10.02: the editor: on a camera add Player Aim, Recoil and Camera Feel from Add Component; turn Fly Controls on and off; save, reopen, undo | The view does not jump when Player Aim is added; the section warns while Fly Controls are on; the three sections keep their values through save and reopen |
 | [ ] | one laptop with a gamepad | person | BK.HP10.03: a game layer that calls `PlayerAimSystem::Update`, `Kick` on fire and `CameraFeelSystem` (as `test_playeraim`'s shooter): look with the mouse and a stick, fire, walk | Mouse and stick turn the expected way (up is up, `invertPitch` flips it); the recoil rises and settles; the shake, the field of view kick and the bob read well at the defaults, or give the numbers that do |
 | [ ] | one laptop at 120 Hz or more | person | BK.HP10.04: the same at a 60 Hz tick, the camera with and without an `InterpolatedCameraComponent` | Without it the look steps at 60 Hz, with it one tick of latency: say which is acceptable (owner decision in Section 5) |
+| [ ] | one laptop | person | BK.HP10.05: in a copy of `tests/smoke/viewmodel.scene`, add View Sway to the View Model Camera and Player Aim to the World Camera, run it with a game layer that calls `PlayerAimSystem::Update`; turn and stop, strafe, pause | The held item trails the turn and the step and settles without a jitter or a jump at rest; a pause holds it; say the numbers that read well |
 
 #### HP11, the triangle-mesh collider (branch `cloud/bk-shoot2`)
 
@@ -4247,7 +4249,7 @@ Card: [HP2.md](2026-11-27-plan/cards/HP2.md). `tests/smoke/viewmodel.scene` has 
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HP2.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_cameraviews`, `test_gpupass` (with `SUPERSONIC_REQUIRE_DEVICE=1`), `test_speed`, `test_activation`, `test_assetwatcher` | No warning, 0 failures; `test_cameraviews` 146 checks (floor 140) |
+| [ ] | PC | agent | BK.HP2.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_cameraviews`, `test_gpupass` (with `SUPERSONIC_REQUIRE_DEVICE=1`), `test_speed`, `test_activation`, `test_assetwatcher` | No warning, 0 failures; `test_cameraviews` 417 checks (floor 140) |
 | [ ] | each laptop, each GPU | agent | BK.HP2.02: a validation tree: `test_device` and `test_gpupass` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1`, then again with `VK_LAYER_VALIDATE_SYNC=1` | 0 failures and 0 validation errors: the overlay's depth clear, its own uniform, cluster and light buffers, and its set on a real driver |
 | [ ] | each laptop, each GPU | agent | BK.HP2.03: `tools/fixtures.py diff --base <engine at 0ff77a8> --new <engine at the tip>` | Every entry identical: with no second camera and default masks no picture moves |
 | [ ] | one laptop | person | BK.HP2.04: the editor on `tests/smoke/viewmodel.scene`, Play | The green item is drawn over the red wall; with the second camera's Clear Mode set to None the wall hides it |

@@ -1602,6 +1602,10 @@ the kick widens the field of view, the bob moves the position along the camera's
 the shake. None of it is in a hash, a recording or a checkpoint, which is what lets a run recorded with the shake on replay with it off (`test_playeraim`). The camera is interpolated between ticks only
 where a game gives it an `InterpolatedCameraComponent`, at one tick of latency; there is no frame-rate view prediction from the pending mouse movement.
 
+**A recoil pattern.** `RecoilComponent::pattern` is an authored list of kicks (right, up, radians). `PlayerAimSystem::Fire` kicks by entry `shots`, the last one past the end, so the pattern starts over after `resetTicks` quiet ticks; a game scales it (`Fire(registry, entity, scale)`, aiming down sights say) or keeps its own rule with `Kick`. The entry is read on the tick from data, so nothing new is in the hash.
+
+**The view model's sway** (`core/ViewSway.hpp`). The held weapon is drawn by an overlay camera from the main camera's pose (HP2, section 5b). A `ViewSwayComponent` on that overlay camera turns and moves its composed view a share of each turn and step the presented main view made (`lookLag`, `moveLag`), held within `maxAngle` and `maxOffset` and sprung back at `recovery`, so the weapon trails on screen and catches up. `SupersonicApp::Run` calls `ViewSway::PresentOverlays` once a frame after `ComposeOverlays`, over the frame's world time (a pause holds it). A turn of more than `kCutAngle` or a step of more than `kCutDistance` in one frame is a cut and starts it again. It follows what is drawn, so the feel's shake and bob move the weapon too. No entity moves and nothing reads it: it is in no hash, save or recording, and a view at rest is the composed view bit for bit.
+
 ### 5e. The 3D camera rig (HU18)
 
 `core/CameraRig3D.hpp` holds `CameraRig3DComponent`, a virtual camera on any entity, and the pure maths; `core/CameraRig3DSystem.hpp` steps it on the tick, in the `commands` step after S16's `CameraFollowSystem`,

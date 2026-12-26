@@ -5,6 +5,7 @@
 #include "core/JsonWriter.hpp"
 #include "core/CameraFeel.hpp"
 #include "core/PlayerAim.hpp"
+#include "core/ViewSway.hpp"
 #include "core/FiniteNumbers.hpp"
 #include "core/JsonInts.hpp"
 #include <vector>
@@ -1637,7 +1638,27 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
     if (const auto* recoil = registry.try_get<RecoilComponent>(entity)) {
         out << indent << "\"Recoil\": {\n";
         out << indent << "  \"Recovery\": " << jsonSafe(recoil->recovery, "Recoil Recovery") << ",\n";
-        out << indent << "  \"ResetTicks\": " << recoil->resetTicks << "\n";
+        out << indent << "  \"ResetTicks\": " << recoil->resetTicks;
+        if (!recoil->pattern.empty()) {
+            out << ",\n" << indent << "  \"Pattern\": [";
+            for (std::size_t i = 0; i < recoil->pattern.size(); ++i) {
+                if (i != 0) out << ", ";
+                out << "[" << jsonSafe(recoil->pattern[i].x, "Recoil Pattern") << ", " << jsonSafe(recoil->pattern[i].y, "Recoil Pattern") << "]";
+            }
+            out << "]";
+        }
+        out << "\n";
+        out << indent << "},\n";
+    }
+
+    // View-model sway (HP10): authored limits only; the lag it is in is presentation and is written nowhere.
+    if (const auto* sway = registry.try_get<ViewSwayComponent>(entity)) {
+        out << indent << "\"ViewSway\": {\n";
+        out << indent << "  \"LookLag\": " << jsonSafe(sway->lookLag, "ViewSway LookLag") << ",\n";
+        out << indent << "  \"MoveLag\": " << jsonSafe(sway->moveLag, "ViewSway MoveLag") << ",\n";
+        out << indent << "  \"MaxAngle\": " << jsonSafe(sway->maxAngle, "ViewSway MaxAngle") << ",\n";
+        out << indent << "  \"MaxOffset\": " << jsonSafe(sway->maxOffset, "ViewSway MaxOffset") << ",\n";
+        out << indent << "  \"Recovery\": " << jsonSafe(sway->recovery, "ViewSway Recovery") << "\n";
         out << indent << "},\n";
     }
 
@@ -3081,6 +3102,18 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         const RecoilComponent fresh{};
         recoil.recovery = r["Recovery"].AsFloat(fresh.recovery);
         recoil.resetTicks = asCount(r["ResetTicks"].AsNumber(static_cast<double>(fresh.resetTicks)));
+        for (const Json::Value& kick : r["Pattern"].AsArray()) recoil.pattern.push_back(readVec2(kick, glm::vec2(0.0f)));
+    }
+
+    if (node.Has("ViewSway")) {
+        const auto& v = node["ViewSway"];
+        auto& sway = registry.emplace_or_replace<ViewSwayComponent>(entity);
+        const ViewSwayComponent fresh{};
+        sway.lookLag = v["LookLag"].AsFloat(fresh.lookLag);
+        sway.moveLag = v["MoveLag"].AsFloat(fresh.moveLag);
+        sway.maxAngle = v["MaxAngle"].AsFloat(fresh.maxAngle);
+        sway.maxOffset = v["MaxOffset"].AsFloat(fresh.maxOffset);
+        sway.recovery = v["Recovery"].AsFloat(fresh.recovery);
     }
 
     if (node.Has("CameraFeel")) {

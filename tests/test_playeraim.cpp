@@ -695,6 +695,54 @@ static void testAKickIsAnOffsetThatSpringsBack() {
     CHECK(!PlayerAimSystem::Direction(w.registry, entt::null, untouched) && untouched == glm::vec3(1.0f, 2.0f, 3.0f));
 }
 
+static void testAnAuthoredPatternKicksShotByShot() {
+    AimWorld w;
+    CHECK(!PlayerAimSystem::Fire(w.registry, w.eye));   // no RecoilComponent
+    auto& recoil = w.registry.emplace<RecoilComponent>(w.eye);
+    recoil.recovery = 0.0f;   // the offset stays, so the sums are exact
+    recoil.resetTicks = 3;
+    CHECK(!PlayerAimSystem::Fire(w.registry, w.eye));   // no pattern
+    CHECK(recoil.shots == 0u && recoil.pitch == 0.0f);
+    recoil.pattern = {{0.0f, 0.01f}, {-0.02f, 0.03f}, {0.04f, 0.005f}};   // right, up
+    const auto at = [&](float yaw, float pitch, uint32_t shots) {
+        CHECK_MSG(std::fabs(recoil.yaw - yaw) < 1e-6f && std::fabs(recoil.pitch - pitch) < 1e-6f && recoil.shots == shots,
+                  std::to_string(recoil.yaw) + " " + std::to_string(recoil.pitch) + " " + std::to_string(recoil.shots));
+    };
+    CHECK(PlayerAimSystem::Fire(w.registry, w.eye));
+    at(0.0f, 0.01f, 1u);
+    CHECK(PlayerAimSystem::Fire(w.registry, w.eye));
+    at(-0.02f, 0.04f, 2u);
+    CHECK(PlayerAimSystem::Fire(w.registry, w.eye));
+    at(0.02f, 0.045f, 3u);
+    CHECK(PlayerAimSystem::Fire(w.registry, w.eye));   // past the end, the last again
+    at(0.06f, 0.05f, 4u);
+    glm::vec3 direction(0.0f);
+    CHECK(PlayerAimSystem::Direction(w.registry, w.eye, direction) && sameBits(direction, PlayerAim::Forward(w.aim().yaw + recoil.yaw, w.aim().pitch + recoil.pitch)));
+    for (int tick = 0; tick < 3; ++tick) step(w.registry, glm::vec2(0.0f));
+    CHECK(recoil.shots == 0u);                          // quiet long enough: the pattern starts over
+    CHECK(PlayerAimSystem::Fire(w.registry, w.eye));
+    at(0.06f, 0.06f, 1u);
+    CHECK(PlayerAimSystem::Fire(w.registry, w.eye, 0.5f));   // half of the second
+    at(0.05f, 0.075f, 2u);
+    CHECK(!PlayerAimSystem::Fire(w.registry, w.eye, std::numeric_limits<float>::quiet_NaN()));
+    at(0.05f, 0.075f, 2u);
+
+    // The pattern is scene data, and absent without one.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity eye = makeEye(registry);
+    registry.emplace<PlayerAimComponent>(eye);
+    registry.emplace<RecoilComponent>(eye);
+    CHECK(SceneSerializer::SerializeSnapshot(registry).find("Pattern") == std::string::npos);
+    registry.get<RecoilComponent>(eye).pattern = recoil.pattern;
+    entt::registry back;
+    EntityIds::Attach(back);
+    CHECK(SceneSerializer::DeserializeFromString(back, SceneSerializer::SerializeSnapshot(registry)).ok);
+    const entt::entity again = byTag(back, "Eye");
+    CHECK(again != entt::null && back.all_of<RecoilComponent>(again));
+    if (again != entt::null && back.all_of<RecoilComponent>(again)) CHECK(back.get<RecoilComponent>(again).pattern == recoil.pattern);
+}
+
 static void testTheSpreadComesFromTheSimulationStream() {
     const float half = 0.1f;
     AimWorld a;
@@ -1223,6 +1271,7 @@ static void runTests() {
     testATickTakesTheFramesMovementOnce();
     testWhatDoesNotTurn();
     testAKickIsAnOffsetThatSpringsBack();
+    testAnAuthoredPatternKicksShotByShot();
     testTheSpreadComesFromTheSimulationStream();
     testAFeelAtRestDrawsTheSameCamera();
     testTheShakeTurnsThePictureAndDiesAway();

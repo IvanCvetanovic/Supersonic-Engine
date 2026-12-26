@@ -31,6 +31,7 @@
 #include "core/Components.hpp"
 #include "core/CameraSystem.hpp"
 #include "core/CameraViews.hpp"
+#include "core/ViewSway.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/AudioReadout.hpp"
 #include "core/AnimationGraph.hpp"
@@ -2438,6 +2439,8 @@ void SupersonicApp::Run() {
         if (renderCameraEntity != entt::null) {
             std::size_t dropped = 0;
             overlays = CameraViews::ComposeOverlays(m_registry, renderCameraEntity, *renderCamera, &dropped);
+            // HP10: a view-model's view trails the main one (core/ViewSway.hpp), over the frame's world time, so a pause holds it.
+            ViewSway::PresentOverlays(m_registry, renderCameraEntity, *renderCamera, TimeControl::Get(m_registry).worldDelta, overlays);
             if (dropped > 0 && !m_overlayCapReported) {
                 m_overlayCapReported = true;
                 SUPERSONIC_LOG_WARN("SupersonicApp") << dropped << " camera(s) over the main one are not drawn: at most "

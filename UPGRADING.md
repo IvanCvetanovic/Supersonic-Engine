@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A view model can sway behind the view, and a recoil can follow an authored pattern (HP10)    the commit that carries this entry, 26 December 2026
+Level:      Compile, Data (both additive)
+Changed:    `ViewSwayComponent` (`core/ViewSway.hpp`) on an overlay camera (HP2) makes that camera's drawn view trail the main view's turns and steps and spring back, within an angle and a distance; the app steps it once a frame while playing (scene key `ViewSway`). `RecoilComponent` has `pattern`, a list of kicks (right, up, radians; scene key `Pattern` inside `Recoil`, written only when there is one), and `PlayerAimSystem::Fire` kicks by the entry of the current shot.
+Affects:    A game that builds a `RecoilComponent` with positional braces past `resetTicks` (none known). Nothing else: an overlay camera without the component is drawn as before, and `Kick` is unchanged.
+To do:      Nothing.
+Fallout:    none expected. The sway is presentation: in no save, hash or recording. The pattern is authored data, not hashed, as the recoil's recovery is not.
+Migrator:   none
+Switch:     none needed: no component and no pattern change nothing
+Verified:   not run against a game
+
 ### A shot can throw a shell casing out of its gun (HP9)    the commit that carries this entry, 26 December 2026
 Level:      Compile, Data (both additive)
 Changed:    `EffectsWorld::Casing` (`core/EffectsWorld.hpp`) plays a prefab in the effects world and flies it: gravity, a tumble, a floor it bounces off and rests on; at most 64 at once. `WeaponEffects::Eject` (`core/WeaponEffects.hpp`) throws one from a gun's port, finding the floor with one ray straight down. `WeaponFeedbackComponent` has `casingPrefab`, `casingOffset` and `casingVelocity` (scene keys written only with a prefab), and a shot with one ejects a casing on its first tick. A sample, `assets/prefabs/weapons/casing.prefab`.

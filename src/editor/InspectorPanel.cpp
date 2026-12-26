@@ -21,6 +21,7 @@
 #include "core/HitboxSystem.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PlayerAim.hpp"
+#include "core/ViewSway.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/NavAgentSystem.hpp"
@@ -2921,6 +2922,22 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             const uint32_t fewest = 0, most = 100000;
             ImGui::DragScalar("Reset Ticks##recoil", ImGuiDataType_U32, &recoil.resetTicks, 1.0f, &fewest, &most, "%u");
             ImGui::TextDisabled("Offset %.2f up, %.2f right (degrees), %u shot(s).", glm::degrees(recoil.pitch), glm::degrees(recoil.yaw), recoil.shots);
+            // The authored pattern a game fires with (PlayerAimSystem::Fire): one row a shot, degrees to the right and up.
+            std::size_t removed = recoil.pattern.size();
+            for (std::size_t i = 0; i < recoil.pattern.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                glm::vec2 degrees = glm::degrees(recoil.pattern[i]);
+                if (ImGui::DragFloat2("##kick", &degrees.x, 0.05f, -45.0f, 45.0f, "%.2f")) recoil.pattern[i] = glm::radians(degrees);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("x")) removed = i;
+                ImGui::SameLine();
+                ImGui::TextDisabled("shot %d", static_cast<int>(i) + 1);
+                ImGui::PopID();
+            }
+            if (removed < recoil.pattern.size()) recoil.pattern.erase(recoil.pattern.begin() + static_cast<std::ptrdiff_t>(removed));
+            if (ImGui::SmallButton("Add Shot##recoil")) recoil.pattern.push_back(recoil.pattern.empty() ? glm::vec2(0.0f, glm::radians(1.0f)) : recoil.pattern.back());
+            ImGui::SameLine();
+            ImGui::TextDisabled("Pattern (right, up): past the last, the last again.");
         }
     }
     if (registry.all_of<CameraFeelComponent>(entity)) {
@@ -2939,6 +2956,22 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat("Bob Stride##feel", &feel.bobStride, 0.05f, 0.01f, 100.0f);
             ImGui::DragFloat("Bob Fade##feel", &feel.bobFade, 0.25f, 0.0f, 100.0f);
             ImGui::TextDisabled("Drawn only: the game aims and simulates without it.");
+        }
+    }
+    if (registry.all_of<ViewSwayComponent>(entity)) {
+        if (removableHeader<ViewSwayComponent>("View Sway", registry, entity)) {
+            auto& sway = registry.get<ViewSwayComponent>(entity);
+            const auto* camera = registry.try_get<CameraComponent>(entity);
+            if (camera == nullptr || camera->clearMode == CameraClearMode::Colour) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Not on an overlay camera: nothing sways.");
+            }
+            ImGui::DragFloat("Look Lag##sway", &sway.lookLag, 0.01f, 0.0f, 2.0f);
+            ImGui::DragFloat("Move Lag##sway", &sway.moveLag, 0.01f, 0.0f, 2.0f);
+            float angle = glm::degrees(sway.maxAngle);
+            if (ImGui::DragFloat("Max Degrees##sway", &angle, 0.1f, 0.0f, 45.0f)) sway.maxAngle = glm::radians(angle);
+            ImGui::DragFloat("Max Offset##sway", &sway.maxOffset, 0.002f, 0.0f, 1.0f, "%.3f");
+            ImGui::DragFloat("Recovery##sway", &sway.recovery, 0.25f, 0.0f, 100.0f);
+            ImGui::TextDisabled("The view model trails the view's turns and steps. Drawn only.");
         }
     }
 
@@ -4329,6 +4362,9 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         if (registry.all_of<PlayerAimComponent>(entity) && !registry.all_of<RecoilComponent>(entity) && ImGui::MenuItem("Recoil")) {
             registry.emplace<RecoilComponent>(entity);
             ImGui::CloseCurrentPopup();
+        }
+        if (registry.all_of<CameraComponent>(entity) && !registry.all_of<ViewSwayComponent>(entity) && ImGui::MenuItem("View Sway")) {
+            registry.emplace<ViewSwayComponent>(entity);
         }
         if (registry.all_of<CameraComponent>(entity) && !registry.all_of<CameraFeelComponent>(entity) && ImGui::MenuItem("Camera Feel")) {
             registry.emplace<CameraFeelComponent>(entity);
