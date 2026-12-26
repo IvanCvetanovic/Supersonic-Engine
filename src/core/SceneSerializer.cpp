@@ -310,6 +310,17 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
         if (rendering.dither) {
             file << ", \"Dither\": true";
         }
+        // The grade (HK6 stage A), all ten numbers or none: an identity grade is not written.
+        if (!(rendering.grade == kRenderDefaults.grade)) {
+            const auto three = [&file](const char* key, const std::array<float, 3>& value) {
+                file << "\"" << key << "\": [" << value[0] << ", " << value[1] << ", " << value[2] << "], ";
+            };
+            file << ", \"Grade\": { ";
+            three("Lift", rendering.grade.lift);
+            three("Gamma", rendering.grade.gamma);
+            three("Gain", rendering.grade.gain);
+            file << "\"Saturation\": " << rendering.grade.saturation << " }";
+        }
         file << " },\n";
     }
 
@@ -636,6 +647,18 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         rendering.grain = node["Grain"].AsFloat(rendering.grain);
         rendering.chromaticAberration = node["ChromaticAberration"].AsFloat(rendering.chromaticAberration);
         rendering.dither = node["Dither"].AsBool(rendering.dither);
+        if (node["Grade"].IsObject()) {
+            // Each key alone: an absent one, or a list that is not three numbers long, is the identity's.
+            const auto& grade = node["Grade"];
+            const auto three = [&grade](const char* key, std::array<float, 3>& value) {
+                if (!grade[key].IsArray() || grade[key].AsArray().size() != 3) return;
+                for (size_t i = 0; i < 3; ++i) value[i] = grade[key].AsArray()[i].AsFloat(value[i]);
+            };
+            three("Lift", rendering.grade.lift);
+            three("Gamma", rendering.grade.gamma);
+            three("Gain", rendering.grade.gain);
+            rendering.grade.saturation = grade["Saturation"].AsFloat(rendering.grade.saturation);
+        }
     }
     registry.ctx().insert_or_assign<RenderSettings>(std::move(rendering));
 }

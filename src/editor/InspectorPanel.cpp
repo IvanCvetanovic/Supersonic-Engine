@@ -466,6 +466,15 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
                         "Grain moves with the frame clock; dithering is never done with RGB565.");
 
     ImGui::Spacing();
+    ImGui::SeparatorText("Grade");
+    ImGui::DragFloat3("Lift", rendering.grade.lift.data(), 0.002f, -0.5f, 0.5f, "%.3f");
+    ImGui::DragFloat3("Gamma", rendering.grade.gamma.data(), 0.005f, 0.2f, 4.0f, "%.2f");
+    ImGui::DragFloat3("Gain", rendering.grade.gain.data(), 0.005f, 0.0f, 4.0f, "%.2f");
+    ImGui::DragFloat("Saturation", &rendering.grade.saturation, 0.005f, 0.0f, 3.0f, "%.2f");
+    if (ImGui::Button("Reset Grade")) rendering.grade = RenderSettings::Grade{};
+    ImGui::TextDisabled("Red, green, blue, after the encoding, in every encoding: lift raises black, gain scales white.");
+
+    ImGui::Spacing();
     ImGui::SeparatorText("Background");
 
     static const char* kBackgrounds[] = { "Sky", "Colour" };

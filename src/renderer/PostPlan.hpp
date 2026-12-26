@@ -38,9 +38,11 @@ struct PostPlan {
 
 // Whether the frame's composite is the finishing one: only when the settings ask for something the plain composite cannot draw. A DisplayEncoded scene's
 // numbers are display values already, so naming an operator or a transfer asks for nothing there; dithering asks for nothing under Rgb565, where it is
-// never done. A strength that is zero, negative or not a number asks for nothing.
+// never done. A strength that is zero, negative or not a number asks for nothing, and so does a grade that is the identity (a number in it that is not
+// finite counts as the identity's). A grade that is not the identity asks for it in every encoding, DisplayEncoded included.
 inline bool NeedsFinishing(const BloomPass::Settings& settings) {
     if (settings.vignette > 0.0f || settings.grain > 0.0f || settings.chromaticAberration > 0.0f) return true;
+    if (BloomPass::IsGraded(settings)) return true;
     if (BloomPass::EffectsValue(settings).w > 0.0f) return true;
     if (settings.encoding == RenderSettings::SceneEncoding::LinearHdr && settings.toneMap != RenderSettings::ToneMap::Reinhard) return true;
     return settings.encoding != RenderSettings::SceneEncoding::DisplayEncoded && settings.transfer != RenderSettings::OutputTransfer::Gamma22;
@@ -79,6 +81,7 @@ inline BloomPass::Settings PostSettingsFor(const RenderSettings* rendering, doub
     applied.grain = rendering->grain;
     applied.chromaticAberration = rendering->chromaticAberration;
     applied.dither = rendering->dither;
+    applied.grade = rendering->grade;
     applied.grainSeed = BloomPass::GrainSeed(realSeconds);
     return applied;
 }

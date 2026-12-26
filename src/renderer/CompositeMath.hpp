@@ -11,8 +11,8 @@
 // Header only, glm only, and no shader named as a file to load, so that a test, and whatever later wants to know what the composite would write, can use it
 // without a device. Nothing in the engine includes it.
 //
-// Of the finishing arithmetic below the composite, the sRGB transfer, vignette, aberration, grain, dither and the tone-map operators are
-// bloom_composite_fx.frag's (CompositeFx); the grade and the colour matrix are no shader's yet.
+// Of the finishing arithmetic below the composite, the sRGB transfer, grade, vignette, aberration, grain, dither and the tone-map operators are
+// bloom_composite_fx.frag's (CompositeFx); the colour matrix is no shader's yet.
 
 #include <algorithm>
 #include <array>
@@ -207,8 +207,11 @@ inline glm::vec3 ToneAgX(glm::vec3 color) {
 
 // bloom_composite_fx.frag, for the pixel (x, y) whose uv is `uv`: the colour it writes, before the UNORM store, for the scene and bloom it sampled (a
 // split sample's channels already chosen: AberrationOffset) and the three push vectors (BloomPass::CompositeValue, EffectsValue, FinishValue).
+// The last three are BloomPass::GradeValue's (the grade: lift and saturation, gamma, gain), identity when not given.
 inline glm::vec3 CompositeFx(const glm::vec3& scene, const glm::vec3& bloom, const glm::vec4& value, const glm::vec4& effects,
-                             const glm::vec4& finish, const glm::vec2& uv, std::uint32_t x, std::uint32_t y) {
+                             const glm::vec4& finish, const glm::vec2& uv, std::uint32_t x, std::uint32_t y,
+                             const glm::vec4& lift = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), const glm::vec4& gamma = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f),
+                             const glm::vec4& gain = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f)) {
     const float exposure = std::max(value.y, 0.0001f);
     glm::vec3 color = (scene + bloom * value.x) * exposure;
 
@@ -227,6 +230,11 @@ inline glm::vec3 CompositeFx(const glm::vec3& scene, const glm::vec3& bloom, con
         color = encode(glm::clamp(color, 0.0f, 1.0f));
     } else {
         color = glm::clamp(scene * exposure, 0.0f, 1.0f);
+    }
+
+    const glm::vec4 identityLift(0.0f, 0.0f, 0.0f, 1.0f);
+    if (lift != identityLift || glm::vec3(gamma) != glm::vec3(1.0f) || glm::vec3(gain) != glm::vec3(1.0f)) {
+        color = ApplyGrade(color, Grade{glm::vec3(lift), glm::vec3(gamma), glm::vec3(gain), lift.w});
     }
 
     color *= Vignette(uv, finish.x, finish.y);

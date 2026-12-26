@@ -1,11 +1,11 @@
 #version 450
 
 // The composite with the finishing a scene may ask for (card S21 B1; RenderSettings): a tone-map operator, the exact sRGB transfer, chromatic
-// aberration, a vignette, film grain and dithering. It runs only when NeedsFinishing (renderer/PostPlan.hpp) says the scene asks for one of them; otherwise
+// aberration, a parametric grade (HK6 stage A), a vignette, film grain and dithering. It runs only when NeedsFinishing (renderer/PostPlan.hpp) says the scene asks for one of them; otherwise
 // bloom_composite.frag runs, which is not edited, so a scene that asks for nothing is drawn exactly as it was.
 //
 // The arithmetic's CPU twin is renderer/CompositeMath.hpp (CompositeFx and what it calls), and tests/test_gpupass.cpp holds the two together. The order is:
-// aberration, plus bloom, exposure, operator (LinearHdr only), transfer (LinearHdr and LinearNoToneMap), vignette, grain, dither, 5/6/5.
+// aberration, plus bloom, exposure, operator (LinearHdr only), transfer (LinearHdr and LinearNoToneMap), grade, vignette, grain, dither, 5/6/5.
 
 layout(location = 0) in vec2 fragUV;
 layout(location = 0) out vec4 outColor;
@@ -18,6 +18,9 @@ layout(push_constant) uniform Params {
     vec4 effects;  // x operator (RenderSettings::ToneMap: 0 Reinhard, 1 Aces, 2 KhronosNeutral, 3 AgX), y transfer (OutputTransfer: 0 the 2.2 power,
                    // 1 sRGB), z aberration in pixels at a corner, w 1 to dither
     vec4 finish;   // x vignette strength, y vignette softness, z grain strength, w the grain's seed (a whole number below 2^24)
+    vec4 lift;     // the grade (BloomPass::GradeValue): xyz lift, w saturation
+    vec4 gamma;    // xyz gamma; w spare
+    vec4 gain;     // xyz gain; w spare
 } params;
 
 // Chromatic aberration: red from one side of the pixel and blue from the other, away from the middle, z pixels apart from green at a corner. The same
@@ -97,6 +100,15 @@ vec3 encoded(vec3 linear) {
     return mix(high, low, lessThanEqual(linear, vec3(0.0031308)));
 }
 
+// The parametric grade of a display value (RenderSettings::Grade, CompositeMath::ApplyGrade): per channel pow(max(gain * (c + lift * (1 - c)), 0),
+// 1 / gamma), then mix(luma, c, saturation) with Rec. 709 luma, held to [0, 1].
+vec3 graded(vec3 color) {
+    vec3 c = max(params.gain.rgb * (color + params.lift.rgb * (vec3(1.0) - color)), vec3(0.0));
+    c = pow(c, vec3(1.0) / max(params.gamma.rgb, vec3(1e-3)));
+    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    return clamp(mix(vec3(luma), c, params.lift.a), vec3(0.0), vec3(1.0));
+}
+
 // Film grain's noise for a pixel: unsigned integer arithmetic only, so every GPU and the CPU twin make the same bits.
 uint grainHash(uint x, uint y, uint seed) {
     uint h = (x * 0x8DA6B343u) ^ (y * 0xD8163841u) ^ (seed * 0xCB1AB31Fu) ^ 0x27D4EB2Fu;
@@ -125,6 +137,11 @@ void main() {
     } else {
         // DisplayEncoded: the scene holds display values, and as in bloom_composite.frag there is no bloom, operator or transfer.
         color = clamp(scene * exposure, 0.0, 1.0);
+    }
+
+    // The grade, only when it is not the identity: pow(c, 1) need not give c back to the last bit on every GPU.
+    if (params.lift != vec4(0.0, 0.0, 0.0, 1.0) || params.gamma.rgb != vec3(1.0) || params.gain.rgb != vec3(1.0)) {
+        color = graded(color);
     }
 
     // The vignette: 1 - strength * smoothstep(1 - softness, 1, r), r being 1 at a corner. A softness below 0.0001 is taken as that, because

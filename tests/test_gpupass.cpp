@@ -108,6 +108,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace Supersonic;
@@ -2285,6 +2286,11 @@ void testTheChainRecordsThePassesOfItsPlan(DeviceFixture& f) {
     CHECK_MSG(passesOf(settings) == finished, "a scene with a vignette records the finishing composite");
     settings.intensity = 0.0f;
     CHECK_MSG(passesOf(settings) == std::vector<PostStage>{PostStage::FinishingSceneOnly}, "and without bloom, the finishing composite alone");
+    settings = {};
+    settings.grade.saturation = 0.5f;
+    CHECK_MSG(passesOf(settings) == finished, "a scene with a grade records the finishing composite");
+    settings.grade = RenderSettings::Grade{};
+    CHECK_MSG(passesOf(settings) == chain, "and an identity grade the plain one");
     // And back, on the same pass: the plan is read at every record and not once.
     CHECK_MSG(passesOf(BloomPass::Settings{}) == chain, "turning the bloom on again records the chain again");
 }
@@ -2308,6 +2314,7 @@ Image8 twinOfFinishing(const KnownPicture& scene, const glm::vec3& bloom, const 
     const glm::vec4 value = BloomPass::CompositeValue(settings);
     const glm::vec4 effects = BloomPass::EffectsValue(settings);
     const glm::vec4 finish = BloomPass::FinishValue(settings);
+    const BloomPass::GradeValues grade = BloomPass::GradeValue(settings);
     const glm::vec2 size(static_cast<float>(scene.width), static_cast<float>(scene.height));
     Image8 out{scene.width, scene.height, 4, std::vector<uint8_t>(static_cast<size_t>(scene.width) * scene.height * 4, 255)};
     for (uint32_t y = 0; y < scene.height; ++y) {
@@ -2318,7 +2325,8 @@ Image8 twinOfFinishing(const KnownPicture& scene, const glm::vec3& bloom, const 
                 const glm::vec2 offset = CompositeMath::AberrationOffset(uv, size, effects.z);
                 sampled = glm::vec3(bilinearAt(scene, uv + offset).r, sampled.g, bilinearAt(scene, uv - offset).b);
             }
-            const glm::vec3 color = CompositeMath::CompositeFx(sampled, bloom, value, effects, finish, uv, x, y);
+            const glm::vec3 color =
+                CompositeMath::CompositeFx(sampled, bloom, value, effects, finish, uv, x, y, grade.lift, grade.gamma, grade.gain);
             for (uint32_t c = 0; c < 3; ++c) out.data[(static_cast<size_t>(y) * scene.width + x) * 4 + c] = CompositeMath::ToUnorm8(color[static_cast<int>(c)]);
         }
     }
@@ -2495,6 +2503,44 @@ void testTheFinishingCompositeWithNothingToAddIsThePlainOne(DeviceFixture& f) {
         }
     }
     same("LinearHdr with bloom", flat, BloomPass::Settings{});
+}
+
+// The parametric grade (HK6 stage A) against its CPU twin, in LinearHdr and DisplayEncoded, within one level: every one of the ten numbers away from the
+// identity, so that an identity grade, which could not tell a shader that grades from one that does not, is not what is held. The control swaps gamma and
+// gain in the twin.
+void testTheGradeAgreesWithItsCpuTwin(DeviceFixture& f) {
+    using Encoding = RenderSettings::SceneEncoding;
+    constexpr uint32_t kSide = 16;
+    KnownPicture radiance(kSide, kSide);
+    KnownPicture levels(kSide, kSide);
+    for (uint32_t i = 0; i < kSide * kSide; ++i) {
+        const float t = static_cast<float>(i) / 255.0f;
+        radiance.Set(i % kSide, i / kSide, halfNearest(t * 2.0f), halfNearest((1.0f - t) * 4.0f), halfNearest(t * 0.25f));
+        levels.Set(i % kSide, i / kSide, halfAtOrAbove(t), halfAtOrAbove(1.0f - t), halfAtOrAbove(static_cast<float>((i * 7u) % 256u) / 255.0f));
+    }
+    const auto graded = [](BloomPass::Settings settings) {
+        settings.grade.lift = {0.08f, -0.04f, 0.12f};
+        settings.grade.gamma = {1.6f, 0.9f, 0.7f};
+        settings.grade.gain = {0.8f, 1.2f, 0.95f};
+        settings.grade.saturation = 1.35f;
+        return settings;
+    };
+    for (const auto& [name, encoding, scene] : {std::tuple<const char*, Encoding, const KnownPicture*>{"LinearHdr", Encoding::LinearHdr, &radiance},
+                                                {"DisplayEncoded", Encoding::DisplayEncoded, &levels}}) {
+        const BloomPass::Settings plain = compositeOnly(encoding);
+        const BloomPass::Settings settings = graded(plain);
+        CHECK_MSG(NeedsFinishing(settings), std::string(name) + ": the finishing composite is the one that runs");
+        const Image8 picture = postChainOf(f, *scene, settings);
+        const ImageDiff diff = DiffImages(twinOfFinishing(*scene, glm::vec3(0.0f), settings), picture, 1.0);
+        CHECK_MSG(diff.Identical(), std::string(name) + ": the graded picture is the twin's: " + diff.Describe());
+        BloomPass::Settings swapped = settings;
+        std::swap(swapped.grade.gamma, swapped.grade.gain);
+        const ImageDiff control = DiffImages(twinOfFinishing(*scene, glm::vec3(0.0f), swapped), picture, 1.0);
+        CHECK_MSG(!control.Identical(), std::string("control: ") + name + " with gamma and gain swapped is not it: " + control.Describe());
+        const ImageDiff ungraded = DiffImages(twinOfFinishing(*scene, glm::vec3(0.0f), plain), picture, 1.0);
+        CHECK_MSG(!ungraded.Identical(), std::string("control: ") + name + " without the grade is not it: " + ungraded.Describe());
+        std::printf("  grade %s: largest difference from the twin %g; swapped %g; without %g\n", name, diff.maxDelta, control.maxDelta, ungraded.maxDelta);
+    }
 }
 
 // Dithering a slope of two levels over 64 pixels: the means of 4x4 blocks take more values, and lie nearer the slope, than without it.
@@ -6228,7 +6274,7 @@ void testATargetSeesNoTargetAndSurvivesAResize(DeviceFixture& f) {
 
 // The composited picture: what a screen overlay quad and a HUD image show. A quad or a UI command drawing it is enough to have it drawn.
 // A render texture is composited with the main view's look and not the screen's effects (BloomPass::ForRenderTexture), through the renderer: the
-// operator reaches it, the vignette does not.
+// operator and the grade reach it, the vignette does not.
 void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
     FrameHarness h(f, kSize, kSize);
     entt::registry& registry = h.Registry();
@@ -6238,6 +6284,7 @@ void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
     settings.toneMap = RenderSettings::ToneMap::Aces;
     settings.vignette = 0.9f;
     settings.vignetteSoftness = 1.0f;
+    settings.grade.gain = {1.0f, 0.5f, 1.0f};   // green halved, so that what is graded shows in green and not in red
     registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
     addQuad(registry, glm::vec2(0.0f), glm::vec2(10.0f), flatColor(glm::vec3(0.6f)));   // the whole main view
     addSubject(registry, glm::vec3(0.6f));
@@ -6257,6 +6304,9 @@ void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
     const int want = CompositeMath::ToUnorm8(std::pow(radiance, 1.0f / 2.2f));
     CHECK_MSG(std::abs(shown.At(32, 32, 0) - want) <= 2, "the picture is tone mapped with the main view's operator: " + describePixel(shown, 32, 32) +
                                                             ", wanted " + std::to_string(want));
+    const int green = CompositeMath::ToUnorm8(0.5f * std::pow(radiance, 1.0f / 2.2f));
+    CHECK_MSG(std::abs(shown.At(32, 32, 1) - green) <= 2, "and graded as the main view is: " + describePixel(shown, 32, 32) + ", wanted " +
+                                                             std::to_string(green) + " in green");
     CHECK_MSG(std::abs(shown.At(1, 1, 0) - shown.At(32, 32, 0)) <= 1,
               "and its corner is not vignetted: " + describePixel(shown, 1, 1) + " against " + describePixel(shown, 32, 32));
 }
@@ -6534,6 +6584,7 @@ int main() {
         guarded("passes of the plan", [&] { testTheChainRecordsThePassesOfItsPlan(f); });
         guarded("finishing against its twin", [&] { testTheFinishingCompositeAgreesWithItsCpuTwin(f); });
         guarded("finishing with nothing to add", [&] { testTheFinishingCompositeWithNothingToAddIsThePlainOne(f); });
+        guarded("grade against its twin", [&] { testTheGradeAgreesWithItsCpuTwin(f); });
         guarded("finishing dither", [&] { testDitheringSpreadsAShallowSlope(f); });
         guarded("finishing and render textures", [&] { testAPictureIsCompositedWithoutTheScreensEffects(f); });
         guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });

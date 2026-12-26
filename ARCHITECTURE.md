@@ -1295,14 +1295,19 @@ and the pipelines are all made. A pass that is added is a row there and a name i
 plan, and a pass that needs more than the 16 bytes pushes them from its own row.
 
 **The finishing composite** (card S21 B1) is one of those: two rows, with and without
-bloom, running `bloom_composite_fx.frag` with 48 bytes pushed. `NeedsFinishing`
+bloom, running `bloom_composite_fx.frag` with 96 bytes pushed. `NeedsFinishing`
 (`renderer/PostPlan.hpp`) picks it only when the settings ask for something the plain
 composite cannot draw: a tone-map operator other than Reinhard (in `LinearHdr`), the
 exact sRGB transfer (in either linear encoding), chromatic aberration, a vignette, film
-grain, or dithering (never with `Rgb565`). A scene at the defaults runs the plain
+grain, dithering (never with `Rgb565`), or a grade that is not the identity. A scene at the defaults runs the plain
 shader, which was not edited, so its picture cannot move. The order is aberration (red
 and blue sampled either side of the pixel, for scene and bloom alike), bloom, exposure,
-operator, transfer, vignette, grain, a 4x4 Bayer step of one 8-bit level, quantise.
+operator, transfer, grade, vignette, grain, a 4x4 Bayer step of one 8-bit level, quantise.
+The grade (HK6 stage A, `RenderSettings::Grade`) is per channel
+`pow(max(gain * (c + lift * (1 - c)), 0), 1 / gamma)` and then a saturation about Rec. 709
+luma, on the encoded value, so it is the same arithmetic in every encoding and grades a
+`DisplayEncoded` scene's numbers as the screen shows them. It is pushed as three `vec4`
+(`BloomPass::GradeValue`), and the shader skips it at the identity. No lookup table.
 The operators are Narkowicz's ACES fit, Khronos PBR Neutral and AgX, copied from the
 sources in `third_party/tonemapping`. The grain is an unsigned integer hash of the pixel
 and a seed, so the CPU twin (`renderer/CompositeMath.hpp`, `CompositeFx`) makes the same

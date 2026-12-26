@@ -3153,6 +3153,66 @@ static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
     CHECK(read.vignette == 0.0f && read.vignetteSoftness == 0.5f && read.grain == 0.0f && read.chromaticAberration == 0.0f && !read.dither);
 }
 
+static void testTheGradeIsWrittenOnlyWhenItIsNotTheIdentity() {
+    // HK6 stage A: the grade is one "Grade" object in "Rendering", written only when a scene chose one; an absent object, or key in it, is the identity.
+    const std::string path = "test_grade_tmp.scene";
+    const auto write = [&](const RenderSettings& look) {
+        entt::registry registry;
+        registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(look));
+        CHECK_MSG(SceneSerializer::Serialize(registry, path).ok, "the scene must save");
+        const std::string text = readWholeFile(path);
+        std::remove(path.c_str());
+        return text;
+    };
+    CHECK_MSG(write(RenderSettings{}).find("\"Grade\"") == std::string::npos, "a scene at the defaults has no grade");
+
+    const std::vector<std::pair<const char*, void (*)(RenderSettings&)>> one{
+        {"lift", [](RenderSettings& r) { r.grade.lift = {0.0f, 0.25f, 0.0f}; }},
+        {"gamma", [](RenderSettings& r) { r.grade.gamma = {1.0f, 1.0f, 2.0f}; }},
+        {"gain", [](RenderSettings& r) { r.grade.gain = {0.5f, 1.0f, 1.0f}; }},
+        {"saturation", [](RenderSettings& r) { r.grade.saturation = 0.0f; }},
+    };
+    for (const auto& [name, change] : one) {
+        RenderSettings look;
+        change(look);
+        const std::string written = write(look);
+        CHECK_MSG(written.find("\"Grade\": {") != std::string::npos, std::string("a changed ") + name + " writes the grade");
+        CHECK_MSG(written.find("\"Lift\": [") != std::string::npos && written.find("\"Gamma\": [") != std::string::npos &&
+                      written.find("\"Gain\": [") != std::string::npos && written.find("\"Saturation\": ") != std::string::npos,
+                  std::string("all of it, beside ") + name);
+    }
+
+    // A snapshot (Play, undo, a checkpoint) gives all ten numbers back to the bit.
+    RenderSettings fine;
+    fine.grade.lift = {0.123456789f, -0.0123456789f, 0.001f};
+    fine.grade.gamma = {1.23456789f, 0.987654321f, 2.2f};
+    fine.grade.gain = {0.912345678f, 1.0123456789f, 0.3f};
+    fine.grade.saturation = 1.3333333f;
+    entt::registry snapshotted;
+    snapshotted.ctx().insert_or_assign<RenderSettings>(RenderSettings(fine));
+    entt::registry restored;
+    CHECK(SceneSerializer::DeserializeFromString(restored, SceneSerializer::SerializeSnapshot(snapshotted)).ok);
+    CHECK_MSG(restored.ctx().get<RenderSettings>().grade == fine.grade, "the grade comes back");
+
+    // A grade with one key reads the rest as the identity, over a registry that had another; a scene with none has none.
+    const auto load = [&](const char* rendering) {
+        entt::registry stale;
+        stale.ctx().insert_or_assign<RenderSettings>(RenderSettings(fine));
+        {
+            std::ofstream out(path);
+            out << "{\n  \"Version\": 2,\n  \"Scene\": \"Old\",\n  \"Rendering\": " << rendering << ",\n  \"Entities\": []\n}\n";
+        }
+        CHECK(SceneSerializer::Deserialize(stale, path).ok);
+        std::remove(path.c_str());
+        return stale.ctx().get<RenderSettings>().grade;
+    };
+    RenderSettings::Grade onlyGain;
+    onlyGain.gain = {0.5f, 0.6f, 0.7f};
+    CHECK_MSG(load("{ \"Grade\": { \"Gain\": [0.5, 0.6, 0.7] } }") == onlyGain, "an absent key is the identity's");
+    CHECK_MSG(load("{ \"Exposure\": 1 }") == RenderSettings::Grade{}, "an absent grade is the identity");
+    CHECK_MSG(load("{ \"Grade\": { \"Lift\": [0.5, 0.5] } }") == RenderSettings::Grade{}, "a list of the wrong length is ignored");
+}
+
 static void testA2DLightSurvivesARoundTripUnderItsOwnKey() {
     // A 2D light is its own component under its own key. Saved as a "Light" it
     // would come back a PBR point light, lit by the froxel grid and lighting
@@ -6032,6 +6092,7 @@ static void runTests() {
     testTheShadowSettingsAreWrittenOnlyWhenChosenAndAnOldFileReadsTheDefaults();
     testTheHeightFogKeysAreWrittenOnlyWithAFalloffAndAnOldFileReadsNone();
     testTheFinishingKeysAreWrittenOnlyWhenChosen();
+    testTheGradeIsWrittenOnlyWhenItIsNotTheIdentity();
     testA2DLightSurvivesARoundTripUnderItsOwnKey();
     testTheClearFollowsTheEncoding();
     testAShapeWithAKindFromTheFutureLoadsAsARing();

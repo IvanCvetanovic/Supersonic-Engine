@@ -125,6 +125,9 @@ public:
         float chromaticAberration{0.0f};
         bool dither{false};
 
+        // The parametric grade (HK6 stage A), identity at the defaults.
+        RenderSettings::Grade grade{};
+
         // Which grain pattern, taken from the frame clock by whoever sets these (GrainSeed). The pass has no registry to read it from.
         std::uint32_t grainSeed{0};
     };
@@ -162,6 +165,34 @@ public:
                          static_cast<float>(settings.grainSeed & 0xFFFFFFu));
     }
 
+    // bloom_composite_fx.frag's fourth to sixth numbers, the grade's ten floats: lift.xyz and, in lift.w, the saturation; gamma.xyz; gain.xyz. gamma.w and
+    // gain.w are spare. A component that is not a finite number is taken as the identity's, so a hand-edited scene cannot poison a pixel.
+    struct GradeValues {
+        glm::vec4 lift{0.0f, 0.0f, 0.0f, 1.0f};
+        glm::vec4 gamma{1.0f, 1.0f, 1.0f, 0.0f};
+        glm::vec4 gain{1.0f, 1.0f, 1.0f, 0.0f};
+    };
+    static GradeValues GradeValue(const Settings& settings) {
+        const RenderSettings::Grade& grade = settings.grade;
+        const auto finite = [](float value, float identity) { return std::isfinite(value) ? value : identity; };
+        GradeValues values;
+        for (int i = 0; i < 3; ++i) {
+            const auto channel = static_cast<std::size_t>(i);
+            values.lift[i] = finite(grade.lift[channel], 0.0f);
+            values.gamma[i] = finite(grade.gamma[channel], 1.0f);
+            values.gain[i] = finite(grade.gain[channel], 1.0f);
+        }
+        values.lift.w = finite(grade.saturation, 1.0f);
+        return values;
+    }
+
+    // Whether the grade changes anything: whether the pushed numbers differ from the identity's.
+    static bool IsGraded(const Settings& settings) {
+        const GradeValues grade = GradeValue(settings);
+        const GradeValues identity{};
+        return grade.lift != identity.lift || grade.gamma != identity.gamma || grade.gain != identity.gain;
+    }
+
     // A finishing strength as the shader takes it: zero for anything that is not above zero, a NaN included, so a hand-edited scene cannot brighten
     // the corners or poison a pixel.
     static float AsStrength(float value) { return value > 0.0f ? value : 0.0f; }
@@ -173,7 +204,7 @@ public:
     }
 
     // What a render texture is composited with: the main view's look, less what belongs to the screen it is shown on - the vignette, the grain and the
-    // aberration. The operator, the transfer, the dithering and the exposure stay, so the picture on a surface matches the view around it.
+    // aberration. The operator, the transfer, the grade, the dithering and the exposure stay, so the picture on a surface matches the view around it.
     static Settings ForRenderTexture(Settings settings) {
         settings.vignette = 0.0f;
         settings.grain = 0.0f;
@@ -189,13 +220,17 @@ private:
     Settings m_settings{};
     std::function<void(PostStage)> m_passObserver;
 
-    // Well inside the guaranteed push constant range of 128 bytes. A stage is pushed the first pushSize bytes of it: the bright, blur and plain composite
-    // stages the first four floats, as their shaders declare, and the finishing composite all twelve.
+    // Within the guaranteed push constant range of 128 bytes. A stage is pushed the first pushSize bytes of it: the bright, blur and plain composite
+    // stages the first four floats, as their shaders declare, and the finishing composite all twenty-four (bloom_composite_fx.frag's Params).
     struct Params {
         glm::vec4 value{0.0f};
         glm::vec4 effects{0.0f};
         glm::vec4 finish{0.0f};
+        glm::vec4 lift{0.0f, 0.0f, 0.0f, 1.0f};    // the grade (GradeValue): lift, saturation
+        glm::vec4 gamma{1.0f, 1.0f, 1.0f, 0.0f};   // gamma
+        glm::vec4 gain{1.0f, 1.0f, 1.0f, 0.0f};    // gain
     };
+    static_assert(sizeof(Params) == 96, "six vec4, as bloom_composite_fx.frag declares them");
     static_assert(sizeof(Params) <= 128, "the push constant range Vulkan guarantees");
 
     // One row of the stage table, in PostStage's order: what the constructor

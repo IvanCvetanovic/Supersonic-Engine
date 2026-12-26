@@ -508,11 +508,16 @@ BloomPass::Params BloomPass::paramsFor(PostStage step) const {
         params.value = CompositeValue(m_settings);
         break;
     case PostStage::FinishingWithBloom:
-    case PostStage::FinishingSceneOnly:
+    case PostStage::FinishingSceneOnly: {
         params.value = CompositeValue(m_settings);
         params.effects = EffectsValue(m_settings);
         params.finish = FinishValue(m_settings);
+        const GradeValues grade = GradeValue(m_settings);
+        params.lift = grade.lift;
+        params.gamma = grade.gamma;
+        params.gain = grade.gain;
         break;
+    }
     case PostStage::Count:
         break;   // not a pass: PlanFor names none
     }

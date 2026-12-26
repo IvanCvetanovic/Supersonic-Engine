@@ -676,7 +676,7 @@ void testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero() {
 // ---- The finishing composite (card S21 B1) ---------------------------------------
 //
 // Which frames take bloom_composite_fx.frag, what it is pushed, what a render texture keeps, its CPU twin, and the constants it copies from the
-// operators' sources (third_party/tonemapping). test_gpupass holds its pictures to the twin.
+// operators' sources (third_party/tonemapping). test_gpupass holds its pictures to the twin. The parametric grade (HK6 stage A) is part of it.
 
 std::string textOf(const char* path) {
     std::ifstream file(path);
@@ -712,6 +712,12 @@ void testOnlyWhatIsAskedForTakesTheFinishingComposite() {
          with([](auto& s) { s.vignette = 0.5f; s.encoding = Encoding::DisplayEncoded; })},
         {"dithering a DisplayEncoded scene",
          with([](auto& s) { s.dither = true; s.encoding = Encoding::DisplayEncoded; })},
+        {"a lift", with([](auto& s) { s.grade.lift = {0.01f, 0.0f, 0.0f}; })},
+        {"a gamma", with([](auto& s) { s.grade.gamma = {1.0f, 1.2f, 1.0f}; })},
+        {"a gain", with([](auto& s) { s.grade.gain = {1.0f, 1.0f, 0.9f}; })},
+        {"a saturation", with([](auto& s) { s.grade.saturation = 0.5f; })},
+        {"a grade on a DisplayEncoded scene, where it is needed most",
+         with([](auto& s) { s.grade.saturation = 0.0f; s.encoding = Encoding::DisplayEncoded; })},
     };
     for (const auto& [name, settings] : asked) CHECK_MSG(NeedsFinishing(settings), std::string("takes the finishing composite: ") + name);
 
@@ -725,6 +731,13 @@ void testOnlyWhatIsAskedForTakesTheFinishingComposite() {
          with([](auto& s) { s.dither = true; s.quantize = RenderSettings::OutputQuantize::Rgb565; })},
         {"negative strengths", with([](auto& s) { s.vignette = -1.0f; s.grain = -0.1f; s.chromaticAberration = -2.0f; })},
         {"strengths that are not numbers", with([nan](auto& s) { s.vignette = nan; s.grain = nan; s.chromaticAberration = nan; })},
+        {"a grade of numbers that are not finite", with([nan](auto& s) {
+             const float inf = std::numeric_limits<float>::infinity();
+             s.grade.lift = {nan, inf, -inf};
+             s.grade.gamma = {nan, nan, inf};
+             s.grade.gain = {inf, nan, -inf};
+             s.grade.saturation = nan;
+         })},
         {"a softness or a seed alone, which change nothing without their effect",
          with([](auto& s) { s.vignetteSoftness = 0.1f; s.grainSeed = 123u; })},
         {"the bloom, exposure and quantising, which the plain composite draws",
@@ -774,6 +787,79 @@ void testTheFinishingCompositeIsPushedItsSettings() {
     CHECK_EQ(BloomPass::GrainSeed(std::numeric_limits<double>::infinity()), 0u);
 }
 
+void testTheGradeIsPushedInThreeVectors() {
+    BloomPass::Settings settings{};
+    const BloomPass::GradeValues identity = BloomPass::GradeValue(settings);
+    CHECK(identity.lift == glm::vec4(0.0f, 0.0f, 0.0f, 1.0f) && identity.gamma == glm::vec4(1.0f, 1.0f, 1.0f, 0.0f) &&
+          identity.gain == glm::vec4(1.0f, 1.0f, 1.0f, 0.0f));
+    CHECK_MSG(!BloomPass::IsGraded(settings), "the default grade changes nothing");
+
+    settings.grade.lift = {0.1f, 0.2f, 0.3f};
+    settings.grade.saturation = 0.5f;
+    settings.grade.gamma = {1.1f, 1.2f, 1.3f};
+    settings.grade.gain = {0.7f, 0.8f, 0.9f};
+    const BloomPass::GradeValues graded = BloomPass::GradeValue(settings);
+    CHECK_MSG(graded.lift == glm::vec4(0.1f, 0.2f, 0.3f, 0.5f), "lift, and the saturation in the fourth lane");
+    CHECK_MSG(graded.gamma == glm::vec4(1.1f, 1.2f, 1.3f, 0.0f) && graded.gain == glm::vec4(0.7f, 0.8f, 0.9f, 0.0f), "gamma and gain");
+    CHECK(BloomPass::IsGraded(settings));
+
+    // A component that is not a finite number is the identity's, one at a time, and the others stay.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    settings.grade.lift = {nan, 0.2f, inf};
+    settings.grade.saturation = -inf;
+    settings.grade.gamma = {1.1f, nan, 1.3f};
+    settings.grade.gain = {inf, 0.8f, nan};
+    const BloomPass::GradeValues cleaned = BloomPass::GradeValue(settings);
+    CHECK(cleaned.lift == glm::vec4(0.0f, 0.2f, 0.0f, 1.0f));
+    CHECK(cleaned.gamma == glm::vec4(1.1f, 1.0f, 1.3f, 0.0f) && cleaned.gain == glm::vec4(1.0f, 0.8f, 1.0f, 0.0f));
+}
+
+// The finishing twin grades the encoded picture, before the vignette, the grain and the dithering.
+void testTheFinishingTwinGradesAfterTheEncoding() {
+    using Encoding = RenderSettings::SceneEncoding;
+    const CompositeMath::Grade grade{glm::vec3(0.1f, 0.0f, -0.05f), glm::vec3(1.4f, 1.0f, 0.8f), glm::vec3(0.9f, 1.1f, 1.0f), 1.3f};
+    const glm::vec3 scenes[] = {{0.0f, 0.0f, 0.0f}, {0.01f, 0.2f, 0.9f}, {1.0f, 3.0f, 12.0f}};
+    const glm::vec3 bloom(0.25f, 0.5f, 0.125f);
+    int wrong = 0;
+    int unchanged = 0;
+    for (const Encoding encoding : {Encoding::LinearHdr, Encoding::LinearNoToneMap, Encoding::DisplayEncoded}) {
+        BloomPass::Settings settings{};
+        settings.encoding = encoding;
+        settings.exposure = 1.25f;
+        BloomPass::Settings graded = settings;
+        graded.grade.lift = {grade.lift.x, grade.lift.y, grade.lift.z};
+        graded.grade.gamma = {grade.gamma.x, grade.gamma.y, grade.gamma.z};
+        graded.grade.gain = {grade.gain.x, grade.gain.y, grade.gain.z};
+        graded.grade.saturation = grade.saturation;
+        const BloomPass::GradeValues values = BloomPass::GradeValue(graded);
+        for (const glm::vec3& scene : scenes) {
+            const auto fx = [&](const BloomPass::Settings& s, const BloomPass::GradeValues& g) {
+                return CompositeMath::CompositeFx(scene, bloom, BloomPass::CompositeValue(s), BloomPass::EffectsValue(s), BloomPass::FinishValue(s),
+                                                  glm::vec2(0.5f), 1u, 2u, g.lift, g.gamma, g.gain);
+            };
+            const glm::vec3 encoded = fx(settings, BloomPass::GradeValues{});
+            const glm::vec3 got = fx(graded, values);
+            const glm::vec3 want = CompositeMath::ApplyGrade(encoded, grade);
+            if (glm::any(glm::greaterThan(glm::abs(got - want), glm::vec3(1e-6f)))) ++wrong;
+            if (got == encoded) ++unchanged;
+        }
+    }
+    CHECK_MSG(wrong == 0, "the graded picture is the grade of the encoded one, in every encoding");
+    CHECK_MSG(unchanged < 9, "control: and not the ungraded picture");
+
+    // The vignette is applied after the grade: a lift raises black, and a full vignette still takes a corner to black.
+    BloomPass::Settings settings{};
+    settings.grade.lift = {0.5f, 0.5f, 0.5f};
+    settings.vignette = 1.0f;
+    settings.vignetteSoftness = 0.5f;
+    const BloomPass::GradeValues values = BloomPass::GradeValue(settings);
+    const glm::vec3 corner = CompositeMath::CompositeFx(glm::vec3(0.0f), glm::vec3(0.0f), BloomPass::CompositeValue(settings),
+                                                        BloomPass::EffectsValue(settings), BloomPass::FinishValue(settings), glm::vec2(1.0f, 1.0f),
+                                                        0u, 0u, values.lift, values.gamma, values.gain);
+    CHECK_MSG(corner == glm::vec3(0.0f), "a full vignette at a corner is black even with a lifted black");
+}
+
 void testThePostSettingsCarryEverySceneSetting() {
     RenderSettings scene;
     scene.bloomThreshold = 2.0f;
@@ -789,7 +875,12 @@ void testThePostSettingsCarryEverySceneSetting() {
     scene.grain = 0.03f;
     scene.chromaticAberration = 1.25f;
     scene.dither = true;
+    scene.grade.lift = {0.1f, 0.2f, 0.3f};
+    scene.grade.gamma = {1.1f, 1.2f, 1.3f};
+    scene.grade.gain = {0.7f, 0.8f, 0.9f};
+    scene.grade.saturation = 0.25f;
     const BloomPass::Settings s = PostSettingsFor(&scene, 2.0);
+    CHECK_MSG(s.grade == scene.grade, "the grade");
     CHECK(s.threshold == 2.0f && s.softKnee == 0.25f && s.intensity == 0.125f && s.exposure == 1.5f);
     CHECK(s.encoding == scene.encoding && s.quantize == scene.quantize);
     CHECK(s.toneMap == scene.toneMap && s.transfer == scene.transfer);
@@ -808,7 +899,10 @@ void testARenderTextureKeepsTheLookAndDropsTheScreensEffects() {
     main.vignette = 0.5f;
     main.grain = 0.1f;
     main.chromaticAberration = 3.0f;
+    main.grade.saturation = 0.25f;
+    main.grade.lift = {0.1f, 0.0f, 0.0f};
     const BloomPass::Settings texture = BloomPass::ForRenderTexture(main);
+    CHECK_MSG(texture.grade == main.grade, "the grade is part of the look, as the exposure and the operator are");
     CHECK(texture.vignette == 0.0f && texture.grain == 0.0f && texture.chromaticAberration == 0.0f);
     CHECK_MSG(texture.exposure == 0.5f && texture.toneMap == main.toneMap && texture.transfer == main.transfer && texture.dither,
               "and keeps the exposure, the operator, the transfer and the dithering");
@@ -902,6 +996,11 @@ void testTheFinishingShaderCarriesItsSourcesConstants() {
         both(three, number, "three's tone mapping");
     }
     for (const char* number : {"2.51", "0.03", "2.43", "0.59", "0.14"}) both(bgfx, number, "bgfx's toAcesFilmic");
+    // The grade (HK6 stage A), which CompositeMath::ApplyGrade mirrors.
+    for (const char* text : {"params.gain.rgb * (color + params.lift.rgb * (vec3(1.0) - color))", "vec3(1.0) / max(params.gamma.rgb, vec3(1e-3))",
+                             "dot(c, vec3(0.2126, 0.7152, 0.0722))", "mix(vec3(luma), c, params.lift.a)"}) {
+        CHECK_MSG(fx.find(text) != std::string::npos, std::string("bloom_composite_fx.frag has ") + text);
+    }
 
     // And the engine's own parts, which the CPU twin mirrors.
     for (const char* text : {"0x8DA6B343u", "0xD8163841u", "0xCB1AB31Fu", "0x27D4EB2Fu", "0x7FEB352Du", "0x846CA68Bu",
@@ -1099,6 +1198,8 @@ static void runTests() {
     testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero();
     testOnlyWhatIsAskedForTakesTheFinishingComposite();
     testTheFinishingCompositeIsPushedItsSettings();
+    testTheGradeIsPushedInThreeVectors();
+    testTheFinishingTwinGradesAfterTheEncoding();
     testThePostSettingsCarryEverySceneSetting();
     testARenderTextureKeepsTheLookAndDropsTheScreensEffects();
     testTheToneOperatorsAreTheirSourcesFormulae();

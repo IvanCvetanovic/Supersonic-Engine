@@ -831,6 +831,18 @@ Fallout:    none.
 Migrator:   none.
 Switch:     do not use it.
 Verified:   not run against a game (no game sources here); `test_highlight`; `test_gpupass` (`testAHighlightOnASpriteStopsAtWhite`, lavapipe); `tests/highlight_host.cpp` under Xvfb on lavapipe (the pictures with and without it differ only at the highlighted units, their rings and their bars). Not seen on a real GPU.
+### A parametric colour grade: lift, gamma, gain, saturation (HK6 stage A)    the commit that carries this entry, 26 December 2026
+
+Level: Additive.
+
+Changed:    Data: a scene's `"Rendering"` block may hold `"Grade": { "Lift": [r, g, b], "Gamma": [r, g, b], "Gain": [r, g, b], "Saturation": s }`, written only when the grade is not the identity (lift 0, gamma 1, gain 1, saturation 1); an absent key is the identity's. It grades the encoded picture in every encoding, `DisplayEncoded` included, before the vignette, the grain and the dithering; a render texture keeps it. The HUD and the screen overlay are not graded. The inspector has a Grade section with a reset button. Build: `bloom_composite_fx.spv` changes (its block is 96 bytes, was 48). C++: `RenderSettings::Grade` and `RenderSettings::grade`; `BloomPass::Settings::grade`, `BloomPass::GradeValue`, `BloomPass::IsGraded`; `CompositeMath::CompositeFx` takes three more arguments, defaulted to the identity; `NeedsFinishing` is true for a grade that is not the identity.
+Affects:    Nothing with no grade: the finishing composite's branch is skipped, and a scene that asks for nothing still runs `bloom_composite.frag`. No lookup table: a `.cube` or image table waits for artists' tables.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   None.
+Switch:     The identity grade.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (what is pushed, numbers that are not finite read as the identity, the twin's order, the shader's constants), `test_serialize`, `test_undo`, `test_gpupass` (a ramp with all ten numbers away from the identity within 1/255 of the CPU twin in `LinearHdr` and `DisplayEncoded`, gamma and gain swapped as the control; a render texture keeps the grade), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set; the fixture pictures unchanged against the lavapipe baseline. The pinned compiler's blobs have not been made. No game suite run.
+
 ### A finishing composite: tone-map operators, exact sRGB, vignette, grain, aberration, dithering (S21)    the commit that carries this entry, 26 December 2026
 
 Level: Additive, Build.

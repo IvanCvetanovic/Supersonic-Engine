@@ -3949,6 +3949,18 @@ real GPU does is for eyes. It has no card: write the Outcome under this table, o
 |---|---|---|---|---|
 | [ ] | RTX 3060 laptop and the R9700 | person | W6.SM.01 Eyes, shadows seen at a grazing angle: `SupersonicEngine` in a window on `assets/scenes/MainScene.scene` (sun and point lamps) and on `tests/fixtures/spot_shadow.scene` (a spot lamp), built at commit `a541759` (before) and at the tip (after), the camera brought low so the floor and its shadows are seen nearly edge on, then slowly moved | Say what differs. Known on lavapipe: thin far shadows come out darker and more complete with some speckle, and the tall skinned model at the left of MainScene gets faint horizontal stripes low on its side (the point lamps' self-shadow acne, smeared before). Say whether those stripes show on this GPU and how much they matter, and whether edges crawl or shimmer as the camera moves; save both pictures |
 
+#### Shader batch W6-2: the finishing composite, sample shaders, grade and colour-vision filter (held patches)
+
+The patches and their handoff are in `docs/handoffs/shaders/wave-6-2/`, applied after batch W6-1. These rows are counted apart from the Wave 6 total at the head of Section 8. Until the blobs are built, neither the engine nor a device suite starts from the patched tree.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | W6.S21.07 After batch W6-1: the steps of `docs/handoffs/shaders/wave-6-2/HANDOFF.md` (apply the patches, pinned compiler, lock, `status --strict`) | Only the new blobs its plan lists change; `status --strict` clean |
+| [ ] | PC | agent | W6.S21.08 Magic Portals' picture gates and a packaged start of both games with the new blobs, before a pin moves | Byte for byte |
+| [ ] | both laptops | agent | W6.S21.09 Everything off against the pre-batch pictures; each finishing feature on under validation and synchronization validation | Identical; 0 messages; the new pictures recorded per GPU |
+| [ ] | both laptops | person | W6.S21.10 The operators, vignette, grain, aberration and dithering on an HDR scene | A judgement; say what to drop |
+| [ ] | one laptop | person | W6.L07c HK6 stage A: in the editor, Rendering > Grade on MainScene and on a `DisplayEncoded` scene (a 2D one): lift, gamma, gain, saturation, Reset Grade, then save and reload | The picture follows each control at once, the HUD does not; reload keeps it; Reset gives back the ungraded picture |
+
 ### Backlog
 
 Items of the backlog rows ([hidden-rows.md](2026-11-27-plan/hidden-rows.md)), built in the cloud by the backlog lanes after Wave 6; each lane adds its rows below. Nothing here was compiled by MSVC or run on a real GPU.

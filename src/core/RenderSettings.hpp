@@ -160,6 +160,22 @@ struct RenderSettings {
     // Ordered 4x4 Bayer dithering of one 8-bit step before the store. Never with Rgb565, which is there to show its own levels.
     bool dither{false};
 
+    // ---- The grade (HK6 stage A) -----------------------------------------
+    //
+    // A parametric grade of the picture after it is encoded for the screen, in every encoding, DisplayEncoded included (renderer/CompositeMath.hpp's
+    // ApplyGrade is the arithmetic): per channel c = pow(max(gain * (c + lift * (1 - c)), 0), 1 / gamma), then mix(luma, c, saturation) with Rec. 709
+    // luma, held to [0, 1]. Lift raises black and keeps white, gain scales white and keeps black, gamma 1 changes nothing, saturation 0 is grey. The
+    // defaults change nothing and leave the composite that would have run. Written to a scene as a "Grade" object, only when it is not the identity.
+    struct Grade {
+        std::array<float, 3> lift{0.0f, 0.0f, 0.0f};
+        std::array<float, 3> gamma{1.0f, 1.0f, 1.0f};
+        std::array<float, 3> gain{1.0f, 1.0f, 1.0f};
+        float saturation{1.0f};
+
+        bool operator==(const Grade&) const = default;
+    };
+    Grade grade{};
+
     // ---- The sun's shadows -----------------------------------------------
     //
     // How far from the camera the sun's cascades reach, in world units (a fragment past it is lit as if nothing stood between
