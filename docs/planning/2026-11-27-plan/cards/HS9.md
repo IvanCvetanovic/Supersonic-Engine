@@ -50,3 +50,52 @@ Backlog (unplaced) | lane: cloud | 1.5-3 person-weeks (guess, the row's) | depen
 - A restore (`Decode`) or `Clear` empties the history.
 
 **Not built**: breakpoints or stepping, editing values from the panel, a launch option for the dump, recording agents that do not think (cap, period, switched off: they show as gaps), perception, a timeline view.
+
+## As built
+
+Built on `cloud/bk-ai` after HS8 (`bef85a6`), 26 December 2026, GCC 13.3, Linux x64, Release with `-DSUPERSONIC_WERROR=ON`.
+
+### Commits
+
+| Commit | What it is |
+|---|---|
+| `2e274a4` | this card |
+| `fef9807` | `core/AiTrace`, the recording hooks and `Inspect`, `BrainData`, `BrainName`, `Published`; the new suite `test_aidebug` (134 suites); the UPGRADING entry |
+| `3dae542` | `AiDebug::Describe`, `Dump`, `History`, `WriteDump` |
+| `2ae8d82` | the overlay, the labels, the two `CrowdStore` accessors, `DebugDrawSettings::ai`, `--debug-draw ai` |
+| `913e113` | the AI Debugger panel, the two menu entries, the labels over the picture |
+| `e8c4975` | tracing on against off, a replay while watched, the allocation count |
+| `0e35290` | the panel takes a selection made before its world was published |
+| `b024b53` | `tests/ai_debug_host.cpp`, a window host (not a suite) |
+| `f191d60` | ARCHITECTURE 12j, the debug-draw word in the docs, the README row |
+| `2fc3e94` | an agent added again starts its history over |
+| the closing commit | this section, the queue rows, the tracker row |
+
+### What stands
+
+The design above, points 1 to 9. No new component, no tick step, no plugin ABI, no file format and nothing under `assets/shaders`. `test_aidebug` is 606 checks (floor 570). No pinned value moved: `test_ai` is still 12,255 checks with `kAiPin` as it was.
+
+### Where it differs from the design
+
+- The overlay's settings type is `AiDebug::Settings`, not `AiDebugSettings`.
+- `AiDebug::History` (the last N thinks as text) was added for the panel.
+- A window host was added, so that the panel and the overlay could be looked at at all.
+- `Add` on an agent that exists empties its history too: without that, the first think after a change of brain listed blackboard values as set by the game that nobody had set.
+
+### Seen to fail first, and controls
+
+Each step's cases failed against stubs before the code was written: the records (40 failures), the text (13), the overlay and labels (28), the launch option (5), the panel (15), the early selection (1), the history over a second `Add` (3). The determinism and allocation cases cover code that already existed, so two planted defects were run instead, caught and removed: a trace that draws from the agent's random stream (the hash, the AI bytes and the replay differ, at tick 60), and a record buffer allocated with nothing watched (4,000 allocations counted).
+
+The suite's own controls: another brain gives another history; one blackboard value changed at one tick is seen by the hash; a label made as a `UITextComponent` entity moves the hash; a replay with a brain one tick longer diverges at tick 60; a watched agent's first think allocates; a dump to a path that cannot be written is refused.
+
+### Checks run
+
+The whole tree builds under `-Werror`. `test_aidebug`, `test_ai`, `test_debugdraw`, `test_hitboxes`, `test_crowd`, `test_navagent`, `test_launchoptions`, `test_collideredit`, `test_simdriver`, `test_speed` pass; `test_inputmap` passes its cases and ends Skipped here as it does without this card (no comma-decimal locale). `tools/verify-headless-link.sh` holds. `bash tools/check.sh docs` is green. `ai_debug_host` under Xvfb and lavapipe, 90 frames: 84 AI lines a frame, and one screenshot looked at (panel, labels, route and cross drawn; the build has no validation layers on, so nothing is claimed for Vulkan). The full gate is the integration's.
+
+### Owner decisions
+
+Six, in the second table of section 5 of the [local testing queue](../../2026-12-05-local-testing-queue.md): the panel in the first cut and read-only, labels drawn over the picture, who the overlay shows, the perception cone from blackboard keys, no launch option for the dump, and what empties a history.
+
+### Left
+
+MSVC and a person on a real display: queue rows BK.HS9.01 and 02. Not built: breakpoints or stepping, editing values, a launch option for the dump, a record of agents that did not think (cap, period, switched off: a gap in the ticks), perception, a timeline view. With thousands of agents and none watched, `--debug-draw ai` draws them all and `WorldShapes` drops what does not fit its ceiling, counted; no number was measured.

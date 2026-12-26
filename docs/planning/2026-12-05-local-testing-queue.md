@@ -1444,6 +1444,12 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS8: AI commands | As built: the game passes a vector to `Update` and on to `OrderSystem::Update`; one sequence counter for every AI agent, the player taken from the unit's `OwnerComponent`. Other way: the AI writes the order queues itself. | [HS8](2026-11-27-plan/cards/HS8.md) |
 | HS8: a brain loaded again | As built: its agents start over (no running node, first state) and keep blackboard values whose key name and type are unchanged; a checkpoint from the old file is refused. Other way: keep running nodes where the shape did not change. | [HS8](2026-11-27-plan/cards/HS8.md) |
 | HS8: brain files in a package | As built: a game lists its brain folder in its export preset's `Trees`; no default tree holds `.aibrain`. Other way: `assets/ai` in the default trees. | [HS8](2026-11-27-plan/cards/HS8.md) |
+| HS9: the editor panel | As built: in the first cut (the row asked), read-only but for the "trace" boxes: no breakpoints, stepping or editing of values. Other way: overlay and dump only, or a debugger that pauses and steps. | [HS9](2026-11-27-plan/cards/HS9.md) |
+| HS9: labels | As built: drawn over the picture by the editor from a list of points and strings, so a game without the editor draws its own from `AiDebug::CollectLabels`. Other way: `UITextComponent` entities, which the state hash would then see. | [HS9](2026-11-27-plan/cards/HS9.md) |
+| HS9: who the overlay shows | As built: the watched agents, or every agent of the published worlds when none is watched; labels for watched ones only. Other way: watched only, or a filter by team or selection. | [HS9](2026-11-27-plan/cards/HS9.md) |
+| HS9: the perception cone | As built: drawn from blackboard `Float` keys `perception.range` and `perception.angle` (names in `AiDebug::Settings`), since there is no perception system. Other way: none until there is one. | [HS9](2026-11-27-plan/cards/HS9.md) |
+| HS9: writing a trace | As built: `AiDebug::WriteDump` from a game, or the panel's button; no launch option. Other way: `--ai-trace <path>` written at exit. | [HS9](2026-11-27-plan/cards/HS9.md) |
+| HS9: a restore | As built: a checkpoint restore, `Clear`, a brain loaded again and an agent added again empty the history and keep the watch. Other way: keep it and mark the break. | [HS9](2026-11-27-plan/cards/HS9.md) |
 | HS10: a patrol that loses its way | As built: a leg the agent gives up with no way to its end over the grid ends the patrol (`noRoute`), as it does without flow fields. Other way: it keeps trying until a way opens. | [HS10](2026-11-27-plan/cards/HS10.md) |
 
 ## 6. What the cloud already ran
@@ -4018,3 +4024,12 @@ Card: [HS8.md](2026-11-27-plan/cards/HS8.md). Nothing in the engine calls the ne
 |---|---|---|---|---|
 | [ ] | PC | agent | BK.HS8.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_ai`, `test_orders`, `test_spatialgrid` | No warning, 0 failures; `test_ai` about 12,255 checks (floor 12,200). A failing pin (`kAiPin`) is a finding to record, not a value to re-pin |
 | [ ] | a laptop, then the other | agent | BK.HS8.02: a Release build on each, `test_ai` | 0 failures on both, the pin included |
+
+#### HS9, AI debugging (branch `cloud/bk-ai`)
+
+Card: [HS9.md](2026-11-27-plan/cards/HS9.md). `test_aidebug` holds the records, the text, the lines and the panel without a window. The engine ships no game with agents, so `tests/ai_debug_host.cpp` (built with the suites, not one) shows six walkers: `ai_debug_host --scene assets/scenes/MainScene.scene --debug-draw ai`. The cloud looked at one picture of it under lavapipe.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS9.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_aidebug`, `test_ai`, `test_debugdraw`, `test_launchoptions` | No warning, 0 failures; `test_aidebug` about 606 checks (floor 570). The allocation cases count in a Release build only |
+| [ ] | a laptop | person | BK.HS9.02: run `ai_debug_host` as above from the project root (not `--hidden`); then tick and clear the "trace" boxes, choose agents, open "Recent thinks", press "Write trace", turn View > Debug Draw > AI agents off and on | The cross, way, velocity arrow and cone move with each walker and point where it goes; labels sit over the watched walkers, readable over the scene; `ai_trace.txt` appears in the working folder; nothing is left drawn with the menu entry off
