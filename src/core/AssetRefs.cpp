@@ -18,6 +18,7 @@
 #include "core/AssetWatcher.hpp"
 #include "core/Components.hpp"
 #include "core/EnvironmentSettings.hpp"
+#include "core/RenderTextures.hpp"
 #include "core/SoundCue.hpp"
 
 namespace Supersonic {
@@ -89,7 +90,11 @@ constexpr AssetRefs::AssetRefExemption kExemptions[] = {
     {"AudioSourceComponent", "finishedCue", "runtime: a copy of cue once its one sound has played"},
     {"AnimatorComponent", "blendFromClip", "a clip NAME inside the animator's own asset, not a file"},
     {"AnimatorComponent", "activeClip", "a clip NAME inside the animator's own asset, not a file"},
+    {"CameraComponent", "targetTexture", "a render texture's name (core/RenderTextures.hpp), not a file"},
 };
+
+// Whether a path names a file: not empty, and not a render texture ("rt:<name>", core/RenderTextures.hpp), which is nothing to watch, fetch, package or move.
+bool isFile(const std::string& path) { return !path.empty() && !RenderTextures::IsPath(path); }
 
 bool wants(const AssetRefRow& row, const AssetRefOptions& options) {
     if (row.derived && !options.derived) return false;
@@ -131,7 +136,7 @@ void ForEach(entt::registry& registry, const std::function<void(const AssetRef&)
         const AssetRefRow& row = kRows[index++];                                                                      \
         if (wants(row, options)) {                                                                                    \
             for (auto [entity, component] : registry.view<Comp>().each()) {                                           \
-                if (!component.expr.empty()) fn(AssetRef{row, entity, component.expr});                              \
+                if (isFile(component.expr)) fn(AssetRef{row, entity, component.expr});                              \
             }                                                                                                         \
         }                                                                                                             \
     }
@@ -142,7 +147,7 @@ void ForEach(entt::registry& registry, const std::function<void(const AssetRef&)
         const AssetRefRow& row = kRows[index++];                                                                      \
         if (wants(row, options)) {                                                                                    \
             if (const Comp* component = registry.ctx().find<Comp>()) {                                                \
-                if (!component->expr.empty()) fn(AssetRef{row, entt::null, component->expr});                        \
+                if (isFile(component->expr)) fn(AssetRef{row, entt::null, component->expr});                        \
             }                                                                                                         \
         }                                                                                                             \
     }
@@ -179,7 +184,7 @@ void ForEachMutable(entt::registry& registry, const std::function<void(AssetRefE
     {                                                                                                                 \
         const AssetRefRow& row = kRows[index++];                                                                      \
         for (auto [entity, component] : registry.view<Comp>().each()) {                                               \
-            if (component.expr.empty()) continue;                                                                     \
+            if (!isFile(component.expr)) continue;                                                                    \
             AssetRefEdit edit{row, entity, component.expr};                                                           \
             fn(edit);                                                                                                 \
         }                                                                                                             \
@@ -190,7 +195,7 @@ void ForEachMutable(entt::registry& registry, const std::function<void(AssetRefE
     {                                                                                                                 \
         const AssetRefRow& row = kRows[index++];                                                                      \
         if (Comp* component = registry.ctx().find<Comp>()) {                                                          \
-            if (!component->expr.empty()) {                                                                           \
+            if (isFile(component->expr)) {                                                                            \
                 AssetRefEdit edit{row, entt::null, component->expr};                                                  \
                 fn(edit);                                                                                             \
             }                                                                                                         \

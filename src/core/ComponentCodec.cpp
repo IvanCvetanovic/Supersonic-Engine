@@ -460,6 +460,12 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (camera->clearMode != CameraClearMode::Colour) {
             out << ",\n" << indent << "  \"ClearMode\": \"" << (camera->clearMode == CameraClearMode::DepthOnly ? "DepthOnly" : "None") << "\"";
         }
+        // HP3: the same rule as above, each only when it is not the default.
+        if (!camera->targetTexture.empty()) out << ",\n" << indent << "  \"TargetTexture\": \"" << Json::Escape(camera->targetTexture) << "\"";
+        if (camera->targetWidth != CameraComponent{}.targetWidth) out << ",\n" << indent << "  \"TargetWidth\": " << camera->targetWidth;
+        if (camera->targetHeight != CameraComponent{}.targetHeight) out << ",\n" << indent << "  \"TargetHeight\": " << camera->targetHeight;
+        if (camera->targetInterval != CameraComponent{}.targetInterval) out << ",\n" << indent << "  \"TargetInterval\": " << camera->targetInterval;
+        if (camera->targetFollowsMain) out << ",\n" << indent << "  \"TargetFollowsMain\": true";
         out << "\n";
         out << indent << "},\n";
     }
@@ -1795,6 +1801,12 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         camera.renderLayerMask = asU32(c["RenderLayerMask"].AsNumber(kAllRenderLayers));
         const std::string clear = c["ClearMode"].AsString("Colour");
         camera.clearMode = clear == "DepthOnly" ? CameraClearMode::DepthOnly : clear == "None" ? CameraClearMode::None : CameraClearMode::Colour;
+        // HP3. Sizes are held to the limits where they are used (RenderTextures::Select), so what is written is what comes back.
+        camera.targetTexture = c["TargetTexture"].AsString("");
+        camera.targetWidth = asCount(c["TargetWidth"].AsNumber(CameraComponent{}.targetWidth));
+        camera.targetHeight = asCount(c["TargetHeight"].AsNumber(CameraComponent{}.targetHeight));
+        camera.targetInterval = asCount(c["TargetInterval"].AsNumber(CameraComponent{}.targetInterval));
+        camera.targetFollowsMain = c["TargetFollowsMain"].AsBool(false);
         camera.updateCameraVectors();
     }
 

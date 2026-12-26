@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-130%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-131%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -667,7 +667,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-130 suites, each a plain executable with no test framework behind it —
+131 suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -864,6 +864,7 @@ verified by a screenshot of geometry it never touched.
 | `test_compound` | Compound colliders (HP12, `core/CompoundCollider.hpp`): the mass, centre and inertia of several boxes, spheres and capsules against the hand formulas and against the one box two halves make, the parallel-axis term, a part placed by its own rotation, the codec and the 32-part cap, a single collider beside a compound winning; the solver's one body of several parts, the part index of contacts and queries |
 | `test_ragdoll` | Ragdolls (HP8, `core/Ragdoll.hpp`) and their cone-twist joint: swing and twist angles of known rotations and ranges past half a turn, a hung arm that stops at its cone's edge (and one without limits that does not), a spun bone at its twist stop, a soft limit against a hard one, the codec; a definition generated from a built humanoid (15 bones, a lower threshold adds the hands), a centimetre rig giving the same one, its JSON round trip and every refusal; spawned ragdolls: one body per bone where the rest pose is, the spawn pose's source, the pushed fall coming to rest inside its limits and above the floor, the body cap, freezing and waking; the drawn pose and bounds and the tick's joint readers following the bodies; a Runtime slot resuming bit for bit, the hash, the codec and a scene switch; the inspector's section and the written definition |
 | `test_cameraviews` | A second camera view (HP2, `core/CameraViews.hpp`): which camera is the main one (priority, disabled cameras, the old view order among equals), which are drawn over it and in what order, the view an overlay makes from the main camera's pose and its own lens, the layer test, the codec keys (written only when not the default) and undo, the editor's camera list |
+| `test_rendertexture` | Render-to-texture (HP3, `core/RenderTextures.hpp`): what a render texture's name is, that a camera with a target is neither the main one nor an overlay, which cameras get a picture and at what size (the budget, names shared by several cameras), when one is drawn (the interval), the view it draws and whether anything would show it, the codec keys (written only when not the default) and the asset table, which takes no picture for a file |
 
 Every suite is a regression test for a bug that actually happened. The header
 comment on each one says which.

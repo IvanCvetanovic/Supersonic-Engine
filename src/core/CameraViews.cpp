@@ -19,6 +19,7 @@ std::vector<entt::entity> Overlays(const entt::registry& registry, entt::entity 
         if (entity == main) continue;
         const CameraComponent& camera = registry.get<CameraComponent>(entity);
         if (!camera.enabled || camera.clearMode == CameraClearMode::Colour) continue;
+        if (!camera.targetTexture.empty()) continue;   // HP3: it draws into its own picture
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         found.push_back(entity);
     }
@@ -76,6 +77,7 @@ std::vector<ListedCamera> List(const entt::registry& registry) {
         Role role = Role::NotDrawn;
         if (!registry.get<CameraComponent>(entity).enabled) role = Role::Disabled;
         else if (anyInactive && !Activation::IsActive(registry, entity)) role = Role::SwitchedOff;
+        else if (!registry.get<CameraComponent>(entity).targetTexture.empty()) role = Role::Texture;
         list.push_back({entity, role});
     }
     return list;
@@ -88,6 +90,7 @@ const char* RoleName(Role role) {
         case Role::NotDrawn: return "Not drawn";
         case Role::Disabled: return "Disabled";
         case Role::SwitchedOff: return "Inactive";
+        case Role::Texture: return "Texture";
     }
     return "";
 }

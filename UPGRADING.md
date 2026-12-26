@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A camera can name a picture of its own to draw into (HP3, first part)    the commit that carries this entry, 26 December 2026
+Level:      API, Data
+Changed:    `CameraComponent` has `targetTexture`, `targetWidth`, `targetHeight`, `targetInterval` and `targetFollowsMain` (scene keys `TargetTexture` and the rest, written only when not the default). A camera with a non-empty `targetTexture` is no longer the main camera and no longer an overlay, whatever its other fields; `CameraViews::Role` has a `Texture` value. A material or HUD path that starts `rt:` names such a picture and is no longer treated as a file (`AssetRefs` does not visit it). The drawing is the next part.
+Affects:    Nothing that sets no target: the main view, the overlays, the codec's bytes and the asset table are what they were. A file literally named `rt:...` (no engine loader could ask for one: a colon is not a file name on Windows) would now read as a picture.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     `targetTexture` empty, the default, is off.
+Verified:   `test_rendertexture`, `test_cameraviews`, `test_assetwatcher` (the drift lint reads the header; its exemption list is 6 long).
+
 ### The editor lists cameras and edits their views and the layers (HP2)    the commit that carries this entry, 26 December 2026
 Level:      Editor
 Changed:    View > Cameras lists every camera with its role (main, overlay, not drawn, disabled, inactive), priority, clear mode and layer mask; a click selects it. The Inspector's camera section has Enabled, Priority, Clear Mode and Layer Mask, and a renderable's has Render Layers.

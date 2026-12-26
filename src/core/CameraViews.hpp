@@ -11,7 +11,8 @@
 
 namespace Supersonic {
 
-// Which cameras a frame is drawn through (HP2). The MAIN camera is FindPrimaryCamera's (core/EcsUtils.hpp). Every other active, enabled camera whose clear mode is not Colour is
+// Which cameras a frame is drawn through (HP2). The MAIN camera is FindPrimaryCamera's (core/EcsUtils.hpp). A camera with a `targetTexture` draws into a picture and is neither
+// (core/RenderTextures.hpp, HP3). Every other active, enabled camera whose clear mode is not Colour is
 // an OVERLAY: it is drawn over the main one, in the same target, from the main camera's pose and aspect through its own lens (projection, field of view, near and far plane),
 // drawing the layers of its own mask. Presentation only: nothing here is state, and no tick, hash or aim test reads an overlay camera.
 namespace CameraViews {
@@ -35,7 +36,7 @@ std::vector<CameraComponent> ComposeOverlays(const entt::registry& registry, ent
                                              std::size_t* dropped = nullptr);
 
 // What the editor's camera list says a camera does (HP2).
-enum class Role { Main, Overlay, NotDrawn, Disabled, SwitchedOff };
+enum class Role { Main, Overlay, NotDrawn, Disabled, SwitchedOff, Texture };
 struct ListedCamera {
     entt::entity entity{entt::null};
     Role role{Role::NotDrawn};

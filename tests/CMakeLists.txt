@@ -843,3 +843,6 @@ add_engine_test(test_ragdoll)
 
 # HP2: a second camera view: which camera is the main one and which are drawn over it, the composed view, layers, the codec and undo, the camera list. What the views draw is test_gpupass's.
 add_engine_test(test_cameraviews)
+
+# HP3: render-to-texture: names, which cameras get a picture, when one is drawn, the codec and the asset table. What the pictures are is test_gpupass.
+add_engine_test(test_rendertexture)

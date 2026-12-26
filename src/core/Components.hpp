@@ -342,6 +342,16 @@ struct CameraComponent {
     uint32_t renderLayerMask{kAllRenderLayers};
     CameraClearMode clearMode{CameraClearMode::Colour};
 
+    // HP3. A camera with a target draws into a picture instead of the screen (core/RenderTextures.hpp), and is then neither the main camera nor an overlay: a material, a HUD
+    // image or a screen overlay quad names the picture "rt:<targetTexture>". Empty, the default, is no target. Width and height are pixels and the camera's aspect is
+    // their quotient; the picture is drawn every `targetInterval` frames while something shows it (core/RenderTextures.hpp says when).
+    std::string targetTexture;
+    uint32_t targetWidth{512};
+    uint32_t targetHeight{512};
+    uint32_t targetInterval{1};
+    // Looks from the main view's place (a scope) instead of this camera's own; the lens, planes and layer mask stay this camera's.
+    bool targetFollowsMain{false};
+
     glm::mat4 getViewMatrix() const {
         return glm::lookAt(position, position + front, up);
     }

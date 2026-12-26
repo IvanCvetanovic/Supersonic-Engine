@@ -43,7 +43,7 @@ inline entt::entity FindPrimaryCamera(const entt::registry& registry) {
     for (auto entity : registry.view<const CameraComponent>()) {
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         const CameraComponent& camera = registry.get<CameraComponent>(entity);
-        if (!camera.enabled) continue;
+        if (!camera.enabled || !camera.targetTexture.empty()) continue;   // HP3: a camera with a target draws into a picture, never the screen
         if (camera.isPrimary && (best == entt::null || camera.priority > registry.get<CameraComponent>(best).priority)) best = entity;
         if (plain == entt::null && camera.clearMode == CameraClearMode::Colour) plain = entity;
         if (any == entt::null) any = entity;
