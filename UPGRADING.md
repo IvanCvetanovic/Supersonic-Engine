@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Data assets: typed records read from `.dataasset` files (HU16)    the commit that carries this entry, 26 December 2026
+Level:      Additive: new types and functions, nothing existing changes.
+Changed:    `core/DataSchema.hpp`, `core/DataAsset.hpp` and `core/AssetLink.hpp`: a data type is a name and named, typed fields with defaults, registered from one field list (`RegisterDataType<C>`); a `.dataasset` file `{"type": ..., "fields": {...}}` is read into a record of it, with a content hash of what it holds.
+Affects:    Nothing that does not use them.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none. A game's own JSON tables stay as they are; moving one is optional.
+Switch:     none needed.
+Verified:   `test_dataasset`. No game suite run.
+
 ### The app shows the game's cursor (HS21)    the commit that carries this entry, 26 December 2026
 Level:      Additive for a game that uses no cursor: nothing is asked of the window system and no log line changes.
 Changed:    `SupersonicApp` shows `WindowControl`'s cursor over the game view (the editor's Game panel, the whole window of a packaged game), while the window has the focus and the pointer is neither held by the editor, Hidden nor Locked: as a hardware cursor on the desktop, else drawn over the picture (Android, iOS, a platform refusal, `SetSoftwareCursor`). New `src/platform/PointerCursor.hpp`; `InputPolling::ApplyCursorMode` and `ApplyCursorShapeOwnership` take a defaulted flag each.

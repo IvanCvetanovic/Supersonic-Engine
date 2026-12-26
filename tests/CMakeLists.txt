@@ -897,3 +897,7 @@ if (SUPERSONIC_WERROR)
         target_compile_options(cursor_host PRIVATE -Werror)
     endif()
 endif()
+
+# Data assets (HU16, core/DataSchema.hpp, core/DataAsset.hpp, core/DataAssetRegistry.hpp): the typed record and its file, what a run computed with, the registry and its hot reload, the
+# replay lines and the end-to-end run through RunHeadless, and the editor's document. No device.
+add_engine_test(test_dataasset)
