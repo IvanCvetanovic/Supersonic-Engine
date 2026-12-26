@@ -14,9 +14,12 @@
 //     { "Version": 1, "Period": 4,
 //       "Blackboard": [ { "Key": "enemy", "Type": "Id" }, { "Key": "shots", "Type": "Int", "Default": 3 } ],
 //       "Tree": { "Type": "Selector", "Reactive": true, "Children": [
-//           { "Type": "Sequence", "Children": [ { "Type": "Condition", "Leaf": "sees_enemy", "Args": [8], "Keys": ["enemy"] },
-//                                               { "Type": "Action", "Leaf": "attack", "Keys": ["enemy"] } ] },
+//           { "Type": "Sequence", "Reactive": true, "Children": [ { "Type": "Condition", "Leaf": "sees_enemy", "Args": [8], "Keys": ["enemy"] },
+//                                                                 { "Type": "Action", "Leaf": "attack", "Keys": ["enemy"] } ] },
 //           { "Type": "Action", "Leaf": "patrol" } ] } }
+//
+// A Sequence or Selector goes back to the child that was running; a "Reactive" one starts from its first child every think and abandons the running child
+// when another takes over, so a guard is asked again while its action runs only when the sequence that holds them is reactive too.
 //
 // or, in place of "Tree", "Initial" and "States": [ { "Name": "Idle", "Enter": ..., "Update": ..., "Exit": ...,
 // "Transitions": [ { "To": "Chase", "When": [ { "Leaf": "sees_enemy", "Args": [8] } ], "AfterTicks": 30 } ] } ].

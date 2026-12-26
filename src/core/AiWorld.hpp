@@ -45,6 +45,9 @@ public:
 
     uint64_t Self() const { return m_self; }          // the agent's stable id
     uint64_t Tick() const { return m_tick; }          // the world's Update count, from 0
+    // Whether this is the first call of the activation: an action not Running since it last finished (or was aborted), a state's Enter and first Update.
+    bool Entering() const { return m_entering; }
+    uint64_t StateTicks() const { return m_stateTicks; }   // ticks since the state was entered; 0 in a tree
 
     // What the brain file gave this node or state.
     size_t ArgCount() const;
@@ -73,6 +76,8 @@ private:
     uint16_t m_brain{0};
     uint32_t m_slot{0};
     const AiLeafRef* m_leaf{nullptr};
+    bool m_entering{false};
+    uint64_t m_stateTicks{0};
 };
 
 class AiWorld {
@@ -100,8 +105,10 @@ public:
     AiReport Update(entt::registry& registry, const AiInputs& inputs = {});
     uint64_t Tick() const { return m_tick; }
 
-    // What the agent's brain last answered: the root's status, or the state's Update.
+    // What the agent's brain last answered: the root's status, or the state's Update (Running for a state with none).
     AiStatus Status(uint64_t id) const;
+    AiStatus NodeStatus(uint64_t id, size_t node) const;          // Idle for a state machine or past the end
+    std::string_view StateName(uint64_t id) const;                // "" for a tree, or before the first think
 
     // ---- blackboards ----------------------------------------------------------------------------------------------------------------------
 
@@ -131,8 +138,11 @@ private:
         std::vector<AiActionFn> actions;         // by leaf index; null for a condition
         std::vector<AiConditionFn> conditions;   // by leaf index; null for an action
         bool resolved{false};
-        // One slot an agent: the blackboard values, keys.size() a slot.
+        // One slot an agent: the blackboard values (keys.size() a slot), and for a tree each node's status and memo (nodes.size() a slot). A
+        // memo is the running child (Sequence, Selector), the children done (Repeater), or the tick it is over at (Wait) or ready at (Cooldown).
         std::vector<AiCell> values;
+        std::vector<uint8_t> nodeStatus;
+        std::vector<uint64_t> memo;
         std::vector<uint32_t> freeSlots;
         uint32_t slots{0};
     };
@@ -143,6 +153,9 @@ private:
         uint32_t slot{0};
         uint32_t period{1};
         uint64_t due{0};        // 0: not waiting; else the tick it came due, plus 1
+        uint64_t enteredAt{0};  // a state machine: the tick its state was entered
+        uint16_t state{0};
+        bool entered{false};    // a state machine has entered its initial state
         uint8_t status{0};      // AiStatus
     };
 
@@ -155,8 +168,13 @@ private:
     void replaceBrain(size_t index, Brain brain);
     uint32_t takeSlot(Brain& brain);             // with the defaults in it
     void releaseSlot(Brain& brain, uint32_t slot);
-    static void start(Agent& agent);             // the runtime of an agent that has not thought
+    void start(Agent& agent);                    // the runtime of an agent that has not thought
     void think(Agent& agent, const AiInputs& inputs);
+    void stepStates(Agent& agent, AiContext& context);
+    AiStatus tickNode(const Brain& brain, uint8_t* status, uint64_t* memo, AiContext& context, size_t node);
+    static void resetSubtree(const AiBrain& brain, uint8_t* status, size_t node);
+    static AiStatus callAction(const Brain& brain, AiContext& context, int32_t leaf, bool entering);
+    static bool callCondition(const Brain& brain, AiContext& context, int32_t leaf);
 
     // Null for a key the brain does not declare or of another type.
     const AiCell* cell(uint16_t brain, uint32_t slot, AiKey key, AiType type) const;

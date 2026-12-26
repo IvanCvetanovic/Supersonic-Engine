@@ -149,6 +149,8 @@ uint32_t AiWorld::takeSlot(Brain& brain) {
     } else {
         slot = brain.slots++;
         brain.values.resize(static_cast<size_t>(brain.slots) * brain.keys.size());
+        brain.nodeStatus.resize(static_cast<size_t>(brain.slots) * brain.data.nodes.size());
+        brain.memo.resize(static_cast<size_t>(brain.slots) * brain.data.nodes.size());
     }
     for (size_t k = 0; k < brain.keys.size(); ++k) brain.values[slot * brain.keys.size() + k] = brain.data.keys[k].initial;
     return slot;
@@ -157,7 +159,14 @@ uint32_t AiWorld::takeSlot(Brain& brain) {
 void AiWorld::releaseSlot(Brain& brain, uint32_t slot) { brain.freeSlots.push_back(slot); }
 
 void AiWorld::start(Agent& agent) {
+    Brain& brain = m_brains[agent.brain];
+    const size_t nodes = brain.data.nodes.size();
+    std::fill_n(brain.nodeStatus.begin() + static_cast<std::ptrdiff_t>(agent.slot * nodes), nodes, static_cast<uint8_t>(AiStatus::Idle));
+    std::fill_n(brain.memo.begin() + static_cast<std::ptrdiff_t>(agent.slot * nodes), nodes, uint64_t{0});
     agent.due = 0;
+    agent.enteredAt = 0;
+    agent.state = 0;
+    agent.entered = false;
     agent.status = static_cast<uint8_t>(AiStatus::Idle);
 }
 
@@ -209,6 +218,8 @@ void AiWorld::Clear() {
     m_agents.clear();
     for (Brain& brain : m_brains) {
         brain.values.clear();
+        brain.nodeStatus.clear();
+        brain.memo.clear();
         brain.freeSlots.clear();
         brain.slots = 0;
     }
@@ -276,18 +287,159 @@ AiReport AiWorld::Update(entt::registry& registry, const AiInputs& inputs) {
 
 void AiWorld::think(Agent& agent, const AiInputs& inputs) {
     static_cast<void>(inputs);
-    const Brain& brain = m_brains[agent.brain];
+    Brain& brain = m_brains[agent.brain];
     AiContext context;
     context.m_world = this;
     context.m_self = agent.id;
     context.m_tick = m_tick;
     context.m_brain = agent.brain;
     context.m_slot = agent.slot;
-    if (brain.data.IsTree() && brain.data.nodes[0].type == AiNodeType::Action) {
-        const size_t leaf = static_cast<size_t>(brain.data.nodes[0].leaf);
-        context.m_leaf = &brain.data.leaves[leaf];
-        agent.status = static_cast<uint8_t>(brain.actions[leaf](context));
+    if (brain.data.IsTree()) {
+        const size_t at = agent.slot * brain.data.nodes.size();
+        agent.status = static_cast<uint8_t>(tickNode(brain, brain.nodeStatus.data() + at, brain.memo.data() + at, context, 0));
+    } else {
+        stepStates(agent, context);
     }
+}
+
+AiStatus AiWorld::callAction(const Brain& brain, AiContext& context, int32_t leaf, bool entering) {
+    context.m_leaf = &brain.data.leaves[static_cast<size_t>(leaf)];
+    context.m_entering = entering;
+    const AiStatus answer = brain.actions[static_cast<size_t>(leaf)](context);
+    return answer == AiStatus::Running || answer == AiStatus::Success ? answer : AiStatus::Failure;
+}
+
+bool AiWorld::callCondition(const Brain& brain, AiContext& context, int32_t leaf) {
+    context.m_leaf = &brain.data.leaves[static_cast<size_t>(leaf)];
+    context.m_entering = true;
+    return brain.conditions[static_cast<size_t>(leaf)](context);
+}
+
+void AiWorld::resetSubtree(const AiBrain& brain, uint8_t* status, size_t node) {
+    status[node] = static_cast<uint8_t>(AiStatus::Idle);
+    for (size_t child = brain.nodes[node].first; child < static_cast<size_t>(brain.nodes[node].first) + brain.nodes[node].count; ++child) {
+        resetSubtree(brain, status, child);
+    }
+}
+
+// One node's turn. A node is Running only while its parent is: what a composite stops running it resets (memos stay, so a Cooldown keeps cooling).
+AiStatus AiWorld::tickNode(const Brain& brain, uint8_t* status, uint64_t* memo, AiContext& context, size_t n) {
+    const AiNode& node = brain.data.nodes[n];
+    const bool wasRunning = status[n] == static_cast<uint8_t>(AiStatus::Running);
+    const size_t first = node.first;
+    AiStatus result = AiStatus::Failure;
+    switch (node.type) {
+        case AiNodeType::Condition:
+            result = callCondition(brain, context, node.leaf) ? AiStatus::Success : AiStatus::Failure;
+            break;
+        case AiNodeType::Action:
+            result = callAction(brain, context, node.leaf, !wasRunning);
+            break;
+        case AiNodeType::Sequence:
+        case AiNodeType::Selector: {
+            const AiStatus goOn = node.type == AiNodeType::Sequence ? AiStatus::Success : AiStatus::Failure;
+            const size_t running = wasRunning ? static_cast<size_t>(memo[n]) : node.count;   // node.count: none
+            result = goOn;
+            for (size_t i = wasRunning && !node.reactive ? running : 0; i < node.count; ++i) {
+                const AiStatus child = tickNode(brain, status, memo, context, first + i);
+                if (child == goOn) continue;
+                // A reactive composite that stopped short of the child that had been running abandons it.
+                if (running < node.count && running > i) resetSubtree(brain.data, status, first + running);
+                if (child == AiStatus::Running) memo[n] = i;
+                result = child;
+                break;
+            }
+            break;
+        }
+        case AiNodeType::Parallel: {
+            if (!wasRunning) {
+                for (size_t i = 0; i < node.count; ++i) resetSubtree(brain.data, status, first + i);
+            }
+            uint32_t succeeded = 0, failed = 0;
+            for (size_t i = 0; i < node.count; ++i) {
+                AiStatus child = static_cast<AiStatus>(status[first + i]);
+                if (child != AiStatus::Success && child != AiStatus::Failure) child = tickNode(brain, status, memo, context, first + i);
+                if (child == AiStatus::Success) ++succeeded;
+                else if (child == AiStatus::Failure) ++failed;
+            }
+            if (succeeded >= node.param) result = AiStatus::Success;
+            else if (failed > node.count - node.param) result = AiStatus::Failure;
+            else result = AiStatus::Running;
+            if (result != AiStatus::Running) {
+                for (size_t i = 0; i < node.count; ++i) resetSubtree(brain.data, status, first + i);
+            }
+            break;
+        }
+        case AiNodeType::Inverter: {
+            const AiStatus child = tickNode(brain, status, memo, context, first);
+            result = child == AiStatus::Running ? child : (child == AiStatus::Success ? AiStatus::Failure : AiStatus::Success);
+            break;
+        }
+        case AiNodeType::Repeater: {
+            if (!wasRunning) memo[n] = 0;
+            const AiStatus child = tickNode(brain, status, memo, context, first);
+            if (child == AiStatus::Failure) result = AiStatus::Failure;
+            else if (child == AiStatus::Success && node.param != 0 && ++memo[n] >= node.param) result = AiStatus::Success;
+            else result = AiStatus::Running;
+            break;
+        }
+        case AiNodeType::Cooldown:
+            if (!wasRunning && m_tick < memo[n]) break;   // Failure, and the child not run
+            result = tickNode(brain, status, memo, context, first);
+            if (result != AiStatus::Running) memo[n] = m_tick + node.param;
+            break;
+        case AiNodeType::Wait:
+            if (!wasRunning) memo[n] = m_tick + node.param;
+            result = m_tick >= memo[n] ? AiStatus::Success : AiStatus::Running;
+            break;
+    }
+    status[n] = static_cast<uint8_t>(result);
+    return result;
+}
+
+void AiWorld::stepStates(Agent& agent, AiContext& context) {
+    const Brain& brain = m_brains[agent.brain];
+    const std::vector<AiState>& states = brain.data.states;
+    const auto hook = [&](int32_t leaf, bool entering) {
+        context.m_stateTicks = m_tick - agent.enteredAt;
+        return leaf < 0 ? AiStatus::Running : callAction(brain, context, leaf, entering);
+    };
+    const auto enter = [&](uint16_t state) {
+        agent.state = state;
+        agent.enteredAt = m_tick;
+        hook(states[state].enter, true);
+    };
+    if (!agent.entered) {
+        agent.entered = true;
+        enter(brain.data.initial);
+    } else {
+        // At most one transition a think: the first whose ticks have passed and whose conditions all hold.
+        for (const AiTransition& t : states[agent.state].transitions) {
+            if (m_tick - agent.enteredAt < t.afterTicks) continue;
+            context.m_stateTicks = m_tick - agent.enteredAt;
+            bool holds = true;
+            for (size_t c = 0; holds && c < t.when.size(); ++c) holds = callCondition(brain, context, t.when[c].leaf) != t.when[c].negate;
+            if (!holds) continue;
+            hook(states[agent.state].exit, false);
+            enter(t.to);
+            break;
+        }
+    }
+    agent.status = static_cast<uint8_t>(hook(states[agent.state].update, agent.enteredAt == m_tick));
+}
+
+AiStatus AiWorld::NodeStatus(uint64_t id, size_t node) const {
+    const Agent* agent = find(id);
+    if (agent == nullptr) return AiStatus::Idle;
+    const Brain& brain = m_brains[agent->brain];
+    if (node >= brain.data.nodes.size()) return AiStatus::Idle;
+    return static_cast<AiStatus>(brain.nodeStatus[agent->slot * brain.data.nodes.size() + node]);
+}
+
+std::string_view AiWorld::StateName(uint64_t id) const {
+    const Agent* agent = find(id);
+    if (agent == nullptr || !agent->entered) return {};
+    return m_brains[agent->brain].data.states[agent->state].name;
 }
 
 AiStatus AiWorld::Status(uint64_t id) const {

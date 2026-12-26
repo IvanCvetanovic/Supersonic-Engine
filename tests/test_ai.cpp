@@ -18,6 +18,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -100,7 +101,7 @@ void testTheFixtureBrainLoads() {
     CHECK_MSG(brain.nodes.size() == 8, std::to_string(brain.nodes.size()));
     if (brain.nodes.size() == 8) {
         CHECK(brain.nodes[0].type == AiNodeType::Selector && brain.nodes[0].reactive && brain.nodes[0].first == 1 && brain.nodes[0].count == 2);
-        CHECK(brain.nodes[1].type == AiNodeType::Sequence && !brain.nodes[1].reactive && brain.nodes[1].count == 2);
+        CHECK(brain.nodes[1].type == AiNodeType::Sequence && brain.nodes[1].reactive && brain.nodes[1].count == 2);
         CHECK(brain.nodes[2].type == AiNodeType::Sequence && brain.nodes[2].count == 2);
         const AiNode& condition = brain.nodes[brain.nodes[1].first];
         const AiNode& cooldown = brain.nodes[brain.nodes[1].first + 1u];
@@ -596,6 +597,247 @@ void testALeafTheRegistryDoesNotHaveRefusesTheBrain() {
     CHECK_MSG(error.rfind("a:1: ", 0) == 0 && error.find("action \"rec\"") != std::string::npos, error);
 }
 
+
+// ---- the behaviour tree and the state machine, as traces -------------------------------------------------------------------------------------
+//
+// Two leaves named by a letter in their args: `act` (the letter's scripted answer) and `cond`. A think's line is what ran, in order, as letter, "*" when the
+// leaf is entering, and its answer (S, F, R; T or F for a condition), then "=" and the root's status.
+
+std::map<char, char> g_answers;
+std::string g_trace;
+
+char letterOf(const AiContext& c) { return static_cast<char>(static_cast<int>(c.Arg(0))); }
+
+AiStatus act(AiContext& c) {
+    const char letter = letterOf(c);
+    const char answer = g_answers.count(letter) != 0 ? g_answers[letter] : 'S';
+    g_trace += std::string(1, letter) + (c.Entering() ? "*" : "") + answer + " ";
+    return answer == 'R' ? AiStatus::Running : answer == 'S' ? AiStatus::Success : answer == 'F' ? AiStatus::Failure : AiStatus::Idle;
+}
+
+bool cond(AiContext& c) {
+    const char letter = letterOf(c);
+    const bool answer = g_answers.count(letter) != 0 && g_answers[letter] == 'T';
+    g_trace += std::string(1, letter) + (answer ? "T" : "F") + " ";
+    return answer;
+}
+
+char statusLetter(AiStatus status) {
+    return status == AiStatus::Running ? 'R' : status == AiStatus::Success ? 'S' : status == AiStatus::Failure ? 'F' : '-';
+}
+
+std::string leafNode(const char* type, const char* leaf, char letter) {
+    return std::string("{\"Type\": \"") + type + "\", \"Leaf\": \"" + leaf + "\", \"Args\": [" + std::to_string(static_cast<int>(letter)) + "]}";
+}
+std::string A(char letter) { return leafNode("Action", "act", letter); }
+std::string C(char letter) { return leafNode("Condition", "cond", letter); }
+std::string node(const std::string& type, const std::vector<std::string>& children, const std::string& extra = "") {
+    std::string list;
+    for (size_t i = 0; i < children.size(); ++i) list += (i == 0 ? "" : ", ") + children[i];
+    return "{\"Type\": \"" + type + "\", " + extra + "\"Children\": [" + list + "]}";
+}
+std::string treeOf(const std::string& root, uint32_t period = 1) { return "{\"Version\": 1, \"Period\": " + std::to_string(period) + ", \"Tree\": " + root + "}"; }
+
+struct Traced {
+    AiLeafRegistry leaves;
+    entt::registry registry;
+    std::unique_ptr<AiWorld> world;
+    uint64_t id{0};
+    std::string error;
+
+    explicit Traced(const std::string& brain) {
+        CHECK(leaves.RegisterAction("act", act));
+        CHECK(leaves.RegisterCondition("cond", cond));
+        world = std::make_unique<AiWorld>(leaves);
+        CHECK_MSG(world->LoadBrain("t", brain, error), error);
+        const entt::entity e = makeUnit(registry);
+        CHECK(world->Add(registry, e, "t"));
+        id = EntityIds::Of(registry, e);
+    }
+    // One tick with the answers "a=S x=T ..." ; "" is a tick the agent did not think.
+    std::string tick(const std::string& answers) {
+        g_answers.clear();
+        for (size_t i = 0; i + 2 < answers.size(); i += 4) g_answers[answers[i]] = answers[i + 2];
+        g_trace.clear();
+        const AiReport report = world->Update(registry);
+        return report.thought == 0 ? std::string() : g_trace + "= " + statusLetter(world->Status(id));
+    }
+};
+
+void expectTrace(const std::string& brain, const std::vector<std::pair<std::string, std::string>>& steps) {
+    Traced traced(brain);
+    for (size_t i = 0; i < steps.size(); ++i) {
+        const std::string got = traced.tick(steps[i].first);
+        CHECK_MSG(got == steps[i].second, "tick " + std::to_string(i) + ": got \"" + got + "\", expected \"" + steps[i].second + "\"");
+    }
+}
+
+std::string traceOf(const std::string& brain, const std::vector<std::string>& answers) {
+    Traced traced(brain);
+    std::string out;
+    for (const std::string& a : answers) out += traced.tick(a) + "\n";
+    return out;
+}
+
+void testSequencesAndSelectors() {
+    const std::string sequence = treeOf(node("Sequence", {A('a'), A('b'), A('c')}));
+    expectTrace(sequence, {{"a=S b=R", "a*S b*R = R"}, {"b=R", "bR = R"}, {"b=S c=F", "bS c*F = F"}, {"", "a*S b*S c*S = S"}, {"a=F", "a*F = F"}});
+    const std::string selector = treeOf(node("Selector", {A('a'), A('b'), A('c')}));
+    expectTrace(selector, {{"a=F b=R", "a*F b*R = R"}, {"b=R", "bR = R"}, {"b=F c=S", "bF c*S = S"}, {"a=F b=F c=F", "a*F b*F c*F = F"}, {"a=S", "a*S = S"}});
+    // The control of the trace oracle: the other composite over the same script reads differently.
+    const std::vector<std::string> script = {"a=S b=R", "b=R", "b=S c=F"};
+    CHECK(traceOf(sequence, script) != traceOf(selector, script));
+    // A leaf that answers nothing it may answer has failed.
+    expectTrace(sequence, {{"a=X", "a*X = F"}});
+}
+
+void testReactiveComposites() {
+    // A guard is asked again while its action runs only when its sequence is reactive as well.
+    const std::string body = node("Sequence", {C('x'), A('a')}, "\"Reactive\": true, ");
+    const std::string reactive = treeOf(node("Selector", {body, A('b')}, "\"Reactive\": true, "));
+    Traced traced(reactive);
+    CHECK(traced.tick("x=F b=R") == "xF b*R = R");
+    CHECK(traced.tick("x=F b=R") == "xF bR = R");
+    CHECK(traced.tick("x=T a=R") == "xT a*R = R");
+    CHECK(traced.world->NodeStatus(traced.id, 2) == AiStatus::Idle);   // b, aborted
+    CHECK(traced.tick("x=F b=R") == "xF b*R = R");                      // and it enters again
+    CHECK(traced.world->NodeStatus(traced.id, 4) == AiStatus::Idle);    // a, aborted
+    // Without "Reactive" the running child keeps the floor and the condition is not asked again.
+    const std::string memory = treeOf(node("Selector", {body, A('b')}));
+    expectTrace(memory, {{"x=F b=R", "xF b*R = R"}, {"x=F b=R", "bR = R"}, {"x=T b=R", "bR = R"}});
+
+    const std::string guarded = treeOf(node("Sequence", {C('g'), A('a')}, "\"Reactive\": true, "));
+    expectTrace(guarded, {{"g=T a=R", "gT a*R = R"}, {"g=T a=R", "gT aR = R"}, {"g=F", "gF = F"}, {"g=T a=R", "gT a*R = R"}, {"g=T a=S", "gT aS = S"}});
+}
+
+void testParallel() {
+    const std::string two = treeOf(node("Parallel", {A('a'), A('b'), A('c')}, "\"Need\": 2, "));
+    expectTrace(two, {{"a=R b=S c=R", "a*R b*S c*R = R"}, {"a=R c=F", "aR cF = R"}, {"a=S", "aS = S"},
+                      {"a=F b=F c=R", "a*F b*F c*R = F"}, {"a=S b=S c=R", "a*S b*S c*R = S"}});
+    const std::string all = treeOf(node("Parallel", {A('a'), A('b')}));
+    expectTrace(all, {{"a=S b=R", "a*S b*R = R"}, {"b=R", "bR = R"}, {"b=F", "bF = F"}, {"a=R b=S", "a*R b*S = R"}, {"a=S", "aS = S"}});
+    Traced traced(two);
+    traced.tick("a=R b=F c=F");
+    CHECK(traced.world->Status(traced.id) == AiStatus::Failure && traced.world->NodeStatus(traced.id, 1) == AiStatus::Idle);
+}
+
+void testDecorators() {
+    expectTrace(treeOf(node("Inverter", {A('a')})), {{"a=S", "a*S = F"}, {"a=F", "a*F = S"}, {"a=R", "a*R = R"}, {"a=S", "aS = F"}});
+    const std::string three = treeOf(node("Repeater", {A('a')}, "\"Times\": 3, "));
+    expectTrace(three, {{"a=S", "a*S = R"}, {"a=R", "a*R = R"}, {"a=S", "aS = R"}, {"a=S", "a*S = S"}, {"a=S", "a*S = R"}, {"a=F", "a*F = F"}, {"a=S", "a*S = R"}});
+    const std::string forever = treeOf(node("Repeater", {A('a')}));
+    expectTrace(forever, {{"a=S", "a*S = R"}, {"a=S", "a*S = R"}, {"a=S", "a*S = R"}, {"a=S", "a*S = R"}, {"a=F", "a*F = F"}});
+
+    // Cooldown: after the child finishes at tick t, it is not run again before t + Ticks.
+    const std::string cooled = treeOf(node("Cooldown", {A('a')}, "\"Ticks\": 3, "));
+    expectTrace(cooled, {{"a=S", "a*S = S"}, {"a=S", "= F"}, {"a=S", "= F"}, {"a=R", "a*R = R"}, {"a=R", "aR = R"}, {"a=F", "aF = F"},
+                         {"a=S", "= F"}, {"a=S", "= F"}, {"a=S", "a*S = S"}});
+    // A cooldown outlives the abort of everything around it.
+    const std::string shot = treeOf(node("Selector", {node("Sequence", {C('x'), node("Cooldown", {A('a')}, "\"Ticks\": 5, ")}), A('b')}, "\"Reactive\": true, "));
+    expectTrace(shot, {{"x=T a=S", "xT a*S = S"}, {"x=F b=R", "xF b*R = R"}, {"x=T b=R", "xT bR = R"}, {"x=T b=R", "xT bR = R"}, {"x=T b=R", "xT bR = R"},
+                       {"x=T a=R", "xT a*R = R"}});
+
+    expectTrace(treeOf("{\"Type\": \"Wait\", \"Ticks\": 3}"), {{"", "= R"}, {"", "= R"}, {"", "= R"}, {"", "= S"}, {"", "= R"}});
+    expectTrace(treeOf("{\"Type\": \"Wait\", \"Ticks\": 0}"), {{"", "= S"}, {"", "= S"}});
+    // Ticks, not thinks: a period of 4 and a wait of 10 is over at the fourth think.
+    Traced slow(treeOf("{\"Type\": \"Wait\", \"Ticks\": 10}", 4));
+    std::string thinks;
+    for (int tick = 0; tick < 24; ++tick) {
+        const std::string line = slow.tick("");
+        if (!line.empty()) thinks += std::to_string(tick) + line + ";";
+    }
+    CHECK_MSG(thinks == "1= R;5= R;9= R;13= S;17= R;21= R;", thinks);
+}
+
+// Every node that is Running is the child of one that is.
+bool runningIsAPath(const AiWorld& world, uint64_t id, const AiBrain& brain) {
+    for (size_t n = 0; n < brain.nodes.size(); ++n) {
+        if (world.NodeStatus(id, n) == AiStatus::Running) continue;
+        for (size_t c = brain.nodes[n].first; c < static_cast<size_t>(brain.nodes[n].first) + brain.nodes[n].count; ++c) {
+            if (world.NodeStatus(id, c) == AiStatus::Running) return false;
+        }
+    }
+    return true;
+}
+
+void testNothingRunsUnderAParentThatStopped() {
+    const std::string root = node("Selector", {
+        node("Parallel", {node("Sequence", {C('x'), A('a'), A('b')}, "\"Reactive\": true, "), node("Repeater", {node("Inverter", {A('c')})}, "\"Times\": 2, ")}, "\"Need\": 1, "),
+        node("Cooldown", {node("Selector", {A('d'), node("Sequence", {A('e'), A('f')})})}, "\"Ticks\": 2, "),
+        "{\"Type\": \"Wait\", \"Ticks\": 2}",
+    }, "\"Reactive\": true, ");
+    Traced traced(treeOf(root));
+    AiBrain brain;
+    std::string error;
+    CHECK_MSG(ParseAiBrain("t", treeOf(root), brain, error), error);
+    // A script from a small fixed generator, so that every kind of answer meets every state of the tree.
+    uint32_t state = 12345;
+    const auto next = [&state] { return state = state * 1103515245u + 12345u; };
+    int running = 0;
+    for (int tick = 0; tick < 2000; ++tick) {
+        std::string answers = std::string("x=") + ((next() >> 16) % 3 != 0 ? "T " : "F ");
+        for (const char letter : {'a', 'b', 'c', 'd', 'e', 'f'}) answers += std::string(1, letter) + "=" + "SFR"[(next() >> 16) % 3] + " ";
+        traced.tick(answers);
+        CHECK_MSG(runningIsAPath(*traced.world, traced.id, brain), "tick " + std::to_string(tick));
+        for (size_t n = 0; n < brain.nodes.size(); ++n) running += traced.world->NodeStatus(traced.id, n) == AiStatus::Running ? 1 : 0;
+    }
+    CHECK(running > 500);
+}
+
+std::string hook(char letter) { return "{\"Leaf\": \"act\", \"Args\": [" + std::to_string(static_cast<int>(letter)) + "]}"; }
+std::string when(char letter, bool negate = false) {
+    return "{\"Leaf\": \"cond\", \"Args\": [" + std::to_string(static_cast<int>(letter)) + "]" + (negate ? ", \"Not\": true" : "") + "}";
+}
+std::string state(const std::string& name, char enter, char update, char exit, const std::string& transitions) {
+    return "{\"Name\": \"" + name + "\", \"Enter\": " + hook(enter) + ", \"Update\": " + hook(update) + ", \"Exit\": " + hook(exit) + ", \"Transitions\": [" + transitions + "]}";
+}
+
+void testTheStateMachine() {
+    // i e/u/x: Idle's hooks; c e/u/x (C U X): Chase's. s: sees an enemy. d: is dead.
+    const std::string brain = "{\"Version\": 1, \"States\": [" +
+        state("Idle", 'i', 'j', 'k', "{\"To\": \"Chase\", \"When\": [" + when('s') + "]}, {\"To\": \"Dead\", \"When\": [" + when('d') + "]}") + ", " +
+        state("Chase", 'c', 'e', 'f', "{\"To\": \"Idle\", \"When\": [" + when('s', true) + "], \"AfterTicks\": 2}, {\"To\": \"Chase\", \"When\": [" + when('q') + ", " + when('r') + "]}") + ", " +
+        "{\"Name\": \"Dead\"}]}";
+    Traced traced(brain);
+    CHECK(traced.world->StateName(traced.id).empty());
+    const auto step = [&traced](const std::string& answers, const std::string& expected, const std::string& stateName) {
+        const std::string got = traced.tick(answers);
+        CHECK_MSG(got == expected, "got \"" + got + "\", expected \"" + expected + "\"");
+        CHECK_MSG(traced.world->StateName(traced.id) == stateName, std::string(traced.world->StateName(traced.id)) + " is not " + stateName);
+    };
+    step("s=T d=T j=R", "i*S j*R = R", "Idle");                       // the first think enters, and takes no transition
+    step("j=R", "sF dF jR = R", "Idle");
+    step("s=T d=T e=R", "sT kS c*S e*R = R", "Chase");                // the first that holds wins, one a think
+    step("s=F e=R", "qF eR = R", "Chase");                            // not before AfterTicks: the first transition is not asked
+    step("s=F j=R", "sF fS i*S j*R = R", "Idle");                     // two ticks in the state, and Not
+    step("s=T e=R", "sT kS c*S e*R = R", "Chase");
+    step("s=T q=T r=F e=R", "qT rF eR = R", "Chase");                  // every condition must hold
+    step("s=T q=T r=T e=R", "sT qT rT fS c*S e*R = R", "Chase");       // and a state may go to itself
+    step("s=F e=R", "qF eR = R", "Chase");                             // which starts its ticks again
+    step("s=F j=S", "sF fS i*S j*S = S", "Idle");
+    step("s=F d=T", "sF dT kS = R", "Dead");                           // no Update: it runs
+    step("s=T", "= R", "Dead");
+}
+
+AiStatus stateTicks(AiContext& c) {
+    g_trace += std::to_string(c.StateTicks()) + (c.Entering() ? "* " : " ");
+    return AiStatus::Running;
+}
+
+void testAStateCountsItsTicks() {
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("ticks", stateTicks));
+    AiWorld world(leaves);
+    std::string error;
+    CHECK_MSG(world.LoadBrain("s", "{\"Version\": 1, \"Period\": 3, \"States\": [{\"Name\": \"A\", \"Update\": \"ticks\"}]}", error), error);
+    entt::registry registry;
+    const entt::entity e = makeUnit(registry);
+    CHECK(world.Add(registry, e, "s"));
+    g_trace.clear();
+    for (int tick = 0; tick < 12; ++tick) world.Update(registry);
+    CHECK_MSG(g_trace == "0* 3 6 9 ", g_trace);
+}
+
 } // namespace
 
 static void runTests() {
@@ -613,6 +855,13 @@ static void runTests() {
     testTheSwitchedOffAndTheGone();
     testTheBlackboardIsTypedAndPerAgent();
     testALeafTheRegistryDoesNotHaveRefusesTheBrain();
+    testSequencesAndSelectors();
+    testReactiveComposites();
+    testParallel();
+    testDecorators();
+    testNothingRunsUnderAParentThatStopped();
+    testTheStateMachine();
+    testAStateCountsItsTicks();
 }
 
-TEST_MAIN("test_ai", 5500)
+TEST_MAIN("test_ai", 7700)

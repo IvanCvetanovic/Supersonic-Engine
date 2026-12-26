@@ -12,7 +12,7 @@
     "Reactive": true,
     "Children": [
       {
-        "Type": "Sequence",
+        "Type": "Sequence", "Reactive": true,
         "Children": [
           { "Type": "Condition", "Leaf": "sees_enemy", "Args": [8], "Keys": ["enemy"] },
           { "Type": "Cooldown", "Ticks": 30, "Children": [ { "Type": "Action", "Leaf": "shoot", "Keys": ["enemy", "shots"] } ] }
