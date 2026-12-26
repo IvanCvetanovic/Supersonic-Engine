@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A reload keeps a pointer to a data asset's value (HU16)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only a game that holds a `const DataValue*` from `DataAsset::Find`).
+Changed:    A reload freed the record's fields, so a held `const DataValue*` dangled. The values are now written into the fields that are there, and a record of another shape (type changed, schema registered again) keeps the old fields alive.
+Affects:    The editor during Play: no game code needs to change. A pointer into a string value's characters is still not kept.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_dataasset`. No game suite run.
+
 ### A second finger on a held stick or button is the widget's (HU14)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (only a scene with on-screen controls).
 Changed:    A second finger that landed on a stick or button already held by another, with no free widget under it, was left to the game, which saw a tap through the button. It is now claimed and does nothing, as on a disabled button.

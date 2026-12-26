@@ -4,11 +4,23 @@
 
 #include <entt/entt.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <utility>
 
 namespace Supersonic {
+
+namespace {
+
+// The same type with the same fields in the same order: one record's values can be written into the other's.
+bool sameShape(const DataAsset& a, const DataAsset& b) {
+    return a.type == b.type &&
+           std::equal(a.fields.begin(), a.fields.end(), b.fields.begin(), b.fields.end(),
+                      [](const DataAsset::Field& x, const DataAsset::Field& y) { return x.name == y.name; });
+}
+
+}  // namespace
 
 DataAssetRegistry& DataAssetRegistry::For(entt::registry& registry) {
     auto& context = registry.ctx();
@@ -90,7 +102,14 @@ bool DataAssetRegistry::Reload(const std::string& path) {
     }
     entry.failed = false;
     if (entry.asset) {
-        *entry.asset = std::move(record);
+        // A game may hold a field's DataValue (DataAsset::Find), so the values are written into the fields that are there. A record of another shape (another type, or a
+        // schema registered again) has other fields, and the old ones are kept: a held pointer reads the last values it had.
+        if (sameShape(*entry.asset, record)) {
+            for (std::size_t i = 0; i < record.fields.size(); ++i) entry.asset->fields[i].value = std::move(record.fields[i].value);
+        } else {
+            entry.retired.push_back(std::move(entry.asset->fields));
+            *entry.asset = std::move(record);
+        }
     } else {
         entry.asset = std::make_unique<DataAsset>(std::move(record));
     }

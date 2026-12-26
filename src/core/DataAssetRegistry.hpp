@@ -4,7 +4,9 @@
 //
 // A game asks by path or by AssetLink and gets the same record every time. A record is the game's to read and never to
 // change; when the editor's watcher reports the file changed, the record is read again IN PLACE, so a pointer a game
-// holds sees the new values. A run that is being recorded or replayed freezes the registry: what was read is what the
+// holds sees the new values, a pointer to a field's DataValue (DataAsset::Find) included while the type keeps its fields
+// (a change of type or a schema registered again leaves the old pointer reading what it last had). A pointer into a
+// string value's characters is not kept. A run that is being recorded or replayed freezes the registry: what was read is what the
 // whole run computes with, and the recording says what it held (core/RecordingSession.cpp).
 
 #include "core/DataAsset.hpp"
@@ -67,6 +69,7 @@ public:
 private:
     struct Entry {
         std::unique_ptr<DataAsset> asset;   // null while the file has not been read
+        std::vector<std::vector<DataAsset::Field>> retired;   // fields a reload of another shape replaced, still pointed at
         bool used{false};                   // handed to a caller, and so in m_used
         bool failed{false};
         std::uint64_t failedAt{0};          // DataTypes::Generation() at the failure

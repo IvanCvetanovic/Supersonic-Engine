@@ -424,6 +424,39 @@ void testAReloadUpdatesTheRecordAGameAlreadyHolds() {
     CHECK_MSG(assets.Used().size() == 1, "a reload is not a second load");
 }
 
+// A game may hold what Find gave it: an editor's reload during Play writes the new value into the same place.
+void testAPointerToAFieldsValueSurvivesAReload() {
+    DataTypes::Clear();
+    CHECK(registerUnit());
+    DataSchema other;
+    other.type = "other";
+    other.fields.push_back({"health", DataValue{7}});
+    CHECK(DataTypes::Register(other));
+    const fs::path root = scratch();
+    const std::string path = (root / "pointed.dataasset").generic_string();
+    writeText(path, unitFile(10));
+
+    entt::registry world;
+    DataAssetRegistry& assets = DataAssetRegistry::For(world);
+    const DataAsset* held = assets.Get(path);
+    CHECK(held != nullptr);
+    if (held == nullptr) return;
+    const DataValue* health = held->Find("health");
+    const DataValue* label = held->Find("label");
+    CHECK(health != nullptr && label != nullptr);
+    if (health == nullptr || label == nullptr) return;
+    writeText(path, unitFile(20));
+    CHECK(assets.Reload(path));
+    CHECK_MSG(held->Find("health") == health && held->Find("label") == label, "the values stay where they were");
+    CHECK(std::get<int>(*health) == 20 && std::get<std::string>(*label) == "Grunt");
+
+    // A record whose shape changes is another record's fields: the old ones are kept, so a held pointer reads the last values they had.
+    writeText(path, "{\"type\": \"other\", \"fields\": {\"health\": 30}}\n");
+    CHECK(assets.Reload(path));
+    CHECK(held->type == "other" && held->Get<int>("health") == 30);
+    CHECK_MSG(held->Find("health") != health && std::get<int>(*health) == 20, "and the old value is still there to read");
+}
+
 void testARecordedOrReplayedRunReadsNoFileAgain() {
     DataTypes::Clear();
     CHECK(registerUnit());
@@ -835,6 +868,7 @@ void runTests() {
     testTheRegistryReadsAFileOnceAndHandsBackTheSameRecord();
     testAFailureIsKeptUntilSomethingCouldHaveChanged();
     testAReloadUpdatesTheRecordAGameAlreadyHolds();
+    testAPointerToAFieldsValueSurvivesAReload();
     testARecordedOrReplayedRunReadsNoFileAgain();
     testAChangeOnDiskReachesTheRecordThroughTheWatcher();
     testAReferenceIsTheFileItsGuidNames();
