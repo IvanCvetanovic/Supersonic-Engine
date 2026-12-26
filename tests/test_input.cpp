@@ -1594,6 +1594,45 @@ static void testThePressRecordTakesNothingAwayAndIgnoresCodesOutOfRange() {
     CHECK(ends.keys[0] && ends.keys[Key::Last] && ends.mouseButtons[MouseButton::Count - 1]);
 }
 
+static void testAReTapOfAKeyTheLastSnapshotReportedDownDoesNotHoldItDown() {
+    // Held at one poll, then let go, tapped and let go again before the next: the device is up at the second poll. The record adds nothing for a code
+    // the last snapshot reported down, so the release is seen there and not a frame later.
+    reset();
+    Input::BindActionKey("Jump", Key::Space);
+    Input::BindActionMouseButton("Fire", MouseButton::Left);
+    frame(RawInputState{});
+
+    PressLatch latch;
+    RawInputState held = withKey(Key::Space);
+    held.mouseButtons[MouseButton::Left] = true;
+    latch.Drain(held, true);
+    frame(held);
+    CHECK(Input::IsDown("Jump") && Input::IsDown("Fire"));
+
+    latch.PressKey(Key::Space);
+    latch.PressMouseButton(MouseButton::Left);
+    RawInputState up{};
+    latch.Drain(up, true);
+    CHECK(!up.keys[Key::Space] && !up.mouseButtons[MouseButton::Left]);
+    frame(up);
+    CHECK(Input::WasReleased("Jump") && !Input::IsDown("Jump"));
+    CHECK(Input::WasReleased("Fire") && !Input::IsDown("Fire"));
+
+    // Released, the next tap is a press again.
+    latch.PressKey(Key::Space);
+    RawInputState again{};
+    latch.Drain(again, true);
+    frame(again);
+    CHECK(Input::WasPressed("Jump"));
+
+    // The same after a tap the record itself reported down: a second tap before the next poll does not hold it for a second frame.
+    latch.PressKey(Key::Space);
+    RawInputState twice{};
+    latch.Drain(twice, true);
+    CHECK(!twice.keys[Key::Space]);
+    reset();
+}
+
 static void testATriggerBoundToAnAxisRestsAtZero() {
     // A trigger rests at -1 at the device and travels to +1. Read raw (which is what an axis binding
     // did) a game that bound a trigger to an axis saw -1 on a controller nobody was touching.
@@ -2437,6 +2476,7 @@ static void runTests() {
     testAPressThatCameAndWentBetweenTwoSnapshotsIsOneFrameDownUnderALimit();
     testWithNoLimitThePressRecordAddsNothingAndIsStillEmptied();
     testThePressRecordTakesNothingAwayAndIgnoresCodesOutOfRange();
+    testAReTapOfAKeyTheLastSnapshotReportedDownDoesNotHoldItDown();
 
     testATriggerBoundToAnAxisRestsAtZero();
     testTwoKeyPairsDriveOneAxis();

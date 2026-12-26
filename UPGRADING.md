@@ -104,13 +104,13 @@ Verified:   not run against a game (no game sources here); `test_physics` (each 
 
 ### A short click or key press is kept while a frame limit is in force    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (desktop, only while a frame limit is in force)
-Changed:    A key or mouse button that goes down and up again between two polls of the input was lost: the poll reads levels only, and a frame limit (`WindowControl::SetFrameRateLimit`, `--max-fps`, the manifest's `frameRateLimit`) makes the frames long. While a limit is in force it is now reported as down for that one frame (`IsKeyDown`, `WasPressed`, the pointer's contact) and up the next. The pointer's position is the one at the poll. Keys and mouse buttons only: pads are read as before. `InputPolling` installs GLFW's key and mouse-button callbacks, which ImGui chains like the others.
+Changed:    A key or mouse button that goes down and up again between two polls of the input was lost: the poll reads levels only, and a frame limit (`WindowControl::SetFrameRateLimit`, `--max-fps`, the manifest's `frameRateLimit`) makes the frames long. While a limit is in force it is now reported as down for that one frame (`IsKeyDown`, `WasPressed`, the pointer's contact) and up the next. A key or button that the frame before reported down is not held again, so a release is not delayed (a second tap of it before that poll is not seen, as before). The pointer's position is the one at the poll. Keys and mouse buttons only: pads are read as before. `InputPolling` installs GLFW's key and mouse-button callbacks, which ImGui chains like the others.
 Affects:    A game run with a frame limit. With no limit every snapshot, and so every recording, is what it was.
 To do:      Nothing. A game that installs its own GLFW key or mouse-button callback after the engine's replaces them (and ImGui's, as before with the character and scroll ones).
 Fallout:    none without a limit. Under a limit, a game that counted on a tap being lost sees it.
 Migrator:   none.
 Switch:     none: it follows the limit.
-Verified:   not run against a game (no game sources here); `test_input` (the record: added, emptied, never takes away, out-of-range codes ignored).
+Verified:   not run against a game (no game sources here); `test_input` (the record: added, emptied, never takes away, a code reported down not held again, out-of-range codes ignored).
 
 ### A switch that keeps a ragdoll's limb out of the floor, off (HP8)    the commit that carries this entry, 26 December 2026
 Level:      Compile (only additions)

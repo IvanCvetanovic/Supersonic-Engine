@@ -1944,7 +1944,8 @@ ordinary field a test fills in by hand, exactly like every other.
 up again between two polls was never seen, and a limit (`SetFrameRateLimit`, `--max-fps`) makes the gap between polls long on
 purpose. `InputPolling` therefore also installs GLFW's key and mouse-button callbacks, which record presses only (`PressLatch`,
 `core/Input.hpp`), and while a limit is in force `Poll` marks what they recorded as down in that one snapshot: the next one shows
-it up, and it counts for the mouse's contact too. The pointer's position is the one at the poll, and pads are read as they are. With
+it up, and it counts for the mouse's contact too. A key or button the last snapshot reported down is not marked again, so its
+release is not delayed; a second tap of it before that poll is not seen. The pointer's position is the one at the poll, and pads are read as they are. With
 no limit the record is emptied and not added, so a snapshot, and every recording made without a limit, is what it was; a recording made
 with one holds what the ticks were handed. GLFW's sticky modes would remember such a press as well, but report every release one poll
 late, and ImGui's backend reads `glfwGetKey` inside its callbacks. The phones' backends deliver events and always reported it.

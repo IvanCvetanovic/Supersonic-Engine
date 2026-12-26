@@ -208,11 +208,15 @@ struct RawInputState {
 // snapshot: down for that one frame, up in the next, which is what the phones' backends do with
 // their events. Keys and mouse buttons only; a pad is read as it is.
 //
-// A record of presses only, so a release is seen when it happens: nothing is held a frame longer
-// than the device held it.
+// A record of presses only, and it adds nothing for a code the last snapshot reported down, so a
+// release is not delayed: a key let go, tapped and let go again between two polls reads up at the
+// second, and that tap is not seen as a press.
 struct PressLatch {
     bool keys[Key::Last + 1]{};
     bool mouseButtons[MouseButton::Count]{};
+    // What the last drained snapshot reported down.
+    bool reportedKeys[Key::Last + 1]{};
+    bool reportedMouseButtons[MouseButton::Count]{};
 
     // A code outside the range is ignored: GLFW reports a key it has no name for as -1.
     void PressKey(int key) {
@@ -222,20 +226,28 @@ struct PressLatch {
         if (button >= 0 && button < MouseButton::Count) mouseButtons[button] = true;
     }
 
-    // Marks down in `state` whatever was recorded; takes nothing away from it.
+    // Marks down in `state` whatever was recorded and was up in the last snapshot; takes nothing away from it.
     void AddTo(RawInputState& state) const {
-        for (int key = 0; key <= Key::Last; ++key) state.keys[key] = state.keys[key] || keys[key];
+        for (int key = 0; key <= Key::Last; ++key) {
+            state.keys[key] = state.keys[key] || (keys[key] && !reportedKeys[key]);
+        }
         for (int button = 0; button < MouseButton::Count; ++button) {
-            state.mouseButtons[button] = state.mouseButtons[button] || mouseButtons[button];
+            state.mouseButtons[button] = state.mouseButtons[button] || (mouseButtons[button] && !reportedMouseButtons[button]);
         }
     }
-    void Clear() { *this = PressLatch{}; }
+    // Forgets what was recorded, not what the last snapshot reported.
+    void Clear() {
+        for (bool& pressed : keys) pressed = false;
+        for (bool& pressed : mouseButtons) pressed = false;
+    }
 
     // The end of one poll: the record is added to the snapshot if it is wanted, and emptied either
     // way, being of the time since the last poll and no longer. Here rather than in the poll, so that
     // the order - added, then emptied - is one a suite can hold.
     void Drain(RawInputState& state, bool add) {
         if (add) AddTo(state);
+        for (int key = 0; key <= Key::Last; ++key) reportedKeys[key] = state.keys[key];
+        for (int button = 0; button < MouseButton::Count; ++button) reportedMouseButtons[button] = state.mouseButtons[button];
         Clear();
     }
 };
