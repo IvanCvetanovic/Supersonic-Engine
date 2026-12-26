@@ -1,3 +1,4 @@
+#include "core/DataAssetRegistry.hpp"
 #include "core/RecordingSession.hpp"
 
 #include "core/AtomicFile.hpp"
@@ -13,6 +14,7 @@
 
 #include <entt/entt.hpp>
 
+#include <algorithm>
 #include <ostream>
 #include <utility>
 
@@ -86,6 +88,8 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
 
         m_replay = std::move(loaded);
         m_input = std::make_unique<ReplayingInputProvider>(*m_replay);
+        // What a data asset holds is what the whole run computes with (HU16): a change on disk is not taken until the next run.
+        DataAssetRegistry::For(registry).Freeze();
         return true;
     }
 
@@ -98,6 +102,7 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
                                                                     : kDefaultGameTick;
 
         m_input = std::make_unique<RecordingInputProvider>(*m_recording);
+        DataAssetRegistry::For(registry).Freeze();
 
         SUPERSONIC_LOG_INFO("Record")
             << "Recording " << startupScene << " to " << paths.recordPath << "."
@@ -131,8 +136,31 @@ std::string ran(const ReplaySceneLoad& load) {
 
 } // namespace
 
+// A data asset the run read, held to the recording's (HU16). One the recording does not list cannot be checked and is warned about once; a listed one this run
+// did not read is no difference (a run may end before it gets there), unless it asked for it and could not read it, which the end of the run says.
+void RecordingSession::checkDataAssets(const entt::registry& registry, uint64_t tick, bool final) {
+    const DataAssetRegistry* data = DataAssetRegistry::Find(registry);
+    if (!m_replay || data == nullptr) return;
+    const std::vector<DataUse>& used = data->Used();
+    const std::vector<ReplayDataAsset>& listed = m_replay->dataAssets;
+    for (; m_nextDataUse < used.size(); ++m_nextDataUse) {
+        const DataUse& use = used[m_nextDataUse];
+        const auto found = std::find_if(listed.begin(), listed.end(), [&use](const ReplayDataAsset& asset) { return asset.path == use.path; });
+        if (found == listed.end()) {
+            SUPERSONIC_LOG_WARN("Replay") << "the run read the data asset " << use.path << ", which the recording does not list: it cannot be checked." << std::endl;
+        } else if (found->hash != use.hash) {
+            divergeOnSceneLoad(registry, tick, "the data asset " + use.path + " does not hold what the recording computed with");
+        }
+    }
+    if (!final) return;
+    for (const ReplayDataAsset& asset : listed) {
+        if (data->Failed(asset.path)) divergeOnSceneLoad(registry, tick, "the recording computed with the data asset " + asset.path + ", which this run could not read");
+    }
+}
+
 // The first divergence only, as the checkpoint compare keeps; the reason is in words because there is no pair of hashes to show (a load that is not in
-// the file changes the world at THAT tick, and the first checkpoint that would have said so can be sixty ticks away).
+// the file changes the world at THAT tick, and the first checkpoint that would have said so can be sixty ticks away). A data asset that is not the
+// recording's is told the same way (checkDataAssets).
 void RecordingSession::divergeOnSceneLoad(const entt::registry& registry, uint64_t tick, const std::string& why) {
     if (m_replayDiverged) return;
     m_replayDiverged = true;
@@ -282,6 +310,9 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
             divergeOnSceneLoad(registry, due.tick, "the recording lists " + describe(due) + " at tick " + std::to_string(due.tick) + " and the run made none by then");
         }
 
+        // The data the run has read since the last tick, before the checkpoint for the same reason: in words, at the tick that found it.
+        checkDataAssets(registry, tick, false);
+
         if (atCheckpoint) {
             if (const ReplayCheckpoint* expected = m_replay->CheckpointAt(tick)) {
                 const uint64_t actual = StateHash::Compute(registry);
@@ -362,6 +393,12 @@ bool RecordingSession::Finish(entt::registry& registry, const std::string& recor
                 ReplayCheckpoint{finalTick, StateHash::Compute(registry)});
         }
 
+        // What the run computed with, as it was first read (the registry is frozen, so no later read says anything else).
+        if (const DataAssetRegistry* data = DataAssetRegistry::Find(registry)) {
+            m_recording->dataAssets.clear();
+            for (const DataUse& use : data->Used()) m_recording->dataAssets.push_back(ReplayDataAsset{use.path, use.hash});
+        }
+
         std::string error;
         if (InputRecording::Save(*m_recording, recordPath, error)) {
             SUPERSONIC_LOG_INFO("Record")
@@ -397,6 +434,7 @@ bool RecordingSession::Finish(entt::registry& registry, const std::string& recor
             const ReplaySceneLoad& due = m_replay->sceneLoads[m_nextSceneLoad];
             divergeOnSceneLoad(registry, due.tick, "the recording lists " + describe(due) + " at tick " + std::to_string(due.tick) + " and the run made none by then");
         }
+        checkDataAssets(registry, finalTick, true);
 
         if (!m_replayDiverged) {
             if (const ReplayCheckpoint* expected = m_replay->CheckpointAt(finalTick)) {

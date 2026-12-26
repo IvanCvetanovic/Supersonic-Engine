@@ -59,6 +59,8 @@ public:
     const std::vector<DataUse>& Used() const { return m_used; }
     // Every file asked for, read or not, for a watcher.
     std::vector<std::string> Paths() const;
+    // True for a file that was asked for and could not be read.
+    bool Failed(const std::string& path) const;
     // What the last read of `path` said: the warnings, or the error. Empty for a file never asked for.
     std::vector<std::string> Problems(const std::string& path) const;
 

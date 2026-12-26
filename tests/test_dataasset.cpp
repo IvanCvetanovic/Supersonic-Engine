@@ -8,9 +8,19 @@
 
 #include "core/AssetDatabase.hpp"
 #include "core/AssetReload.hpp"
+#include "core/Application.hpp"
 #include "core/AssetWatcher.hpp"
+#include "core/Components.hpp"
 #include "core/DataAsset.hpp"
 #include "core/DataAssetRegistry.hpp"
+#include "core/EngineLayer.hpp"
+#include "core/HeadlessRun.hpp"
+#include "core/Input.hpp"
+#include "core/InputRecording.hpp"
+#include "core/LaunchOptions.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/SimulationHost.hpp"
 
 #include <entt/entt.hpp>
 
@@ -19,6 +29,8 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -42,6 +54,11 @@ void writeText(const fs::path& path, const std::string& text) {
     fs::create_directories(path.parent_path());
     std::ofstream file(path, std::ios::binary);
     file << text;
+}
+
+std::string fileText(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 }
 
 std::string unitFile(int health) { return "{\"type\": \"unit\", \"fields\": {\"health\": " + std::to_string(health) + "}}\n"; }
@@ -125,6 +142,8 @@ DataAsset parsed(const std::string& text, DataParse* report = nullptr) {
     if (report != nullptr) *report = result;
     return asset;
 }
+
+bool mentions(const std::string& text, const std::string& word) { return text.find(word) != std::string::npos; }
 
 bool mentions(const std::vector<std::string>& lines, const std::string& word) {
     for (const std::string& line : lines) {
@@ -500,6 +519,171 @@ void testAReferenceIsTheFileItsGuidNames() {
     AssetDatabase::Instance().Clear();
 }
 
+// ---- a recording of a run that computed with data
+
+void testARecordingNamesWhatItsRunComputedWith() {
+    InputRecording recording;
+    recording.scenePath = "assets/scenes/x.scene";
+    recording.ticks.resize(3);
+    const std::string plain = InputRecording::Write(recording);
+    CHECK_MSG(plain.find("data ") == std::string::npos && plain.find("SUPERSONICREPLAY 2") != std::string::npos,
+              "a run that read no data writes the version 2 file it always did");
+
+    recording.dataAssets = {{"assets/data/b.dataasset", 0x0123456789abcdefull}, {"assets/data/a b.dataasset", 7}};
+    const std::string text = InputRecording::Write(recording);
+    CHECK_MSG(text.find("SUPERSONICREPLAY 3") != std::string::npos, "a data line is a version 3 key");
+    const size_t first = text.find("data 0000000000000007 assets/data/a b.dataasset\n");
+    const size_t second = text.find("data 0123456789abcdef assets/data/b.dataasset\n");
+    CHECK_MSG(first != std::string::npos && second != std::string::npos && first < second && second < text.find("ticks "),
+              "one line a file, sorted by path, in the header:\n" + text);
+    const InputRecording back = InputRecording::Parse(text, "back");
+    CHECK_MSG(back.ok, back.error);
+    CHECK(back.dataAssets == std::vector<ReplayDataAsset>({{"assets/data/a b.dataasset", 7}, {"assets/data/b.dataasset", 0x0123456789abcdefull}}));
+
+    const auto edited = [&text](const std::string& from, const std::string& to) {
+        std::string out = text;
+        const size_t at = out.find(from);
+        CHECK(at != std::string::npos);
+        if (at != std::string::npos) out.replace(at, from.size(), to);
+        return out;
+    };
+    CHECK(mentions(InputRecording::Parse(edited("SUPERSONICREPLAY 3", "SUPERSONICREPLAY 2"), "old").error, "version 3"));
+    CHECK(mentions(InputRecording::Parse(edited("data 0000000000000007", "data 7"), "short").error, "sixteen hex digits"));
+    CHECK(mentions(InputRecording::Parse(edited("assets/data/b.dataasset", "assets/data/a b.dataasset"), "twice").error, "twice"));
+    CHECK(mentions(InputRecording::Parse(edited(" assets/data/b.dataasset", "   "), "blank").error, "a path"));
+}
+
+// A layer that reads a data asset from tick `from` and moves the scene's one entity by it (or only looks, without using it).
+class DataLayer final : public EngineLayer {
+public:
+    struct Seen {
+        bool frozen{false};
+        int health{-1};
+    };
+    DataLayer(std::string path, uint64_t from, bool uses, std::shared_ptr<Seen> seen) : m_path(std::move(path)), m_from(from), m_uses(uses), m_seen(std::move(seen)) {}
+    const char* Name() const override { return "data"; }
+    void OnAttach(entt::registry& registry) override {
+        if (m_from == 0) read(registry);
+    }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const auto* clock = registry.ctx().find<const SimulationClock>();
+        if (m_path.empty() || clock == nullptr || clock->runTick < m_from) return;
+        read(registry);
+    }
+
+private:
+    void read(entt::registry& registry) {
+        DataAssetRegistry& assets = DataAssetRegistry::For(registry);
+        m_seen->frozen = assets.Frozen();
+        const DataAsset* unit = assets.Get(m_path);
+        if (unit == nullptr) return;
+        m_seen->health = unit->Get<int>("health");
+        if (!m_uses) return;
+        for (const entt::entity e : registry.view<TransformComponent>()) registry.get<TransformComponent>(e).position.x += 0.001f * static_cast<float>(m_seen->health);
+    }
+
+    std::string m_path;
+    uint64_t m_from{0};
+    bool m_uses{true};
+    std::shared_ptr<Seen> m_seen;
+};
+
+struct Ran {
+    int code{-1};
+    std::string said;
+    std::shared_ptr<DataLayer::Seen> seen{std::make_shared<DataLayer::Seen>()};
+};
+
+void restProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+// One headless run of `scene`: recording to `record`, or replaying `replay`, or plain.
+Ran headless(const std::string& scene, const std::string& data, uint64_t from, bool uses, const std::string& record, const std::string& replay, int frames = 90) {
+    restProcess();
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene;
+    options.maxFrames = replay.empty() ? frames : 0;
+    options.fixedDelta = 1.0f / 60.0f;
+    options.recordPath = record;
+    options.replayPath = replay;
+    Ran ran;
+    std::ostringstream out;
+    std::ostringstream err;
+    ran.code = RunHeadless(options, nullptr,
+                           [&](SimulationHost& host) { host.PushLayer(std::make_unique<DataLayer>(data, from, uses, ran.seen)); }, {&out, &err});
+    ran.said = out.str() + err.str();
+    restProcess();
+    return ran;
+}
+
+void testAReplayIsHeldToTheDataItsRecordingComputedWith() {
+    DataTypes::Clear();
+    CHECK(registerUnit());
+    const fs::path root = scratch();
+    const std::string scene = (root / "one.scene").generic_string();
+    {
+        entt::registry registry;
+        const auto entity = registry.create();
+        registry.emplace<TagComponent>(entity, "Mover");
+        registry.emplace<TransformComponent>(entity);
+        CHECK(SceneSerializer::Serialize(registry, scene).ok);
+    }
+    const std::string data = (root / "soldier.dataasset").generic_string();
+    writeText(data, unitFile(10));
+    const std::string recorded = (root / "run.replay").generic_string();
+
+    const Ran made = headless(scene, data, 5, true, recorded, "");
+    CHECK_MSG(made.code == 0, made.said);
+    CHECK_MSG(made.seen->frozen, "a recorded run reads nothing again");
+    const std::string text = fileText(recorded);
+    DataAsset expected = DefaultDataAsset(*DataTypes::Find("unit"));
+    expected.fields[1].value = 10;
+    const InputRecording read = InputRecording::Parse(text, recorded);
+    CHECK_MSG(read.ok && read.dataAssets == std::vector<ReplayDataAsset>({{data, DataContentHash(expected)}}), "the recording names the file:\n" + text.substr(0, 400));
+
+    const Ran again = headless(scene, data, 5, true, "", recorded);
+    CHECK_MSG(again.code == 0 && mentions(again.said, "Replay reproduced 90 of 90"), again.said);
+    CHECK_MSG(again.seen->frozen, "and neither does a replayed one");
+    const Ran plain = headless(scene, data, 5, true, "", "");
+    CHECK_MSG(plain.code == 0 && !plain.seen->frozen, "a run that does neither takes changes");
+
+    writeText(data, unitFile(11));
+    const Ran changed = headless(scene, data, 5, true, "", recorded);
+    CHECK_MSG(changed.code == 1 && mentions(changed.said, "data asset") && mentions(changed.said, "soldier.dataasset") && mentions(changed.said, "diverged at tick 5:"),
+              "a replay with other data says so at the first tick after it computed with it (the read is in the fifth): " + changed.said);
+
+    // The same data looked at and never used: the run is the same, and the replay still says the data is not.
+    const Ran looked = headless(scene, data, 5, false, (root / "looked.replay").generic_string(), "");
+    CHECK(looked.code == 0);
+    writeText(data, unitFile(12));
+    const Ran lookedChanged = headless(scene, data, 5, false, "", (root / "looked.replay").generic_string());
+    CHECK_MSG(lookedChanged.code == 1 && mentions(lookedChanged.said, "data asset"), lookedChanged.said);
+    fs::remove(data);
+    const Ran gone = headless(scene, data, 5, false, "", (root / "looked.replay").generic_string());
+    CHECK_MSG(gone.code == 1 && mentions(gone.said, "could not read"), "a listed file that cannot be read is not a reproduction: " + gone.said);
+    writeText(data, unitFile(12));
+
+    // Read while the game attaches, before the first tick: checked at tick 0.
+    const std::string attached = (root / "attached.replay").generic_string();
+    CHECK(headless(scene, data, 0, false, attached, "").code == 0);
+    writeText(data, unitFile(13));
+    const Ran atAttach = headless(scene, data, 0, false, "", attached);
+    CHECK_MSG(atAttach.code == 1 && mentions(atAttach.said, "diverged at tick 0"), atAttach.said);
+
+    // A recording of a run that read nothing is the file it always was, and replays under a game that reads data, which it cannot check.
+    const std::string bare = (root / "bare.replay").generic_string();
+    CHECK(headless(scene, "", 5, false, bare, "").code == 0);
+    CHECK_MSG(fileText(bare).find("data ") == std::string::npos && fileText(bare).find("SUPERSONICREPLAY 2") == 0, "no data, no data line");
+    const Ran unlisted = headless(scene, data, 5, false, "", bare);
+    CHECK_MSG(unlisted.code == 0, "a file the recording does not list is warned about and not failed: " + unlisted.said);
+    Input::IgnoreLiveDevices(false);
+}
+
 void runTests() {
     testRegistrationRefusesWhatCannotBeRead();
     testDefaultsComeFromTheStruct();
@@ -515,6 +699,8 @@ void runTests() {
     testARecordedOrReplayedRunReadsNoFileAgain();
     testAChangeOnDiskReachesTheRecordThroughTheWatcher();
     testAReferenceIsTheFileItsGuidNames();
+    testARecordingNamesWhatItsRunComputedWith();
+    testAReplayIsHeldToTheDataItsRecordingComputedWith();
     DataTypes::Clear();
 }
 

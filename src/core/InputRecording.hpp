@@ -82,6 +82,15 @@ struct ReplaySceneLoad {
     bool operator==(const ReplaySceneLoad&) const = default;
 };
 
+// A data asset the run computed with (card HU16): the path it was read from and the content hash of what it held. One `data <16 hex> <path>` line
+// in the file's header, sorted by path, and only when the run read one.
+struct ReplayDataAsset {
+    std::string path;
+    uint64_t hash{0};
+
+    bool operator==(const ReplayDataAsset&) const = default;
+};
+
 struct InputRecording {
     // What was being played. Named so a replay can load it, and compared so a
     // file cannot be pointed at the wrong scene in silence.
@@ -144,6 +153,10 @@ struct InputRecording {
     // `load` line is a key of the version 3 grammar and the writer emits version 3 only when this is not empty. A replay compares
     // each load that happens against the next of these, and diverges AT the load's tick when they disagree (RecordingSession).
     std::vector<ReplaySceneLoad> sceneLoads;
+
+    // The data assets the run read (core/DataAssetRegistry.hpp). Empty for a run that read none, and then the file is what it always was; a `data` line
+    // is a version 3 key. A replay compares each one it reads with these, and diverges where they disagree (RecordingSession).
+    std::vector<ReplayDataAsset> dataAssets;
 
     // Carried rather than thrown, exactly as LaunchOptions carries a parse
     // failure: the caller prints it and a test asserts on it.

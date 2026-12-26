@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A recording names the data assets its run read, and a replay is held to them (HU16)    the commit that carries this entry, 26 December 2026
+Level:      Data, only for a run that reads a data asset: its recording is version 3 with one `data <hash> <path>` line a file. A recording of a run that reads none is byte for byte what it was.
+Changed:    A recorded or replayed run freezes its data assets (a change on disk is refused with a warning until the next run). A replay whose run reads a listed data asset with another content diverges there ("the data asset X does not hold what the recording computed with") and exits 1; one that cannot read a listed one it asked for diverges at the end; one that reads a file the recording does not list warns.
+Affects:    Nothing that reads no data asset. No pinned replay moves.
+To do:      Nothing. A recording made with a data asset replays only with the same content.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_dataasset` (through `RunHeadless`), `test_replay`. No game suite run.
+
 ### A component field can name a project file: `AssetLink` (HU16)    the commit that carries this entry, 26 December 2026
 Level:      Additive: a new field type and a new virtual with a default. Compile only for a `FieldVisitor` written with `override` on a name this adds.
 Changed:    A `ComponentFields` field may be an `AssetLink` (`core/AssetLink.hpp`: a GUID and a path), saved as `{"guid": ..., "path": ...}` with the file's identity and read back by it, a bare string read as a path. `FieldVisitor` has `Asset(name, value)`, which does nothing unless overridden. The inspector draws it as a path box that takes a drop from the content browser, where a `.dataasset` has an icon and a drag payload of its own.

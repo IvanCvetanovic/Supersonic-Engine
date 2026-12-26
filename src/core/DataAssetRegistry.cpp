@@ -104,6 +104,11 @@ std::vector<std::string> DataAssetRegistry::Paths() const {
     return paths;
 }
 
+bool DataAssetRegistry::Failed(const std::string& path) const {
+    const auto found = m_entries.find(AssetDatabase::NormalisePath(path));
+    return found != m_entries.end() && !found->second.asset && found->second.failed;
+}
+
 std::vector<std::string> DataAssetRegistry::Problems(const std::string& path) const {
     const auto found = m_entries.find(AssetDatabase::NormalisePath(path));
     return found == m_entries.end() ? std::vector<std::string>{} : found->second.problems;
