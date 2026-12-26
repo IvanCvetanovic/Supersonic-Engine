@@ -171,12 +171,12 @@ void folderSourceRelativeRoot() {
     CHECK_TEXT(textOf(bytes), std::string("alpha"));
 }
 
-// A name, and a mount root, with a letter outside ASCII. A narrow string on Linux is UTF-8 as the mounts' names are, so only a Windows build, where a narrow string is the
-// ANSI code page, can fail here (queue BK.HU12.06): what a folder source lists it must also read and stamp.
+// A name, and a mount root, with letters outside ASCII, and one (U+65E5) that no Western code page has. A narrow string on Linux is UTF-8 as the mounts' names are, so only a
+// Windows build, where a narrow string is the ANSI code page, can fail here (queue BK.HU12.06): what a folder source lists it must also read and stamp.
 void folderSourceNonAscii() {
     const Scratch scratch;
-    const std::string rootName = "Bj\xc3\xb6rn";           // a mount root such as a user's own folder
-    const std::string fileName = "\xc3\xa9t\xc3\xa9.txt";   // a file in it
+    const std::string rootName = "Bj\xc3\xb6rn\xe6\x97\xa5";           // a mount root such as a user's own folder
+    const std::string fileName = "\xc3\xa9t\xc3\xa9\xe6\x97\xa5.txt";   // a file in it
     scratch.write(rootName + "/" + fileName, "summer");
 
     const auto source = std::make_shared<AssetIO::FolderSource>(scratch.root / fs::path(std::u8string(rootName.begin(), rootName.end())));
@@ -848,8 +848,8 @@ void packTool() {
 // A pack, and an index, in a folder and under a name with letters outside ASCII (queue BK.HU12.06: only Windows, where a narrow string is not UTF-8, can fail here).
 void packNonAscii() {
     const Scratch scratch;
-    const std::string folder = "Bj\xc3\xb6rn";
-    const std::string packName = "j\xc3\xa9u.sspk";
+    const std::string folder = "Bj\xc3\xb6rn\xe6\x97\xa5";
+    const std::string packName = "j\xc3\xa9u\xe6\x97\xa5.sspk";
     scratch.write(folder + "/in/assets/a.txt", "alpha");
     const fs::path base = scratch.root / fs::path(std::u8string(folder.begin(), folder.end()));
     const fs::path pack = base / "out" / fs::path(std::u8string(packName.begin(), packName.end()));

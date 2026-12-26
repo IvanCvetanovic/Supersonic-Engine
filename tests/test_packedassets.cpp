@@ -445,7 +445,7 @@ void looseModelWithSomethingElseMounted() {
     const std::size_t at = json.find("\"bender.bin\"");
     CHECK(at != std::string::npos);
     if (at == std::string::npos) return;
-    const std::string name = "b\xc3\xa9nder.bin";
+    const std::string name = "b\xc3\xa9nder\xe6\x97\xa5.bin";
     json.replace(at, std::string("\"bender.bin\"").size(), "\"" + name + "\"");
     write(loose / "assets/models/bender.gltf", json);
     copy("assets/models/bender.bin", loose, "assets/models/bender.bin");
@@ -485,12 +485,12 @@ void mountedAssetsAnchorTheAssetRoot() {
     CHECK_MSG(fs::equivalent(fs::current_path(), ExecutableDirectory()), "relative paths resolve beside the program: " + fs::current_path().string());
 }
 
-// A string table with a letter outside ASCII in its file name, loose and out of a mount (queue BK.HU12.06: only Windows, where a narrow string is the ANSI code page, can
+// A string table with a letter outside ASCII, and one no Western code page has, in its file name, loose and out of a mount (queue BK.HU12.06: only Windows, where a narrow string is the ANSI code page, can
 // tell the two ways of naming it apart).
 void stringTableNamesOutsideAscii() {
     const Scratch temp("supersonic_packed_lang");
     const fs::path loose = temp.path / "loose";
-    const std::string name = "fran\xc3\xa7" "ais.json";
+    const std::string name = "fran\xc3\xa7" "ais\xe6\x97\xa5.json";
     const fs::path relative = fs::path("assets/lang") / fs::path(std::u8string(name.begin(), name.end()));
     write(loose / relative, "{\"language\": \"fr\", \"strings\": {\"menu.play\": \"Jouer\"}}\n");
     fs::create_directories(temp.path / "empty");
