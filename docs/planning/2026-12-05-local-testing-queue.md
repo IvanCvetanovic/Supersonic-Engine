@@ -4434,6 +4434,7 @@ Card: [HU10.md](2026-11-27-plan/cards/HU10.md). No game and no editor panel sets
 | [ ] | one laptop | person | BK.HU10.05: an action named in `holdToToggle` on a keyboard key and on a pad button: press, let go, press; open a pause menu, press there, close it; record with `--record` and replay on the other laptop | One press switches it on, the next off; nothing pressed in the pause menu counts; the replay reproduces every tick |
 | [ ] | one laptop | person | BK.HU10.06: camera shake, first-person bob and field-of-view kick, then `reduceMotion` | No shake, bob or kick on the screen; aim, hits and the pointer's clicks are where they look |
 | [ ] | one laptop | person | BK.HU10.07: a muzzle flash effect at `flashLimit` 1, 0.25 and 0 | Dimmer, then none; the fade as before |
+| [ ] | both laptops | person | BK.HU10.08: after shader batch W6-2, a scene with strong reds and greens (MainScene and the fixtures will do) and a settings file with `"ColourVision"` set to each of the three modes, then back to none; a HUD label and a quad of the same colours over it | The 3D picture shifts for each mode (reds and greens part for protanopia and deuteranopia, blues and greens for tritanopia), greys stay grey, the HUD keeps its colours, and none draws as before. Whether a colour-blind player is helped is that player's word; say who looked |
 
 #### HU12, packed archives and platform asset access (branch `cloud/bk-vfs`)
 

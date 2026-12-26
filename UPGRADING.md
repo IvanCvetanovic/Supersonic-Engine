@@ -831,6 +831,18 @@ Fallout:    none.
 Migrator:   none.
 Switch:     do not use it.
 Verified:   not run against a game (no game sources here); `test_highlight`; `test_gpupass` (`testAHighlightOnASpriteStopsAtWhite`, lavapipe); `tests/highlight_host.cpp` under Xvfb on lavapipe (the pictures with and without it differ only at the highlighted units, their rings and their bars). Not seen on a real GPU.
+### The colour-vision setting daltonises the 3D picture (HU10)    the commit that carries this entry, 26 December 2026
+
+Level: Behaviour (only a game that sets a colour-vision mode), Compile.
+
+Changed:    `AccessibilitySettings::colourVision` (and so `PlayerSettings`' `"ColourVision"`) was stored and drawn by nothing. It now runs the finishing composite, which decodes the picture's display values to linear light, applies the daltonising matrix of `Accessibility::ColourFilterMatrix(mode, true)` (protanopia, deuteranopia or tritanopia), holds it to [0, 1] and encodes it again, after the grade and before the vignette, grain and dithering, in every encoding. The HUD, the screen overlay and the captions are drawn after it and are not filtered. A render texture's composited picture is filtered, since a HUD image or a screen-overlay quad shows it after the view has been composited; a surface wearing the texture samples its scene image and is filtered once, with the view. `highContrast` is still only stored. Build: `bloom_composite_fx.spv` changes. C++: `BloomPass::Settings::colourVision`; `PostSettingsFor` takes the mode as a third argument.
+Affects:    A game whose options menu already sets a colour-vision mode, and a player whose settings file states one: the 3D picture changes. A game that calls `PostSettingsFor` itself.
+To do:      A game that does not want the engine's filter (it does its own, or its menu only stored the choice) leaves `colourVision` at None.
+Fallout:    None for a game that sets no mode.
+Migrator:   None.
+Switch:     `colourVision = ColourVision::None`, the default.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (the shader's constants against the C++ matrices, which settings take it), `test_gpupass` (a colour ramp in each mode within 2/255 of the CPU twin in `LinearHdr` and `DisplayEncoded`, the matrix transposed as the control, no mode draws the plain composite, the filter before the vignette and the grain, a render texture's picture filtered on an overlay quad and once on a surface), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set. Whether it helps a viewer is eyes (the local testing queue); the pinned compiler's blobs have not been made. No game suite run.
+
 ### A parametric colour grade: lift, gamma, gain, saturation (HK6 stage A)    the commit that carries this entry, 26 December 2026
 
 Level: Additive.

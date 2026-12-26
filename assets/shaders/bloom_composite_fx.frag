@@ -1,11 +1,12 @@
 #version 450
 
 // The composite with the finishing a scene may ask for (card S21 B1; RenderSettings): a tone-map operator, the exact sRGB transfer, chromatic
-// aberration, a parametric grade (HK6 stage A), a vignette, film grain and dithering. It runs only when NeedsFinishing (renderer/PostPlan.hpp) says the scene asks for one of them; otherwise
+// aberration, a parametric grade (HK6 stage A), a colour-vision filter (HU10), a vignette, film grain and dithering. It runs only when NeedsFinishing (renderer/PostPlan.hpp) says the scene asks for one of them; otherwise
 // bloom_composite.frag runs, which is not edited, so a scene that asks for nothing is drawn exactly as it was.
 //
 // The arithmetic's CPU twin is renderer/CompositeMath.hpp (CompositeFx and what it calls), and tests/test_gpupass.cpp holds the two together. The order is:
-// aberration, plus bloom, exposure, operator (LinearHdr only), transfer (LinearHdr and LinearNoToneMap), grade, vignette, grain, dither, 5/6/5.
+// aberration, plus bloom, exposure, operator (LinearHdr only), transfer (LinearHdr and LinearNoToneMap), grade, colour-vision filter, vignette, grain,
+// dither, 5/6/5.
 
 layout(location = 0) in vec2 fragUV;
 layout(location = 0) out vec4 outColor;
@@ -19,7 +20,7 @@ layout(push_constant) uniform Params {
                    // 1 sRGB), z aberration in pixels at a corner, w 1 to dither
     vec4 finish;   // x vignette strength, y vignette softness, z grain strength, w the grain's seed (a whole number below 2^24)
     vec4 lift;     // the grade (BloomPass::GradeValue): xyz lift, w saturation
-    vec4 gamma;    // xyz gamma; w spare
+    vec4 gamma;    // xyz gamma; w the colour-vision filter's mode: 0 none, 1 protanopia, 2 deuteranopia, 3 tritanopia
     vec4 gain;     // xyz gain; w spare
 } params;
 
@@ -92,12 +93,23 @@ vec3 toneMapped(vec3 color) {
     return agx(color);
 }
 
-// The 2.2 power bloom_composite.frag uses, or the exact transfer of IEC 61966-2-1.
-vec3 encoded(vec3 linear) {
-    if (params.effects.y < 0.5) return pow(linear, vec3(1.0 / 2.2));
+// The exact transfer of IEC 61966-2-1, and back.
+vec3 srgbEncode(vec3 linear) {
     vec3 high = 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055;
     vec3 low = 12.92 * linear;
     return mix(high, low, lessThanEqual(linear, vec3(0.0031308)));
+}
+
+vec3 srgbDecode(vec3 display) {
+    vec3 high = pow((display + 0.055) / 1.055, vec3(2.4));
+    vec3 low = display / 12.92;
+    return mix(high, low, lessThanEqual(display, vec3(0.04045)));
+}
+
+// The 2.2 power bloom_composite.frag uses, or the exact transfer.
+vec3 encoded(vec3 linear) {
+    if (params.effects.y < 0.5) return pow(linear, vec3(1.0 / 2.2));
+    return srgbEncode(linear);
 }
 
 // The parametric grade of a display value (RenderSettings::Grade, CompositeMath::ApplyGrade): per channel pow(max(gain * (c + lift * (1 - c)), 0),
@@ -107,6 +119,21 @@ vec3 graded(vec3 color) {
     c = pow(c, vec3(1.0) / max(params.gamma.rgb, vec3(1e-3)));
     float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
     return clamp(mix(vec3(luma), c, params.lift.a), vec3(0.0), vec3(1.0));
+}
+
+// The colour-vision filter (HU10): the daltonising matrices of Accessibility::ColourFilterMatrix(mode, true), in linear RGB, three rows for each of
+// protanopia, deuteranopia and tritanopia (modes 1 to 3). test_screenoverlay holds these numbers to the C++.
+const vec3 kDaltonise[9] = vec3[9](
+    vec3(1.000000000, 0.000000000, 0.000000000), vec3(0.478896800, 0.476910900, 0.044191600), vec3(0.597281800, -0.688692100, 1.091409600),
+    vec3(1.000000000, 0.000000000, 0.000000000), vec3(0.162789600, 0.725046800, 0.112164600), vec3(0.454694600, -0.645392200, 1.190696600),
+    vec3(0.741158900, -0.407207900, 0.666049000), vec3(0.075097900, 0.585234100, 0.339668000), vec3(0.000000000, 0.000000000, 1.000000000));
+
+// The display value daltonised for the mode in gamma.w, which is 1 to 3: decoded, the matrix applied to the light, held to [0, 1] and encoded again.
+vec3 daltonised(vec3 color) {
+    int first = (int(params.gamma.w + 0.5) - 1) * 3;
+    vec3 light = srgbDecode(color);
+    vec3 shifted = vec3(dot(kDaltonise[first], light), dot(kDaltonise[first + 1], light), dot(kDaltonise[first + 2], light));
+    return srgbEncode(clamp(shifted, vec3(0.0), vec3(1.0)));
 }
 
 // Film grain's noise for a pixel: unsigned integer arithmetic only, so every GPU and the CPU twin make the same bits.
@@ -142,6 +169,9 @@ void main() {
     // The grade, only when it is not the identity: pow(c, 1) need not give c back to the last bit on every GPU.
     if (params.lift != vec4(0.0, 0.0, 0.0, 1.0) || params.gamma.rgb != vec3(1.0) || params.gain.rgb != vec3(1.0)) {
         color = graded(color);
+    }
+    if (params.gamma.w > 0.5) {
+        color = daltonised(color);
     }
 
     // The vignette: 1 - strength * smoothstep(1 - softness, 1, r), r being 1 at a corner. A softness below 0.0001 is taken as that, because

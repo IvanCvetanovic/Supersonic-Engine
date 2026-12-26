@@ -39,10 +39,12 @@ struct PostPlan {
 // Whether the frame's composite is the finishing one: only when the settings ask for something the plain composite cannot draw. A DisplayEncoded scene's
 // numbers are display values already, so naming an operator or a transfer asks for nothing there; dithering asks for nothing under Rgb565, where it is
 // never done. A strength that is zero, negative or not a number asks for nothing, and so does a grade that is the identity (a number in it that is not
-// finite counts as the identity's). A grade that is not the identity asks for it in every encoding, DisplayEncoded included.
+// finite counts as the identity's). A grade that is not the identity, and a colour-vision filter, ask for it in every encoding, DisplayEncoded
+// included.
 inline bool NeedsFinishing(const BloomPass::Settings& settings) {
     if (settings.vignette > 0.0f || settings.grain > 0.0f || settings.chromaticAberration > 0.0f) return true;
     if (BloomPass::IsGraded(settings)) return true;
+    if (settings.colourVision != ColourVision::None) return true;
     if (BloomPass::EffectsValue(settings).w > 0.0f) return true;
     if (settings.encoding == RenderSettings::SceneEncoding::LinearHdr && settings.toneMap != RenderSettings::ToneMap::Reinhard) return true;
     return settings.encoding != RenderSettings::SceneEncoding::DisplayEncoded && settings.transfer != RenderSettings::OutputTransfer::Gamma22;
@@ -61,10 +63,12 @@ inline PostPlan PlanFor(const BloomPass::Settings& settings) {
                      finishing ? PostStage::FinishingWithBloom : PostStage::CompositeWithBloom}, 4};
 }
 
-// The post chain's settings for a scene's look (RenderSettings, null for a scene that never said) and the frame clock's real seconds. The app and the
-// suites' frame harness both push these, so a field added here cannot be forgotten by one of them.
-inline BloomPass::Settings PostSettingsFor(const RenderSettings* rendering, double realSeconds) {
+// The post chain's settings for a scene's look (RenderSettings, null for a scene that never said), the frame clock's real seconds and the player's
+// colour-vision filter (AccessibilitySettings, which no scene holds, so it is set whether or not the scene has a look). The app and the suites' frame
+// harness both push these, so a field added here cannot be forgotten by one of them.
+inline BloomPass::Settings PostSettingsFor(const RenderSettings* rendering, double realSeconds, ColourVision colourVision) {
     BloomPass::Settings applied;
+    applied.colourVision = colourVision;
     if (rendering == nullptr) return applied;
     applied.threshold = rendering->bloomThreshold;
     applied.softKnee = rendering->bloomSoftKnee;

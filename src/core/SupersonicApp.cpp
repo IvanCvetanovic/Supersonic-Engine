@@ -1,3 +1,4 @@
+#include "core/Accessibility.hpp"
 #include "core/Localisation.hpp"
 #include "core/Locale.hpp"
 #include "core/SupersonicApp.hpp"
@@ -2326,7 +2327,8 @@ void SupersonicApp::Run() {
         if (auto* bloom = m_editorLayer->GetOffscreen().GetBloom()) {
             // The grain moves with the frame clock that surface shaders read (core/SurfaceClock.hpp).
             const auto* clock = m_registry.ctx().find<SurfaceClock>();
-            bloom->SetSettings(PostSettingsFor(m_registry.ctx().find<RenderSettings>(), clock != nullptr ? clock->real : 0.0));
+            bloom->SetSettings(PostSettingsFor(m_registry.ctx().find<RenderSettings>(), clock != nullptr ? clock->real : 0.0,
+                                               Accessibility::Of(m_registry).colourVision));
         }
 
         // Mesh and texture uploads submit their own transfers, so they happen

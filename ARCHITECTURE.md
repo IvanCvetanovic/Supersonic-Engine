@@ -1299,15 +1299,23 @@ bloom, running `bloom_composite_fx.frag` with 96 bytes pushed. `NeedsFinishing`
 (`renderer/PostPlan.hpp`) picks it only when the settings ask for something the plain
 composite cannot draw: a tone-map operator other than Reinhard (in `LinearHdr`), the
 exact sRGB transfer (in either linear encoding), chromatic aberration, a vignette, film
-grain, dithering (never with `Rgb565`), or a grade that is not the identity. A scene at the defaults runs the plain
+grain, dithering (never with `Rgb565`), a grade that is not the identity, or a player's
+colour-vision mode. A scene at the defaults runs the plain
 shader, which was not edited, so its picture cannot move. The order is aberration (red
 and blue sampled either side of the pixel, for scene and bloom alike), bloom, exposure,
-operator, transfer, grade, vignette, grain, a 4x4 Bayer step of one 8-bit level, quantise.
+operator, transfer, grade, colour-vision filter, vignette, grain, a 4x4 Bayer step of one
+8-bit level, quantise.
 The grade (HK6 stage A, `RenderSettings::Grade`) is per channel
 `pow(max(gain * (c + lift * (1 - c)), 0), 1 / gamma)` and then a saturation about Rec. 709
 luma, on the encoded value, so it is the same arithmetic in every encoding and grades a
 `DisplayEncoded` scene's numbers as the screen shows them. It is pushed as three `vec4`
-(`BloomPass::GradeValue`), and the shader skips it at the identity. No lookup table.
+(`BloomPass::GradeValue`), and the shader skips it at the identity. No lookup table. The
+colour-vision filter (HU10) is the player's, not the scene's: the mode travels in the spare
+lane of the grade's gamma, the three matrices are shader constants held to
+`Accessibility::ColourFilterMatrix` by `test_screenoverlay`. A render texture's composited
+picture is filtered too: a HUD image or a screen-overlay quad shows it after the view has
+been composited, so nothing would filter it later. A surface wearing the texture samples
+its scene image and is filtered once, with the view around it.
 The operators are Narkowicz's ACES fit, Khronos PBR Neutral and AgX, copied from the
 sources in `third_party/tonemapping`. The grain is an unsigned integer hash of the pixel
 and a seed, so the CPU twin (`renderer/CompositeMath.hpp`, `CompositeFx`) makes the same
@@ -6245,7 +6253,7 @@ A player's choices so a game can be read, followed and played. Every default is 
 | Hold-to-toggle | `Input::SetToggleActions`: a named action becomes a switch (a press flips it). Applied before the edges are latched, so the tick, the recording and a replay see the switched levels; a recording names the switched actions (`toggle <name>` header lines, file version 3 only when there are any). Play and Stop, `DiscardPendingTickInput` and an action leaving the map reset or undo; on a discarded frame the switched action's `WasPressed`/`WasReleased` answer for the key |
 | Captions | `core/Captions.hpp`: a `CaptionTracks` table per clip path or file name (`{"Font": "body", "Captions": {"clip.wav": [{"At": 0, "For": 2.5, "Key": "caption.hello"}]}}`; `Font`, optional, is the face of the UI font table (S13) the lines are drawn in, else the default font), refused whole on any bad entry. `AudioSystem` writes the lines of the voices that sound into `ShownCaptions` when `captions` is on; `UISystem::Render` draws up to four bottom middle, through the string tables, also with the HUD hidden |
 | Persistence | `PlayerSettings` has the `"Accessibility"` section, per field, and `Apply` sets only what is stated; Play's Stop puts the context's settings back |
-| Colour vision | `Accessibility::ColourFilterMatrix(mode, daltonise)`, a 3x3 linear-RGB matrix (Machado 2009, severity 1; daltonised by error redistribution). Nothing draws with it: the composite filter that reads `colourVision` and `highContrast` is a later shader batch |
+| Colour vision | `Accessibility::ColourFilterMatrix(mode, daltonise)`, a 3x3 linear-RGB matrix (Machado 2009, severity 1; daltonised by error redistribution). The finishing composite applies the daltonising one of `colourVision` to the 3D picture (not the HUD or the screen overlay); `highContrast` is stored and drawn by nothing |
 | Held by | `test_accessibility`. Whether captions read well and the choices feel right is the local testing queue's, BK.HU10 |
 | Not built | The composite colour filter and contrast shader; screen readers and text-to-speech; a phone's OS text scale; an editor options panel; a script ABI block (a game's own C++ options menu uses `PlayerSettings`) |
 

@@ -220,7 +220,8 @@ private:
         BloomPass* bloom = m_offscreen->GetBloom();
         if (bloom == nullptr) return;
         const auto* clock = m_registry.ctx().find<SurfaceClock>();
-        bloom->SetSettings(PostSettingsFor(m_registry.ctx().find<RenderSettings>(), clock != nullptr ? clock->real : 0.0));
+        bloom->SetSettings(PostSettingsFor(m_registry.ctx().find<RenderSettings>(), clock != nullptr ? clock->real : 0.0,
+                                           Accessibility::Of(m_registry).colourVision));
     }
 
     // What the app publishes into the registry's context for the renderer and the

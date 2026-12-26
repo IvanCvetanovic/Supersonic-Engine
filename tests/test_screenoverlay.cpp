@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -716,6 +717,11 @@ void testOnlyWhatIsAskedForTakesTheFinishingComposite() {
         {"a gamma", with([](auto& s) { s.grade.gamma = {1.0f, 1.2f, 1.0f}; })},
         {"a gain", with([](auto& s) { s.grade.gain = {1.0f, 1.0f, 0.9f}; })},
         {"a saturation", with([](auto& s) { s.grade.saturation = 0.5f; })},
+        {"a colour-vision filter", with([](auto& s) { s.colourVision = ColourVision::Protanopia; })},
+        {"a colour-vision filter on a DisplayEncoded scene", with([](auto& s) {
+             s.colourVision = ColourVision::Tritanopia;
+             s.encoding = Encoding::DisplayEncoded;
+         })},
         {"a grade on a DisplayEncoded scene, where it is needed most",
          with([](auto& s) { s.grade.saturation = 0.0f; s.encoding = Encoding::DisplayEncoded; })},
     };
@@ -860,6 +866,63 @@ void testTheFinishingTwinGradesAfterTheEncoding() {
     CHECK_MSG(corner == glm::vec3(0.0f), "a full vignette at a corner is black even with a lifted black");
 }
 
+// The colour-vision filter (HU10): its mode in the grade gamma's spare lane, the twin's daltonised picture, and the shader's rows held to the matrices.
+void testTheColourVisionFilterIsTheAccessibilityMatrix() {
+    const ColourVision modes[] = {ColourVision::Protanopia, ColourVision::Deuteranopia, ColourVision::Tritanopia};
+    for (const ColourVision mode : modes) {
+        BloomPass::Settings settings{};
+        settings.colourVision = mode;
+        CHECK_MSG(BloomPass::GradeValue(settings).gamma.w == static_cast<float>(mode), "the mode in gamma's fourth lane");
+        CHECK_MSG(!BloomPass::IsGraded(settings), "a filter is not a grade");
+    }
+    BloomPass::Settings out{};
+    out.colourVision = static_cast<ColourVision>(9);
+    CHECK_MSG(BloomPass::GradeValue(out).gamma.w == 0.0f, "a mode that is none of them filters nothing");
+
+    // The twin daltonises the graded, encoded picture, in every encoding.
+    for (const ColourVision mode : modes) {
+        BloomPass::Settings settings{};
+        settings.grade.saturation = 1.2f;
+        const glm::vec3 scene(0.7f, 0.2f, 0.4f);
+        const auto fx = [&](const BloomPass::Settings& s) {
+            const BloomPass::GradeValues g = BloomPass::GradeValue(s);
+            return CompositeMath::CompositeFx(scene, glm::vec3(0.0f), BloomPass::CompositeValue(s), BloomPass::EffectsValue(s),
+                                              BloomPass::FinishValue(s), glm::vec2(0.5f), 0u, 0u, g.lift, g.gamma, g.gain);
+        };
+        const glm::vec3 before = fx(settings);
+        settings.colourVision = mode;
+        const glm::vec3 want = CompositeMath::ApplyColourMatrix(before, Accessibility::ColourFilterMatrix(mode, true));
+        CHECK_MSG(!glm::any(glm::greaterThan(glm::abs(fx(settings) - want), glm::vec3(1e-6f))), "the twin daltonises what it would have drawn");
+        CHECK_MSG(glm::any(glm::greaterThan(glm::abs(want - before), glm::vec3(0.01f))), "control: and that moves this colour");
+    }
+
+    // The nine rows in the shader, mode by mode, against the C++ matrices.
+    const std::string fx = textOf("assets/shaders/bloom_composite_fx.frag");
+    const std::size_t start = fx.find("const vec3 kDaltonise[9] = vec3[9](");
+    CHECK_MSG(start != std::string::npos, "bloom_composite_fx.frag holds its matrices in kDaltonise");
+    if (start == std::string::npos) return;
+    const std::string table = fx.substr(start, fx.find(";", start) - start);
+    std::vector<glm::vec3> rows;
+    for (std::size_t at = table.find("vec3(", table.find('(') + 1); at != std::string::npos; at = table.find("vec3(", at + 1)) {
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        if (std::sscanf(table.c_str() + at, "vec3(%f, %f, %f)", &x, &y, &z) == 3) rows.emplace_back(x, y, z);
+    }
+    CHECK_EQ(rows.size(), std::size_t{9});
+    if (rows.size() != 9) return;
+    int wrong = 0;
+    for (int m = 0; m < 3; ++m) {
+        const glm::mat3 matrix = Accessibility::ColourFilterMatrix(modes[m], true);
+        for (int r = 0; r < 3; ++r) {
+            const glm::vec3 want(matrix[0][r], matrix[1][r], matrix[2][r]);   // glm is column first; the shader's rows are dotted with the light
+            if (glm::any(glm::greaterThan(glm::abs(rows[static_cast<std::size_t>(m * 3 + r)] - want), glm::vec3(2e-6f)))) ++wrong;
+        }
+    }
+    CHECK_MSG(wrong == 0, "the shader's rows are Accessibility::ColourFilterMatrix's, row by row: " + std::to_string(wrong) + " wrong");
+    for (const char* text : {"0.04045", "(display + 0.055) / 1.055", "vec3(2.4)", "params.gamma.w > 0.5"}) {
+        CHECK_MSG(fx.find(text) != std::string::npos, std::string("bloom_composite_fx.frag has ") + text);
+    }
+}
+
 void testThePostSettingsCarryEverySceneSetting() {
     RenderSettings scene;
     scene.bloomThreshold = 2.0f;
@@ -879,15 +942,19 @@ void testThePostSettingsCarryEverySceneSetting() {
     scene.grade.gamma = {1.1f, 1.2f, 1.3f};
     scene.grade.gain = {0.7f, 0.8f, 0.9f};
     scene.grade.saturation = 0.25f;
-    const BloomPass::Settings s = PostSettingsFor(&scene, 2.0);
+    const BloomPass::Settings s = PostSettingsFor(&scene, 2.0, ColourVision::Deuteranopia);
     CHECK_MSG(s.grade == scene.grade, "the grade");
+    CHECK_MSG(s.colourVision == ColourVision::Deuteranopia, "and the player's colour-vision mode");
     CHECK(s.threshold == 2.0f && s.softKnee == 0.25f && s.intensity == 0.125f && s.exposure == 1.5f);
     CHECK(s.encoding == scene.encoding && s.quantize == scene.quantize);
     CHECK(s.toneMap == scene.toneMap && s.transfer == scene.transfer);
     CHECK(s.vignette == 0.5f && s.vignetteSoftness == 0.75f && s.grain == 0.03f && s.chromaticAberration == 1.25f && s.dither);
     CHECK_EQ(s.grainSeed, 120u);
-    const BloomPass::Settings none = PostSettingsFor(nullptr, 2.0);
-    CHECK_MSG(!NeedsFinishing(none) && none.intensity == BloomPass::Settings{}.intensity, "a registry with no look takes the pass's defaults");
+    const BloomPass::Settings none = PostSettingsFor(nullptr, 2.0, ColourVision::Tritanopia);
+    CHECK_MSG(none.colourVision == ColourVision::Tritanopia, "which a scene with no look does not lose");
+    CHECK_MSG(none.intensity == BloomPass::Settings{}.intensity && NeedsFinishing(none),
+              "a registry with no look takes the pass's defaults, and the filter still asks for the finishing composite");
+    CHECK_MSG(!NeedsFinishing(PostSettingsFor(nullptr, 2.0, ColourVision::None)), "with neither, the plain composite");
 }
 
 void testARenderTextureKeepsTheLookAndDropsTheScreensEffects() {
@@ -901,7 +968,10 @@ void testARenderTextureKeepsTheLookAndDropsTheScreensEffects() {
     main.chromaticAberration = 3.0f;
     main.grade.saturation = 0.25f;
     main.grade.lift = {0.1f, 0.0f, 0.0f};
+    main.colourVision = ColourVision::Protanopia;
     const BloomPass::Settings texture = BloomPass::ForRenderTexture(main);
+    CHECK_MSG(texture.colourVision == ColourVision::Protanopia,
+              "the player's filter stays: the HUD and the screen overlay show the composited picture after the view is filtered, and nothing filters it then");
     CHECK_MSG(texture.grade == main.grade, "the grade is part of the look, as the exposure and the operator are");
     CHECK(texture.vignette == 0.0f && texture.grain == 0.0f && texture.chromaticAberration == 0.0f);
     CHECK_MSG(texture.exposure == 0.5f && texture.toneMap == main.toneMap && texture.transfer == main.transfer && texture.dither,
@@ -1199,6 +1269,7 @@ static void runTests() {
     testOnlyWhatIsAskedForTakesTheFinishingComposite();
     testTheFinishingCompositeIsPushedItsSettings();
     testTheGradeIsPushedInThreeVectors();
+    testTheColourVisionFilterIsTheAccessibilityMatrix();
     testTheFinishingTwinGradesAfterTheEncoding();
     testThePostSettingsCarryEverySceneSetting();
     testARenderTextureKeepsTheLookAndDropsTheScreensEffects();

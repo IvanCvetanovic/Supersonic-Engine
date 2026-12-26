@@ -2543,6 +2543,72 @@ void testTheGradeAgreesWithItsCpuTwin(DeviceFixture& f) {
     }
 }
 
+// Each pixel of an 8-bit picture put through `matrix` as ApplyColourMatrix applies one to a display value.
+Image8 filteredByHand(Image8 image, const glm::mat3& matrix) {
+    for (uint32_t y = 0; y < image.height; ++y) {
+        for (uint32_t x = 0; x < image.width; ++x) {
+            const glm::vec3 before(image.At(x, y, 0) / 255.0f, image.At(x, y, 1) / 255.0f, image.At(x, y, 2) / 255.0f);
+            const glm::vec3 after = CompositeMath::ApplyColourMatrix(before, matrix);
+            const std::size_t at = (static_cast<std::size_t>(y) * image.width + x) * image.channels;
+            for (int c = 0; c < 3; ++c) image.data[at + static_cast<std::size_t>(c)] = static_cast<uint8_t>(CompositeMath::ToUnorm8(after[c]));
+        }
+    }
+    return image;
+}
+
+// The colour-vision filter (HU10) of each mode, on the GPU, against its CPU twin in LinearHdr and DisplayEncoded within two levels, on a picture whose
+// red, green and blue differ. The control applies the matrix transposed to the unfiltered twin.
+void testTheColourVisionFilterAgreesWithItsCpuTwin(DeviceFixture& f) {
+    using Encoding = RenderSettings::SceneEncoding;
+    constexpr uint32_t kSide = 16;
+    KnownPicture radiance(kSide, kSide);
+    KnownPicture levels(kSide, kSide);
+    for (uint32_t i = 0; i < kSide * kSide; ++i) {
+        const float a = static_cast<float>(i % kSide) / 15.0f;
+        const float b = static_cast<float>(i / kSide) / 15.0f;
+        radiance.Set(i % kSide, i / kSide, halfNearest(a * 2.0f), halfNearest(b * 1.5f), halfNearest((1.0f - a) * 0.8f));
+        levels.Set(i % kSide, i / kSide, halfAtOrAbove(a), halfAtOrAbove(b), halfAtOrAbove(1.0f - a));
+    }
+    for (const auto& [name, encoding, scene] : {std::tuple<const char*, Encoding, const KnownPicture*>{"LinearHdr", Encoding::LinearHdr, &radiance},
+                                                {"DisplayEncoded", Encoding::DisplayEncoded, &levels}}) {
+        const BloomPass::Settings plain = compositeOnly(encoding);
+        for (const ColourVision mode : {ColourVision::Protanopia, ColourVision::Deuteranopia, ColourVision::Tritanopia}) {
+            BloomPass::Settings settings = plain;
+            settings.colourVision = mode;
+            const std::string label = std::string(name) + ", mode " + std::to_string(static_cast<int>(mode));
+            CHECK_MSG(NeedsFinishing(settings), label + ": the finishing composite is the one that runs");
+            const Image8 picture = postChainOf(f, *scene, settings);
+            const ImageDiff diff = DiffImages(twinOfFinishing(*scene, glm::vec3(0.0f), settings), picture, 2.0);
+            CHECK_MSG(diff.Identical(), label + ": the filtered picture is the twin's: " + diff.Describe());
+            // The unfiltered picture, filtered by hand with the matrix transposed.
+            const Image8 transposed = filteredByHand(twinOfFinishing(*scene, glm::vec3(0.0f), plain),
+                                                     glm::transpose(Accessibility::ColourFilterMatrix(mode, true)));
+            const ImageDiff control = DiffImages(transposed, picture, 2.0);
+            CHECK_MSG(!control.Identical(), std::string("control: ") + label + " with the matrix transposed is not it: " + control.Describe());
+            std::printf("  colour vision %s: largest difference from the twin %g; transposed %g\n", label.c_str(), diff.maxDelta, control.maxDelta);
+
+            // The filter comes before the vignette and the grain: the same settings, filtered after them, are another picture.
+            BloomPass::Settings vignetted = settings;
+            vignetted.vignette = 0.9f;
+            vignetted.vignetteSoftness = 1.0f;
+            BloomPass::Settings grained = settings;
+            grained.grain = 0.15f;
+            grained.grainSeed = 99;
+            for (const auto& [what, both] : {std::pair<const char*, BloomPass::Settings>{" with a vignette", vignetted}, {" with grain", grained}}) {
+                const Image8 finished = postChainOf(f, *scene, both);
+                const ImageDiff off = DiffImages(twinOfFinishing(*scene, glm::vec3(0.0f), both), finished, 2.0);
+                CHECK_MSG(off.Identical(), label + what + ": the picture is the twin's: " + off.Describe());
+                BloomPass::Settings unfiltered = both;
+                unfiltered.colourVision = ColourVision::None;
+                const Image8 last = filteredByHand(twinOfFinishing(*scene, glm::vec3(0.0f), unfiltered), Accessibility::ColourFilterMatrix(mode, true));
+                const ImageDiff after = DiffImages(last, finished, 2.0);
+                CHECK_MSG(!after.Identical(), std::string("control: ") + label + what + ", filtered after it, is not the picture: " + after.Describe());
+                std::printf("  colour vision %s%s: largest difference from the twin %g; filtered after %g\n", label.c_str(), what, off.maxDelta, after.maxDelta);
+            }
+        }
+    }
+}
+
 // Dithering a slope of two levels over 64 pixels: the means of 4x4 blocks take more values, and lie nearer the slope, than without it.
 void testDitheringSpreadsAShallowSlope(DeviceFixture& f) {
     constexpr uint32_t kSide = 64;
@@ -6274,7 +6340,8 @@ void testATargetSeesNoTargetAndSurvivesAResize(DeviceFixture& f) {
 
 // The composited picture: what a screen overlay quad and a HUD image show. A quad or a UI command drawing it is enough to have it drawn.
 // A render texture is composited with the main view's look and not the screen's effects (BloomPass::ForRenderTexture), through the renderer: the
-// operator and the grade reach it, the vignette does not.
+// operator, the grade and the player's colour-vision filter reach it, the vignette does not. A surface in the view that wears the picture samples
+// its scene image, so there it is composited once, with the view around it.
 void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
     FrameHarness h(f, kSize, kSize);
     entt::registry& registry = h.Registry();
@@ -6286,8 +6353,11 @@ void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
     settings.vignetteSoftness = 1.0f;
     settings.grade.gain = {1.0f, 0.5f, 1.0f};   // green halved, so that what is graded shows in green and not in red
     registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
+    AccessibilitySettings player;
+    player.colourVision = ColourVision::Protanopia;
+    registry.ctx().insert_or_assign<AccessibilitySettings>(AccessibilitySettings(player));
     addQuad(registry, glm::vec2(0.0f), glm::vec2(10.0f), flatColor(glm::vec3(0.6f)));   // the whole main view
-    addSubject(registry, glm::vec3(0.6f));
+    addSubject(registry, glm::vec3(0.3f));
     addTargetCamera(registry, kWatcher, "t");
     h.Render(sceneCamera(), 2);
     const Image8 main = h.Composited();
@@ -6300,15 +6370,37 @@ void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
     h.Render(sceneCamera());
     CHECK_EQ(h.Renderer().GetRenderStats().renderTextureViews, 1u);
     const Image8 shown = h.Composited();
-    const float radiance = CompositeMath::ToneAces(glm::vec3(0.6f)).r;
-    const int want = CompositeMath::ToUnorm8(std::pow(radiance, 1.0f / 2.2f));
-    CHECK_MSG(std::abs(shown.At(32, 32, 0) - want) <= 2, "the picture is tone mapped with the main view's operator: " + describePixel(shown, 32, 32) +
-                                                            ", wanted " + std::to_string(want));
-    const int green = CompositeMath::ToUnorm8(0.5f * std::pow(radiance, 1.0f / 2.2f));
-    CHECK_MSG(std::abs(shown.At(32, 32, 1) - green) <= 2, "and graded as the main view is: " + describePixel(shown, 32, 32) + ", wanted " +
-                                                             std::to_string(green) + " in green");
+
+    // What the composite makes of a flat linear colour here: ACES, the 2.2 power, the grade, then the player's filter.
+    const auto look = [](float linear, bool filtered) {
+        const float display = std::pow(CompositeMath::ToneAces(glm::vec3(linear)).r, 1.0f / 2.2f);
+        const CompositeMath::Grade grade{glm::vec3(0.0f), glm::vec3(1.0f), glm::vec3(1.0f, 0.5f, 1.0f), 1.0f};
+        const glm::vec3 graded = CompositeMath::ApplyGrade(glm::vec3(display), grade);
+        return filtered ? CompositeMath::ApplyColourMatrix(graded, Accessibility::ColourFilterMatrix(ColourVision::Protanopia, true)) : graded;
+    };
+    const auto reads = [](const Image8& image, uint32_t x, uint32_t y, const glm::vec3& want) {
+        bool near = true;
+        for (uint32_t c = 0; c < 3; ++c) near = near && std::abs(static_cast<int>(image.At(x, y, c)) - static_cast<int>(CompositeMath::ToUnorm8(want[static_cast<int>(c)]))) <= 2;
+        return near;
+    };
+    const auto wanted = [](const glm::vec3& want) {
+        return ", wanted (" + std::to_string(CompositeMath::ToUnorm8(want.r)) + "," + std::to_string(CompositeMath::ToUnorm8(want.g)) + "," +
+               std::to_string(CompositeMath::ToUnorm8(want.b)) + ")";
+    };
+    CHECK_MSG(std::abs(static_cast<int>(CompositeMath::ToUnorm8(look(0.3f, true).g)) - static_cast<int>(CompositeMath::ToUnorm8(look(0.3f, false).g))) > 4,
+              "control: the filter moves the picture's green by more than the tolerance");
+    CHECK_MSG(reads(main, 32, 32, look(0.6f, true)), "the main view is graded and filtered: " + describePixel(main, 32, 32) + wanted(look(0.6f, true)));
+    CHECK_MSG(reads(shown, 32, 32, look(0.3f, true)),
+              "and so is the picture an overlay quad shows, which nothing filters after the view: " + describePixel(shown, 32, 32) + wanted(look(0.3f, true)));
     CHECK_MSG(std::abs(shown.At(1, 1, 0) - shown.At(32, 32, 0)) <= 1,
               "and its corner is not vignetted: " + describePixel(shown, 1, 1) + " against " + describePixel(shown, 32, 32));
+
+    // A surface in the main view wearing the picture samples its scene image, so it is graded and filtered once, as the view around it is.
+    const entt::entity monitor = addQuad(registry, glm::vec2(0.0f), glm::vec2(1.0f), wearing("rt:t"));
+    registry.get<TransformComponent>(monitor).position.z = 1.0f;
+    h.Render(sceneCamera(), 2);
+    const Image8 worn = h.Composited();
+    CHECK_MSG(reads(worn, 32, 32, look(0.3f, true)), "a surface wearing the picture is composited once: " + describePixel(worn, 32, 32) + wanted(look(0.3f, true)));
 }
 
 void testAPictureReachesTheOverlayAndTheHud(DeviceFixture& f) {
@@ -6585,6 +6677,7 @@ int main() {
         guarded("finishing against its twin", [&] { testTheFinishingCompositeAgreesWithItsCpuTwin(f); });
         guarded("finishing with nothing to add", [&] { testTheFinishingCompositeWithNothingToAddIsThePlainOne(f); });
         guarded("grade against its twin", [&] { testTheGradeAgreesWithItsCpuTwin(f); });
+        guarded("colour vision against its twin", [&] { testTheColourVisionFilterAgreesWithItsCpuTwin(f); });
         guarded("finishing dither", [&] { testDitheringSpreadsAShallowSlope(f); });
         guarded("finishing and render textures", [&] { testAPictureIsCompositedWithoutTheScreensEffects(f); });
         guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });

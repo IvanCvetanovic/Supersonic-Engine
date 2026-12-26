@@ -10,6 +10,7 @@
 #include <vulkan/vulkan.hpp>
 #include <glm/glm.hpp>
 
+#include "core/Accessibility.hpp"
 #include "core/RenderSettings.hpp"
 #include "renderer/VulkanDevice.hpp"
 #include "renderer/VulkanImage.hpp"
@@ -128,6 +129,9 @@ public:
         // The parametric grade (HK6 stage A), identity at the defaults.
         RenderSettings::Grade grade{};
 
+        // The colour-vision filter (HU10): the player's AccessibilitySettings::colourVision, not a scene setting. None filters nothing.
+        ColourVision colourVision{ColourVision::None};
+
         // Which grain pattern, taken from the frame clock by whoever sets these (GrainSeed). The pass has no registry to read it from.
         std::uint32_t grainSeed{0};
     };
@@ -165,8 +169,9 @@ public:
                          static_cast<float>(settings.grainSeed & 0xFFFFFFu));
     }
 
-    // bloom_composite_fx.frag's fourth to sixth numbers, the grade's ten floats: lift.xyz and, in lift.w, the saturation; gamma.xyz; gain.xyz. gamma.w and
-    // gain.w are spare. A component that is not a finite number is taken as the identity's, so a hand-edited scene cannot poison a pixel.
+    // bloom_composite_fx.frag's fourth to sixth numbers: the grade's ten floats, lift.xyz and, in lift.w, the saturation; gamma.xyz; gain.xyz. In gamma.w
+    // the colour-vision filter's mode (0 none, 1 to 3 as ColourVision counts them); gain.w is spare. A component that is not a finite number is taken as
+    // the identity's, so a hand-edited scene cannot poison a pixel.
     struct GradeValues {
         glm::vec4 lift{0.0f, 0.0f, 0.0f, 1.0f};
         glm::vec4 gamma{1.0f, 1.0f, 1.0f, 0.0f};
@@ -183,14 +188,16 @@ public:
             values.gain[i] = finite(grade.gain[channel], 1.0f);
         }
         values.lift.w = finite(grade.saturation, 1.0f);
+        const auto mode = static_cast<unsigned>(settings.colourVision);
+        values.gamma.w = mode <= static_cast<unsigned>(ColourVision::Tritanopia) ? static_cast<float>(mode) : 0.0f;
         return values;
     }
 
-    // Whether the grade changes anything: whether the pushed numbers differ from the identity's.
+    // Whether the grade changes anything: whether the pushed numbers differ from the identity's. The filter's mode is not part of it.
     static bool IsGraded(const Settings& settings) {
         const GradeValues grade = GradeValue(settings);
         const GradeValues identity{};
-        return grade.lift != identity.lift || grade.gamma != identity.gamma || grade.gain != identity.gain;
+        return grade.lift != identity.lift || glm::vec3(grade.gamma) != glm::vec3(identity.gamma) || glm::vec3(grade.gain) != glm::vec3(identity.gain);
     }
 
     // A finishing strength as the shader takes it: zero for anything that is not above zero, a NaN included, so a hand-edited scene cannot brighten
@@ -203,8 +210,10 @@ public:
         return realSeconds > 0.0 && std::isfinite(realSeconds) ? static_cast<std::uint32_t>(std::llround(realSeconds * 60.0)) : 0u;
     }
 
-    // What a render texture is composited with: the main view's look, less what belongs to the screen it is shown on - the vignette, the grain and the
-    // aberration. The operator, the transfer, the grade, the dithering and the exposure stay, so the picture on a surface matches the view around it.
+    // What a render texture is composited with. Its composited picture is what a HUD image or a screen-overlay quad shows, drawn after the view has
+    // been composited, so nothing finishes it later: the exposure, the operator, the transfer, the grade, the player's colour-vision filter and the
+    // dithering stay. The vignette, the grain and the aberration are effects of the screen and are left off: a surface wearing the texture samples
+    // the scene image and gets them with the view around it.
     static Settings ForRenderTexture(Settings settings) {
         settings.vignette = 0.0f;
         settings.grain = 0.0f;
@@ -227,7 +236,7 @@ private:
         glm::vec4 effects{0.0f};
         glm::vec4 finish{0.0f};
         glm::vec4 lift{0.0f, 0.0f, 0.0f, 1.0f};    // the grade (GradeValue): lift, saturation
-        glm::vec4 gamma{1.0f, 1.0f, 1.0f, 0.0f};   // gamma
+        glm::vec4 gamma{1.0f, 1.0f, 1.0f, 0.0f};   // gamma, the colour-vision filter's mode
         glm::vec4 gain{1.0f, 1.0f, 1.0f, 0.0f};    // gain
     };
     static_assert(sizeof(Params) == 96, "six vec4, as bloom_composite_fx.frag declares them");
