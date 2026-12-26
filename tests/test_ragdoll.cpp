@@ -35,6 +35,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -1529,6 +1530,82 @@ void testARigOfSharedAndMissingNamesCanBeRagdolled() {
     CHECK(Ragdoll::JointKeys(twins)[8] == "#8");
 }
 
+// A character mirrored by its scale (a left-handed copy of a figure) is ragdolled as the figure's mirror image: each body where its mirror is, with its shape
+// turned the mirrored way, and each limb's twist range the other way about.
+void testAMirroredFigureIsRagdolledAsItsMirrorImage() {
+    struct Spawned {
+        glm::vec3 at;
+        glm::mat3 turn;
+        glm::vec3 axisWorld;
+        float low{0.0f};
+        float high{0.0f};
+        bool jointed{false};
+    };
+    const auto spawn = [](float side, std::map<std::uint32_t, Spawned>& out, std::vector<glm::vec3>& posed) {
+        Town town;
+        found(town);
+        RagdollDefinition definition = Ragdoll::Generate(town.skeleton);
+        for (RagdollBone& bone : definition.bones) {
+            bone.twistMinDegrees = -10.0f;
+            bone.twistMaxDegrees = 40.0f;
+            if (bone.joint == "chest") bone.offset.z = 0.05f;  // a box whose own axis leans
+        }
+        RagdollLibrary::For(town.registry).Insert("test://leaning", definition);
+        const entt::entity character = person(town, glm::vec3(0.0f, 0.01f, 0.0f));
+        town.registry.get<TransformComponent>(character).scale.x = side;
+        town.registry.emplace<RagdollComponent>(character).definitionPath = "test://leaning";
+        CHECK(RagdollSystem::Activate(town.registry, character));
+        for (const auto [body, bone, transform] : town.registry.view<const RagdollBoneComponent, const TransformComponent>().each()) {
+            Spawned& spawned = out[bone.joint];
+            spawned.at = transform.position;
+            spawned.turn = glm::mat3(transform.getRotationMatrix());
+            if (const auto* joint = town.registry.try_get<JointComponent>(body)) {
+                const glm::mat3 parent(town.registry.get<TransformComponent>(joint->connectedBody).getRotationMatrix());
+                Joints::Constraint now;
+                now.axisA = glm::normalize(spawned.turn * joint->axis);
+                now.axisB = glm::normalize(parent * joint->connectedAxis);
+                now.referenceA = glm::normalize(spawned.turn * Joints::PerpendicularTo(joint->axis));
+                now.referenceB = glm::normalize(parent * Joints::PerpendicularTo(joint->connectedAxis));
+                spawned.jointed = true;
+                spawned.axisWorld = now.axisA;
+                spawned.low = degrees(joint->minAngle - Joints::TwistAngle(now));
+                spawned.high = degrees(joint->maxAngle - Joints::TwistAngle(now));
+            }
+        }
+        std::vector<glm::mat4> pose;
+        CHECK(RagdollSystem::ModelPose(town.registry, character, pose));
+        const glm::mat4 world = town.registry.get<TransformComponent>(character).getModelMatrix();
+        for (const glm::mat4& joint : pose) posed.emplace_back(glm::vec3((world * joint)[3]));
+    };
+    std::map<std::uint32_t, Spawned> plain;
+    std::map<std::uint32_t, Spawned> mirrored;
+    std::vector<glm::vec3> posedPlain;
+    std::vector<glm::vec3> posedMirrored;
+    spawn(1.0f, plain, posedPlain);
+    spawn(-1.0f, mirrored, posedMirrored);
+
+    const glm::vec3 flip(-1.0f, 1.0f, 1.0f);
+    CHECK_EQ(mirrored.size(), plain.size());
+    CHECK(plain.size() > 8);
+    for (const auto& [joint, one] : plain) {
+        const Spawned& other = mirrored[joint];
+        const std::string where = "joint " + std::to_string(joint);
+        CHECK_MSG(glm::length(other.at - one.at * flip) < 1.0e-4f, where + " centre " + std::to_string(other.at.z) + " for " + std::to_string(one.at.z));
+        // The shape's axes, each mirrored, whichever way a box's side or a capsule's other axes point.
+        CHECK_MSG(glm::dot(other.turn[1], one.turn[1] * flip) > 0.9999f, where + " long axis");
+        CHECK_MSG(std::fabs(glm::dot(other.turn[2], one.turn[2] * flip)) > 0.9999f, where + " side axis");
+        CHECK_MSG(other.jointed == one.jointed, where);
+        if (!one.jointed) continue;
+        CHECK_MSG(glm::dot(other.axisWorld, one.axisWorld * flip) > 0.9999f, where + " joint axis");
+        CHECK_MSG(std::fabs(one.low + 10.0f) < 0.1f && std::fabs(one.high - 40.0f) < 0.1f, where + " range " + std::to_string(one.low) + " " + std::to_string(one.high));
+        CHECK_MSG(std::fabs(other.low + 40.0f) < 0.1f && std::fabs(other.high - 10.0f) < 0.1f, where + " mirrored range " + std::to_string(other.low) + " " + std::to_string(other.high));
+    }
+    CHECK_EQ(posedMirrored.size(), posedPlain.size());
+    for (std::size_t i = 0; i < posedPlain.size() && i < posedMirrored.size(); ++i) {
+        CHECK_MSG(glm::length(posedMirrored[i] - posedPlain[i] * flip) < 1.0e-4f, "posed joint " + std::to_string(i));
+    }
+}
+
 // ---- the editor ------------------------------------------------------------------------------------------------------------------
 
 void testAGeneratedDefinitionCanBeWrittenOnce() {
@@ -1650,6 +1727,7 @@ static void runTests() {
     testASwitchKeepsAPersistedRagdollsBodies();
     testASwitchKeepsAKeptRagdollsExclusions();
     testARigOfSharedAndMissingNamesCanBeRagdolled();
+    testAMirroredFigureIsRagdolledAsItsMirrorImage();
     testAGeneratedDefinitionCanBeWrittenOnce();
     testTheInspectorShowsARagdollAndAFrameChangesNothing();
 }

@@ -266,14 +266,27 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
     std::vector<glm::mat3> restTurns(boneCount, glm::mat3(1.0f));  // and what it is in the rest pose, in the model's space
     std::vector<glm::vec3> centres(boneCount, glm::vec3(0.0f));
     std::vector<glm::vec3> pivots(boneCount, glm::vec3(0.0f));
+    // A character mirrored by its scale mirrors every joint's frame, which no rotation can hold: offsets go through the reflected frame, and each body turns by
+    // the frame's mirror image across its shape's +Z, which a box and a capsule do not show. The rest frames are mirrored too (any reflection: the joints use
+    // them against each other alone), and the twist range then runs the other way.
+    const bool mirrored = glm::determinant(glm::mat3(world)) < 0.0f;
+    const glm::mat3 acrossZ(glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+    const glm::mat3 acrossX(glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
     for (std::size_t i = 0; i < boneCount; ++i) {
         const RagdollBone& bone = definition->bones[i];
         const glm::mat4 jointWorld = world * pose[joints[i]];
-        const glm::mat3 turn = Ragdoll::RotationOf(jointWorld);
+        const glm::mat3 shape = glm::mat3_cast(bone.rotation);
+        glm::mat3 frame = Ragdoll::RotationOf(jointWorld);
         pivots[i] = glm::vec3(jointWorld[3]);
-        turns[i] = turn * glm::mat3_cast(bone.rotation);
-        restTurns[i] = Ragdoll::RotationOf(rest[joints[i]]) * glm::mat3_cast(bone.rotation);
-        centres[i] = pivots[i] + turn * (bone.offset * scale);
+        if (mirrored) {
+            frame = Ragdoll::RotationOf(world) * acrossZ * Ragdoll::RotationOf(pose[joints[i]]);
+            turns[i] = frame * shape * acrossZ;
+            restTurns[i] = acrossX * Ragdoll::RotationOf(rest[joints[i]]) * shape * acrossZ;
+        } else {
+            turns[i] = frame * shape;
+            restTurns[i] = Ragdoll::RotationOf(rest[joints[i]]) * shape;
+        }
+        centres[i] = pivots[i] + frame * (bone.offset * scale);
 
         const entt::entity body = registry.create();
         bodies[i] = body;
@@ -318,7 +331,7 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
         joint.connectedBody = bodies[parent];
         joint.anchor = glm::transpose(turns[i]) * (pivots[i] - centres[i]);
         joint.connectedAnchor = glm::transpose(turns[parent]) * (pivots[i] - centres[parent]);
-        joint.axis = boneAxis(bone);
+        joint.axis = mirrored ? acrossZ * boneAxis(bone) : boneAxis(bone);
         joint.connectedAxis = glm::normalize(glm::transpose(restTurns[parent]) * (restTurns[i] * joint.axis));
         joint.useLimit = true;
         joint.useSpring = authored.limitFrequency > 0.0f;
@@ -331,8 +344,8 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
         const Joints::Constraint atSpawn = framesOf(turns[i], turns[parent], joint.axis, joint.connectedAxis);
         const float zero = Joints::TwistAngle(atRest);
         const float turned = wrapPi(Joints::TwistAngle(atSpawn) - zero);
-        float low = bone.twistMinDegrees * (kPi / 180.0f);
-        float high = bone.twistMaxDegrees * (kPi / 180.0f);
+        float low = (mirrored ? -bone.twistMaxDegrees : bone.twistMinDegrees) * (kPi / 180.0f);
+        float high = (mirrored ? -bone.twistMinDegrees : bone.twistMaxDegrees) * (kPi / 180.0f);
         if (turned < low) low = turned - kLimitMargin;
         if (turned > high) high = turned + kLimitMargin;
         joint.minAngle = zero + low;

@@ -204,7 +204,7 @@ Verified:   `test_ragdoll` (one body per bone at the rest pose, a humanoid pushe
 
 ### Ragdoll definitions: `core/Ragdoll.hpp` (HP8)    the commit that carries this entry, 25 December 2026
 Level:      Additive (new types and functions; nothing calls them yet)
-Changed:    A new header, `core/Ragdoll.hpp`: a `RagdollDefinition` (bones with a capsule or box, a mass and the joint's limits, parents first), `Ragdoll::Generate` from a skeleton's rest pose, and `Ragdoll::ToJson` and `Ragdoll::Parse` for its `.json` file (`"Version": 1`). A motion root (a parentless joint above a branching pelvis that is further from the root than from its own children) gets no bone. A bone names its joint by its name, or by `<name>#<joint index>` where the rig has two joints of that name or one of none (`Ragdoll::JointKeys`), so any rig can be generated, written and ragdolled.
+Changed:    A new header, `core/Ragdoll.hpp`: a `RagdollDefinition` (bones with a capsule or box, a mass and the joint's limits, parents first), `Ragdoll::Generate` from a skeleton's rest pose, and `Ragdoll::ToJson` and `Ragdoll::Parse` for its `.json` file (`"Version": 1`). A motion root (a parentless joint above a branching pelvis that is further from the root than from its own children) gets no bone. A bone names its joint by its name, or by `<name>#<joint index>` where the rig has two joints of that name or one of none (`Ragdoll::JointKeys`), so any rig can be generated, written and ragdolled. A character mirrored by its scale is ragdolled as the figure's mirror image: colliders where the mirrored mesh is, twist ranges the other way about.
 Affects:    Nothing.
 To do:      Nothing.
 Fallout:    none.
