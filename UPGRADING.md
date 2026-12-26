@@ -146,7 +146,7 @@ Verified:   `test_cameraviews` (the rows, a click, the inspector's boxes, headle
 Level:      API, Behaviour
 Changed:    Every active, enabled camera whose `ClearMode` is `DepthOnly` or `None`, other than the main one, is now drawn over the main view, in order of priority, from the main camera's pose and aspect through its own lens and layer mask (`core/CameraViews.hpp`), at most four, without a sky; `DepthOnly` clears the depth first. `VulkanRenderer::DrawFrame` takes an optional list of such views. They are drawn after the world shapes and the editor grid, in the playing and packaged game only, never through the editor's camera. `tests/smoke/viewmodel.scene` is an example.
 Affects:    Nothing that has no camera with a clear mode: the main view, its draws and its bytes are what they were.
-To do:      To hold something in view, put it on a layer the main camera's mask leaves out and add a camera with that layer in its mask and `ClearMode: "DepthOnly"`.
+To do:      To hold something in view, put it on a layer the main camera's mask leaves out and add a camera with that layer in its mask, `ClearMode: "DepthOnly"` and `IsPrimary: false`. Left primary (the default) it is still drawn over a primary camera that clears colour, whatever its priority; with no such camera it is the main one.
 Fallout:    none expected.
 Migrator:   none needed.
 Switch:     no camera with a `ClearMode`.

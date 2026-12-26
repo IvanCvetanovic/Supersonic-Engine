@@ -98,6 +98,23 @@ void testAnOverlayCameraIsNotTheFallbackWhileAPlainOneExists() {
     CHECK_MSG(FindPrimaryCamera(registry) == overlay, "a primary camera is the main one whatever its clear mode says");
 }
 
+// A view-model camera left primary, which is the default, is drawn over the world camera and is not the main one, whatever its priority: a main view that only
+// cleared depth and drew the view-model's layers would leave the world out.
+void testAPrimaryOverlayGivesWayToAPrimaryThatClearsColour() {
+    entt::registry registry;
+    const entt::entity world = camera(registry, "World", true);
+    const entt::entity held = camera(registry, "Held", true, CameraClearMode::DepthOnly);
+    cameraOf(registry, held).priority = 1;
+    CHECK(FindPrimaryCamera(registry) == world);
+    CHECK(overlaysOf(registry) == (std::vector<entt::entity>{held}));
+    // CONTROL: of two that clear colour the priority still decides, and with the world camera off the other is all there is.
+    cameraOf(registry, held).clearMode = CameraClearMode::Colour;
+    CHECK(FindPrimaryCamera(registry) == held);
+    cameraOf(registry, held).clearMode = CameraClearMode::None;
+    cameraOf(registry, world).enabled = false;
+    CHECK(FindPrimaryCamera(registry) == held);
+}
+
 void testTheRigDrivesTheCameraTheSceneDrawsThrough() {
     entt::registry registry;
     camera(registry, "Plain", false);
@@ -528,6 +545,7 @@ void runTests() {
     testTheMainCameraIsWhatItWasWhenNothingSaysOtherwise();
     testADisabledCameraIsPassedOverAndPriorityDecidesAmongPrimaries();
     testAnOverlayCameraIsNotTheFallbackWhileAPlainOneExists();
+    testAPrimaryOverlayGivesWayToAPrimaryThatClearsColour();
     testTheRigDrivesTheCameraTheSceneDrawsThrough();
     testTheCamerasDrawnOverTheMainOneAreTheOnesThatDoNotClearColour();
     testOverlaysOfEqualPriorityAreOrderedByStableIdAndCapped();
