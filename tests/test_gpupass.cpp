@@ -4196,6 +4196,13 @@ void testAMonitorShowsWhatItsCameraSees(DeviceFixture& f) {
     const uint32_t id = textures.Acquire("rt:t", true, textures.GetCheckerTexture());
     uint32_t width = 0, height = 0;
     CHECK_MSG(textures.PixelSize(id, width, height) && width == 64 && height == 64, "the picture has the camera's size");
+    // A game's own upload keys ("srgb:" or "data:" and a name of its own, used as written) do not collide with a picture's: "t" is another id, and a game that keyed its
+    // own upload as a picture's path would be spelled keeps getting its upload.
+    const std::array<uint8_t, 4> white = {255, 255, 255, 255};
+    CHECK(textures.UploadRGBA("srgb:t", white.data(), 1, 1) != id);
+    const uint32_t spelled = textures.UploadRGBA("srgb:rt:spelled", white.data(), 1, 1);
+    CHECK(textures.Acquire("rt:spelled", true, textures.GetCheckerTexture()) == spelled);
+    CHECK(textures.Acquire("rt:t", true, textures.GetCheckerTexture()) == id);
 
     // What the target's camera sees nothing of is the scene's background, as the main view's is.
     RenderSettings settings = registry.ctx().get<RenderSettings>();
