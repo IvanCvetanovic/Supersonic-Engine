@@ -5,12 +5,20 @@
 
 #include "TestHarness.hpp"
 
+#include "HeightmapTestFiles.hpp"
+
+#include "core/Activation.hpp"
+#include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include "core/Minimap.hpp"
+#include "core/MinimapScene.hpp"
+#include "core/TerrainPick.hpp"
 
 #include <glm/glm.hpp>
 
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <limits>
@@ -19,6 +27,7 @@
 #include <vector>
 
 using namespace Supersonic;
+namespace fs = std::filesystem;
 
 namespace {
 
@@ -336,6 +345,201 @@ void testLayersAreSampledWhereTheyLie() {
     CHECK_EQ(differences(image, {"bggg", "gggg", "ggrr", "ggrr"}), 0u);
 }
 
+// ---- The terrain's colours and the bake ----
+
+MinimapTerrainStyle grey(int32_t relief) {
+    MinimapTerrainStyle style;
+    style.bands = {{0, {100, 100, 100, 255}}};
+    style.reliefPercent = relief;
+    style.none = {7, 8, 9, 255};
+    return style;
+}
+
+// Every pixel of a w x h ramp: height = (ax x + ay y) * 1000 mm, one unit apart.
+MinimapImage ramp(int ax, int ay, const MinimapTerrainStyle& style, uint32_t w = 5, uint32_t h = 4) {
+    std::vector<int32_t> mm;
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) mm.push_back((ax * static_cast<int>(x) + ay * static_cast<int>(y)) * 1000);
+    }
+    MinimapImage out;
+    MinimapBuilder::ColourHeights(mm, std::vector<uint8_t>(mm.size(), 1), w, h, {1.0f, 1.0f}, style, out);
+    return out;
+}
+
+bool allGrey(const MinimapImage& image, uint8_t level) {
+    if (image.rgba.empty()) return false;
+    for (size_t i = 0; i < image.rgba.size(); i += 4) {
+        if (image.rgba[i] != level || image.rgba[i + 1] != level || image.rgba[i + 2] != level || image.rgba[i + 3] != 255) return false;
+    }
+    return true;
+}
+
+void testASlopeIsShaded() {
+    CHECK(allGrey(ramp(0, 0, grey(10)), 100));
+    // Rising toward the bottom right is brighter and falling darker, the same everywhere on a straight ramp.
+    CHECK(allGrey(ramp(1, 1, grey(10)), 120));
+    CHECK(allGrey(ramp(-1, -1, grey(10)), 80));
+    CHECK(allGrey(ramp(1, 0, grey(10)), 110));
+    CHECK(allGrey(ramp(0, 1, grey(10)), 110));
+    // Rising toward the top right: one slope up, one down.
+    CHECK(allGrey(ramp(1, -1, grey(10)), 100));
+    // The shading stops at half either way.
+    CHECK(allGrey(ramp(50, 50, grey(10)), 150));
+    CHECK(allGrey(ramp(-50, -50, grey(10)), 50));
+    // The control: no relief, no shading.
+    CHECK(allGrey(ramp(1, 1, grey(0)), 100));
+}
+
+void testTheBandsAndWhereThereIsNoGround() {
+    MinimapTerrainStyle style;
+    style.bands = {{0, {0, 0, 0, 255}}, {10000, {200, 100, 50, 255}}};
+    style.reliefPercent = 0;
+    MinimapImage out;
+    MinimapBuilder::ColourHeights({0, 2500, 5000, 10000, 20000, -5000}, std::vector<uint8_t>(6, 1), 6, 1, {1.0f, 1.0f}, style, out);
+    CHECK(out.At(0, 0) == (MinimapColour{0, 0, 0, 255}));
+    CHECK(out.At(1, 0) == (MinimapColour{50, 25, 13, 255}));
+    CHECK(out.At(2, 0) == (MinimapColour{100, 50, 25, 255}));
+    CHECK(out.At(3, 0) == (MinimapColour{200, 100, 50, 255}));
+    CHECK(out.At(4, 0) == (MinimapColour{200, 100, 50, 255}));
+    CHECK(out.At(5, 0) == (MinimapColour{0, 0, 0, 255}));
+
+    // A pixel with no ground takes the none colour, and its neighbour's slope is read from the other side.
+    const MinimapTerrainStyle shaded = grey(10);
+    MinimapBuilder::ColourHeights({0, 1000, 999999}, {1, 1, 0}, 3, 1, {1.0f, 1.0f}, shaded, out);
+    CHECK(out.At(0, 0) == (MinimapColour{110, 110, 110, 255}));
+    CHECK(out.At(1, 0) == (MinimapColour{110, 110, 110, 255}));
+    CHECK(out.At(2, 0) == shaded.none);
+    // A wider spacing is a gentler slope.
+    MinimapBuilder::ColourHeights({0, 1000}, {1, 1}, 2, 1, {2.0f, 1.0f}, shaded, out);
+    CHECK(out.At(0, 0) == (MinimapColour{105, 105, 105, 255}));
+    // No bands, no colour of its own.
+    MinimapTerrainStyle none = grey(10);
+    none.bands.clear();
+    MinimapBuilder::ColourHeights({0, 1000}, {1, 1}, 2, 1, {1.0f, 1.0f}, none, out);
+    CHECK(out.At(0, 0) == none.none && out.At(1, 0) == none.none);
+    // Refused.
+    MinimapBuilder::ColourHeights({0, 1000}, {1, 1}, 3, 1, {1.0f, 1.0f}, shaded, out);
+    CHECK(out.rgba.empty() && out.width == 0);
+    MinimapBuilder::ColourHeights({0, 1000}, {1}, 2, 1, {1.0f, 1.0f}, shaded, out);
+    CHECK(out.rgba.empty());
+    MinimapBuilder::ColourHeights({0, 1000}, {1, 1}, 2, 1, {0.0f, 1.0f}, shaded, out);
+    CHECK(out.rgba.empty());
+    MinimapBuilder::ColourHeights({}, {}, 0, 0, {1.0f, 1.0f}, shaded, out);
+    CHECK(out.rgba.empty());
+    CHECK(!MinimapTerrainStyle::Default().bands.empty());
+}
+
+fs::path scratchFolder() {
+    const fs::path folder = fs::temp_directory_path() / "supersonic_minimap_test";
+    std::error_code error;
+    fs::create_directories(folder, error);
+    return folder;
+}
+
+// 8 x 8 integer heights read at a height scale of 65535, so sample n is n units high; its vertices run from -4 to 3 on x and z.
+std::string rawTerrain() {
+    std::vector<uint16_t> samples;
+    for (uint32_t z = 0; z < 8; ++z) {
+        for (uint32_t x = 0; x < 8; ++x) samples.push_back(static_cast<uint16_t>((x * x + 3 * z) % 13 + z));
+    }
+    const fs::path file = scratchFolder() / "minimap.r16";
+    CHECK(heightmapfiles::writeBytes(file, heightmapfiles::rawBytes16(samples)));
+    return file.generic_string();
+}
+
+entt::entity addTerrain(entt::registry& registry, const std::string& path, const glm::vec3& position = glm::vec3(0.0f)) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = position;
+    auto& terrain = registry.emplace<HeightfieldColliderComponent>(entity);
+    terrain.sourcePath = path;
+    terrain.width = 8;
+    terrain.depth = 8;
+    terrain.heightScale = 65535.0f;
+    EntityIds::Assign(registry, entity);
+    return entity;
+}
+
+// The picture the bake should make, from the heights TerrainPick reads under each pixel's middle.
+MinimapImage expectedBake(entt::registry& registry, const MinimapArea& area, uint32_t w, uint32_t h, const MinimapTerrainStyle& style, uint32_t& covered) {
+    std::vector<int32_t> mm(w * h, 0);
+    std::vector<uint8_t> on(w * h, 0);
+    covered = 0;
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const float wx = area.origin.x + (static_cast<float>(x) + 0.5f) * area.extent.x / static_cast<float>(w);
+            const float wz = area.origin.z + (static_cast<float>(y) + 0.5f) * area.extent.y / static_cast<float>(h);
+            const std::optional<float> height = TerrainPick::HeightUnder(registry, wx, wz);
+            if (!height) continue;
+            mm[y * w + x] = static_cast<int32_t>(std::floor(static_cast<double>(*height) * 1000.0 + 0.5));
+            on[y * w + x] = 1;
+            ++covered;
+        }
+    }
+    MinimapImage out;
+    MinimapBuilder::ColourHeights(mm, on, w, h, {area.extent.x / static_cast<float>(w), area.extent.y / static_cast<float>(h)}, style, out);
+    return out;
+}
+
+void testTheTerrainIsBaked() {
+    const std::string path = rawTerrain();
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity low = addTerrain(registry, path);
+    // Past the terrain's east and south edges, with pixels twice as tall as wide.
+    const MinimapArea area = areaXZ(-4.0f, 0.0f, -4.0f, 10.0f, 8.0f);
+    const MinimapTerrainStyle style = MinimapTerrainStyle::Default();
+    MinimapImage out;
+    CHECK(MinimapScene::BakeTerrain(registry, area, 20, 8, style, out));
+    uint32_t covered = 0;
+    MinimapImage expected = expectedBake(registry, area, 20, 8, style, covered);
+    CHECK(covered > 60 && covered < 160);
+    CHECK(out.width == 20 && out.height == 8 && out.rgba == expected.rgba);
+    CHECK(out.At(19, 7) == style.none);
+    CHECK(out.At(0, 0) != out.At(5, 3));
+    const std::vector<uint8_t> alone = out.rgba;
+
+    // A second terrain above part of the first: the highest wins, as HeightUnder says.
+    const entt::entity high = addTerrain(registry, path, {3.0f, 6.0f, 1.0f});
+    CHECK(MinimapScene::BakeTerrain(registry, area, 20, 8, style, out));
+    expected = expectedBake(registry, area, 20, 8, style, covered);
+    CHECK(out.rgba == expected.rgba);
+    CHECK(out.rgba != alone);
+    registry.destroy(high);
+
+    // What is not ground is not baked; the control is the same terrain as it was, baked again afterwards.
+    const auto nothing = [&]() {
+        MinimapImage image;
+        if (!MinimapScene::BakeTerrain(registry, area, 20, 8, style, image) || image.rgba.size() != 20u * 8u * 4u) return false;
+        for (size_t i = 0; i < image.rgba.size(); i += 4) {
+            if (MinimapColour{image.rgba[i], image.rgba[i + 1], image.rgba[i + 2], image.rgba[i + 3]} != style.none) return false;
+        }
+        return true;
+    };
+    registry.get<HeightfieldColliderComponent>(low).isTrigger = true;
+    CHECK(nothing());
+    registry.get<HeightfieldColliderComponent>(low).isTrigger = false;
+    Activation::SetActive(registry, low, false);
+    CHECK(nothing());
+    Activation::SetActive(registry, low, true);
+    registry.emplace<BoxColliderComponent>(low);
+    CHECK(nothing());
+    registry.remove<BoxColliderComponent>(low);
+    registry.get<TransformComponent>(low).rotation.x = 0.3f;
+    CHECK(nothing());
+    registry.get<TransformComponent>(low).rotation.x = 0.0f;
+    CHECK(MinimapScene::BakeTerrain(registry, area, 20, 8, style, out));
+    CHECK(out.rgba == alone);
+    CHECK(MinimapScene::BakeTerrain(registry, area, 20, 8, style, out, ~registry.get<HeightfieldColliderComponent>(low).layer));
+    CHECK(out.At(0, 0) == style.none);
+
+    // Refused.
+    CHECK(!MinimapScene::BakeTerrain(registry, areaXY(0, 0, 0, 8, 8), 8, 8, style, out));
+    CHECK(out.rgba.empty());
+    CHECK(!MinimapScene::BakeTerrain(registry, area, 0, 8, style, out));
+    CHECK(!MinimapScene::BakeTerrain(registry, area, 8, MinimapMapping::kMaxSide + 1, style, out));
+    CHECK(!MinimapScene::BakeTerrain(registry, areaXZ(0, 0, 0, 0, 8), 8, 8, style, out));
+}
+
 void runTests() {
     testTheAreaOfAGrid();
     testTheCornersAndWhichWayIsUp();
@@ -347,8 +551,11 @@ void runTests() {
     testSeeThroughColours();
     testWhatStaysOffTheMap();
     testLayersAreSampledWhereTheyLie();
+    testASlopeIsShaded();
+    testTheBandsAndWhereThereIsNoGround();
+    testTheTerrainIsBaked();
 }
 
 } // namespace
 
-TEST_MAIN("test_minimap", 87)
+TEST_MAIN("test_minimap", 134)

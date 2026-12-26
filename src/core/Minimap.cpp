@@ -233,6 +233,71 @@ void Compose(const MinimapMapping& mapping, const MinimapStyle& style, const std
 
 } // namespace MinimapBuilder
 
+MinimapTerrainStyle MinimapTerrainStyle::Default() {
+    MinimapTerrainStyle style;
+    style.bands = {{0, {62, 90, 58, 255}},
+                   {4000, {104, 122, 66, 255}},
+                   {10000, {140, 116, 80, 255}},
+                   {18000, {150, 146, 140, 255}},
+                   {26000, {232, 232, 236, 255}}};
+    return style;
+}
+
+namespace {
+
+MinimapColour bandColour(const std::vector<MinimapBand>& bands, int32_t heightMm) {
+    size_t next = 0;
+    while (next < bands.size() && bands[next].heightMm <= heightMm) ++next;
+    if (next == 0) return bands.front().colour;
+    if (next == bands.size()) return bands.back().colour;
+    const MinimapBand& below = bands[next - 1];
+    const int64_t span = int64_t{bands[next].heightMm} - below.heightMm;   // above zero: below <= height < the next
+    const int64_t up = int64_t{heightMm} - below.heightMm;
+    MinimapColour colour{};
+    for (int i = 0; i < 4; ++i) colour[i] = static_cast<uint8_t>((below.colour[i] * (span - up) + bands[next].colour[i] * up + span / 2) / span);
+    return colour;
+}
+
+} // namespace
+
+namespace MinimapBuilder {
+
+void ColourHeights(const std::vector<int32_t>& heightMm, const std::vector<uint8_t>& covered, uint32_t width, uint32_t height, const glm::vec2& spacing,
+                   const MinimapTerrainStyle& style, MinimapImage& out) {
+    out = {};
+    const size_t count = static_cast<size_t>(width) * height;
+    if (count == 0 || heightMm.size() != count || covered.size() != count || !finite(spacing) || !(spacing.x > 0.0f) || !(spacing.y > 0.0f)) return;
+    out.width = width;
+    out.height = height;
+    out.rgba.resize(count * 4);
+    // The height's change over one world unit at pixel i along one axis (its index there `at` of `length`, its neighbours `stride` apart).
+    const auto slope = [&](size_t i, uint32_t at, uint32_t length, size_t stride, double step) {
+        const bool before = at > 0 && covered[i - stride] != 0;
+        const bool after = at + 1 < length && covered[i + stride] != 0;
+        if (!before && !after) return 0.0;
+        const int64_t low = heightMm[before ? i - stride : i];
+        const int64_t high = heightMm[after ? i + stride : i];
+        return static_cast<double>(high - low) / ((before && after ? 2.0 : 1.0) * step * 1000.0);
+    };
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            const size_t i = static_cast<size_t>(y) * width + x;
+            MinimapColour colour = style.none;
+            if (covered[i] != 0 && !style.bands.empty()) {
+                colour = bandColour(style.bands, heightMm[i]);
+                // Lit from the top left: a rise to the right or downward faces the light.
+                double lean = slope(i, x, width, 1, spacing.x) + slope(i, y, height, width, spacing.y);
+                if (std::isnan(lean)) lean = 0.0;
+                const int factor = 256 + static_cast<int>(std::clamp(std::floor(lean * style.reliefPercent * 256.0 / 100.0 + 0.5), -128.0, 128.0));
+                for (int channel = 0; channel < 3; ++channel) colour[channel] = static_cast<uint8_t>(std::min(255, (colour[channel] * factor + 128) >> 8));
+            }
+            std::memcpy(&out.rgba[i * 4], colour.data(), 4);
+        }
+    }
+}
+
+} // namespace MinimapBuilder
+
 namespace MinimapPicker {
 
 std::optional<glm::vec3> ScreenToWorld(const MinimapMapping& mapping, const UIRect& shown, const glm::vec2& uvMin, const glm::vec2& uvMax, const glm::vec2& screen,

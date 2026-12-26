@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The minimap's terrain picture (HS13)    the commit that carries this entry, 26 December 2026
+Level:      Additive: new types and functions
+Changed:    `MinimapBuilder::ColourHeights` (`core/Minimap.hpp`) and `MinimapScene::BakeTerrain` (`core/MinimapScene.hpp`): a picture of the terrain by height bands and slope shading, baked once at load. `core/TerrainGround.hpp` holds which terrain counts as ground, which the vision grid now reads through (its pictures and hashes are as they were).
+Affects:    Nothing that does not call it.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_minimap` (shading, bands, the bake against `TerrainPick::HeightUnder` on a raw heightfield), `test_vision` unchanged (7119 checks). No game suite run.
+
 ### The minimap's composed picture (HS13)    the commit that carries this entry, 25 December 2026
 Level:      Additive: new types and functions
 Changed:    `MinimapBuilder::Compose` (`core/Minimap.hpp`): a CPU-drawn RGBA8 picture of the map from layers (terrain, fog), dots and closed outlines.

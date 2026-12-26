@@ -116,6 +116,23 @@ struct MinimapStyle {
     MinimapColour ground{40, 40, 40, 255};   // the map under every layer
 };
 
+// How a height is coloured: bands by height (linear between two, flat past the ends, in the order given, which should rise), shaded by the slope as if lit from the
+// picture's top left, and `none` where there is no ground (and for every pixel with no band at all).
+struct MinimapBand {
+    int32_t heightMm{0};
+    MinimapColour colour{0, 0, 0, 255};
+};
+
+struct MinimapTerrainStyle {
+    std::vector<MinimapBand> bands;
+    // How hard the slope shades, in hundredths: a slope of 1 (45 degrees) along one axis changes the brightness by this much; 0 is flat colour.
+    int32_t reliefPercent{35};
+    MinimapColour none{30, 34, 40, 255};
+
+    // Greens rising through brown and grey to snow, at 0, 4, 10, 18 and 26 metres.
+    static MinimapTerrainStyle Default();
+};
+
 namespace MinimapBuilder {
 
 // `out` becomes a picture of the mapping's size (empty for a mapping that is not valid): the letterbox colour; over the map (the pixels whose middle is on it) the
@@ -123,6 +140,12 @@ namespace MinimapBuilder {
 // pixel once however many of its edges cross it.
 void Compose(const MinimapMapping& mapping, const MinimapStyle& style, const std::vector<MinimapLayer>& layers, const std::vector<MinimapDot>& dots,
              const std::vector<MinimapOutline>& outlines, MinimapImage& out);
+
+// A picture of width x height pixels from a ground height in whole millimetres for each (row by row) and whether there is ground there (`covered`, not 0), the pixels
+// `spacing` world units apart across and along (the slope is the height's change over that distance; where a neighbour has no ground the slope is taken from the other
+// side alone, or none). `out` is empty for sizes that do not match, a side of 0, or a spacing that is not above zero.
+void ColourHeights(const std::vector<int32_t>& heightMm, const std::vector<uint8_t>& covered, uint32_t width, uint32_t height, const glm::vec2& spacing,
+                   const MinimapTerrainStyle& style, MinimapImage& out);
 
 } // namespace MinimapBuilder
 
