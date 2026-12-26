@@ -5220,6 +5220,184 @@ static void testRestVelocityAlsoStopsALandingOnTheWorldGroundPlane() {
     CHECK_MSG(withHighRest < 0.1f, "and is stopped dead by a rest velocity of 3: " + std::to_string(withHighRest));
 }
 
+// The world height of the lowest of `points` (entity-local) under the entity's own transform.
+static float lowestWorld(const entt::registry& registry, entt::entity entity, const std::vector<glm::vec3>& points) {
+    const glm::mat4 world = registry.get<TransformComponent>(entity).getModelMatrix();
+    float low = std::numeric_limits<float>::max();
+    for (const glm::vec3& point : points) low = std::min(low, glm::vec3(world * glm::vec4(point, 1.0f)).y);
+    return low;
+}
+
+// One step of a world with a ground plane at `planeY` and one dynamic body deep under it, and the body's height afterwards. `shapes` is
+// PhysicsSettings::groundPlaneUsesShapes; `make` returns the entity it made.
+template <typename Make>
+static float heightOnThePlane(bool shapes, float planeY, Make make, entt::registry& registry) {
+    enableGroundPlane(registry, planeY);
+    registry.ctx().get<PhysicsSettings>().groundPlaneUsesShapes = shapes;
+    const entt::entity entity = make(registry);
+    registry.get<TransformComponent>(entity).position = glm::vec3(0.0f, planeY - 5.0f, 0.0f);
+    PhysicsSystem::Update(registry, 1.0f / 60.0f);
+    return registry.get<TransformComponent>(entity).position.y;
+}
+
+// A dynamic body with nothing but the collider `add` puts on it.
+template <typename Add>
+static entt::entity bareBody(entt::registry& registry, Add add) {
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<RigidBodyComponent>(entity);
+    add(registry, entity);
+    return entity;
+}
+
+// A tetrahedron whose lowest face is at y = -0.25 and whose apex is at y = 2: no unit box and no bounding box of its own turned.
+static std::vector<glm::vec3> tetrahedronPoints() {
+    return {{-0.5f, -0.25f, -0.5f}, {0.5f, -0.25f, -0.5f}, {0.0f, -0.25f, 0.5f}, {0.0f, 2.0f, 0.0f}};
+}
+
+static std::string writeTetrahedron() {
+    const std::string path = (std::filesystem::temp_directory_path() / "supersonic_test_physics_tetrahedron.obj").string();
+    std::ofstream out(path);
+    for (const glm::vec3& point : tetrahedronPoints()) out << "v " << point.x << ' ' << point.y << ' ' << point.z << '\n';
+    out << "f 1 2 3\nf 1 4 2\nf 2 4 3\nf 3 4 1\n";
+    return path;
+}
+
+// The one tile map used below: 4 by 3 cells, all solid, which hangs from y = 0 to y = -3.
+static void addTiles(entt::registry& registry, entt::entity entity) {
+    auto& map = registry.emplace<TilemapComponent>(entity);
+    map.width = 4;
+    map.height = 3;
+    map.cells.assign(12, 0);
+    registry.emplace<TilemapColliderComponent>(entity);
+}
+
+static void testTheGroundPlaneStandsEveryColliderOnItsOwnShapeWhenAsked() {
+    constexpr float kPlane = 1.0f;
+    const std::string tetrahedron = writeTetrahedron();
+
+    // A capsule of radius 0.4 and height 2, upright with its centre 0.5 above the origin: its foot is 0.5 below the origin.
+    {
+        entt::registry registry;
+        const float y = heightOnThePlane(true, kPlane, [](entt::registry& r) {
+            return bareBody(r, [](entt::registry& w, entt::entity e) {
+                auto& capsule = w.emplace<CapsuleColliderComponent>(e);
+                capsule.radius = 0.4f;
+                capsule.height = 2.0f;
+                capsule.center = glm::vec3(0.0f, 0.5f, 0.0f);
+            });
+        }, registry);
+        CHECK_MSG(std::fabs(y - (kPlane + 0.5f)) < 1.0e-4f, "an upright capsule's foot is on the plane: " + std::to_string(y));
+    }
+    // The same capsule lying on its side: its radius is what holds it.
+    {
+        entt::registry registry;
+        const float y = heightOnThePlane(true, kPlane, [](entt::registry& r) {
+            const auto entity = bareBody(r, [](entt::registry& w, entt::entity e) {
+                auto& capsule = w.emplace<CapsuleColliderComponent>(e);
+                capsule.radius = 0.4f;
+                capsule.height = 2.0f;
+            });
+            r.get<TransformComponent>(entity).rotation = glm::vec3(0.0f, 0.0f, glm::half_pi<float>());
+            return entity;
+        }, registry);
+        CHECK_MSG(std::fabs(y - (kPlane + 0.4f)) < 1.0e-4f, "a lying capsule rests on its radius: " + std::to_string(y));
+    }
+    // A sphere and a box offset from their origin: the offset counts, as it does to the solver.
+    {
+        entt::registry registry;
+        const float y = heightOnThePlane(true, kPlane, [](entt::registry& r) {
+            return bareBody(r, [](entt::registry& w, entt::entity e) { w.emplace<SphereColliderComponent>(e).center = glm::vec3(0.0f, 1.0f, 0.0f); });
+        }, registry);
+        CHECK_MSG(std::fabs(y - (kPlane - 0.5f)) < 1.0e-4f, "a sphere 1 above its origin, radius 0.5: " + std::to_string(y));
+    }
+    {
+        entt::registry registry;
+        const float y = heightOnThePlane(true, kPlane, [](entt::registry& r) {
+            return bareBody(r, [](entt::registry& w, entt::entity e) { w.emplace<BoxColliderComponent>(e).center = glm::vec3(0.0f, 1.0f, 0.0f); });
+        }, registry);
+        CHECK_MSG(std::fabs(y - (kPlane - 0.5f)) < 1.0e-4f, "a box 1 above its origin, size 1: " + std::to_string(y));
+    }
+    // Of two colliders the solver's one is measured: the capsule, not the sphere the old pass took.
+    {
+        entt::registry registry;
+        const float y = heightOnThePlane(true, kPlane, [](entt::registry& r) {
+            return bareBody(r, [](entt::registry& w, entt::entity e) {
+                w.emplace<CapsuleColliderComponent>(e).height = 2.0f;
+                w.emplace<SphereColliderComponent>(e);
+            });
+        }, registry);
+        CHECK_MSG(std::fabs(y - (kPlane + 1.0f)) < 1.0e-4f, "a capsule and a sphere stand on the capsule: " + std::to_string(y));
+    }
+    // A hull and a mesh, turned 135 degrees so that the lowest VERTEX is not the lowest corner of the bounds.
+    for (const bool mesh : {false, true}) {
+        entt::registry registry;
+        entt::entity made = entt::null;
+        heightOnThePlane(true, kPlane, [&](entt::registry& r) {
+            made = bareBody(r, [&](entt::registry& w, entt::entity e) {
+                if (mesh) {
+                    w.emplace<MeshColliderComponent>(e).sourcePath = tetrahedron;
+                } else {
+                    w.emplace<ConvexHullColliderComponent>(e).sourcePath = tetrahedron;
+                }
+            });
+            r.get<TransformComponent>(made).rotation = glm::vec3(0.0f, 0.0f, 2.356194f);
+            return made;
+        }, registry);
+        const float low = lowestWorld(registry, made, tetrahedronPoints());
+        CHECK_MSG(std::fabs(low - kPlane) < 1.0e-3f, std::string(mesh ? "a mesh" : "a hull") + "'s lowest vertex is on the plane: " + std::to_string(low));
+    }
+    // Terrain stands on the underside of its solid, and a tile map on its bottom row.
+    {
+        entt::registry registry;
+        entt::entity made = entt::null;
+        const float y = heightOnThePlane(true, kPlane, [&](entt::registry& r) {
+            made = bareBody(r, [](entt::registry& w, entt::entity e) { w.emplace<HeightfieldColliderComponent>(e); });
+            return made;
+        }, registry);
+        const Heightfield* field = HeightfieldCache::For(registry).Get(registry.get<HeightfieldColliderComponent>(made));
+        CHECK(field != nullptr);
+        if (field != nullptr) {
+            CHECK_MSG(field->LocalMin().y < -3.0f, "the premise: a terrain is not a unit box");
+            CHECK_MSG(std::fabs(y - (kPlane - field->LocalMin().y)) < 1.0e-4f, "a terrain's underside is on the plane: " + std::to_string(y));
+        }
+    }
+    {
+        entt::registry registry;
+        const float y = heightOnThePlane(true, kPlane, [](entt::registry& r) { return bareBody(r, addTiles); }, registry);
+        CHECK_MSG(std::fabs(y - (kPlane + 3.0f)) < 1.0e-4f, "a three-row tile map stands on its bottom row: " + std::to_string(y));
+    }
+    // A collider the solver has nothing for (its file is not there) is the unit box, as a body with none is.
+    {
+        entt::registry registry;
+        const float y = heightOnThePlane(true, kPlane, [](entt::registry& r) {
+            return bareBody(r, [](entt::registry& w, entt::entity e) { w.emplace<ConvexHullColliderComponent>(e).sourcePath = "there_is_no_such_model.obj"; });
+        }, registry);
+        CHECK_MSG(std::fabs(y - (kPlane + 0.5f)) < 1.0e-4f, "a hull that did not load: " + std::to_string(y));
+    }
+    std::remove(tetrahedron.c_str());
+}
+
+static void testTheGroundPlaneKeepsItsUnitBoxUntilAsked() {
+    // Off, which is the default, the pass is what it was, for every recording and pinned hash that has a plane in it: a capsule, a hull, a mesh, a terrain
+    // and a tile map all rest as a unit box does, and a sphere's offset is ignored.
+    constexpr float kPlane = 1.0f;
+    CHECK_MSG(!PhysicsSettings{}.groundPlaneUsesShapes, "off unless asked");
+    const std::string tetrahedron = writeTetrahedron();
+    const auto rests = [&](const char* what, auto add) {
+        entt::registry registry;
+        const float y = heightOnThePlane(false, kPlane, [&](entt::registry& r) { return bareBody(r, add); }, registry);
+        CHECK_MSG(std::fabs(y - (kPlane + 0.5f)) < 1.0e-4f, std::string(what) + " rests as a unit box does: " + std::to_string(y));
+    };
+    rests("a capsule", [](entt::registry& w, entt::entity e) { w.emplace<CapsuleColliderComponent>(e).height = 2.0f; });
+    rests("a hull", [&](entt::registry& w, entt::entity e) { w.emplace<ConvexHullColliderComponent>(e).sourcePath = tetrahedron; });
+    rests("a mesh", [&](entt::registry& w, entt::entity e) { w.emplace<MeshColliderComponent>(e).sourcePath = tetrahedron; });
+    rests("a terrain", [](entt::registry& w, entt::entity e) { w.emplace<HeightfieldColliderComponent>(e); });
+    rests("a tile map", addTiles);
+    rests("an offset sphere", [](entt::registry& w, entt::entity e) { w.emplace<SphereColliderComponent>(e).center = glm::vec3(0.0f, 1.0f, 0.0f); });
+    std::remove(tetrahedron.c_str());
+}
+
 static void testAJointedSleeperWakesWhenItsNeighbourMovesFasterThanTheSleepThresholds() {
     // The joint wake rule (a sleeper wakes when the body it is jointed to is stirring) has its own use sites of the two sleep speeds, separate from the
     // still test's: a neighbour counts as stirring when it moves or turns at or above them. A slack rope is the joint, so that no impulse passes and the
@@ -5703,6 +5881,8 @@ static void runTests() {
     testStepSettingSplitsATickIntoSubsteps();
     testSettingsSetFromCodeAreSanitisedBeforeTheSolverReadsThem();
     testRestVelocityAlsoStopsALandingOnTheWorldGroundPlane();
+    testTheGroundPlaneStandsEveryColliderOnItsOwnShapeWhenAsked();
+    testTheGroundPlaneKeepsItsUnitBoxUntilAsked();
     testCorrectionSetsHowMuchOfTheOverlapAStepRemoves();
     testTheDefaultMaterialIsTheMissingSideOfEitherSideOfAPair();
     testAJointedSleeperWakesWhenItsNeighbourMovesFasterThanTheSleepThresholds();

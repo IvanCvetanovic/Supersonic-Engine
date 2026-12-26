@@ -2051,8 +2051,9 @@ static void testASceneIsWrittenTheSameWhateverTheProgramsLocaleIs() {
 }
 
 static void testTheOptInPhysicsSwitchesAreWrittenOnlyWhenOn() {
-    // Two switches that change what a tick computes (stable hull contact order,
-    // sorted contact exits). They are written to a scene file only when ON, so a
+    // The switches that change what a tick computes (stable hull contact order, sorted
+    // contact exits, the canonical orders, the ground plane's shapes). They are written
+    // to a scene file only when ON, so a
     // scene that does not use them is byte for byte what it was - a game's
     // baselines and the committed scenes do not move - and an absent key is off.
     entt::registry plain;
@@ -2061,7 +2062,7 @@ static void testTheOptInPhysicsSwitchesAreWrittenOnlyWhenOn() {
     CHECK_MSG(off.find("StableContactOrder") == std::string::npos &&
                   off.find("SortedContactExits") == std::string::npos &&
                   off.find("CanonicalOrder") == std::string::npos &&
-                  off.find("CanonicalScriptOrder") == std::string::npos,
+                  off.find("CanonicalScriptOrder") == std::string::npos && off.find("GroundPlaneUsesShapes") == std::string::npos,
               "with all off, the scene text carries none of the keys");
 
     entt::registry on;
@@ -2070,37 +2071,44 @@ static void testTheOptInPhysicsSwitchesAreWrittenOnlyWhenOn() {
     settings.sortedContactExits = true;
     settings.canonicalOrder = true;
     settings.canonicalScriptOrder = true;
+    settings.groundPlaneUsesShapes = true;
     on.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
     const std::string text = SceneSerializer::SerializeToString(on);
     CHECK_MSG(text.find("\"StableContactOrder\": true") != std::string::npos &&
                   text.find("\"SortedContactExits\": true") != std::string::npos &&
                   text.find("\"CanonicalOrder\": true") != std::string::npos &&
-                  text.find("\"CanonicalScriptOrder\": true") != std::string::npos,
-              "with all on, all four keys are written");
+                  text.find("\"CanonicalScriptOrder\": true") != std::string::npos && text.find("\"GroundPlaneUsesShapes\": true") != std::string::npos,
+              "with all on, all five keys are written");
 
     entt::registry loaded;
     CHECK_MSG(SceneSerializer::DeserializeFromString(loaded, text).ok, "and the text loads");
     const auto& read = loaded.ctx().get<PhysicsSettings>();
     CHECK(read.stableContactOrder && read.sortedContactExits);
     CHECK(read.canonicalOrder && read.canonicalScriptOrder);
+    CHECK(read.groundPlaneUsesShapes);
 
     // A scene without the keys, loaded over one with them on, turns them OFF:
     // every world setting is assigned on a load, never inherited.
     CHECK(SceneSerializer::DeserializeFromString(loaded, off).ok);
     const auto& cleared = loaded.ctx().get<PhysicsSettings>();
-    CHECK_MSG(!cleared.stableContactOrder && !cleared.sortedContactExits && !cleared.canonicalOrder && !cleared.canonicalScriptOrder,
+    CHECK_MSG(!cleared.stableContactOrder && !cleared.sortedContactExits && !cleared.canonicalOrder && !cleared.canonicalScriptOrder &&
+                  !cleared.groundPlaneUsesShapes,
               "a scene that does not ask for the switches does not inherit them");
 
     // Each switch has its own bit of the hash's `physics.switches` byte, so a world with one is not the world with another.
     std::set<uint64_t> hashes{StateHash::Compute(plain)};
-    for (int which = 0; which < 4; ++which) {
+    for (int which = 0; which < 5; ++which) {
         entt::registry one;
         PhysicsSettings only;
-        (which == 0 ? only.stableContactOrder : which == 1 ? only.sortedContactExits : which == 2 ? only.canonicalOrder : only.canonicalScriptOrder) = true;
+        (which == 0 ? only.stableContactOrder
+         : which == 1 ? only.sortedContactExits
+         : which == 2 ? only.canonicalOrder
+         : which == 3 ? only.canonicalScriptOrder
+                      : only.groundPlaneUsesShapes) = true;
         one.ctx().insert_or_assign<PhysicsSettings>(std::move(only));
         hashes.insert(StateHash::Compute(one));
     }
-    CHECK_EQ(hashes.size(), std::size_t{5});
+    CHECK_EQ(hashes.size(), std::size_t{6});
 }
 
 static void testAnInterpolatedEntityIsAnOptInAndNothingElseIsSaved() {

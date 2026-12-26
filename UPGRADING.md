@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The world ground plane can stand a capsule, hull, mesh, terrain or tile map on its own shape    the commit that carries this entry, 26 December 2026
+Level:      Compile (only additions) and Data (a new scene key, only for a scene that turns it on)
+Changed:    The ground plane (`hasGroundPlane`) takes every collider that is not a box or a sphere as a unit box around the origin, and ignores a box's or sphere's `center` offset. New `PhysicsSettings::groundPlaneUsesShapes` (scene key `GroundPlaneUsesShapes`, off): on, each collider is measured as the solver collides it (a capsule's lower end less its radius, a hull's or static mesh's lowest vertex, a terrain's or tile map's lowest bounds corner, a box or sphere with its `center`). A body with no collider, or whose asset did not load, is still the unit box; compounds are as before.
+Affects:    No game until it sets it: off, every step, hash and recording is as before.
+To do:      Nothing. To use it, set it on the scene's physics settings before the first tick. It is in the state hash and the scene file only when on.
+Fallout:    with the switch on, a body that rested as a unit box rests at its shape's height, so its path, hashes and recordings differ.
+Migrator:   none.
+Switch:     off by default.
+Verified:   not run against a game (no game sources here); `test_physics` (each collider kind at its own height with the switch on, and the unit box without it), `test_serialize`, `test_statebreakdown`, `test_determinism` unchanged and the replay pins unchanged.
+
 ### A short click or key press is kept while a frame limit is in force    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (desktop, only while a frame limit is in force)
 Changed:    A key or mouse button that goes down and up again between two polls of the input was lost: the poll reads levels only, and a frame limit (`WindowControl::SetFrameRateLimit`, `--max-fps`, the manifest's `frameRateLimit`) makes the frames long. While a limit is in force it is now reported as down for that one frame (`IsKeyDown`, `WasPressed`, the pointer's contact) and up the next. The pointer's position is the one at the poll. Keys and mouse buttons only: pads are read as before. `InputPolling` installs GLFW's key and mouse-button callbacks, which ImGui chains like the others.

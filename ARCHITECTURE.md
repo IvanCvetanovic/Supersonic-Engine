@@ -3220,7 +3220,19 @@ all**, so a body sliding on it keeps its horizontal speed indefinitely unless
 linear damping takes it, and it is not a collider, so it reports no contact, has
 no material, and no trigger or script ever hears about it. A rigid body with no
 collider is treated as a unit cube for this test, and at unit scale comes to rest
-with its origin half a unit above the plane.
+with its origin half a unit above the plane. So, by default, is a capsule, a hull, a
+static mesh, a terrain and a tile map: only a box and a sphere are measured as
+themselves, and their collider's `center` offset is not read here.
+
+**`PhysicsSettings::groundPlaneUsesShapes`** (scene key `GroundPlaneUsesShapes`, off)
+measures every collider as the solver collides it: the box, sphere and capsule with
+their `center` offset (a capsule's lower end less its radius), a hull and a static mesh
+at their lowest vertex, a terrain and a tile map at the lowest corner of their bounds,
+and, where an entity has several, the one the solver takes (`ColliderGeometry::KindOf`).
+A body with no collider, or one whose asset did not load, is still the unit cube; a
+compound is measured as before. It is a switch and not a fix in place because it moves
+every baseline with such a body on a plane: it is written to a scene only when on, and
+folded into the hash's `physics.switches` byte only when on.
 
 `PhysicsSystem::IsGrounded` asks the same setting before counting the plane as
 solid. The two live in different files (the clamp in `src/core/PhysicsSystem.cpp`'s

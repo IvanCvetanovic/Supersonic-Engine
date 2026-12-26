@@ -1,6 +1,7 @@
 #include "core/Activation.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/FloatOrdering.hpp"
+#include "core/ColliderGeometry.hpp"
 #include "core/CollisionSAT.hpp"
 #include "core/CompoundCollider.hpp"
 #include "core/Heightfield.hpp"
@@ -811,6 +812,78 @@ void PhysicsSystem::CollectIgnoredPartners(const entt::registry& registry, entt:
     out.erase(std::unique(out.begin() + static_cast<std::ptrdiff_t>(first), out.end()), out.end());
 }
 
+namespace {
+
+// The world height of the lowest point of the collider the solver uses, for the ground plane under PhysicsSettings::groundPlaneUsesShapes, placed as the solver
+// places it (ColliderGeometry for the box, sphere and capsule; the world matrix for the hull and the mesh; PlaceField for terrain and tile maps). `bottom` is
+// written only when there is a shape to measure: a body with no collider, and one whose asset did not load, keep the unit box; a compound has its own rule.
+void lowestPointOfCollider(entt::registry& registry, entt::entity entity, const glm::mat4& world, float& bottom) {
+    // A box of local space placed as terrain is: the eight corners, the lowest of them (exact while upright).
+    const auto lowestCorner = [&world](const glm::vec3& low, const glm::vec3& high) {
+        const ColliderGeometry::FieldPlacement placed = ColliderGeometry::PlaceField(world);
+        float lowest = std::numeric_limits<float>::max();
+        for (int corner = 0; corner < 8; ++corner) {
+            const glm::vec3 local((corner & 1) != 0 ? high.x : low.x, (corner & 2) != 0 ? high.y : low.y, (corner & 4) != 0 ? high.z : low.z);
+            lowest = std::min(lowest, placed.at(local).y);
+        }
+        return lowest;
+    };
+    const auto lowestVertex = [&world](const std::vector<glm::vec3>& vertices, float low) {
+        const glm::mat3 basis(world);
+        for (const glm::vec3& vertex : vertices) low = std::min(low, world[3].y + (basis * vertex).y);
+        return low;
+    };
+
+    switch (ColliderGeometry::KindOf(registry, entity)) {
+    case ColliderGeometry::Kind::Box: {
+        const auto placed = ColliderGeometry::PlaceBox(world, registry.get<BoxColliderComponent>(entity));
+        bottom = placed.centre.y - (std::fabs(placed.halfAxes[0].y) + std::fabs(placed.halfAxes[1].y) + std::fabs(placed.halfAxes[2].y));
+        return;
+    }
+    case ColliderGeometry::Kind::Sphere: {
+        const auto placed = ColliderGeometry::PlaceSphere(world, registry.get<SphereColliderComponent>(entity));
+        bottom = placed.centre.y - placed.radius;
+        return;
+    }
+    case ColliderGeometry::Kind::Capsule: {
+        const auto placed = ColliderGeometry::PlaceCapsule(world, registry.get<CapsuleColliderComponent>(entity));
+        bottom = std::min(placed.a.y, placed.b.y) - placed.radius;
+        return;
+    }
+    case ColliderGeometry::Kind::Hull: {
+        const ConvexDecomposition* hull = ConvexHullCache::For(registry).Get(registry, entity, registry.get<ConvexHullColliderComponent>(entity));
+        if (hull == nullptr) return;
+        float low = std::numeric_limits<float>::max();
+        for (const ConvexHull& piece : hull->pieces()) low = lowestVertex(piece.vertices(), low);
+        if (low < std::numeric_limits<float>::max()) bottom = low;
+        return;
+    }
+    case ColliderGeometry::Kind::Mesh: {
+        const TriangleMesh* mesh = MeshColliderCache::For(registry).Get(registry, entity, registry.get<MeshColliderComponent>(entity));
+        if (mesh == nullptr || mesh->vertices().empty()) return;
+        bottom = lowestVertex(mesh->vertices(), std::numeric_limits<float>::max());
+        return;
+    }
+    case ColliderGeometry::Kind::Heightfield: {
+        const Heightfield* field = HeightfieldCache::For(registry).Get(registry.get<HeightfieldColliderComponent>(entity));
+        if (field != nullptr) bottom = lowestCorner(field->LocalMin(), field->LocalMax());
+        return;
+    }
+    case ColliderGeometry::Kind::None: {
+        const auto* tiles = registry.try_get<TilemapComponent>(entity);
+        const auto* collider = registry.try_get<TilemapColliderComponent>(entity);
+        if (tiles != nullptr && collider != nullptr && TileGrid::Valid(*tiles, *collider)) {
+            bottom = lowestCorner(TileGrid::LocalMin(*tiles, *collider), TileGrid::LocalMax(*tiles, *collider));
+        }
+        return;
+    }
+    case ColliderGeometry::Kind::Compound:
+        return;
+    }
+}
+
+} // namespace
+
 float PhysicsSystem::CombineRestitution(float a, float b) { return combineRestitution(a, b); }
 float PhysicsSystem::CombineFriction(float a, float b) { return combineFriction(a, b); }
 
@@ -1118,6 +1191,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         }
 
         float bottom = centre.y - halfExtent.y;
+        if (settings.groundPlaneUsesShapes) lowestPointOfCollider(registry, entity, world, bottom);
         // A compound stands on the lowest point of its SOLID parts (HP12): a sensor holds nothing up. A compound of triggers alone is held by them, as a body with one
         // trigger collider is.
         if (CompoundCollider::Active(registry, entity)) {

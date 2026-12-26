@@ -193,6 +193,7 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
         if (physics.sortedContactExits) file << ", \"SortedContactExits\": true";
         if (physics.canonicalOrder) file << ", \"CanonicalOrder\": true";
         if (physics.canonicalScriptOrder) file << ", \"CanonicalScriptOrder\": true";
+        if (physics.groundPlaneUsesShapes) file << ", \"GroundPlaneUsesShapes\": true";
         if (physics.interpolateDynamicBodies) file << ", \"InterpolateDynamicBodies\": true";
         writeSolverSettings(file, physics.solver);
         writeLayerNames(file, physics.layerNames);
@@ -526,6 +527,7 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         physics.sortedContactExits = node["SortedContactExits"].AsBool(false);
         physics.canonicalOrder = node["CanonicalOrder"].AsBool(false);
         physics.canonicalScriptOrder = node["CanonicalScriptOrder"].AsBool(false);
+        physics.groundPlaneUsesShapes = node["GroundPlaneUsesShapes"].AsBool(false);
         physics.interpolateDynamicBodies = node["InterpolateDynamicBodies"].AsBool(false);
         physics.solver = readSolverSettings(node);
         physics.layerNames = readLayerNames(node);

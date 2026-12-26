@@ -180,6 +180,11 @@ struct PhysicsSettings {
     bool canonicalOrder{false};
     bool canonicalScriptOrder{false};
 
+    // The ground plane (hasGroundPlane) stands a capsule, hull, static mesh, terrain or tile map on its own lowest point, and a box or a sphere where
+    // the collider's `center` offset puts it, as the solver collides them. Off, the default, it takes every collider that is not a box or a sphere as a
+    // unit box around the origin and ignores the offset, which is what every recording and pinned hash with a plane in it was made with.
+    bool groundPlaneUsesShapes{false};
+
     // PRESENTATION, not simulation (card S17, step 4): draw every dynamic body between its last two ticks instead of on them. Off by
     // default and written to a scene only when on. It gives each non-kinematic body that has no parent and no children an
     // InterpolatedTransformComponent marked `automatic` at the start of a tick, and takes those back when it is turned off. It is NOT
