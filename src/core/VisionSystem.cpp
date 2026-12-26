@@ -451,6 +451,7 @@ bool VisionSystem::SetWall(entt::registry& registry, uint32_t x, uint32_t y, flo
     if (state == nullptr || x >= state->m_config.width || y >= state->m_config.height) return false;
     const size_t cell = static_cast<size_t>(y) * state->m_config.width + x;
     const int32_t mm = std::max(millimetres(height), 0);
+    if (mm == state->m_walls[cell]) return true;   // nothing to see differently: who has looked keeps what they saw
     state->m_wallsDigest += wallTerm(cell, mm) - wallTerm(cell, state->m_walls[cell]);
     state->m_walls[cell] = mm;
     const VisionRect rect{static_cast<int32_t>(x), static_cast<int32_t>(y), static_cast<int32_t>(x), static_cast<int32_t>(y)};

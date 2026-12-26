@@ -927,6 +927,23 @@ static void testWhatAnObserverCanSee() {
     CHECK(!VisionSystem::CanSee(registry, observer, entt::null));
 }
 
+// A game that sets its walls again (after a restore, or a level change that keeps the store) changes nothing when they are as they were: no watcher is put down to look again.
+static void testAWallSetToWhatItIsChangesNothing() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(VisionSystem::Configure(registry, config()));
+    CHECK(VisionSystem::SetWall(registry, 6, 5, 3.0f));
+    unit(registry, at(4, 5), 0, 8.0f);
+    step(registry, 20);
+    const uint64_t settled = StateHash::Compute(registry);
+    CHECK(VisionSystem::SetWall(registry, 6, 5, 3.0f));
+    CHECK_MSG(StateHash::Compute(registry) == settled, "the same height again changes nothing");
+    CHECK(VisionSystem::SetWall(registry, 9, 9, 0.0f));
+    CHECK_MSG(StateHash::Compute(registry) == settled, "no wall where there is none changes nothing");
+    CHECK(VisionSystem::SetWall(registry, 6, 5, 2.0f));
+    CHECK_MSG(StateHash::Compute(registry) != settled, "CONTROL: another height is seen");
+}
+
 static void testTheComponentsAreSaved() {
     entt::registry registry;
     EntityIds::Attach(registry);
@@ -1443,6 +1460,7 @@ void runTests() {
     testTheTerrainIsTheGround();
     testHillsHide();
     testTheStoreAsBytes();
+    testAWallSetToWhatItIsChangesNothing();
     testTheComponentsAreSaved();
     testUnseenUnitsAreHidden();
     testTheFogPicture();

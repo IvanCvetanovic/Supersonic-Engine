@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A vision wall set to the height it has changes nothing (HS12)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour
+Changed:    `VisionSystem::SetWall` with the height a cell already has leaves the store alone. Before, it marked every watcher that could see the cell to look again, which is hashed: a game that set its walls again after a checkpoint left the run it was restored from.
+Affects:    A game that calls `SetWall` for walls that are already there.
+To do:      Nothing.
+Fallout:    replays of such a game may differ.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_vision` (the same height and no wall on an empty cell leave the hash; another height moves it).
+
 ### A Gameplay slot leaves nothing of a ragdoll behind (HP8 with S20)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    A body a ragdoll made, read from a scene or slot without a checkpoint, is destroyed as it is loaded. Before, it lived for one physics step with no collision exceptions, which threw a dynamic character with a collider off its place. A Gameplay slot also writes a ragdolled character with `AnimatorComponent::playing` as it was before the ragdoll, so the character comes back animating, as `RagdollSystem::Deactivate` would leave it; before it came back stopped. The world that writes is not changed.
