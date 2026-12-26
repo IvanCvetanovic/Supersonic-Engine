@@ -1435,6 +1435,15 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS7: the facing at the end | As built: the shape keeps the heading of its last leg. Other way: an order carries a final facing. | [HS7](2026-11-27-plan/cards/HS7.md) |
 | HS7: the numbers | As built: nearest-first slots up to 24 units, projection order above; slots given out again past 45 degrees of turn; the leader turns at 2.5 rad/s; a member on a path searches again when the point it is aimed at is 2 cells from the path's end. Other way: your numbers (`FormationSettings`). | [HS7](2026-11-27-plan/cards/HS7.md) |
 | HS7: a group that has arrived and is reshaped | As built: a new shape, or a lost member, that sends members to new places makes it `Moving` again until they are there, so a game that waits for `Arrived` sees it a second time. Other way: `Arrived` stays until the next `Move`. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS8: the leaves | As built: native C++ functions registered by name; nothing through the plugin or script ABI, so no ABI minor is taken (14.22 stays free). Other way: a script or plugin leaf block later, over the same registry. | [HS8](2026-11-27-plan/cards/HS8.md) |
+| HS8: the brain files | As built: text JSON (`.aibrain`), written by hand or by a game's tool; no visual editor. Other way: an editor panel, or brains built in C++ only. | [HS8](2026-11-27-plan/cards/HS8.md) |
+| HS8: what a leaf may reach | As built: its own blackboard, positions, the spatial index, its own random stream and commands; no user-data pointer and no registry, so a game feeds facts through the blackboard. Other way: a `void*` of the game's in `AiInputs`. | [HS8](2026-11-27-plan/cards/HS8.md) |
+| HS8: AI in a save | As built: in the state hash and runtime checkpoints when the game publishes and registers the world; not in gameplay saves or scenes. Other way: carried in gameplay saves. | [HS8](2026-11-27-plan/cards/HS8.md) |
+| HS8: composites | As built: they resume at the running child; `Reactive: true` starts over and abandons it. Other way: reactive by default. | [HS8](2026-11-27-plan/cards/HS8.md) |
+| HS8: who is skipped under a cap | As built: the longest waiting think first, then by id; the rest stay due. A switched-off agent and one whose brain lost a leaf wait without their places in the queue. Other way: a priority a game sets. | [HS8](2026-11-27-plan/cards/HS8.md) |
+| HS8: AI commands | As built: the game passes a vector to `Update` and on to `OrderSystem::Update`; one sequence counter for every AI agent, the player taken from the unit's `OwnerComponent`. Other way: the AI writes the order queues itself. | [HS8](2026-11-27-plan/cards/HS8.md) |
+| HS8: a brain loaded again | As built: its agents start over (no running node, first state) and keep blackboard values whose key name and type are unchanged; a checkpoint from the old file is refused. Other way: keep running nodes where the shape did not change. | [HS8](2026-11-27-plan/cards/HS8.md) |
+| HS8: brain files in a package | As built: a game lists its brain folder in its export preset's `Trees`; no default tree holds `.aibrain`. Other way: `assets/ai` in the default trees. | [HS8](2026-11-27-plan/cards/HS8.md) |
 | HS10: a patrol that loses its way | As built: a leg the agent gives up with no way to its end over the grid ends the patrol (`noRoute`), as it does without flow fields. Other way: it keeps trying until a way opens. | [HS10](2026-11-27-plan/cards/HS10.md) |
 
 ## 6. What the cloud already ran
@@ -4000,3 +4009,12 @@ Card: [HS7.md](2026-11-27-plan/cards/HS7.md). Nothing in the engine calls the ne
 | [ ] | PC | agent | BK.HS7.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_formations`, `test_navagent`, `test_crowd`, `test_orders` | No warning, 0 failures; `test_formations` about 4,193 checks (floor 4,100). A failing pin (`kFormationPin`) is a finding to record, not a value to re-pin |
 | [ ] | a laptop, then the other | agent | BK.HS7.02: a Release build on each, `test_formations` | 0 failures on both, the pin included |
 | [ ] | a laptop | person | BK.HS7.03: when a game (or a small host) shows units in formation: each shape on the move, a corner, a gap in a wall, a break and a reform, with and without a crowd | They keep their places and turn with the way they go; no unit jitters at rest or runs ahead and back; a gap makes them file through and form up again |
+
+#### HS8, unit AI (branch `cloud/bk-ai`)
+
+Card: [HS8.md](2026-11-27-plan/cards/HS8.md). Nothing in the engine calls the new code and no program in the tree shows an AI, so how units behave is a game's to show.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS8.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_ai`, `test_orders`, `test_spatialgrid` | No warning, 0 failures; `test_ai` about 12,255 checks (floor 12,200). A failing pin (`kAiPin`) is a finding to record, not a value to re-pin |
+| [ ] | a laptop, then the other | agent | BK.HS8.02: a Release build on each, `test_ai` | 0 failures on both, the pin included |

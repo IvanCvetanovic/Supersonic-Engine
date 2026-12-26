@@ -92,3 +92,54 @@ See As built; each is in the local testing queue, Section 5.
 A visual editor; leaves from a plugin or a script (the ABI is untouched); perception, utility scoring and GOAP (later nodes); halt callbacks on an
 aborted action; any-state transitions; sub-trees shared between brains; a component or inspector section; scene or gameplay-save persistence;
 debugging views (HS9).
+
+## As built
+
+Built on `cloud/bk-ai` from `3446079`, 26 December 2026, GCC 13.3, Linux x64, Release with `-DSUPERSONIC_WERROR=ON`.
+
+### Commits
+
+| Commit | What it is |
+|---|---|
+| `f928901` | this card |
+| `95c5518` | `core/AiBrain` (the parser with line errors, the typed blackboard, the leaf registry), the fixture `guard.aibrain`, the new suite `test_ai` (133 suites) |
+| `42999f1` | `core/AiWorld`: agents by stable id, the blackboard arena, the think schedule |
+| `ef92a3a` | the behaviour tree and the state machine, traced node by node |
+| `026ff4e` | `AiContext`: the spatial grid, a random stream per agent, commands; leaf re-resolution; brain reload |
+| `a3120b6` | `Encode`/`Decode`, the state hash and runtime checkpoint contributors |
+| `a071545` | a runtime checkpoint and a replay under the driver, and the pinned 50,000-tick run |
+| `4f2e71e` | a checkpoint that names a state nobody entered is refused |
+| the closing commit | this section, ARCHITECTURE 12i, the queue rows, the tracker row |
+
+### What stands
+
+The design above, points 1 to 9, with no new component, no tick step, no plugin ABI and no file format of an existing asset changed. `test_ai` is 12,255 checks (floor 12,200). The long run's pin is `kAiPin`, `16013081584268420012`, read on GCC 13.3, Linux x64.
+
+### Where it differs from the row and the design
+
+- **No running-node stack.** The row asks for a status array plus a stack of depth 16. The stack is implicit: each composite remembers its running child (design point 5), so nothing can disagree with it. The depth limit of 16 is kept, on the file.
+- **The long run compares bytes, not the hash.** Every 500 ticks of the 50,000 the state's bytes and every unit's position to the bit are compared (twice, and with the entities made backwards), then folded into the pin. The hash is the same walk as the bytes, and `test_ai` holds that a byte the bytes carry moves it.
+- **The contributor's name is the game's** (`RegisterContributor(name)`), as `FormationStore`'s is, not a fixed `Ai`.
+
+### Seen to fail first, and controls
+
+Each step's cases were run against stubs and failed before the code was written: the brain parser (178 of 323 checks), the schedule (5,131 of 5,526), tree and state machine (100 of 7,737), the leaf context and reload (12 of 7,837), the state bytes and hash (30 of 7,999); the never-entered state rules (3). The driver cases were written after the code they cover and are held by controls instead. Planted defects caught, each then restored:
+
+- the tree: no reactive abort, the cooldown ignored, `AfterTicks` ignored, `Parallel` running finished children again;
+- the context and reload: blackboard values not kept on reload, the leaf registry's version ignored, `Add` allowed while updating, every agent drawing from one stream;
+- the state: the memos left out of the bytes (62 failures), the due tick written as 0 (47), a brain's fingerprint not checked (33), a part of the state left out of the hash (34);
+- the checkpoint: the load doing nothing (4), the tick not restored (1,495), the command count not restored (12).
+
+The suite's own controls: a brain with one node type swapped gives another trace; a schedule that serves by id alone starves an agent; a Gameplay slot does not bring the agents back; a replay of a brain whose `Wait` is one tick longer diverges at tick 60; a scout that stops seeing at tick 25,000 changes the snapshot after it and none before.
+
+### Checks run
+
+`test_ai` under `-Werror` after every step, `bash tools/check.sh docs` green. No other suite's code changed. The full gate is the integration's.
+
+### Owner decisions
+
+Nine, in the second table of section 5 of the [local testing queue](../../2026-12-05-local-testing-queue.md): the leaves (native C++ only, so no ABI minor is taken and 14.22 is free), text assets with no editor, what a leaf may reach (no user pointer), AI kept out of gameplay saves, composites resuming by default, the cap's order, how commands are issued, what a reload keeps, and the package trees.
+
+### Left
+
+MSVC and a second CPU: queue rows BK.HS8.01 and 02. Nothing shows an AI on screen, so no eyes row. Not built: perception, utility scoring, GOAP, a visual editor, plugin or script leaves, halt callbacks, any-state transitions, shared sub-trees, a component or inspector section, persistence in scenes and gameplay saves, debugging views (HS9), a benchmark of thousands of agents (the schedule test runs 5,000 but times nothing).
