@@ -16,13 +16,17 @@ namespace Supersonic {
 // a sprite's packing stay what the game made them and come back untouched when the highlight ends. No scene, prefab, undo, save or checkpoint holds it, the state hash
 // does not read it and a Stop or a load takes it with the entity. A draw with a game's surface shader is not tinted: its numbers are the game's.
 //
+// A 2D SPRITE'S OWN COLOUR IS CLAMPED TO 1 by the shader (shadeSprite2D), the glow inside it. A highlight can darken a sprite or raise it to white and never past it: it
+// does not bloom, and a white texel is not brightened at all. Mark sprites with a tint below 1 in some channel (0.6, 1, 0.6 for a green selection). Only a 2D light's add
+// takes the tint past that: each add is clamped to 1, their sum is not.
+//
 // The ring under a unit is SelectionDraw::Rings and the bar over it SelectionDraw::HealthBar; the units come from SelectionSet and SelectionPick.
 
 // The look of one highlight. Neutral by default: the colours are the game's.
 struct HighlightStyle {
-    // Multiplies the colour the unit is drawn in (a lit surface's albedo, an unlit one's, a sprite's). Above 1 brightens.
+    // Multiplies the colour the unit is drawn in (a lit surface's albedo, an unlit one's, a sprite's). Above 1 brightens (not a sprite's own colour, above).
     glm::vec3 tint{1.0f, 1.0f, 1.0f};
-    // Light added to it, linear: above 1 blooms. A lit surface emits it; an unlit one and a sprite have it in their colour, so the texture multiplies it.
+    // Light added to it, linear: above 1 blooms (never on a sprite, above). A lit surface emits it; an unlit one and a sprite have it in their colour, so the texture multiplies it.
     glm::vec3 glow{0.0f, 0.0f, 0.0f};
     // A pulse of `pulseHz` cycles a second; 0 is steady. At the start of a cycle the effect is whole, half a cycle on `pulseDepth` of it (0 to 1) is gone.
     float pulseHz{0.0f};
