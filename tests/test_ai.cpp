@@ -7,6 +7,10 @@
 #include "core/AiWorld.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/OrderSystem.hpp"
+#include "core/RandomService.hpp"
+#include "core/SpatialIndex.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -19,6 +23,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -838,6 +843,271 @@ void testAStateCountsItsTicks() {
     CHECK_MSG(g_trace == "0* 3 6 9 ", g_trace);
 }
 
+
+// ---- what a leaf may touch: the spatial index, random numbers and commands -------------------------------------------------------------------
+
+std::ostringstream g_sense;
+uint64_t g_ask = 0;
+
+std::string ids(const std::vector<uint64_t>& list) {
+    std::string out = "[";
+    for (const uint64_t id : list) out += std::to_string(id) + " ";
+    return out + "]";
+}
+
+AiStatus sense(AiContext& c) {
+    std::vector<uint64_t> near, masked;
+    const size_t count = c.Nearby(5.0f, near);
+    c.Nearby(5.0f, masked, 2u);
+    const glm::vec3 at = c.Position();
+    glm::vec3 other(-1.0f);
+    const bool found = c.PositionOf(g_ask, other);
+    g_sense.str("");
+    g_sense << c.Self() << " at " << at.x << ',' << at.z << " near " << count << ' ' << ids(near) << " masked " << ids(masked) << " nearest " << c.Nearest(5.0f) << ' '
+            << c.Nearest(5.0f, 4u) << " other " << found << ' ' << other.x << ',' << other.z << " grid " << (c.Grid() != nullptr);
+    return AiStatus::Success;
+}
+
+void testTheContextAnswersFromTheIndex() {
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("sense", sense));
+    CHECK(leaves.RegisterAction("record", recordThink));
+    AiWorld world(leaves);
+    CHECK(loads(world, "a", actionBrain("sense")));
+    entt::registry registry;
+    // A child of a parent ten metres along x, so its own position is not its world position.
+    const entt::entity parent = makeUnit(registry, 10.0f, 0.0f);
+    const entt::entity self = makeUnit(registry, 1.0f, 0.0f);
+    CHECK(TransformSystem::SetParent(registry, self, parent));
+    registry.get<TransformComponent>(self).position = glm::vec3(1.0f, 0.0f, 0.0f);
+    const entt::entity friendly = makeUnit(registry, 13.0f, 0.0f);   // 2 away
+    const entt::entity masked = makeUnit(registry, 11.0f, 1.0f);     // 1 away, on another layer
+    const entt::entity bare = makeUnit(registry, 11.5f, 0.0f);       // half a metre away, with no stable id
+    const entt::entity far = makeUnit(registry, 30.0f, 0.0f);
+    const entt::entity off = makeUnit(registry, 11.0f, 0.5f);
+    for (const entt::entity e : {friendly, masked, far, off}) EntityIds::Assign(registry, e);
+    CHECK(world.Add(registry, self, "a"));
+    Activation::SetActive(registry, off, false);
+    const uint64_t me = idOf(registry, self), pal = idOf(registry, friendly), layered = idOf(registry, masked);
+    CHECK(idOf(registry, bare) == EntityIds::kNone);
+
+    SpatialIndex index;
+    SpatialGrid::Config config;
+    config.bounds.origin = glm::vec3(-50.0f, 0.0f, -50.0f);
+    config.bounds.cellSize = 4.0f;
+    config.width = config.height = 32;
+    CHECK(index.Configure(config));
+    std::vector<entt::entity> all = {parent, self, friendly, masked, bare, far, off};
+    index.Rebuild(registry, all, [&](entt::entity e) {
+        return std::optional<SpatialShape>{{0.0f, e == masked ? 2u : 1u}};
+    });
+
+    AiInputs inputs;
+    inputs.spatial = &index;
+    g_ask = pal;
+    world.Update(registry, inputs);
+    // The bare one and the parent (no ids) are no answer; the switched-off one is not in the index.
+    const std::string want = std::to_string(me) + " at 11,0 near 2 [" + std::to_string(pal) + " " + std::to_string(layered) + " ] masked [" + std::to_string(layered) +
+                             " ] nearest " + std::to_string(layered) + " 0 other 1 13,0 grid 1";
+    CHECK_MSG(g_sense.str() == want, g_sense.str() + " is not " + want);
+    // Without an index and for an id nobody holds.
+    g_ask = 12345;
+    world.Update(registry);
+    CHECK_MSG(g_sense.str() == std::to_string(me) + " at 11,0 near 0 [] masked [] nearest 0 0 other 0 -1,-1 grid 0", g_sense.str());
+}
+
+std::string g_drawn;
+
+AiStatus draw(AiContext& c) {
+    if (c.Self() % 2 == 1) g_drawn += std::to_string(c.Self()) + ":" + std::to_string(c.Random().IntRange(0, 1000000)) + " ";
+    return AiStatus::Success;
+}
+
+void testEveryAgentDrawsFromItsOwnStream() {
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("draw", draw));
+    const auto run = [&leaves](bool aloneLast) {
+        AiWorld world(leaves);
+        CHECK(loads(world, "a", actionBrain("draw")));
+        entt::registry registry;
+        std::vector<entt::entity> units;
+        for (int i = 0; i < 5; ++i) {
+            units.push_back(makeUnit(registry));
+            CHECK(world.Add(registry, units.back(), "a"));
+        }
+        if (aloneLast) {
+            for (const int i : {0, 1, 3}) CHECK(world.Remove(idOf(registry, units[static_cast<size_t>(i)])));
+        }
+        g_drawn.clear();
+        world.Update(registry);
+        world.Update(registry);
+        const RandomService* random = RandomService::Find(registry);
+        return std::make_pair(g_drawn, random != nullptr ? random->StreamCount() : size_t{0});
+    };
+    const auto all = run(false), alone = run(true);
+    CHECK(all.second == 3);        // ids 1, 3 and 5 drew; 2 and 4 have no stream
+    CHECK(alone.second == 2);
+    // Each agent's numbers are its own: agents 3 and 5 draw the same with or without the others.
+    const auto of = [](const std::string& drawn, const std::string& id) {
+        std::string out;
+        std::istringstream in(drawn);
+        for (std::string word; in >> word;) {
+            if (word.rfind(id + ":", 0) == 0) out += word + " ";
+        }
+        return out;
+    };
+    CHECK(!of(all.first, "3").empty() && of(all.first, "3") == of(alone.first, "3") && of(all.first, "5") == of(alone.first, "5"));
+    CHECK(of(all.first, "3").substr(2) != of(all.first, "5").substr(2));
+}
+
+AiStatus order(AiContext& c) {
+    CHECK(c.Issue(CommandType::Move, glm::vec3(c.Arg(0), 0.0f, c.Arg(1) + static_cast<double>(c.Self()))));
+    CHECK(!c.Issue(CommandType::Move, glm::vec3(std::nanf(""), 0.0f, 0.0f)));
+    CHECK(!c.Issue(uint8_t{0}, glm::vec3(0.0f)));
+    CHECK(!c.Issue(CommandType::Move, glm::vec3(0.0f), EntityIds::kMax + 1));
+    return AiStatus::Success;
+}
+
+AiStatus noSink(AiContext& c) {
+    CHECK(!c.Issue(CommandType::Stop, glm::vec3(0.0f)));
+    return AiStatus::Success;
+}
+
+void testALeafIssuesCommandsForItsOwnUnit() {
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("order", order));
+    CHECK(leaves.RegisterAction("noSink", noSink));
+    AiWorld world(leaves);
+    CHECK(loads(world, "a", "{\"Version\": 1, \"Tree\": {\"Type\": \"Action\", \"Leaf\": \"order\", \"Args\": [8, 1]}}"));
+    CHECK(loads(world, "n", actionBrain("noSink")));
+    entt::registry registry;
+    const entt::entity red = makeUnit(registry), blue = makeUnit(registry);
+    registry.emplace<NavAgentComponent>(red);
+    registry.emplace<NavAgentComponent>(blue);
+    registry.emplace<OwnerComponent>(blue, OwnerComponent{2, 1});
+    CHECK(world.Add(registry, red, "a") && world.Add(registry, blue, "a"));
+    std::vector<Command> commands;
+    AiInputs inputs;
+    inputs.commands = &commands;
+    world.Update(registry, inputs);
+    world.Update(registry, inputs);
+    CHECK(commands.size() == 4);
+    if (commands.size() == 4) {
+        const uint64_t a = idOf(registry, red), b = idOf(registry, blue);
+        CHECK(commands[0].player == 0 && commands[0].units == std::vector<EntityIds::Id>{a} && commands[0].type == static_cast<uint8_t>(CommandType::Move));
+        CHECK(commands[1].player == 2 && commands[1].units == std::vector<EntityIds::Id>{b});
+        CHECK(commands[0].point == glm::ivec3(8 * 64, 0, (1 + static_cast<int>(a)) * 64));
+        for (size_t i = 0; i < 4; ++i) CHECK(commands[i].sequence == i);
+        OrderWorld orders;
+        const OrderReport report = OrderSystem::Update(registry, commands, orders);
+        CHECK_MSG(report.applied == 4 && report.unownedUnits == 0 && report.illegal == 0, std::to_string(report.applied));
+        CHECK(registry.all_of<OrderQueueComponent>(red) && registry.all_of<OrderQueueComponent>(blue));
+    }
+    world.Clear();
+    commands.clear();
+    CHECK(world.Add(registry, red, "a"));
+    world.Update(registry, inputs);
+    CHECK(commands.size() == 1 && commands[0].sequence == 0);   // Clear starts the count again
+    world.Clear();
+    CHECK(world.Add(registry, red, "n"));
+    world.Update(registry);
+}
+
+// ---- the registry and the brains changing under the agents ----------------------------------------------------------------------------------
+
+AiStatus countUp(AiContext& c) {
+    const AiKey count = c.Key("count");
+    c.SetInt(count, c.Int(count) + 1);
+    return AiStatus::Running;
+}
+
+AiStatus countTens(AiContext& c) {
+    const AiKey count = c.Key("count");
+    c.SetInt(count, c.Int(count) + 10);
+    return AiStatus::Running;
+}
+
+void testALeafThatLeavesStopsItsBrainUntilItIsBack() {
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("up", countUp));
+    CHECK(leaves.RegisterAction("record", recordThink));
+    AiWorld world(leaves);
+    const std::string count = "\"Blackboard\": [{\"Key\": \"count\", \"Type\": \"Int\"}], ";
+    CHECK(loads(world, "a", actionBrain("up", 1, count)));
+    CHECK(loads(world, "b", actionBrain("record", 1, count)));
+    entt::registry registry;
+    const entt::entity one = makeUnit(registry), two = makeUnit(registry);
+    CHECK(world.Add(registry, one, "a") && world.Add(registry, two, "b"));
+    const AiKey key = world.Key("count");
+    world.Update(registry);
+    CHECK(world.GetInt(idOf(registry, one), key) == 1);
+    CHECK(leaves.Remove("up"));
+    AiReport report = world.Update(registry);
+    CHECK(report.unresolved == 1 && report.thought == 1 && world.GetInt(idOf(registry, one), key) == 1);
+    CHECK(world.Status(idOf(registry, one)) == AiStatus::Running);
+    CHECK(leaves.RegisterAction("up", countTens));      // a plugin reload registers it again, perhaps another function
+    report = world.Update(registry);
+    CHECK(report.unresolved == 0 && report.thought == 2 && world.GetInt(idOf(registry, one), key) == 11);
+}
+
+void testABrainLoadedAgainStartsItsAgentsOverAndKeepsWhatItCan() {
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("record", recordThink));
+    AiWorld world(leaves);
+    CHECK(loads(world, "a", "{\"Version\": 1, \"Blackboard\": [{\"Key\": \"keep\", \"Type\": \"Int\"}, {\"Key\": \"retype\", \"Type\": \"Int\", \"Default\": 4}, {\"Key\": \"drop\", \"Type\": \"Int\"}], "
+                             "\"Tree\": {\"Type\": \"Wait\", \"Ticks\": 100}}"));
+    entt::registry registry;
+    const entt::entity one = makeUnit(registry);
+    CHECK(world.Add(registry, one, "a", 1));
+    const uint64_t id = idOf(registry, one);
+    world.Update(registry);
+    CHECK(world.NodeStatus(id, 0) == AiStatus::Running);
+    CHECK(world.SetInt(id, world.Key("keep"), 7) && world.SetInt(id, world.Key("retype"), 8) && world.SetInt(id, world.Key("drop"), 9));
+
+    std::string error;
+    CHECK(!world.LoadBrain("a", "{\"Version\": 1, \"Tree\": {}}", error));      // refused: the old brain stays, and nothing moved
+    CHECK(world.NodeStatus(id, 0) == AiStatus::Running && world.GetInt(id, world.Key("keep")) == 7);
+
+    CHECK(loads(world, "a", "{\"Version\": 1, \"Blackboard\": [{\"Key\": \"retype\", \"Type\": \"Float\", \"Default\": 2.5}, {\"Key\": \"keep\", \"Type\": \"Int\", \"Default\": 1}, {\"Key\": \"fresh\", \"Type\": \"Int\", \"Default\": 3}], "
+                             "\"Tree\": {\"Type\": \"Action\", \"Leaf\": \"record\"}}"));
+    CHECK(world.NodeStatus(id, 0) == AiStatus::Idle && world.Status(id) == AiStatus::Idle);
+    CHECK(world.GetInt(id, world.Key("keep")) == 7 && world.GetFloat(id, world.Key("retype")) == 2.5f && world.GetInt(id, world.Key("fresh")) == 3);
+    CHECK(world.GetInt(id, world.Key("drop"), -5) == -5);
+    g_thinks.clear();
+    world.Update(registry);
+    CHECK(g_thinks.size() == 1);
+}
+
+AiWorld* g_meddled = nullptr;
+entt::registry* g_meddledRegistry = nullptr;
+entt::entity g_bystander = entt::null;
+
+// A leaf that holds the world by a global: every change to it is refused while the agents think.
+AiStatus meddle(AiContext& c) {
+    std::string error;
+    CHECK(!g_meddled->Add(*g_meddledRegistry, g_bystander, "a"));
+    CHECK(!g_meddled->Remove(c.Self()));
+    CHECK(!g_meddled->LoadBrain("z", actionBrain("meddle"), error) && !error.empty());
+    g_meddled->Clear();
+    CHECK(g_meddled->Update(*g_meddledRegistry).thought == 0);
+    return AiStatus::Success;
+}
+
+void testTheWorldCannotBeChangedWhileItThinks() {
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("meddle", meddle));
+    AiWorld world(leaves);
+    CHECK(loads(world, "a", actionBrain("meddle")));
+    entt::registry registry;
+    const entt::entity one = makeUnit(registry);
+    g_bystander = makeUnit(registry);
+    g_meddled = &world;
+    g_meddledRegistry = &registry;
+    CHECK(world.Add(registry, one, "a"));
+    const AiReport report = world.Update(registry);
+    CHECK(report.thought == 1 && world.Size() == 1 && world.Tick() == 1 && !world.HasBrain("z"));
+}
+
 } // namespace
 
 static void runTests() {
@@ -862,6 +1132,12 @@ static void runTests() {
     testNothingRunsUnderAParentThatStopped();
     testTheStateMachine();
     testAStateCountsItsTicks();
+    testTheContextAnswersFromTheIndex();
+    testEveryAgentDrawsFromItsOwnStream();
+    testALeafIssuesCommandsForItsOwnUnit();
+    testALeafThatLeavesStopsItsBrainUntilItIsBack();
+    testABrainLoadedAgainStartsItsAgentsOverAndKeepsWhatItCan();
+    testTheWorldCannotBeChangedWhileItThinks();
 }
 
-TEST_MAIN("test_ai", 7700)
+TEST_MAIN("test_ai", 7800)

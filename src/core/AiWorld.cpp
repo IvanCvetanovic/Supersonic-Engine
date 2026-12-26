@@ -1,6 +1,11 @@
 #include "core/AiWorld.hpp"
 
 #include "core/Activation.hpp"
+#include "core/Components.hpp"
+#include "core/OrderSystem.hpp"
+#include "core/RandomService.hpp"
+#include "core/SpatialIndex.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <entt/entt.hpp>
 
@@ -57,6 +62,70 @@ bool AiContext::SetInt(AiKey key, int32_t value) { return m_world->write(m_brain
 bool AiContext::SetFloat(AiKey key, float value) { return std::isfinite(value) && m_world->write(m_brain, m_slot, key, AiType::Float, cellOf(value)); }
 bool AiContext::SetId(AiKey key, uint64_t value) { return value <= EntityIds::kMax && m_world->write(m_brain, m_slot, key, AiType::Id, cellOf(value)); }
 bool AiContext::SetVec3(AiKey key, const glm::vec3& value) { return finite(value) && m_world->write(m_brain, m_slot, key, AiType::Vec3, cellOf(value)); }
+
+glm::vec3 AiContext::Position() const { return glm::vec3(TransformSystem::CurrentWorldMatrix(*m_registry, m_entity)[3]); }
+
+bool AiContext::PositionOf(uint64_t id, glm::vec3& out) const {
+    const entt::entity entity = EntityIds::Find(*m_registry, id);
+    if (entity == entt::null || !m_registry->all_of<TransformComponent>(entity)) return false;
+    out = glm::vec3(TransformSystem::CurrentWorldMatrix(*m_registry, entity)[3]);
+    return true;
+}
+
+const SpatialGrid* AiContext::Grid() const { return m_inputs->spatial != nullptr ? &m_inputs->spatial->Grid() : nullptr; }
+
+size_t AiContext::Nearby(float radius, std::vector<uint64_t>& out, uint32_t layerMask) const {
+    const SpatialGrid* grid = Grid();
+    if (grid == nullptr) return 0;
+    SpatialGrid::Filter filter;
+    filter.layerMask = layerMask;
+    filter.ignore = m_self;
+    std::vector<SpatialGrid::Found> found;
+    grid->OverlapSphere(Position(), radius, filter, found);
+    size_t added = 0;
+    for (const SpatialGrid::Found& f : found) {
+        if (f.id == 0 || f.id > EntityIds::kMax) continue;   // an entry with no stable id names nobody a leaf could hold on to
+        out.push_back(f.id);
+        ++added;
+    }
+    return added;
+}
+
+uint64_t AiContext::Nearest(float radius, uint32_t layerMask) const {
+    const SpatialGrid* grid = Grid();
+    if (grid == nullptr) return 0;
+    SpatialGrid::Filter filter;
+    filter.layerMask = layerMask;
+    filter.ignore = m_self;
+    std::vector<SpatialGrid::Found> found;
+    grid->OverlapSphere(Position(), radius, filter, found);
+    uint64_t best = 0;
+    double distance = 0.0;
+    for (const SpatialGrid::Found& f : found) {   // ascending by id, so the lower id keeps a tie
+        if (f.id == 0 || f.id > EntityIds::kMax || (best != 0 && f.distanceSquared >= distance)) continue;
+        best = f.id;
+        distance = f.distanceSquared;
+    }
+    return best;
+}
+
+RandomStream& AiContext::Random() {
+    return RandomService::Get(*m_registry).Stream(m_world->m_settings.randomStream, RandomService::EntitySalt(*m_registry, m_entity));
+}
+
+bool AiContext::Issue(uint8_t type, const glm::vec3& point, uint64_t target, uint8_t flags) {
+    Command command;
+    if (m_inputs->commands == nullptr || type == 0 || target > EntityIds::kMax || !Commands::Quantise(point, command.point)) return false;
+    command.type = type;
+    command.flags = flags;
+    command.target = target;
+    const OwnerComponent* owner = m_registry->try_get<OwnerComponent>(m_entity);
+    command.player = owner != nullptr ? owner->player : PlayerId{0};
+    command.sequence = m_world->m_sequence++;
+    command.units = {m_self};
+    m_inputs->commands->push_back(std::move(command));
+    return true;
+}
 
 // ---- the world -----------------------------------------------------------------------------------------------------------------------------
 
@@ -224,6 +293,7 @@ void AiWorld::Clear() {
         brain.slots = 0;
     }
     m_tick = 0;
+    m_sequence = 0;
 }
 
 void AiWorld::resolveIfMoved() {
@@ -276,7 +346,7 @@ AiReport AiWorld::Update(entt::registry& registry, const AiInputs& inputs) {
     m_updating = true;
     for (const size_t index : m_scratch) {
         Agent& agent = m_agents[index];
-        think(agent, inputs);
+        think(agent, registry, inputs);
         agent.due = 0;
         ++report.thought;
     }
@@ -285,8 +355,7 @@ AiReport AiWorld::Update(entt::registry& registry, const AiInputs& inputs) {
     return report;
 }
 
-void AiWorld::think(Agent& agent, const AiInputs& inputs) {
-    static_cast<void>(inputs);
+void AiWorld::think(Agent& agent, entt::registry& registry, const AiInputs& inputs) {
     Brain& brain = m_brains[agent.brain];
     AiContext context;
     context.m_world = this;
@@ -294,6 +363,9 @@ void AiWorld::think(Agent& agent, const AiInputs& inputs) {
     context.m_tick = m_tick;
     context.m_brain = agent.brain;
     context.m_slot = agent.slot;
+    context.m_registry = &registry;
+    context.m_entity = EntityIds::Find(registry, agent.id);
+    context.m_inputs = &inputs;
     if (brain.data.IsTree()) {
         const size_t at = agent.slot * brain.data.nodes.size();
         agent.status = static_cast<uint8_t>(tickNode(brain, brain.nodeStatus.data() + at, brain.memo.data() + at, context, 0));

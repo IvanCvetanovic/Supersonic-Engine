@@ -1,9 +1,10 @@
 #pragma once
 
 #include "core/AiBrain.hpp"
+#include "core/Commands.hpp"
 #include "core/EntityIds.hpp"
 
-#include <entt/entity/fwd.hpp>
+#include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 #include <cstddef>
@@ -21,13 +22,21 @@
 namespace Supersonic {
 
 class AiWorld;
+class RandomStream;
+class SpatialGrid;
+class SpatialIndex;
 
 struct AiSettings {
     // The most agents that think in one tick; 0 is no limit. The rest wait, and are taken first in the order they came due.
     uint32_t maxThinksPerTick{0};
+    // The name of each agent's own random stream (core/RandomService.hpp), salted by the agent; made only when a leaf draws.
+    std::string randomStream{"ai"};
 };
 
+// What the game hands one Update: the index its leaves ask about who is near, rebuilt by the game this tick, and where their commands go.
 struct AiInputs {
+    const SpatialIndex* spatial{nullptr};
+    std::vector<Command>* commands{nullptr};   // appended to; hand them to OrderSystem::Update with the tick's other commands
 };
 
 struct AiReport {
@@ -66,6 +75,24 @@ public:
     bool SetId(AiKey key, uint64_t value);            // refused past EntityIds::kMax
     bool SetVec3(AiKey key, const glm::vec3& value);  // refused when not finite
 
+    glm::vec3 Position() const;                       // this agent's world position now; zero with no transform
+    bool PositionOf(uint64_t id, glm::vec3& out) const;
+
+    // Who is near, from the index the game handed Update (null and nothing without one). Planar, as the index is; only entities with a stable id answer.
+    const SpatialGrid* Grid() const;
+    size_t Nearby(float radius, std::vector<uint64_t>& out, uint32_t layerMask = 0xFFFFFFFFu) const;   // appends ids, ascending, not this one
+    uint64_t Nearest(float radius, uint32_t layerMask = 0xFFFFFFFFu) const;                            // the lower id on a tie; 0 for none
+
+    // This agent's own stream, made from the world's root seed on the first draw. Draw and let it go: another stream made after it moves it.
+    RandomStream& Random();
+
+    // A command for this agent alone, from its OwnerComponent's player (0 without one), in the vector the game handed Update. False with none,
+    // type 0, a point that is not finite or a target past EntityIds::kMax. The sequence is the world's count of the commands its leaves issued.
+    bool Issue(uint8_t type, const glm::vec3& point, uint64_t target = 0, uint8_t flags = 0);
+    bool Issue(CommandType type, const glm::vec3& point, uint64_t target = 0, uint8_t flags = 0) {
+        return Issue(static_cast<uint8_t>(type), point, target, flags);
+    }
+
 private:
     friend class AiWorld;
     AiContext() = default;
@@ -75,6 +102,9 @@ private:
     uint64_t m_tick{0};
     uint16_t m_brain{0};
     uint32_t m_slot{0};
+    entt::registry* m_registry{nullptr};
+    entt::entity m_entity{};
+    const AiInputs* m_inputs{nullptr};
     const AiLeafRef* m_leaf{nullptr};
     bool m_entering{false};
     uint64_t m_stateTicks{0};
@@ -122,7 +152,7 @@ public:
     bool SetId(uint64_t id, AiKey key, uint64_t value);
     bool SetVec3(uint64_t id, AiKey key, const glm::vec3& value);
 
-    // Every agent gone and the tick back to 0. The brains, the settings and the leaf registry stay: a game calls it when it replaces its scene.
+    // Every agent gone and the tick and the commands' count back to 0. The brains, the settings and the leaf registry stay: a game calls it when it replaces its scene.
     void Clear();
 
     const AiSettings& Settings() const { return m_settings; }
@@ -169,7 +199,7 @@ private:
     uint32_t takeSlot(Brain& brain);             // with the defaults in it
     void releaseSlot(Brain& brain, uint32_t slot);
     void start(Agent& agent);                    // the runtime of an agent that has not thought
-    void think(Agent& agent, const AiInputs& inputs);
+    void think(Agent& agent, entt::registry& registry, const AiInputs& inputs);
     void stepStates(Agent& agent, AiContext& context);
     AiStatus tickNode(const Brain& brain, uint8_t* status, uint64_t* memo, AiContext& context, size_t node);
     static void resetSubtree(const AiBrain& brain, uint8_t* status, size_t node);
@@ -191,6 +221,7 @@ private:
     std::vector<Agent> m_agents;             // ascending id
     std::vector<size_t> m_scratch;           // Update's, kept for its capacity
     uint64_t m_tick{0};
+    uint32_t m_sequence{0};                   // the next command's
     bool m_updating{false};
 };
 
