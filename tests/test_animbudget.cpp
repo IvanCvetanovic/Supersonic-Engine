@@ -485,6 +485,103 @@ static void testSpreadPhases() {
     CHECK_EQ(gather(crowd.registry, palette) / kJoints, 2u);
 }
 
+// The largest difference of any matrix element, for two poses that should be the same but for rounding.
+float furthest(const std::vector<glm::mat4>& a, const std::vector<glm::mat4>& b) {
+    if (a.size() != b.size()) return 1000.0f;
+    float most = 0.0f;
+    for (size_t i = 0; i < a.size(); ++i) {
+        for (int c = 0; c < 4; ++c) {
+            for (int r = 0; r < 4; ++r) most = std::max(most, std::abs(a[i][c][r] - b[i][c][r]));
+        }
+    }
+    return most;
+}
+
+// A spread unit is moved along its loop by its own offset in every state it is drawn in: a cross-fade from start to end, a pause, an override, IK. Were the offset
+// only in the shared state, each of these would drop it on the way in and put it back on the way out: a pop to another point of the loop. The clock is held at a
+// bucket's start, where quantising changes nothing, so a unit that changes state is compared with itself marching.
+static void testASpreadUnitKeepsItsPlaceInEveryState() {
+    std::vector<UnitSpec> specs(16);
+    for (size_t i = 0; i < specs.size(); ++i) specs[i].id = i + 1;   // 0.5 of 2 s: the start of bucket 2 of 8
+    specs[15].loop = false;                                          // a clip played once is not moved in any state
+    Crowd crowd(specs);
+    AnimationBudget& budget = AnimationBudget::Get(crowd.registry);
+    budget.sharePoses = true;
+    budget.phaseBuckets = 8;
+    budget.spreadPhases = true;
+
+    // Every unit playing `clip` at 0.5 with nothing else on it, and the poses it then has.
+    const auto marching = [&](const std::string& clip) {
+        for (const entt::entity unit : crowd.units) {
+            auto& animator = crowd.registry.get<AnimatorComponent>(unit);
+            animator.clipName = animator.activeClip = clip;
+            animator.time = 0.5f;
+            animator.playing = true;
+            animator.blendRemaining = animator.blendTotal = 0.0f;
+            animator.blendFromClip.clear();
+            crowd.registry.remove<JointOverrideComponent, IKComponent, FootIKComponent>(unit);
+        }
+        crowd.pose();
+        std::vector<std::vector<glm::mat4>> poses;
+        for (size_t i = 0; i < crowd.units.size(); ++i) poses.push_back(crowd.matrices(i));
+        return poses;
+    };
+    const auto wave = marching("Wave");
+    const auto twist = marching("Twist");
+    std::set<size_t> distinct;
+    for (size_t i = 0; i < wave.size(); ++i) {
+        size_t first = 0;
+        while (!sameBytes(wave[first], wave[i])) ++first;
+        distinct.insert(first);
+    }
+    CHECK_MSG(distinct.size() >= 4, "the units are moved by different offsets, got " + std::to_string(distinct.size()) + " poses");
+
+    // The state is put on every unit, posed, and held against what it was.
+    const auto in = [&](const std::string& state, const std::function<void(entt::entity)>& put, const std::vector<std::vector<glm::mat4>>& expected, float within) {
+        marching("Wave");
+        for (const entt::entity unit : crowd.units) put(unit);
+        crowd.pose();
+        for (size_t i = 0; i < crowd.units.size(); ++i) {
+            CHECK_MSG(furthest(crowd.matrices(i), expected[i]) <= within,
+                      state + " moves unit " + std::to_string(i + 1) + " by " + std::to_string(furthest(crowd.matrices(i), expected[i])));
+        }
+    };
+    const auto animator = [&](entt::entity unit) -> AnimatorComponent& { return crowd.registry.get<AnimatorComponent>(unit); };
+    in("a pause", [&](entt::entity unit) { animator(unit).playing = false; }, wave, 0.0f);
+    in("an override that turns nothing", [&](entt::entity unit) {
+        auto& override = crowd.registry.emplace<JointOverrideComponent>(unit);
+        override.count = 1;
+        override.overrides[0].joint = "no_such_joint";
+    }, wave, 0.0f);
+    in("IK", [&](entt::entity unit) { crowd.registry.emplace<IKComponent>(unit); }, wave, 0.0f);
+    in("foot IK", [&](entt::entity unit) { crowd.registry.emplace<FootIKComponent>(unit); }, wave, 0.0f);
+
+    // A cross-fade out of Wave into Twist: at its first frame the pose is Wave's as it marched (weight 0), at its last Twist's as it will march (weight 1).
+    const auto fading = [&](entt::entity unit, float time, float fromTime, float remaining) {
+        auto& a = animator(unit);
+        a.clipName = a.activeClip = "Twist";
+        a.time = time;
+        a.blendFromClip = "Wave";
+        a.blendFromTime = fromTime;
+        a.blendTotal = 0.5f;
+        a.blendRemaining = remaining;
+    };
+    const auto starting = [&](entt::entity unit) { fading(unit, 0.0f, 0.5f, 0.5f); };
+    const auto ending = [&](entt::entity unit) { fading(unit, 0.5f, 1.25f, 1.0e-30f); };
+    in("the start of a cross-fade", starting, wave, 1.0e-4f);
+    in("the end of a cross-fade", ending, twist, 1.0e-4f);
+
+    // The units posed by jobs are moved the same.
+    JobSystem::Initialize(3);
+    budget.parallel = true;
+    in("the start of a cross-fade on the jobs", starting, wave, 1.0e-4f);
+    in("the end of a cross-fade on the jobs", ending, twist, 1.0e-4f);
+    CHECK(budget.stats.parallel > 0u);
+    in("a pause on the jobs", [&](entt::entity unit) { animator(unit).playing = false; }, wave, 0.0f);
+    budget.parallel = false;
+    JobSystem::Shutdown();
+}
+
 // A crowd seen by an orthographic camera looking down -Z from the origin that sees from -20 to 20 across; the unit at x is `x` from it.
 void seeFromOrigin(entt::registry& registry) {
     registry.ctx().insert_or_assign<AnimationView>(
@@ -840,6 +937,7 @@ void runTests() {
     testTheBucketRule();
     testQuantisedPhases();
     testSpreadPhases();
+    testASpreadUnitKeepsItsPlaceInEveryState();
     testAnUnseenUnitHoldsItsPose();
     testIntervalsTakeTurns();
     testDistanceTiers();

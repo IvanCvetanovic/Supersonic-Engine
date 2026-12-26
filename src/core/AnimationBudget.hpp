@@ -43,7 +43,8 @@ struct AnimationBudget {
     uint32_t phaseBuckets{0};
 
     // With buckets, a whole number of them is added to a looping unit's phase, chosen by its stable id (else its entity index), so that a crowd that spawned together
-    // does not march in step. A spread unit's sound events keep the real clock.
+    // does not march in step. A spread unit keeps its offset in every state (cross-fading, paused, turned by an override or solved by IK), so it never pops to
+    // another point of its loop; a unit on the tick or driven by a graph is not moved. A spread unit's sound events keep the real clock.
     bool spreadPhases{false};
 
     // LEVEL OF DETAIL. A unit's interval is the slower of two: `offscreenInterval` when last frame's camera did not see its posed bounds (or it is not visible),

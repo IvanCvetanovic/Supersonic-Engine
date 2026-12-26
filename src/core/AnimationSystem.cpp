@@ -648,6 +648,13 @@ uint32_t spreadOffset(entt::registry& registry, entt::entity entity, uint32_t bu
     return static_cast<uint32_t>(RandomService::Mix64(key * RandomService::kGamma) % buckets);
 }
 
+// `time` moved on by `offset` of the `buckets` in a loop of `duration`, wrapped into it; unchanged with no offset.
+float spreadTime(float time, float duration, uint32_t buckets, uint32_t offset) {
+    if (offset == 0 || !(duration > 0.0f) || !std::isfinite(time)) return time;
+    const float phase = (time + duration * (static_cast<float>(offset) / static_cast<float>(buckets))) / duration;
+    return duration * (phase - std::floor(phase));
+}
+
 // Of two intervals, the one that poses less often: 0 is never.
 uint32_t slowerInterval(uint32_t a, uint32_t b) {
     return a == 0 || b == 0 ? 0u : std::max(a, b);
@@ -1030,9 +1037,19 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
 
         const bool blending = at.remaining > 0.0f && animator.blendTotal > 0.0f;
         const bool shareable = share && !onTick && !blending && !posedByItself(registry, entity);
+        // A spread unit is moved along its loop by its own offset in EVERY state it is drawn in (blending, paused, turned or solved), or it would pop to another
+        // point of the loop when a cross-fade starts or ends, when it is paused and when an override or IK is put on it. A tick's unit is never moved: hit zones
+        // are read there.
+        uint32_t offset = 0;
+        if (share && !onTick && animator.loop && budget->phaseBuckets > 0 && budget->spreadPhases) offset = spreadOffset(registry, entity, budget->phaseBuckets);
         if (shareable && budget->phaseBuckets > 0 && animator.playing) {
-            const uint32_t offset = budget->spreadPhases ? spreadOffset(registry, entity, budget->phaseBuckets) : 0u;
             at.time = BucketedTime(at.time, clip->duration, animator.loop, budget->phaseBuckets, offset);
+        } else if (offset != 0) {
+            at.time = spreadTime(at.time, clip->duration, budget->phaseBuckets, offset);
+        }
+        if (offset != 0 && blending) {
+            const AnimationClip* previous = library.FindClip(skin.skeletonID, animator.blendFromClip);
+            if (previous != nullptr) at.fromTime = spreadTime(at.fromTime, previous->duration, budget->phaseBuckets, offset);
         }
         const int32_t clipIndex = budget != nullptr ? static_cast<int32_t>(clip - library.GetClips(skin.skeletonID)->data()) : -1;
 
