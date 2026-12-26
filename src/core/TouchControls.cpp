@@ -89,6 +89,7 @@ void Update(entt::registry& registry, const TouchFrame& frame) {
     auto buttons = registry.view<UITouchButtonComponent>();
     // Nothing to hold and nothing held before: a game's own virtual input is not spoken over.
     if (sticks.empty() && buttons.empty() && !Input::HasVirtualInput(VirtualSource::Widgets)) return;
+    registry.ctx().insert_or_assign(TouchState{frame.safeInsets});
 
     const std::vector<Placed> placed =
         frame.active ? Layout(registry, frame.view, frame.safeInsets, frame.scale) : std::vector<Placed>{};

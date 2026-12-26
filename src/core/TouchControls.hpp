@@ -80,6 +80,11 @@ struct Placed {
     float radius{0.0f};   // pixels
 };
 
+// What the frame's work last used, kept in the registry context so the drawing places the widgets where a finger finds them.
+struct TouchState {
+    glm::vec4 safeInsets{0.0f};
+};
+
 // What one frame hands the widgets.
 struct TouchFrame {
     UIRect view;                     // the game rectangle, in window pixels

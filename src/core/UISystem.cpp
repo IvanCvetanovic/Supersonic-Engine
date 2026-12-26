@@ -7,6 +7,7 @@
 #include "core/Localisation.hpp"
 #include "core/Log.hpp"
 #include "core/UIImageFiles.hpp"
+#include "core/TouchControls.hpp"
 #include "core/UIInput.hpp"
 #include "core/ViewportInfo.hpp"
 
@@ -54,6 +55,7 @@ int32_t layerOf(const entt::registry& registry, entt::entity entity) {
 // Without layers a pause menu draws underneath the HUD it is meant to cover, which reads as the menu being broken rather than as a z-order question.
 struct LayerElements {
     std::vector<entt::entity> shapes, images, panels, buttons, toggles, sliders, fields, texts;
+    std::vector<TouchControls::Placed> widgets;   // the on-screen controls (HU14), drawn after the fields and under the loose text
 };
 
 // Keyed by (layer, z), which std::map walks low to high: the layer first, then z inside it.
@@ -750,6 +752,14 @@ UICanvas::StackedLayout LayoutStacks(entt::registry& registry, const UIRect& gam
     return layoutStacksImpl(registry, gameRect, font, scale);
 }
 
+bool BlockingAbove(entt::registry& registry, ImFont* font, const glm::vec2& point, int32_t layer, int32_t z) {
+    const auto* viewport = registry.ctx().find<ViewportInfo>();
+    if (viewport == nullptr || !(viewport->rect.size().x >= 1.0f && viewport->rect.size().y >= 1.0f) || !UICanvas::HudVisible(registry)) return false;
+    const UIRect rect = viewport->rect;
+    const float scale = UICanvas::ScaleOf(registry, rect);
+    return UIInput::BlockingElementAbove(registry, rect, scale, layoutStacksImpl(registry, rect, font, scale), point, layer, z);
+}
+
 std::optional<glm::vec2> MeasureText(const entt::registry& registry, const std::string& text, const std::string& faceName, float pixelSize,
                                      float wrapWidthPixels) {
     if (EventQueue::InTick(registry)) {
@@ -781,7 +791,8 @@ bool ResolvePointerOwner(entt::registry& registry, ImFont* font, const glm::vec2
     pointer.position = pointerPosition;
     pointer.down = pointerDown;
     // Active only while the window says the pointer is over the game, and the cursor is a cursor at all. The rectangle is the one the frame before published.
-    pointer.active = viewport != nullptr && viewport->pointerOverGame && cursorFree;
+    // A finger an on-screen control has claimed (HU14) is the control's: it takes nothing from the game, which does not see it anyway.
+    pointer.active = viewport != nullptr && viewport->pointerOverGame && cursorFree && !Input::PointerClaimed();
     const UIRect rect = viewport != nullptr ? viewport->rect : UIRect{};
 
     // The layout, only when something can own the pointer and there is a rectangle to lay it out in. An empty one is not read by UIInput in the other case.
@@ -798,11 +809,15 @@ bool ResolvePointerOwner(entt::registry& registry, ImFont* font, const glm::vec2
 }
 
 void Render(entt::registry& registry, const UIRect& gameRect,
-            const UICanvas::UIPointer& pointer,
+            const UICanvas::UIPointer& given,
             const UICanvas::UIKeyboard& keyboard,
             const glm::mat4& viewProj) {
     // HK15: what [Counts] reads. Zeroed first, so every way out of this function (a hidden HUD, no window, no rectangle) says nothing was examined.
     registry.ctx().insert_or_assign(UIDrawCounts{});
+
+    // A finger an on-screen control has claimed (HU14) is not the HUD's: the window's own pointer (ImGui's) still says it is down.
+    UICanvas::UIPointer pointer = given;
+    if (Input::PointerClaimed()) pointer.active = false;
 
     // A HIDDEN HUD (UICanvas::UIHudSettings) draws nothing and lays nothing out, and the input pass still runs: it is what lets go of every flag, focus and drag the
     // shown HUD left behind, so nothing stays held until the day it is shown again.
@@ -850,7 +865,15 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     // over. Within a layer and z: shapes, then panels, then text, so a label always
     // reads on top of its backdrop regardless of the order the entities happen
     // to be in, and a selection marker stays under the HUD it is not part of.
-    const std::map<DrawRank, LayerElements> ranks = elementsByRank(registry);
+    std::map<DrawRank, LayerElements> ranks = elementsByRank(registry);
+    {
+        // Where the frame's work put the safe area (TouchControls::Update), so what is drawn is what a finger finds.
+        const auto* touch = registry.ctx().find<TouchControls::TouchState>();
+        const glm::vec4 insets = touch != nullptr ? touch->safeInsets : glm::vec4(0.0f);
+        for (const TouchControls::Placed& widget : TouchControls::Layout(registry, gameRect, insets, scale)) {
+            ranks[DrawRank{widget.layer, widget.z}].widgets.push_back(widget);
+        }
+    }
     for (auto rank = ranks.begin(); rank != ranks.end(); ++rank) {
         const int32_t layer = rank->first.first;
         const LayerElements& elements = rank->second;
@@ -1254,6 +1277,27 @@ void Render(entt::registry& registry, const UIRect& gameRect,
                           ImVec2(caretX, rect.max.y - padding),
                           toColor(field.textColor), std::max(1.0f, scale));
         }
+    }
+
+    for (const TouchControls::Placed& widget : elements.widgets) {
+        ++visits;
+        const ImVec2 centre(widget.centre.x, widget.centre.y);
+        if (widget.stick) {
+            const auto& stick = registry.get<UIVirtualStickComponent>(widget.entity);
+            draw->AddCircleFilled(centre, widget.radius, toColor(stick.color), 48);
+            // The knob goes where the value says: up is positive and the screen's y runs down.
+            const glm::vec2 knob = widget.centre + glm::vec2(stick.value.x, -stick.value.y) * widget.radius;
+            draw->AddCircleFilled(ImVec2(knob.x, knob.y), std::max(stick.knobRadius, 0.0f) * scale, toColor(stick.knobColor), 32);
+            continue;
+        }
+        const auto& button = registry.get<UITouchButtonComponent>(widget.entity);
+        const float dim = button.enabled ? 1.0f : 0.45f;
+        draw->AddCircleFilled(centre, widget.radius, toColor(withAlpha(button.contact >= 0 ? button.pressedColor : button.color, dim)), 48);
+        const float size = button.fontSize * scale;
+        if (button.label.empty() || size < 1.0f) continue;
+        ImFont* face = faceOr(button.font, font);
+        const FittedText fitted = fitText(face, button.label, captionStyle(size, flow));
+        drawFitted(draw, face, fitted, button.label, widget.centre - fitted.size * 0.5f, toColor(withAlpha(button.textColor, dim)));
     }
 
     for (const entt::entity entity : elements.texts) {

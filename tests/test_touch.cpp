@@ -14,15 +14,20 @@
 #include "core/Components.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/TouchControls.hpp"
+#include "editor/InspectorPanel.hpp"
 #include "core/UIInput.hpp"
+#include "core/UISystem.hpp"
 #include "core/ViewportInfo.hpp"
 
 #include <entt/entt.hpp>
+#include <imgui.h>
+#include <imgui_internal.h>
 #include <glm/glm.hpp>
 
 #include <algorithm>
 #include <functional>
 #include <limits>
+#include <optional>
 
 #include <cmath>
 #include <initializer_list>
@@ -1091,6 +1096,252 @@ void testTheWidgetsAreSavedWithTheScene() {
     CHECK(bare.find("UIVirtualStick") == std::string::npos && bare.find("UITouchButton") == std::string::npos);
 }
 
+// ---- Drawn where they are found ---------------------------------------------------------------------------------------------------------------------
+
+struct HeadlessImGui {
+    HeadlessImGui() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1600.0f, 900.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+    }
+    ~HeadlessImGui() { ImGui::DestroyContext(); }
+    HeadlessImGui(const HeadlessImGui&) = delete;
+    HeadlessImGui& operator=(const HeadlessImGui&) = delete;
+};
+
+constexpr UIRect kDrawView{{0.0f, 0.0f}, {1600.0f, 900.0f}};
+
+// What one HUD frame drew, one entry a vertex, in the order drawn.
+struct Drawn {
+    std::vector<std::pair<glm::vec2, ImU32>> vertices;
+    std::optional<UIRect> boundsOf(ImU32 colour) const {
+        std::optional<UIRect> out;
+        for (const auto& [p, c] : vertices) {
+            if (c != colour) continue;
+            if (!out) out = UIRect{p, p};
+            out->min = glm::min(out->min, p);
+            out->max = glm::max(out->max, p);
+        }
+        return out;
+    }
+    std::size_t firstOf(ImU32 colour) const {
+        for (std::size_t i = 0; i < vertices.size(); ++i) {
+            if (vertices[i].second == colour) return i;
+        }
+        return vertices.size();
+    }
+};
+
+Drawn draw(entt::registry& registry, const UICanvas::UIPointer& pointer = {}) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(1600.0f, 900.0f));
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    UICanvas::UIKeyboard keyboard;
+    UISystem::Render(registry, kDrawView, pointer, keyboard, glm::mat4(1.0f));
+    ImGui::End();
+    ImGui::Render();
+    Drawn out;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        for (const ImDrawVert& v : data->CmdLists[list]->VtxBuffer) out.vertices.emplace_back(glm::vec2(v.pos.x, v.pos.y), v.col);
+    }
+    return out;
+}
+
+constexpr ImU32 kRed = IM_COL32(255, 0, 0, 255);
+constexpr ImU32 kGreen = IM_COL32(0, 255, 0, 255);
+constexpr ImU32 kBlue = IM_COL32(0, 0, 255, 255);
+constexpr ImU32 kYellow = IM_COL32(255, 255, 0, 255);
+constexpr ImU32 kMagenta = IM_COL32(255, 0, 255, 255);
+
+bool covers(const std::optional<UIRect>& got, const glm::vec2& centre, float radius) {
+    if (!got) return false;
+    const glm::vec2 low = glm::abs(got->min - (centre - radius));
+    const glm::vec2 high = glm::abs(got->max - (centre + radius));
+    return low.x <= 2.0f && low.y <= 2.0f && high.x <= 2.0f && high.y <= 2.0f;
+}
+
+void testWidgetsAreDrawnWhereAFingerFindsThem() {
+    HeadlessImGui imgui;
+    Rig rig;
+    rig.view = kDrawView;
+    rig.scale = 900.0f / 1080.0f;
+    const entt::entity stick = rig.stick();
+    const entt::entity button = rig.button();
+    auto& s = rig.registry.get<UIVirtualStickComponent>(stick);
+    s.color = {1.0f, 0.0f, 0.0f, 1.0f};
+    s.knobColor = {0.0f, 1.0f, 0.0f, 1.0f};
+    auto& b = rig.registry.get<UITouchButtonComponent>(button);
+    b.color = {1.0f, 0.0f, 1.0f, 1.0f};
+    b.pressedColor = {0.0f, 0.0f, 1.0f, 1.0f};
+    b.textColor = {1.0f, 1.0f, 0.0f, 1.0f};
+    b.label = "GO";
+
+    const TouchControls::Placed sp = rig.placedOf(stick);
+    const TouchControls::Placed bp = rig.placedOf(button);
+    Drawn idle = draw(rig.registry);
+    CHECK(covers(idle.boundsOf(kRed), sp.centre, sp.radius));
+    CHECK(covers(idle.boundsOf(kGreen), sp.centre, 60.0f * rig.scale));
+    CHECK(covers(idle.boundsOf(kMagenta), bp.centre, bp.radius));
+    CHECK(!idle.boundsOf(kBlue));
+    const auto text = idle.boundsOf(kYellow);
+    CHECK_MSG(text && text->min.x > bp.centre.x - bp.radius && text->max.x < bp.centre.x + bp.radius, "the label is on its button");
+
+    // A finger pushes the stick right: the knob goes with it, and a held button changes colour.
+    rig.frame({RawContact{1, sp.centre + glm::vec2(sp.radius, 0.0f)}, RawContact{2, bp.centre}});
+    Drawn held = draw(rig.registry);
+    CHECK(covers(held.boundsOf(kGreen), sp.centre + glm::vec2(sp.radius, 0.0f), 60.0f * rig.scale));
+    CHECK(covers(held.boundsOf(kBlue), bp.centre, bp.radius) && !held.boundsOf(kMagenta));
+    rig.frame({});
+    rig.frame({RawContact{3, sp.centre}});
+    rig.frame({RawContact{3, sp.centre - glm::vec2(0.0f, sp.radius)}});   // up the screen is up
+    CHECK(covers(draw(rig.registry).boundsOf(kGreen), sp.centre - glm::vec2(0.0f, sp.radius), 60.0f * rig.scale));
+    rig.frame({});
+
+    // The safe area the frame's work was told is where it is drawn.
+    rig.insets = {200.0f, 0.0f, 0.0f, 0.0f};
+    rig.frame({});
+    CHECK(covers(draw(rig.registry).boundsOf(kRed), sp.centre + glm::vec2(200.0f, 0.0f), sp.radius));
+    rig.insets = glm::vec4(0.0f);
+    rig.frame({});
+
+    // Layer and z: a panel on the same layer and z is under the widget, a higher z is over it.
+    const entt::entity panel = rig.registry.create();
+    auto& p = rig.registry.emplace<UIPanelComponent>(panel);
+    p.anchor = UIAnchor::BottomLeft;
+    p.size = {500.0f, 500.0f};
+    p.color = {0.0f, 1.0f, 1.0f, 1.0f};
+    constexpr ImU32 kCyan = IM_COL32(0, 255, 255, 255);
+    Drawn under = draw(rig.registry);
+    CHECK(under.firstOf(kCyan) < under.firstOf(kRed));
+    rig.registry.emplace<UIOrderComponent>(panel).z = 1;
+    Drawn over = draw(rig.registry);
+    CHECK(over.firstOf(kRed) < over.firstOf(kCyan));
+    rig.registry.destroy(panel);
+
+    s.visible = false;   // CONTROLS: hidden widgets and a hidden HUD draw nothing
+    CHECK(!draw(rig.registry).boundsOf(kRed));
+    s.visible = true;
+    rig.registry.ctx().insert_or_assign(UICanvas::UIHudSettings{false});
+    CHECK(!draw(rig.registry).boundsOf(kRed));
+}
+
+void testAHudButtonUnderAClaimedFingerDoesNotPress() {
+    HeadlessImGui imgui;
+    quietInput();
+    const auto clicks = [](bool claimed) {
+        entt::registry registry;
+        const entt::entity e = registry.create();
+        auto& button = registry.emplace<UIButtonComponent>(e);
+        button.anchor = UIAnchor::Center;
+        button.size = {400.0f, 400.0f};
+        const auto pointer = [](bool down, bool wasDown) {
+            UICanvas::UIPointer p;
+            p.position = {800.0f, 450.0f};
+            p.down = down;
+            p.wasDown = wasDown;
+            p.active = true;
+            return p;
+        };
+        RawInputState state = phone({RawContact{1, {800.0f, 450.0f}}});
+        Input::Update(RawInputState{});
+        Input::Update(state);
+        if (claimed) Input::SetVirtualInput(claiming({1}));
+        draw(registry, pointer(true, false));
+        Input::Update(RawInputState{});
+        draw(registry, pointer(false, true));
+        const bool clicked = registry.get<UIButtonComponent>(e).clicked || registry.get<UIButtonComponent>(e).clickPending;
+        Input::Update(RawInputState{});
+        return clicked;
+    };
+    CHECK(clicks(false));   // CONTROL
+    CHECK(!clicks(true));
+}
+
+void testTheOwnershipPassLeavesAClaimedFingerToTheGame() {
+    HeadlessImGui imgui;
+    quietInput();
+    const auto overGame = [](bool claimed) {
+        entt::registry registry;
+        registry.ctx().insert_or_assign(ViewportInfo{kDrawView, true});
+        const entt::entity e = registry.create();
+        auto& panel = registry.emplace<UIPanelComponent>(e);
+        panel.anchor = UIAnchor::Center;
+        panel.size = {400.0f, 400.0f};
+        panel.blocksGame = true;
+        Input::Update(RawInputState{});
+        Input::Update(phone({RawContact{1, {800.0f, 450.0f}}}));
+        if (claimed) Input::SetVirtualInput(claiming({1}));
+        UISystem::ResolvePointerOwner(registry, nullptr, {800.0f, 450.0f}, true, true);
+        const bool over = registry.ctx().get<ViewportInfo>().pointerOverGame;
+        Input::Update(RawInputState{});
+        return over;
+    };
+    CHECK(!overGame(false));   // CONTROL: the panel takes an ordinary finger
+    CHECK(overGame(true));
+}
+
+// ---- The editor's sections ------------------------------------------------------------------------------------------------------------------------
+
+struct InspectorFrames {
+    InspectorFrames(entt::registry& r, entt::entity e) : registry(r), entity(e) {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(800.0f, 4000.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+        for (int i = 0; i < 3; ++i) frame();
+    }
+    ~InspectorFrames() { ImGui::DestroyContext(); }
+    void frame() {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(700.0f, 3900.0f));
+        panel.OnImGuiRender(registry, entity);
+        hovered = ImGui::GetCurrentContext()->HoveredId;
+        ImGui::Render();
+    }
+    // Is there a widget with this label? The pointer is swept down the panel looking for it.
+    bool has(const char* label) {
+        const ImGuiWindow* window = ImGui::FindWindowByName("Inspector");
+        const int entityKey = static_cast<int>(entt::to_integral(entity));
+        const ImGuiID id = ImHashStr(label, 0, ImHashData(&entityKey, sizeof(entityKey), window ? window->ID : 0));
+        for (float y = 5.0f; y < 3800.0f; y += 3.0f) {
+            ImGui::GetIO().AddMousePosEvent(30.0f, y);
+            frame();
+            if (hovered == id) return true;
+        }
+        return false;
+    }
+    entt::registry& registry;
+    entt::entity entity;
+    InspectorPanel panel;
+    ImGuiID hovered{0};
+};
+
+void testTheInspectorShowsTheWidgets() {
+    for (const bool has : {true, false}) {
+        entt::registry registry;
+        const entt::entity e = registry.create();
+        registry.emplace<TagComponent>(e).tag = "controls";
+        if (has) {
+            registry.emplace<UIVirtualStickComponent>(e);
+            registry.emplace<UITouchButtonComponent>(e);
+        }
+        InspectorFrames inspector(registry, e);
+        CHECK(inspector.has("Axis X##stick") == has);
+        CHECK(inspector.has("Dead Zone##stick") == has);
+        CHECK(inspector.has("Action##touchbutton") == has);
+        CHECK(inspector.has("Haptic##touchbutton") == has);
+    }
+}
+
 void runTests() {
     testSwipes();
     testPinchAndTurn();
@@ -1122,6 +1373,10 @@ void runTests() {
     testABlockingElementAboveWins();
     testAHiddenSceneDoesNotTouchAGamesInput();
     testTheWidgetsAreSavedWithTheScene();
+    testWidgetsAreDrawnWhereAFingerFindsThem();
+    testAHudButtonUnderAClaimedFingerDoesNotPress();
+    testTheOwnershipPassLeavesAClaimedFingerToTheGame();
+    testTheInspectorShowsTheWidgets();
 }
 
 }   // namespace

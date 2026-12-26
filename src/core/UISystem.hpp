@@ -79,6 +79,10 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 UICanvas::StackedLayout LayoutStacks(entt::registry& registry, const UIRect& gameRect,
                                      ImFont* font, float scale);
 
+// Is a HUD element that takes the game's tap drawn above (layer, z) at this point of the view ViewportInfo publishes (UIInput::BlockingElementAbove, the stacks laid
+// out)? What the app asks for the on-screen controls (HU14).
+bool BlockingAbove(entt::registry& registry, ImFont* font, const glm::vec2& point, int32_t layer, int32_t z);
+
 // THE PRE-TICK OWNERSHIP PASS (S14, UIInput.hpp "Who owns the pointer"): once per frame, after the devices are polled and BEFORE the ticks run, decides whether the
 // UI owns the pointer and folds the answer into the ViewportInfo the ticks are about to read. UIInput itself needs a layout it cannot make (no ImGui there), so this is
 // the half that does: it lays the stacks out afresh, against the rectangle the ViewportInfo in the context names (the one the previous frame's BuildUI published, which

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### On-screen controls drawn and run by the engine (HU14)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only for a scene with a stick or touch button, or a game that claims contacts) and Compile (additive).
+Changed:    `UISystem::Render` draws the two widgets in the HUD's (layer, z) order, under loose text, with ImGui circles and text; its pointer is inactive while `Input::PointerClaimed()`, and so is the pointer of `UISystem::ResolvePointerOwner`. `UISystem::BlockingAbove` is new. The app runs `TouchControls::UpdateFromInput` each frame after the device poll (not while editing), with the window's safe area. The editor has inspector sections, "Add Component" and "Create" entries for both.
+Affects:    A scene with these components; a game that claims the primary contact through `SetVirtualInput` (its HUD then ignores that finger).
+To do:      Nothing.
+Fallout:    "UI element visits" in [Counts] counts each widget, when there are any.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_touch` (drawn where hit, order, claimed finger, inspector). The app line is checked by reading; a device is in the local testing queue (BK.HU14). No game suite run.
+
 ### On-screen stick and touch button (HU14)    the commit that carries this entry, 26 December 2026
 Level:      Data (two new components) and Compile (additive). A scene without them runs as before.
 Changed:    `UIVirtualStickComponent` and `UITouchButtonComponent` (`core/TouchControls.hpp`), saved as `UIVirtualStick` and `UITouchButton`, write named axes and actions through `Input::SetVirtualInput(.., VirtualSource::Widgets)`, which a game's own call (`VirtualSource::Game`, the default) does not overwrite. `TouchControls::Update`/`UpdateFromInput` run them; `UIInput::BlockingElementAbove` says whether a HUD element takes the finger first. A Runtime save carries them like any HUD component.

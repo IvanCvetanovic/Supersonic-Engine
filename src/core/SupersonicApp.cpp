@@ -59,6 +59,7 @@
 #include "core/SimulationClock.hpp"
 #include "core/SurfaceClock.hpp"
 #include "core/TimeControl.hpp"
+#include "core/TouchControls.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/StateHash.hpp"
 #include "core/Application.hpp"
@@ -2061,6 +2062,16 @@ void SupersonicApp::Run() {
         // Polling per-consumer would give two systems different answers within
         // the same frame, and edge detection would fire more than once.
         InputPolling::Poll(*m_window);
+
+        // THE ON-SCREEN CONTROLS (HU14): this frame's fingers, against the view BuildUI of the frame before published and inside the window's safe area, write their named
+        // actions and axes before anything reads input (the ticks, the camera, the HUD). Not while editing: a scene's stick is a thing being placed, not held.
+        {
+            const SafeAreaInsets safe = SafeArea::Get();
+            TouchControls::UpdateFromInput(m_registry, {safe.left, safe.top, safe.right, safe.bottom}, !m_playMode.IsEditing(),
+                                           [this](const glm::vec2& point, int32_t layer, int32_t z) {
+                                               return UISystem::BlockingAbove(m_registry, ImGui::GetFont(), point, layer, z);
+                                           });
+        }
 
         // What a tick asked of the motors last frame, sent now that this frame's pads are known (S12).
         PumpRumble();
