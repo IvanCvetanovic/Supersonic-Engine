@@ -4417,6 +4417,27 @@ void testAPictureReachesTheOverlayAndTheHud(DeviceFixture& f) {
     CHECK(resolve("rt:t").texture == 0);
 }
 
+// Which way up: a red square above the middle of what the target's camera sees is above the middle of the screen that shows it, and of an overlay quad over the whole view.
+void testAPictureIsUpright(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize);
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    addQuad(registry, glm::vec2(100.0f, 1.0f), glm::vec2(1.0f), flatColor(kRed));   // the target's camera sees y from -2 to 2
+    addQuad(registry, glm::vec2(0.0f), glm::vec2(2.0f), wearing("rt:t"));   // pixels 16 to 48
+    addTargetCamera(registry, kWatcher, "t");
+    h.Render(sceneCamera());
+    checkHdr(h.SceneHdr(), 32, 24, kRed, "on a surface: the square is in the upper half");
+    checkHdr(h.SceneHdr(), 32, 40, kNone, "on a surface: and not in the lower one");
+
+    ScreenOverlay::Quad quad;
+    quad.texture = "rt:t";
+    h.Overlay().Add(quad);   // the whole view
+    h.Render(sceneCamera());
+    const Image8 shown = h.Composited();
+    CHECK_MSG(shown.At(32, 16, 0) > 100, "on the overlay: the square is in the upper half: " + describePixel(shown, 32, 16));
+    CHECK_MSG(shown.At(32, 48, 0) < 10, "on the overlay: and not in the lower one: " + describePixel(shown, 32, 48));
+}
+
 void testAScopeFollowsTheMainView(DeviceFixture& f) {
     FrameHarness h(f, kSize, kSize);
     entt::registry& registry = h.Registry();
@@ -4563,6 +4584,7 @@ int main() {
         guarded("render texture interval", [&] { testTheIntervalKeepsTheOldPicture(f); });
         guarded("render texture feedback and resize", [&] { testATargetSeesNoTargetAndSurvivesAResize(f); });
         guarded("render texture scope", [&] { testAScopeFollowsTheMainView(f); });
+        guarded("render texture upright", [&] { testAPictureIsUpright(f); });
         guarded("render texture overlay and HUD", [&] { testAPictureReachesTheOverlayAndTheHud(f); });
     });
 
