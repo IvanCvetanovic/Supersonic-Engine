@@ -753,4 +753,4 @@ static void runTests() {
     testAWindowCarriesTheCursorsAGameAsksFor();
 }
 
-TEST_MAIN("test_mousecursors", 0)
+TEST_MAIN("test_mousecursors", 400)

@@ -94,7 +94,7 @@ cards landing on the joined engine, newest group first.
 
 ### The app shows the game's cursor (HS21)    the commit that carries this entry, 26 December 2026
 Level:      Additive for a game that uses no cursor: nothing is asked of the window system and no log line changes.
-Changed:    `SupersonicApp` shows `WindowControl`'s cursor over the game view (the editor's Game panel, the whole window of a packaged game), while the window has the focus and the pointer is neither held by the editor, Hidden nor Locked: as a hardware cursor on the desktop, else drawn over the picture (Android, iOS, a platform refusal, `SetSoftwareCursor`). New `platform/PointerCursor.hpp`; `InputPolling::ApplyCursorMode` and `ApplyCursorShapeOwnership` take a defaulted flag each.
+Changed:    `SupersonicApp` shows `WindowControl`'s cursor over the game view (the editor's Game panel, the whole window of a packaged game), while the window has the focus and the pointer is neither held by the editor, Hidden nor Locked: as a hardware cursor on the desktop, else drawn over the picture (Android, iOS, a platform refusal, `SetSoftwareCursor`). New `src/platform/PointerCursor.hpp`; `InputPolling::ApplyCursorMode` and `ApplyCursorShapeOwnership` take a defaulted flag each.
 Affects:    A game that calls `UseCursor` or `SetCursorImage`, and code that wraps those two functions (a new defaulted parameter).
 To do:      `DefineCursor` once, `UseCursor` per command; `DefineCommandCursors(window.Cursors())` for placeholder art.
 Fallout:    A drawn cursor is in `--screenshot-ui` pictures; a hardware one is in none.

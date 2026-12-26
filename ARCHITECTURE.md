@@ -5923,6 +5923,20 @@ A picture of the map built on the CPU from simulation data, not a second render 
 | On the screen | The game uploads with `UIImageStore` (`Create` once, `Update` after; since HK13 it does not wait on the queue) and puts the handle in a `UIImageComponent`. `ImageRect` is where `UISystem` draws it (not one in a stack or under a clipping panel), `PickPoint` turns a pointer there into a world point with the terrain's height, for `StrategyCamera::Focus` or an order the game quantises |
 | Not built | A render-to-texture minimap, turning with the camera, pings and waypoints, icons other than discs, an engine refresh clock, a component or script ABI block, orders (HS10's) |
 
+### 8v. A custom mouse cursor (HS21)
+
+Command cursors (move, attack, build, blocked) or any picture as the pointer, over the game view. Presentation only: nothing is a component, saved, hashed or read by the simulation, and a game that asks for none is asked nothing.
+
+| | |
+|---|---|
+| What a game calls | `WindowControl::DefineCursor(name, image)`, `UseCursor(name)` ("" is the system's arrow), `SetCursorImage(rgba, width, height, hotX, hotY)`, `SetSoftwareCursor`, `Cursors()` and `CursorPathInForce()`: plain members, no new virtual. The table is `core/MouseCursors.hpp` (at most 64 names and one unnamed image, sides 1..128, hotspot inside; an identical redefinition is no change). `DefineCommandCursors` adds placeholder art for the four commands where a game has none |
+| Size | The screen's content scale, at least 1, rounded to quarters, capped so no side passes 256. A hardware cursor is made at content scale over framebuffer scale (macOS sizes cursors in points), a drawn one at the content scale and placed in screen units; whole factors are exact, others premultiplied bilinear |
+| Which path | `core/CursorDriver.hpp` (`PlanCursor`, pure): off with no cursor, the host holding the pointer (the editor between plays), no focus, a pointer elsewhere, or a mode that shows none (Hidden, Locked); else the hardware cursor, and drawn where there is none, where the platform refused it, or where the game asked. A drawn one hides the system's (a Confined one cannot be hidden: a blank image) |
+| The platform | `src/platform/PointerCursor.hpp`: GLFW's cursor-from-image on the desktop. Android and iOS have none and draw at the last touch. A drawn cursor is ImGui's foreground draw list, over everything, and is in `--screenshot-ui`; a hardware one is in no picture |
+| ImGui | While the game's cursor is in place, `ApplyCursorShapeOwnership` sets `ImGuiConfigFlags_NoMouseCursorChange`, or the backend would write its arrow or caret over it (S9's flag, 6b) |
+| Held by | `test_mousecursors` (table, scaling, plan, driver against a fake platform, `WindowControl`'s members); `tools/verify-cursor-host.sh`, which reads what the X server shows and what the picture holds under Xvfb |
+| Not built | Animated cursors, cursor sets per resolution, the script ABI, an inspector or scene field, per-monitor art, the window icon, a second window |
+
 ### 9. Game runtime and packaging
 
 #### The manifest
