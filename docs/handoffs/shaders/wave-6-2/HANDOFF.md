@@ -58,33 +58,38 @@ lock at 18 rows), `ctest` failed three entries beyond the two line-ending ones o
 
 ## What the cloud checked, and with what
 
-Linux, lavapipe under Xvfb, on a fresh single-branch clone (`git clone --no-local`) of the cloud tip `d179be5` plus the
-commits that carry these patches, checked out with `core.autocrlf=true` from the clone on (as the PC's checkout is), with
-the nine W6-1 patches and then these six applied. **Scratch blobs** are made by `tools/glslc_shim.py` over libshaderc
-2023.8: not the pinned compiler, so every result with them is **provisional**.
+Linux, lavapipe under Xvfb, with **scratch blobs** made by `tools/glslc_shim.py` over libshaderc 2023.8: not the pinned
+compiler, so every result with them is **provisional**.
+
+The patches were first made on the cloud tip `d179be5`, then cut again on the tip that holds the review fixes (`33d490e`),
+where the new ground-bias test had moved the lines patch 0002 adds beside. No shader source changed between the two cuts.
+
+On the second cut:
+
+- The nine W6-1 patches and then these six, and the seven-patch line without HK8 and then these six, both apply with `git am -3`
+  on a fresh `core.autocrlf=true` clone with no conflict, give the four hashes of step 1 and the three lists of step 2.
+- Build, `SUPERSONIC_WERROR=ON`, Release, GCC 13.3: every target, no warning, both with and without HK8.
+- `ctest`: 155 entries, 0 failed, 4 Skipped by their own lines (`test_json`, `test_inputmap`, `test_savegame`,
+  `test_hotreload`), both with and without HK8. The run without HK8 was on the CRLF clone.
+- The device suites with the validation layers proven on, under synchronization validation: no message. `test_device` 515
+  checks and `test_gpupass` 1539 (also on a Vulkan 1.0 instance; 505 and 1109 on the compact scene set); without HK8, 515
+  and 1427.
+- `tools/fixtures.py check` of all 20 pictures, validation active: all match the lavapipe baseline, with and without HK8. The
+  entries `surface_lava` and `finishing` were recorded with scratch blobs: **they are provisional** and no evidence about the
+  pinned compiler until the check under Afterwards passes.
+
+On the first cut, not repeated on the second:
 
 - Steps 0 to 10 below (without the fetch, the pull and `spirv-val`; step 7 with Ninja, not the Visual Studio generator) were
-  rehearsed there, with a stand-in that answers as the pin (the scratch compiler under its name), after the F3 sitting and
-  W6-1 were rehearsed the same way: each count and line below appeared. The 18 older blobs, built before these patches,
-  recompiled to the same bytes after them (`23 of 23 identical`).
-- Build, `SUPERSONIC_WERROR=ON`, Release: every target, no warning, with GCC 13.3. With Clang 18.1.3 on the same patched
-  sources, the suites of the device, the GPU passes, the screen overlay, the serializer, undo and the fixture scenes built
-  with no warning and passed; every target was last built with Clang before the last review's fixes.
-- `ctest`: 154 entries, 2 failed, both the line-ending failures step 7 names; 3 Skipped by their own lines (`test_json`,
-  `test_savegame`, `test_hotreload`).
-- The device suites with the validation layers proven on (`test_device` 509 checks, `test_gpupass` 1489): no message plain,
-  under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set (there 499 and 1087 checks). A
-  planted synchronization hazard was reported, so the layer was looking. `tools/check.sh validation` itself was not run.
-- `tools/fixtures.py check` of all 20 pictures, validation active: all match the lavapipe baseline. The entries `surface_lava`
-  and `finishing` were recorded with scratch blobs: **they are provisional** and no evidence about the pinned compiler until
-  the check under Afterwards passes.
-- The same 20 pictures drawn by the build before the patches and after: 19 identical, `finishing` different.
-- `tools/check.sh docs`: passed on the patched tree.
-- **Without HK8** (wave 6-1's seven-patch line), rehearsed in the same clone, taken back to the F3 sitting: these six patches
-  apply too, with the same four hashes and three lists, and steps 2 to 6 and 8 to 10 give the same counts; built with GCC
-  without a warning, `ctest` 154 entries with the same 2 failed and 3 Skipped; the device suites under synchronization
-  validation with no message (`test_device` 509 checks, `test_gpupass` 1377); all 20 pictures match. So this handoff holds
-  whether HK8 was taken or dropped.
+  rehearsed with a stand-in that answers as the pin (the scratch compiler under its name), after the F3 sitting and W6-1 were
+  rehearsed the same way: each step gave its line, and the 18 older blobs recompiled to the same bytes after the patches
+  (`23 of 23 identical`).
+- With Clang 18.1.3, the suites of the device, the GPU passes, the screen overlay, the serializer, undo and the fixture
+  scenes built with no warning and passed; every target was last built with Clang before the last review's fixes.
+- The 20 pictures drawn by the build before the patches and after: 19 identical, `finishing` different. A planted
+  synchronization hazard was reported, so the layer was looking.
+
+`tools/check.sh validation` itself was not run on the patched tree.
 
 ## What the cloud could not do
 
