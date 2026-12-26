@@ -905,3 +905,7 @@ add_engine_test(test_dataasset)
 # The ledger of resident resources, the census of who names them and the trim (HU13, core/ResourceLedger.hpp, core/ResourceCensus.hpp, core/ResourceControl.hpp). No device: the registries that
 # hold GPU memory are test_device's.
 add_engine_test(test_resourceledger)
+
+# Touch (HU14, core/PointerGestures.hpp, core/TouchControls.hpp): swipes, pinches and turns, the tick-scoped recogniser and its replay, the virtual input source and claimed
+# contacts, and the on-screen stick and button. No device.
+add_engine_test(test_touch)

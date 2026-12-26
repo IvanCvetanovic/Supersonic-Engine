@@ -28,7 +28,16 @@ struct GestureSettings {
     // A second tap whose press lands within this long of the first tap's release, and this near the first press, is a double tap.
     float doubleTapSeconds{0.3f};
     float doubleTapPixels{24.0f};
+
+    // Swipes, pinches and turns (card HU14). 0 is off, and then every event is what it was without them.
+    float swipePixels{0.0f};     // a drag that ends at least this far from where it was pressed is a swipe...
+    float swipeSeconds{0.0f};    // ...when the press lasted no longer than this (0: any length of time)
+    float pinchPixels{0.0f};     // `pinching` latches once the distance between the two fingers has changed by this
+    float rotateRadians{0.0f};   // `rotating` latches once the two fingers have turned by this
 };
+
+// Which way a swipe went, in screen space (y grows downwards, so Up is towards the top). A tie of the two axes is horizontal.
+enum class SwipeDirection : uint8_t { None, Left, Right, Up, Down };
 
 struct GestureEvent {
     enum class Type : uint8_t {
@@ -49,6 +58,13 @@ struct GestureEvent {
     int taps{0};                // Tap only
     bool held{false};           // Drag*: the drag started from a hold
     bool cancelled{false};      // ended without a release: Cancel, a second finger, or a contact that vanished
+
+    // HU14.
+    SwipeDirection swipe{SwipeDirection::None};   // DragEnd only: not after a hold and not when cancelled
+    float scale{1.0f};          // TwoFinger*: the distance between the fingers over what it was at the begin (1 when that was nothing)
+    float rotation{0.0f};       // TwoFinger*: radians turned since the begin, summed, positive clockwise on screen
+    bool pinching{false};       // TwoFinger*: past pinchPixels at some point of this gesture (it does not clear until it ends)
+    bool rotating{false};       // TwoFinger*: past rotateRadians, the same
 };
 
 class PointerGestures {
@@ -77,6 +93,9 @@ private:
         glm::vec2 last{0.0f};
     };
 
+    // Puts what the two fingers have done on an event.
+    void stampTwo(GestureEvent& event) const;
+
     State m_state{State::Idle};
     Finger m_first;
     Finger m_second;
@@ -84,6 +103,14 @@ private:
     glm::vec2 m_twoLast{0.0f};
     float m_pressSeconds{0.0f};
     bool m_held{false};
+
+    // The two fingers (HU14): the distance they began at, the line from the first to the second as it was last, and what has turned.
+    float m_startSpan{0.0f};
+    glm::vec2 m_lastAxis{0.0f};
+    float m_scale{1.0f};
+    float m_rotation{0.0f};
+    bool m_pinching{false};
+    bool m_rotating{false};
 
     // For the double tap: the clock is seconds of updates, so it runs while nothing is down.
     double m_clock{0.0};

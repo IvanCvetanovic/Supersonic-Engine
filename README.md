@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-139%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-140%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -666,7 +666,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-139 suites, each a plain executable with no test framework behind it —
+140 suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -872,6 +872,7 @@ verified by a screenshot of geometry it never touched.
 | `test_mousecursors` | Custom mouse cursors (HS21, `core/MouseCursors.hpp`, `core/CursorDriver.hpp`): what is refused as a cursor and that a refusal changes nothing, the named table and its serial numbers, the scaling for a screen's content scale (whole factors pixel for pixel, others premultiplied), the four command cursors, the plan (hardware, software, or the system's arrow), the driver against a fake platform (each cursor made once, a failure falling back to drawing, nothing left alive) and `WindowControl`'s members. No window and no device |
 | `test_dataasset` | Data assets (HU16, `core/DataAsset.hpp`): a type registered from one field list and its defaults, every kind of field written to a `.dataasset` file and read back to the bit, what makes a file unreadable and what only warns, and the content hash a recording keeps (formatting and field order do not move it, a value or a default does); the registry (cached, hot reloaded in place, frozen for a recorded run); a recording that names the data its run read and a replay held to it, through `RunHeadless`; and the editor's working copy and window |
 | `test_resourceledger` | Resident resources (HU13, `core/ResourceLedger.hpp`): the planner that lets the least recently used go until a budget is met and never what something names or what cannot be read again, a mesh and the textures it holds, two budget pools; the census of who names each asset (ids and paths, every holder kind, the effects world); the audio engine headless (an evicted clip read again, its length kept, a voice unmoved); the control a game asks through, `--report-resources` and its lines |
+| `test_touch` | Touch (HU14): swipes in the four directions and what is not one; a pinch and a turn against computed scale and angle, latched until the gesture ends |
 
 Every suite is a regression test for a bug that actually happened. The header
 comment on each one says which.

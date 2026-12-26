@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "core/DetMath.hpp"
 #include "core/ViewportInfo.hpp"
 
 namespace Supersonic {
@@ -31,6 +32,13 @@ GestureEvent event(GestureEvent::Type type, const glm::vec2& position, const glm
 
 } // namespace
 
+void PointerGestures::stampTwo(GestureEvent& event) const {
+    event.scale = m_scale;
+    event.rotation = m_rotation;
+    event.pinching = m_pinching;
+    event.rotating = m_rotating;
+}
+
 void PointerGestures::Cancel(std::vector<GestureEvent>& out) {
     using Type = GestureEvent::Type;
     const auto give = [&](Type type, const glm::vec2& position, const glm::vec2& start) {
@@ -49,6 +57,7 @@ void PointerGestures::Cancel(std::vector<GestureEvent>& out) {
     case State::TwoFinger:
         m_held = false;
         give(Type::TwoFingerEnd, m_twoLast, m_twoStart);
+        stampTwo(out.back());
         break;
     default:
         break;
@@ -74,13 +83,41 @@ void PointerGestures::Update(std::span<const Contact> contacts, float dt, std::v
         m_state = State::TwoFinger;
         m_held = false;
         m_hasLastTap = false;
+        m_lastAxis = second.position - m_first.last;
+        m_startSpan = glm::length(m_lastAxis);
+        m_scale = 1.0f;
+        m_rotation = 0.0f;
+        m_pinching = m_rotating = false;
         out.push_back(event(Type::TwoFingerBegin, m_twoStart, m_twoStart));
+        stampTwo(out.back());
+    };
+    // Which way the drag that ends at `position` was flicked: far enough, soon enough, and not after a hold.
+    const auto swipeOf = [&](const glm::vec2& position) {
+        const glm::vec2 moved = position - m_first.start;
+        if (!(settings.swipePixels > 0.0f) || m_held || !(glm::length(moved) >= settings.swipePixels)) return SwipeDirection::None;
+        if (settings.swipeSeconds > 0.0f && m_clock - m_pressedAt > static_cast<double>(settings.swipeSeconds)) return SwipeDirection::None;
+        if (std::abs(moved.x) >= std::abs(moved.y)) return moved.x < 0.0f ? SwipeDirection::Left : SwipeDirection::Right;
+        return moved.y < 0.0f ? SwipeDirection::Up : SwipeDirection::Down;
     };
     const auto drag = [&](Type type, const glm::vec2& position, const glm::vec2& delta) {
         GestureEvent moved = event(type, position, m_first.start);
         moved.delta = delta;
         moved.held = m_held;
+        if (type == Type::DragEnd) moved.swipe = swipeOf(position);
         out.push_back(moved);
+    };
+    // The line between the two fingers: how long it is against how long it began, and how far it has turned, one step at a time.
+    const auto measureTwo = [&](const glm::vec2& axis) {
+        const float span = glm::length(axis);
+        m_scale = m_startSpan > 0.0f ? span / m_startSpan : 1.0f;
+        if (span > 0.0f) {
+            if (glm::length(m_lastAxis) > 0.0f) {
+                m_rotation += DetMath::atan2(m_lastAxis.x * axis.y - m_lastAxis.y * axis.x, m_lastAxis.x * axis.x + m_lastAxis.y * axis.y);
+            }
+            m_lastAxis = axis;
+        }
+        if (settings.pinchPixels > 0.0f && std::abs(span - m_startSpan) >= settings.pinchPixels) m_pinching = true;
+        if (settings.rotateRadians > 0.0f && std::abs(m_rotation) >= settings.rotateRadians) m_rotating = true;
     };
 
     // What is being waited for, or has just been lifted.
@@ -98,6 +135,8 @@ void PointerGestures::Update(std::span<const Contact> contacts, float dt, std::v
             GestureEvent moved = event(Type::TwoFingerMove, middle, m_twoStart);
             moved.delta = middle - m_twoLast;
             m_twoLast = middle;
+            measureTwo(m_second.last - m_first.last);
+            stampTwo(moved);
             out.push_back(moved);
         } else {
             const bool aEnded = a != nullptr && a->phase == ContactPhase::Ended;
@@ -106,6 +145,7 @@ void PointerGestures::Update(std::span<const Contact> contacts, float dt, std::v
             if (bEnded) m_second.last = b->position;
             GestureEvent end = event(Type::TwoFingerEnd, (m_first.last + m_second.last) * 0.5f, m_twoStart);
             end.cancelled = !aEnded && !bEnded;
+            stampTwo(end);
             out.push_back(end);
             // Whichever is left says nothing until it lifts.
             if (bDown) m_first = m_second;

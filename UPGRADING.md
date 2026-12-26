@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Swipes, pinches and turns in the gesture recogniser (HU14)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Every new threshold is 0 (off), and every event is then what it was.
+Changed:    `GestureSettings` has `swipePixels`, `swipeSeconds`, `pinchPixels`, `rotateRadians`; a `DragEnd` carries a `swipe` direction and the two-finger events carry `scale`, `rotation`, `pinching`, `rotating` (`core/PointerGestures.hpp`).
+Affects:    A game that uses `PointerGestures` (HS11) and turns a threshold on. A game that keeps its own touch code is not touched.
+To do:      Nothing.
+Fallout:    none. Aggregate-initialising `GestureSettings` or `GestureEvent` by position would need the new members; nothing in the engine does.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_touch`, `test_selection`. No game suite run.
+
 ### A game can ask for a trim or a report, and --report-resources (HU13)    the commit that carries this entry, 26 December 2026
 Level:      Compile (additive). Nothing changes unless a game or a command line asks.
 Changed:    The app publishes `ResourceControl*` in the registry context (like `WindowControl*`; a headless run publishes none): `Trim(budget)`, `SetSceneLoadBudget`, `RequestReport`, `LastReport`, `LastTrim` (`core/ResourceControl.hpp`), run after the frame's resources are resolved and before it is recorded. New flag `--report-resources` (a `[Resources]` block at each change of the loaded world, after each trim and at the end of a `--frames` run; refused with `--headless`). The editor's statistics panel has a RESOURCES section, shut until opened, with an "Unload unused" button.
