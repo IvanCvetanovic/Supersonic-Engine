@@ -1524,12 +1524,13 @@ static void testAPressThatCameAndWentBetweenTwoSnapshotsIsOneFrameDownUnderALimi
     frame(RawInputState{});
 
     PressLatch latch;
+    latch.SetKeeping(true);
     latch.PressKey(Key::Space);
     latch.PressMouseButton(MouseButton::Left);
 
     // Both were up again by the poll, which saw nothing but a key still held.
     RawInputState polled = withKey(Key::W);
-    latch.Drain(polled, true);
+    latch.Drain(polled);
     CHECK(polled.keys[Key::W] && polled.keys[Key::Space] && polled.mouseButtons[MouseButton::Left]);
     // The click is a contact too, made from the button after the record is added.
     Input::SynthesiseMouseContact(polled);
@@ -1547,7 +1548,7 @@ static void testAPressThatCameAndWentBetweenTwoSnapshotsIsOneFrameDownUnderALimi
 
     // The next snapshot is the devices alone, the record having been emptied: released, once, the frame after.
     RawInputState next = withKey(Key::W);
-    latch.Drain(next, true);
+    latch.Drain(next);
     CHECK_MSG(!next.keys[Key::Space] && !next.mouseButtons[MouseButton::Left], "once only");
     frame(next);
     CHECK(Input::WasReleased("Jump") && !Input::IsDown("Jump"));
@@ -1562,11 +1563,13 @@ static void testWithNoLimitThePressRecordAddsNothingAndIsStillEmptied() {
     latch.PressKey(Key::Space);
     latch.PressMouseButton(MouseButton::Left);
     RawInputState unlimited = withKey(Key::W);
-    latch.Drain(unlimited, false);
+    latch.Drain(unlimited);
     CHECK(unlimited.keys[Key::W]);
     CHECK(!unlimited.keys[Key::Space] && !unlimited.mouseButtons[MouseButton::Left]);
+    CHECK_MSG(!latch.keys[Key::Space] && !latch.mouseButtons[MouseButton::Left], "emptied");
+    latch.SetKeeping(true);
     RawInputState later{};
-    latch.Drain(later, true);
+    latch.Drain(later);
     CHECK(!later.keys[Key::Space] && !later.mouseButtons[MouseButton::Left]);
 }
 
@@ -1574,12 +1577,13 @@ static void testThePressRecordTakesNothingAwayAndIgnoresCodesOutOfRange() {
     // A key held stays held whatever the record says, and GLFW reports a key it has no name for as -1: nothing outside the
     // ranges is written anywhere, and the ends of both ranges are in them.
     PressLatch odd;
+    odd.SetKeeping(true);
     odd.PressKey(-1);
     odd.PressKey(Key::Last + 1);
     odd.PressMouseButton(-1);
     odd.PressMouseButton(MouseButton::Count);
     RawInputState held = withKey(Key::A);
-    odd.Drain(held, true);
+    odd.Drain(held);
     bool anyKey = false;
     for (int key = 0; key <= Key::Last; ++key) anyKey = anyKey || (held.keys[key] && key != Key::A);
     bool anyButton = false;
@@ -1590,7 +1594,7 @@ static void testThePressRecordTakesNothingAwayAndIgnoresCodesOutOfRange() {
     odd.PressKey(Key::Last);
     odd.PressMouseButton(MouseButton::Count - 1);
     RawInputState ends{};
-    odd.Drain(ends, true);
+    odd.Drain(ends);
     CHECK(ends.keys[0] && ends.keys[Key::Last] && ends.mouseButtons[MouseButton::Count - 1]);
 }
 
@@ -1603,16 +1607,17 @@ static void testAReTapOfAKeyTheLastSnapshotReportedDownDoesNotHoldItDown() {
     frame(RawInputState{});
 
     PressLatch latch;
+    latch.SetKeeping(true);
     RawInputState held = withKey(Key::Space);
     held.mouseButtons[MouseButton::Left] = true;
-    latch.Drain(held, true);
+    latch.Drain(held);
     frame(held);
     CHECK(Input::IsDown("Jump") && Input::IsDown("Fire"));
 
     latch.PressKey(Key::Space);
     latch.PressMouseButton(MouseButton::Left);
     RawInputState up{};
-    latch.Drain(up, true);
+    latch.Drain(up);
     CHECK(!up.keys[Key::Space] && !up.mouseButtons[MouseButton::Left]);
     frame(up);
     CHECK(Input::WasReleased("Jump") && !Input::IsDown("Jump"));
@@ -1621,16 +1626,54 @@ static void testAReTapOfAKeyTheLastSnapshotReportedDownDoesNotHoldItDown() {
     // Released, the next tap is a press again.
     latch.PressKey(Key::Space);
     RawInputState again{};
-    latch.Drain(again, true);
+    latch.Drain(again);
     frame(again);
     CHECK(Input::WasPressed("Jump"));
 
     // The same after a tap the record itself reported down: a second tap before the next poll does not hold it for a second frame.
     latch.PressKey(Key::Space);
     RawInputState twice{};
-    latch.Drain(twice, true);
+    latch.Drain(twice);
     CHECK(!twice.keys[Key::Space]);
     reset();
+}
+
+static void testAPressFromTheLastLimitedWaitIsKeptByThePollAfterTheLimitGoesOff() {
+    // The app applies SetFrameRateLimit(0) before it pumps the events, so what was pressed during the last limited frame's wait is delivered with
+    // the limit already off. The poll that reads those events still reports it, and the polls after it are unlimited ones.
+    PressLatch latch;
+    latch.SetKeeping(true);
+    RawInputState limited{};
+    latch.Drain(limited);
+    latch.SetKeeping(false);
+    latch.PressKey(Key::Space);
+    latch.PressMouseButton(MouseButton::Left);
+    RawInputState polled{};
+    latch.Drain(polled);
+    CHECK(polled.keys[Key::Space] && polled.mouseButtons[MouseButton::Left]);
+    latch.PressKey(Key::W);
+    RawInputState after{};
+    latch.Drain(after);
+    CHECK(!after.keys[Key::W] && !after.keys[Key::Space] && !after.mouseButtons[MouseButton::Left]);
+
+    // Off and on again before a poll: the record of the limited frame is not thrown away.
+    PressLatch back;
+    back.SetKeeping(true);
+    back.PressKey(Key::Space);
+    back.SetKeeping(false);
+    back.SetKeeping(true);
+    RawInputState both{};
+    back.Drain(both);
+    CHECK(both.keys[Key::Space]);
+
+    // A limit asked for again while none was in force still forgets what nothing was reading.
+    PressLatch idle;
+    idle.SetKeeping(false);
+    idle.PressKey(Key::Space);
+    idle.SetKeeping(true);
+    RawInputState none{};
+    idle.Drain(none);
+    CHECK(!none.keys[Key::Space]);
 }
 
 static void testATriggerBoundToAnAxisRestsAtZero() {
@@ -2477,6 +2520,7 @@ static void runTests() {
     testWithNoLimitThePressRecordAddsNothingAndIsStillEmptied();
     testThePressRecordTakesNothingAwayAndIgnoresCodesOutOfRange();
     testAReTapOfAKeyTheLastSnapshotReportedDownDoesNotHoldItDown();
+    testAPressFromTheLastLimitedWaitIsKeptByThePollAfterTheLimitGoesOff();
 
     testATriggerBoundToAnAxisRestsAtZero();
     testTwoKeyPairsDriveOneAxis();

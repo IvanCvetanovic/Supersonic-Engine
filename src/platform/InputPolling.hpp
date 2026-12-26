@@ -60,8 +60,9 @@ public:
 #if SUPERSONIC_WINDOW_GLFW
     // Whether Poll also reports a key or mouse button that went down since the last one and is up
     // again, as down for that one snapshot (core/Input.hpp's PressLatch). Off, the default, a
-    // snapshot is the levels GLFW holds when it is taken. SupersonicApp turns it on while a
-    // frame-rate limit is in force. Desktop only: the phones' backends always report such a press.
+    // snapshot is the levels GLFW holds when it is taken, except the first one after it is turned
+    // off. SupersonicApp turns it on while a frame-rate limit is in force. Desktop only: the phones'
+    // backends always report such a press.
     static void SetKeepShortPresses(bool keep);
 
     // From the key and button callbacks, drained or dropped by the next Poll.

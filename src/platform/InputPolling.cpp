@@ -24,7 +24,6 @@ bool g_gamepadScanned = false;
 
 // What went down since the last Poll, and whether Poll reports it (InputPolling.hpp).
 PressLatch g_presses;
-bool g_keepShortPresses = false;
 
 // What was last handed to GLFW. Compared rather than set every frame:
 // glfwSetInputMode is not free, and under GLFW_CURSOR_DISABLED re-setting the
@@ -182,9 +181,7 @@ void InputPolling::AccumulateCharacter(unsigned int codepoint) {
 }
 
 void InputPolling::SetKeepShortPresses(bool keep) {
-    // What was recorded while nothing was reading it belongs to a frame that has gone.
-    if (keep && !g_keepShortPresses) g_presses.Clear();
-    g_keepShortPresses = keep;
+    g_presses.SetKeeping(keep);
 }
 
 void InputPolling::AccumulateKeyPress(int key) {
@@ -253,7 +250,7 @@ void InputPolling::Poll(Window& window) {
 
     // Before the mouse contact is made from the button below, so that a click too short for the
     // poll is a contact too.
-    g_presses.Drain(state, g_keepShortPresses);
+    g_presses.Drain(state);
 
     double x = 0.0;
     double y = 0.0;
