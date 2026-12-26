@@ -231,13 +231,18 @@ void Update(entt::registry& registry, const TouchFrame& frame) {
     for (const Contact& contact : frame.contacts) {
         if (contact.phase != ContactPhase::Began || occupied(contact.id)) continue;
         if (!frame.pointerOverGame && down == 1) continue;
+        bool covered = false;   // a held widget is under the finger: without a free one to take it, the game still sees no tap through it
         for (auto it = placed.rbegin(); it != placed.rend(); ++it) {
             if (!inside(*it, contact.position)) continue;
-            auto* stick = it->stick ? registry.try_get<UIVirtualStickComponent>(it->entity) : nullptr;
-            auto* button = it->stick ? nullptr : registry.try_get<UITouchButtonComponent>(it->entity);
-            if ((stick != nullptr && stick->contact >= 0) || (button != nullptr && button->contact >= 0)) continue;
             // The HUD over the widget keeps the finger: nothing under it can be over the HUD either.
             if (frame.blocked && frame.blocked(contact.position, it->layer, it->z)) break;
+            auto* stick = it->stick ? registry.try_get<UIVirtualStickComponent>(it->entity) : nullptr;
+            auto* button = it->stick ? nullptr : registry.try_get<UITouchButtonComponent>(it->entity);
+            if ((stick != nullptr && stick->contact >= 0) || (button != nullptr && button->contact >= 0)) {
+                covered = true;
+                continue;
+            }
+            covered = false;
             if (stick != nullptr) {
                 stick->contact = contact.id;
                 stick->grab = contact.position - it->centre;
@@ -256,6 +261,7 @@ void Update(entt::registry& registry, const TouchFrame& frame) {
             }
             break;
         }
+        if (covered) held.claimedContacts.push_back(contact.id);
     }
 
     if (editing) {

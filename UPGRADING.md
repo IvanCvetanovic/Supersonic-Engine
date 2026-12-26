@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A second finger on a held stick or button is the widget's (HU14)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only a scene with on-screen controls).
+Changed:    A second finger that landed on a stick or button already held by another, with no free widget under it, was left to the game, which saw a tap through the button. It is now claimed and does nothing, as on a disabled button.
+Affects:    A game with `UIVirtualStickComponent` or `UITouchButtonComponent` widgets that read contacts or clicks under them.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_touch`. No game suite run.
+
 ### A switched action on a paused frame answers for the key (HU10)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (only a hold-to-toggle action, on a frame whose input is discarded: a pause, edit mode, a rewind).
 Changed:    Such a frame turned the switch back, so `Input::WasPressed`, `WasReleased` and `IsDown` all said nothing happened and a pause menu read no press. `WasPressed` and `WasReleased` now answer for the key (the press and release the switch ignored); `IsDown` is where the switch stands, as before.

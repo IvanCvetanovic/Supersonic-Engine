@@ -918,10 +918,42 @@ void testOneFingerOneWidget() {
     rig.frame({RawContact{1, kButtonAt}});
     rig.frame({RawContact{1, kButtonAt}, RawContact{2, kButtonAt}});
     CHECK_EQ(rig.registry.get<UITouchButtonComponent>(button).contact, 1);
-    CHECK(!Input::ContactClaimed(2) && Input::ContactCount() == 1);
+    CHECK_MSG(Input::ContactClaimed(2) && Input::ContactCount() == 0, "a second finger on a held widget is the widget's too: the game sees no tap through it");
     rig.frame({RawContact{2, kButtonAt}});   // the first lifts: the second did not land now, so it takes nothing
     CHECK_EQ(rig.registry.get<UITouchButtonComponent>(button).contact, -1);
-    CHECK(!Input::IsDown("Jump"));
+    CHECK(!Input::IsDown("Jump") && Input::ContactClaimed(2));
+}
+
+void testAHeldWidgetCoversWhatIsUnderIt() {
+    Rig rig;
+    const entt::entity stick = rig.stick();
+    rig.frame({RawContact{1, kStickAt}});
+    rig.frame({RawContact{1, kStickAt}, RawContact{2, kStickAt}});
+    CHECK_EQ(rig.registry.get<UIVirtualStickComponent>(stick).contact, 1);
+    CHECK(Input::ContactClaimed(2) && Input::ContactCount() == 0);
+    rig.frame({});
+
+    // CONTROL: beside the held widget the second finger is the game's.
+    rig.frame({RawContact{3, kStickAt}});
+    rig.frame({RawContact{3, kStickAt}, RawContact{4, {960.0f, 100.0f}}});
+    CHECK(!Input::ContactClaimed(4) && Input::ContactCount() == 1);
+    rig.frame({});
+
+    // A HUD element above keeps its finger, even where a widget under it is held.
+    rig.frame({RawContact{5, kStickAt}});
+    rig.blocked = [](const glm::vec2&, int32_t, int32_t) { return true; };
+    rig.frame({RawContact{5, kStickAt}, RawContact{6, kStickAt}});
+    CHECK_EQ(rig.registry.get<UIVirtualStickComponent>(stick).contact, 5);
+    CHECK(!Input::ContactClaimed(6) && Input::ContactCount() == 1);
+    rig.frame({});
+    rig.blocked = nullptr;
+
+    // Edit mode too: a second finger on a widget being dragged is not a tap on the game under it.
+    rig.registry.ctx().insert_or_assign(TouchControls::TouchControlSettings{true});
+    rig.frame({RawContact{7, kStickAt}});
+    rig.frame({RawContact{7, kStickAt}, RawContact{8, kStickAt}});
+    CHECK_EQ(rig.registry.get<UIVirtualStickComponent>(stick).contact, 7);
+    CHECK(Input::ContactClaimed(8) && Input::ContactCount() == 0);
 }
 
 void testALiftSeenByNoWidgetStillReleases() {
@@ -1695,6 +1727,7 @@ void runTests() {
     testTheStickWritesItsAxes();
     testTheButtonHoldsItsAction();
     testOneFingerOneWidget();
+    testAHeldWidgetCoversWhatIsUnderIt();
     testALiftSeenByNoWidgetStillReleases();
     testOverlapGoesToTheOneOnTop();
     testWhatReleasesAWidget();
