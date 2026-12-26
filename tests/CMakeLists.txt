@@ -901,3 +901,7 @@ endif()
 # Data assets (HU16, core/DataSchema.hpp, core/DataAsset.hpp, core/DataAssetRegistry.hpp): the typed record and its file, what a run computed with, the registry and its hot reload, the
 # replay lines and the end-to-end run through RunHeadless, and the editor's document. No device.
 add_engine_test(test_dataasset)
+
+# The ledger of resident resources, the census of who names them and the trim (HU13, core/ResourceLedger.hpp, core/ResourceCensus.hpp, core/ResourceControl.hpp). No device: the registries that
+# hold GPU memory are test_device's.
+add_engine_test(test_resourceledger)
