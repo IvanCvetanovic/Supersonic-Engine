@@ -1462,6 +1462,14 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS21: how big may a cursor be, and is there one image per scale? | As built: A source of at most 128 a side, scaled up to at most 256, one image a name. Other way: a set of images per name for different scales. | [HS21](2026-11-27-plan/cards/HS21.md) |
 | HS21: what art do the four command cursors have? | As built: Code-drawn placeholders, defined only when a game calls `DefineCommandCursors`. Other way: art from the owner as files. | [HS21](2026-11-27-plan/cards/HS21.md) |
 | HS21: where is the drawn cursor on a touch screen with no finger down? | As built: Where the last finger was. Other way: hidden until a touch is down. | [HS21](2026-11-27-plan/cards/HS21.md) |
+| HU16: is a replay with other data a failure? | As built: Yes: it diverges at the first tick after the changed file is read, and exits 1. Other way: warn and go on to the checkpoints. | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU16: what does an unknown field or a wrong-typed value do? | As built: A warning, and the field takes its default; an unknown top-level member of the file is an error. Other way: refuse the file. | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU16: arrays, nested records and row tables? | As built: None: a list is several files, or several `AssetLink` fields. Other way: add an array field kind (additive). | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU16: where are data types declared? | As built: In code (`RegisterDataType`), with no schema files; an editor edits only the types its own process registered. Other way: schema files the editor reads. | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU16: is data part of the state hash? | As built: No: it is read-only and the recording names each file it read with a content hash. Other way: fold it into the state hash, which moves hashes of games that use data. | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU16: which data assets does a package hold? | As built: Every `.dataasset` under `assets/`, whatever trees the preset lists, unless an exclude matches. Other way: only the listed trees. | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU16: does HU1 use the same schema mechanism? | As built: Yes: `DataSchema` holds no C++ type, so a script can build one. Other way: HU1 gets its own. | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU16: what are data files called and where do they live? | As built: `.dataasset`, with `assets/data/` as the convention and not required. Other way: another extension, or a fixed folder. | [HU16](2026-11-27-plan/cards/HU16.md) |
 
 ## 6. What the cloud already ran
 
@@ -4082,3 +4090,14 @@ Card: [HS21.md](2026-11-27-plan/cards/HS21.md). A table of named cursor images a
 | [ ] | both laptops | person | BK.HS21.05: with the hardware sight up, Alt-Tab away and back, minimise and restore, drag the window onto a monitor with another scale | The system arrow while another window has the focus, the sight again on return, and its size follows the monitor it is on |
 | [ ] | PC | person | BK.HS21.06: `SUPERSONIC_CURSOR_HOST_CURSOR=move`, `build`, `blocked`, one run each, over a light and a dark part of the scene | Each of the four placeholders reads at a glance on either ground; say if art is wanted instead |
 | [ ] | PC | person | BK.HS21.07: in the editor (a host build without the manifest), Play, move from the Game panel over the panels and into a text field, then Stop | The sight only over the Game panel in Play; the panels keep the editor's own pointers (text caret, resize arrows); Stop gives the arrow back |
+
+#### HU16, data assets (branch `cloud/bk-universal`)
+
+Card: [HU16.md](2026-11-27-plan/cards/HU16.md). The engine's own editor registers no data type, so the eyes rows need a game, or a host, whose editor build registers one.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HU16.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_dataasset`, `test_componentfields`, `test_undo`, `test_packaging`, `test_assetwatcher` | No warning; 0 failures; `test_dataasset` 260 checks. A content hash or a path that differs on Windows is a finding to report |
+| [ ] | a laptop, then the other | agent | BK.HU16.02: when a game (or a host) reads a data asset in a tick: record 600 ticks on one machine with `--record` and replay them on the other | Every tick reproduced, the `data` line's hash the same on both; a changed value on one side diverges and names the file |
+| [ ] | one laptop | person | BK.HU16.03: in such an editor: double click a `.dataasset` in the content browser, drag a number, type a text, undo, redo, save; edit the file outside the editor once with no unsaved edits and once with some | A drag is one undo step; the save is the file; the outside edit is taken when the window is clean and kept off with a notice when it is not; the running game sees the new values |
+| [ ] | one laptop | person | BK.HU16.04: drag a `.dataasset` from the content browser onto an `AssetLink` field in the Inspector, save the scene, move the file, open the scene again | The field shows the file and finds it after the move |

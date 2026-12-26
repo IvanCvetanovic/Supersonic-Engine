@@ -5937,6 +5937,23 @@ Command cursors (move, attack, build, blocked) or any picture as the pointer, ov
 | Held by | `test_mousecursors` (table, scaling, plan, driver against a fake platform, `WindowControl`'s members); `tools/verify-cursor-host.sh`, which reads what the X server shows and what the picture holds under Xvfb |
 | Not built | Animated cursors, cursor sets per resolution, the script ABI, an inspector or scene field, per-monitor art, the window icon, a second window |
 
+### 8w. Data assets (HU16)
+
+A game keeps its tables of numbers (a unit's health, a weapon's damage) in files it can edit without compiling: a data asset, `<name>.dataasset`, a JSON object `{"type": "unit", "fields": {...}}`. Read-only while the game runs. Nothing in the engine reads one unless a game asks.
+
+| | |
+|---|---|
+| What a game calls | `RegisterDataType<C>(name, ComponentFields::Field(...)...)` once, before the first read (in `OnAttach`), then `DataAssetRegistry::For(registry).Get(path or AssetLink)` and `ReadData(asset, C&)`, or `asset.Get<float>("speed")`. A component names one with a field of type `AssetLink` (`core/AssetLink.hpp`: the file's GUID and path, resolved by `AssetDatabase` so that a moved file is found) |
+| The schema | `core/DataSchema.hpp`: a list of named fields, each a kind (number, boolean, text, vector, colour, stable entity id, asset link) and a default. Registered from the same `ComponentFields` list a component is described with, or built at run time (`DataTypes::Register`), which is the shape a script-defined component would need (HU1, not built) |
+| The file | `core/DataAsset.hpp`: a field that is absent takes the default; a field the type does not have, or one of the wrong type, is a warning and takes the default; a broken document, an unknown type or an unknown top-level member is an error and the file is not read |
+| Cached | `core/DataAssetRegistry.hpp`, one a world in the EnTT context. A file is parsed on its first `Get` and the same record is handed out after; a failure is cached too and said once. The record's address does not move when the file is read again |
+| Hot reload | The editor watches what the registry has read and reloads it in place (`AssetReload::Targets::ReloadData`); a file that no longer parses keeps the old values and says why |
+| Determinism | A recorded or replayed run freezes the registry: a change on disk is refused with a warning. The recording names each file the run read with a hash of the values (`data <16 hex> <path>`, sorted; only then is it version 3, so a run with no data asset records what it always did). A replay compares each file as it is first read and diverges in words if it differs; a listed file it cannot read fails at the end. The hash is over the values by field name (`DataContentHash`), so formatting and field order do not change it, and a number is hashed by its bits |
+| Editor | The content browser opens a `.dataasset` in a Data Asset window (`editor/DataAssetPanel.hpp` over `DataAssetDocument`): a widget a field, undo, redo, save, revert. It edits only types the running program registered |
+| Packaging | Every `*.dataasset` and its sidecar anywhere under `assets/` is packaged (section 9) |
+| Held by | `test_dataasset`; `test_componentfields` and `test_undo` for the field; `test_packaging` for the package |
+| Not built | Arrays and nested tables, references checked against a type, a "New data asset" button, the script ABI, script-defined components (HU1), a type registry the engine's own editor knows |
+
 ### 9. Game runtime and packaging
 
 #### The manifest
@@ -6039,7 +6056,8 @@ Three callers use it.
   the libraries beside it, ten trees (shaders, scenes, textures, models, materials, audio, prefabs, branding, input, fonts),
   `cache/gltf`, the UI font table and its faces, and a manifest with the folder's name as `Title` and the open scene as `StartupScene`
   (the hardcoded `MainScene` only when no scene is open). A tree that is not there is noted and skipped, and a file that will not copy
-  is a note: the same as it always was.
+  is a note: the same as it always was. Every
+  `*.dataasset` and its sidecar anywhere under `assets/` goes too (HU16, 8w), by this and by an export.
 - **Export presets** (X5) are `export_presets.json` at the project root, read strictly (`core/ExportPreset.hpp`: an unknown or repeated
   key or a wrong type is an error naming the preset and the key, and a broken file is never written over). *File > Export...* lists
   them; `editor/ExportRunner` turns one into options and runs it **strict**. A preset chooses the output folder, another program and
