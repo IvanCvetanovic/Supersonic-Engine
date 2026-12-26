@@ -933,6 +933,7 @@ Scenario agentScenario(bool nudged = false) {
         g.formations.Update(registry, g.orders.nav, kTick);
         NavAgentSystem::Update(registry, g.orders.nav, kTick);
         g.flows.Step(300);
+        if (g.flows.Begun() > 0) witnessed->insert("flow field");
         VisionSystem::Update(registry);
         for (std::size_t i = 0; i < units.size(); ++i) {
             std::vector<entt::entity> near;
@@ -977,7 +978,7 @@ void testTheScenariosDoWhatTheyAreFor() {
         {yardScenario(), {"contact", "trigger", "exit", "queries", "projectile hit", "sprite event", "character slid", "ragdoll", "tween", "root motion",
                           "platform", "path follower", "joint chain"}},
         {scriptScenario(), {"contact", "spawned", "event heard"}},
-        {agentScenario(), {"agents command", "orders", "vision", "formation", "spatial"}},
+        {agentScenario(), {"agents command", "orders", "flow field", "vision", "formation", "spatial"}},
     };
     for (const auto& [scenario, names] : expected) {
         run(scenario, History::Natural, {});
@@ -1509,4 +1510,4 @@ static void runTests() {
     testAFullSpriteEventListDropsByStableId();
 }
 
-TEST_MAIN("test_orderindependence", 250)
+TEST_MAIN("test_orderindependence", 690)
