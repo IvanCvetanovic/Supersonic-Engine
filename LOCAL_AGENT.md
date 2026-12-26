@@ -40,6 +40,10 @@ pushed: all of their commits are on this one.
 ## Before anything
 
 1. Fetch the branch, note the commit (`git rev-parse HEAD`) and test that commit, even if the branch moves meanwhile.
+   On a clone that already existed with `core.autocrlf=true`, a pull does not rewrite two files that `.gitattributes` now keeps
+   in LF. Delete `assets/input/default.inputmap` and `src/core/ScriptPluginApi.h`, run
+   `git checkout -- assets/input/default.inputmap src/core/ScriptPluginApi.h`, and check that `git ls-files --eol` on the two
+   says `w/lf`; otherwise `test_inputmap` and `test_scriptabi` fail about files nobody changed.
 2. Read `AGENTS.md` (how to build, test and run).
 3. Read "Start here" at the top of `docs/planning/2026-12-05-local-testing-queue.md`, then its Section 2 (Who, Where,
    the trees, the NOT CHECKED rule) and Phase 0.

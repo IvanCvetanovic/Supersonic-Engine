@@ -53,7 +53,7 @@ change. To drop FXAA, stop before step 1 and ask the cloud for a five-patch hand
 **Between step 1 and step 4 neither the engine nor the device suites start, and that is expected.** `BloomPass` builds every
 pipeline in its constructor, so without `bloom_composite_fx.spv` the engine stops with
 `BloomPass could not open shader: assets/shaders/bloom_composite_fx.spv`. Run once in that state (five blobs missing, the
-lock at 18 rows), `ctest` failed three entries beyond the two of step 7: `test_device` (aborts), `test_gpupass` (stops after
+lock at 18 rows), `ctest` failed three entries beyond the two line-ending ones of step 7's note: `test_device` (aborts), `test_gpupass` (stops after
 72 checks) and `test_shaderlock` (no committed blob for five jobs, and a lock that does not match the table).
 
 ## What the cloud checked, and with what
@@ -159,11 +159,11 @@ runs; a different result is a finding, never something to explain away. Record e
    python tools/fixtures.py diff --base ../wave-6-2-base/build/Release/SupersonicEngine.exe --new build/Release/SupersonicEngine.exe; echo "exit=$?"
    ```
 
-   **Expect** zero warnings. The first `ctest` run: on a checkout made with `core.autocrlf=true` (this PC's), `test_inputmap`
-   and `test_scriptabi` fail and nothing else does. Each compares a file byte for byte (`assets/input/default.inputmap`,
-   `src/core/ScriptPluginApi.h`) that such a checkout holds with CRLF line endings, and both fail the same way without these
-   patches. On a checkout that holds the two with LF, 0 failed. The second run: 0 failed. A Skipped line names what did not
-   run. The `check` prints two `repeatable` lines and then `NOT CHECKED against a baseline` with `exit=77`, or, where this GPU
+   **Expect** zero warnings and both `ctest` runs 0 failed. `test_inputmap` and `test_scriptabi` each compare a file byte for
+   byte (`assets/input/default.inputmap`, `src/core/ScriptPluginApi.h`). `.gitattributes` keeps both in LF, but a checkout made
+   before it did holds them as CRLF (`core.autocrlf=true`) until they are deleted and checked out again ("Before anything" in
+   [LOCAL_AGENT.md](../../../../LOCAL_AGENT.md)): if exactly those two fail, do that and run them again. A Skipped line names
+   what did not run. The `check` prints two `repeatable` lines and then `NOT CHECKED against a baseline` with `exit=77`, or, where this GPU
    already has a baseline file, `the baseline has no entry for it` for both with `exit=1` (the two are new). A validation
    message is a failure. Record the two md5s, look at the two pictures, and record the GPU and the driver. The `diff` draws
    every picture with the build before the patches and the build after, both reading this tree's scenes and blobs: **expect**

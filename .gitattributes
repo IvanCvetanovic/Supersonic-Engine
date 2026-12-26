@@ -33,6 +33,12 @@ CMakeLists.txt text
 # save would show every line of the scene as changed.
 *.scene  text eol=lf
 
+# Two files a suite reads byte for byte: test_inputmap holds assets/input/default.inputmap to what Serialize writes, and test_scriptabi
+# reads the plugin ABI header line by line. Under core.autocrlf=true a Windows checkout would hand both suites CRLF and fail them about
+# files nobody changed. A checkout made before these lines keeps its copies until they are deleted and checked out again.
+assets/input/default.inputmap  text eol=lf
+src/core/ScriptPluginApi.h     text eol=lf
+
 # Windows-only scripts, which cmd.exe requires to have CRLF.
 *.bat    text eol=crlf
 *.cmd    text eol=crlf
