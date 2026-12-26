@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A player's text scale (HU10)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Behaviour only when a game or a player sets it.
+Changed:    `AccessibilitySettings` in the registry context (`core/Accessibility.hpp`), with helpers `Accessibility::Of`, `TextScale`, `ReduceMotion`, `FlashLimit` that hold every number in its range. `textScale` (1, 0.5 to 3) multiplies every HUD text size (labels, button, toggle, field and touch-button captions, what a stack reserves, and `UISystem::MeasureText`) and nothing else: boxes, wrap widths and maximum widths keep their authored size. Settings for reduce-motion, flash limit, captions and a colour filter are declared here and used by the entries around this one.
+Affects:    Nothing unless set. A game that sizes a box from `MeasureText` gets the scaled size, which is what is drawn.
+To do:      Nothing.
+Fallout:    none: with no settings the HUD is drawn vertex for vertex as before (`test_accessibility` compares a scale of 1 with none).
+Migrator:   none.
+Switch:     `textScale` 1, or no `AccessibilitySettings` in the context.
+Verified:   `test_accessibility`. No game suite run.
+
 ### Player layouts for the on-screen controls (HU14)    the commit that carries this entry, 26 December 2026
 Level:      Compile (additive). Behaviour only when a game turns the edit mode on.
 Changed:    `TouchControls::CurrentLayout`, `ApplyLayout`, `LayoutToJson`, `LayoutFromJson`, `OffsetFor`, `ControlPlacement` and `TouchControlSettings{editing}` (registry context). In the edit mode a widget follows the finger that took it, stays inside the safe area and writes no input. The engine saves nothing by itself: a game keeps the layout with `PlayerSettings::SetExtra` (any key that is not the engine's) and applies it after its scene loads.

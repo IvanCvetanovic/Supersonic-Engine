@@ -909,3 +909,6 @@ add_engine_test(test_resourceledger)
 # Touch (HU14, core/PointerGestures.hpp, core/TouchControls.hpp): swipes, pinches and turns, the tick-scoped recogniser and its replay, the virtual input source and claimed
 # contacts, and the on-screen stick and button. No device.
 add_engine_test(test_touch)
+
+# Accessibility (HU10, core/Accessibility.hpp): text scale, reduce-motion, the flash limit, hold-to-toggle, captions and their persistence. No device.
+add_engine_test(test_accessibility)

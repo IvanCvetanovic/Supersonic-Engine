@@ -1,5 +1,7 @@
 #include "core/Activation.hpp"
 #include "core/UISystem.hpp"
+
+#include "core/Accessibility.hpp"
 #include "core/UIFonts.hpp"
 
 #include "core/Components.hpp"
@@ -154,9 +156,10 @@ void drawFitted(ImDrawList* draw, ImFont* face, const FittedText& fitted, const 
     if (clipped) draw->PopClipRect();
 }
 
-UIText::Style labelStyle(const UITextComponent& text, float scale, const UICanvas::UIFlow& flow) {
+// `textScale` is the player's (HU10, core/Accessibility.hpp): it grows the letters and nothing else, so a box, a wrap width and a maximum width keep their authored size.
+UIText::Style labelStyle(const UITextComponent& text, float scale, float textScale, const UICanvas::UIFlow& flow) {
     UIText::Style style;
-    style.size = text.fontSize * scale;
+    style.size = text.fontSize * scale * textScale;
     // Scaled, because a width is authored at the reference height like every other size here. A wrap width in raw pixels would break at a different word on every
     // display, which is the bug the whole authored-units convention exists to prevent.
     style.wrapWidth = text.wrapWidth * scale;
@@ -516,6 +519,7 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
     }
 
     const Localisation* const strings = registry.ctx().find<Localisation>();
+    const float textScale = Accessibility::TextScale(registry);
 
     // What one element measures, in authored units.
     //
@@ -550,7 +554,7 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
             // in advance, so a stack that measured it unwrapped would reserve
             // one line and let the rest print over whatever came next.
             std::string scratch;
-            out = fitText(faceOr(text->font, font), shownText(strings, text->text, text->textKey, text->args, scratch), labelStyle(*text, scale, flow)).size / scale;
+            out = fitText(faceOr(text->font, font), shownText(strings, text->text, text->textKey, text->args, scratch), labelStyle(*text, scale, textScale, flow)).size / scale;
             return true;
         }
         if (const auto* panel = registry.try_get<UIPanelComponent>(entity)) {
@@ -778,7 +782,7 @@ std::optional<glm::vec2> MeasureText(const entt::registry& registry, const std::
         refuseMeasure("the face '" + faceName + "' is defined and not built");
         return std::nullopt;
     }
-    UIText::Style style = captionStyle(pixelSize, UICanvas::FlowOf(registry));
+    UIText::Style style = captionStyle(pixelSize * Accessibility::TextScale(registry), UICanvas::FlowOf(registry));
     style.wrapWidth = wrapWidthPixels;
     return fitText(faceOr(faceName, ImGui::GetFont()), text, style).size;
 }
@@ -844,6 +848,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
     ImFont* font = ImGui::GetFont();
     const Localisation* const strings = registry.ctx().find<Localisation>();
+    const float textScale = Accessibility::TextScale(registry);   // HU10
     std::string scratch;
 
     // Layout BEFORE input, and input before drawing. A stacked button has to
@@ -1091,7 +1096,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         }
 
         if (const std::string& caption = shownText(strings, button.label, button.textKey, button.args, scratch); !caption.empty()) {
-            const float size = button.fontSize * scale;
+            const float size = button.fontSize * scale * textScale;
             if (size >= 1.0f) {
                 ImFont* face = faceOr(button.font, font);
                 UIText::Style style = captionStyle(size, flow);
@@ -1156,7 +1161,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
             }
         }
 
-        const float size = toggle.fontSize * scale;
+        const float size = toggle.fontSize * scale * textScale;
         if (!toggle.label.empty() && size >= 1.0f) {
             ImFont* face = faceOr(toggle.font, font);
             UIText::Style style = captionStyle(size, flow);
@@ -1234,7 +1239,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
                       toColor(live ? field.focusBorderColor : field.borderColor),
                       field.cornerRadius * scale, 0, live ? 2.0f * scale : 1.0f * scale);
 
-        const float size = field.fontSize * scale;
+        const float size = field.fontSize * scale * textScale;
         if (size < 1.0f) continue;
 
         // The placeholder only while there is nothing to show. Dimmed, and
@@ -1293,7 +1298,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         const auto& button = registry.get<UITouchButtonComponent>(widget.entity);
         const float dim = button.enabled ? 1.0f : 0.45f;
         draw->AddCircleFilled(centre, widget.radius, toColor(withAlpha(button.contact >= 0 ? button.pressedColor : button.color, dim)), 48);
-        const float size = button.fontSize * scale;
+        const float size = button.fontSize * scale * textScale;
         if (button.label.empty() || size < 1.0f) continue;
         ImFont* face = faceOr(button.font, font);
         const FittedText fitted = fitText(face, button.label, captionStyle(size, flow));
@@ -1308,14 +1313,14 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         if (shown.empty()) continue;
         const ClipScope clip(draw, stacked, entity);
 
-        const float size = text.fontSize * scale;
+        const float size = text.fontSize * scale * textScale;
         if (size < 1.0f) continue;
 
         // Measured before placing: a right-anchored label has to know its own
         // width to put its right edge where it belongs - and a wrapped one has
         // to know its own HEIGHT, which is what the wrap decides.
         ImFont* face = faceOr(text.font, font);
-        const FittedText fitted = fitText(face, shown, labelStyle(text, scale, flow));
+        const FittedText fitted = fitText(face, shown, labelStyle(text, scale, textScale, flow));
         const glm::vec2 measured = fitted.size;
 
         UIRect rect;
