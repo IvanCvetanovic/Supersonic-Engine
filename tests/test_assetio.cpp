@@ -5,6 +5,7 @@
 
 #include "core/AssetIO.hpp"
 #include "core/PackFile.hpp"
+#include "core/AssetIndex.hpp"
 #include "core/PackTool.hpp"
 #include "core/net/TickCommand.hpp"
 
@@ -789,6 +790,51 @@ void packTool() {
     CHECK_EQ(tool({"index", root}).status, 0);
     const std::vector<std::uint8_t> all = bytesOfFile(index);
     CHECK_TEXT(textOf(all), std::string("assets/a.txt\nassets/sub/b.txt\ncache/c.bin\nother.txt\n"));
+    // What the tool wrote is what the Android backend reads back (core/AssetIndex.hpp).
+    AssetIndex read;
+    std::string why;
+    CHECK_MSG(AssetIndex::Parse(textOf(all), read, why), why);
+    std::vector<std::string> listed;
+    read.ListFiles("", true, listed);
+    CHECK_EQ(listed.size(), std::size_t{4});
+    CHECK(read.HasFile("assets/sub/b.txt") && read.HasFolder("assets/sub") && !read.HasFile("assets/sub"));
+}
+
+// The file list an APK's assets are listed by (core/AssetIndex.hpp): AAssetDir names no folder, so the index says what there is.
+void assetIndex() {
+    AssetIndex index;
+    std::string error;
+    CHECK_MSG(AssetIndex::Parse("b/x\r\nassets/scenes/A.scene\n\nassets/a\nassets/scenes/b/c\nassets/a\n", index, error), error);
+    CHECK_EQ(index.size(), std::size_t{4});
+    CHECK(index.HasFile("assets/a") && index.HasFile("b/x") && index.HasFile("assets/scenes/b/c"));
+    CHECK(!index.HasFile("assets") && !index.HasFile("assets/scenes") && !index.HasFile("") && !index.HasFile("assets/A"));
+    CHECK(index.HasFolder("") && index.HasFolder("assets") && index.HasFolder("assets/scenes") && index.HasFolder("assets/scenes/b"));
+    CHECK(!index.HasFolder("assets/a") && !index.HasFolder("assets/scene") && !index.HasFolder("asset") && !index.HasFolder("assets/scenes/b/c"));
+
+    const auto listed = [&](const std::string& folder, bool recursive) {
+        std::vector<std::string> out;
+        index.ListFiles(folder, recursive, out);
+        std::string joined;
+        for (const std::string& path : out) joined += path + ";";
+        return joined;
+    };
+    CHECK_TEXT(listed("assets", false), std::string("assets/a;"));
+    CHECK_TEXT(listed("assets", true), std::string("assets/a;assets/scenes/A.scene;assets/scenes/b/c;"));
+    CHECK_TEXT(listed("assets/scenes", false), std::string("assets/scenes/A.scene;"));
+    CHECK_TEXT(listed("", false), std::string());
+    CHECK_TEXT(listed("", true), std::string("assets/a;assets/scenes/A.scene;assets/scenes/b/c;b/x;"));
+    CHECK_TEXT(listed("assets/a", true), std::string());
+
+    for (const char* bad : {"/abs\n", "a/../b\n", "a//b\n", "./a\n", "a\\b\n", "c:/x\n", "a/\n"}) {
+        AssetIndex refused;
+        std::string why;
+        CHECK_MSG(!AssetIndex::Parse(std::string("ok\n") + bad, refused, why), std::string("refused: ") + bad);
+        CHECK_MSG(why.find("line 2") != std::string::npos && refused.size() == 0, "naming the line, and keeping nothing: " + why);
+    }
+    AssetIndex both;
+    std::string why;
+    CHECK_MSG(!AssetIndex::Parse("a\na/b\n", both, why), "a file that is also a folder");
+    CHECK_MSG(AssetIndex::Parse("", both, why) && both.size() == 0 && both.HasFolder(""), why);
 }
 
 void runTests() {
@@ -805,8 +851,9 @@ void runTests() {
     packRefusals();
     packDamage();
     packTool();
+    assetIndex();
 }
 
 } // namespace
 
-TEST_MAIN("assetio", 1390)
+TEST_MAIN("assetio", 1420)

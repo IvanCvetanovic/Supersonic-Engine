@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### An APK's assets as a source, on Android (HU12)    the commit that carries this entry, 26 December 2026
+Level:      Additive (Android only).
+Changed:    `platform/android/AndroidAssetSource.hpp`: `Android::MakeApkAssetSource` (the APK's assets as a mounted source, listed through `supersonic.assetindex` when it is there) and `Android::OpenApkPackReader` (a pack that is one APK asset). `core/AssetIndex.hpp` parses the index. The engine mounts neither by itself. **Not compiled with an NDK** (syntax-checked against a stand-in header): BK.HU12 in the local testing queue.
+Affects:    Nothing: an Android game that mounts nothing reads as before.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_assetio` (the index and the tool that writes it); the Android file with `-fsyntax-only` under g++ and Clang against a stand-in `android/asset_manager.h`. No game suite run.
+
 ### A package can put its assets in one pack (HU12)    the commit that carries this entry, 26 December 2026
 Level:      Additive (a new preset key and manifest key).
 Changed:    An export preset may say `"Pack": "<file name>"` (`PackageOptions::packName`): what would be loose under `assets/` and `cache/` goes into that pack beside the program, `game.manifest` says `"Pack"` (`GameManifest::pack`, written only when set), and the app and the headless host mount it before anything reads. A game whose pack cannot be opened stops at startup saying why (exit 1; headless 2). `AnchorAssetRoot` takes a flag saying the pack holds the engine assets.
