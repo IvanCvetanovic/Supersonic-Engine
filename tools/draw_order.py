@@ -11,16 +11,24 @@ alone agrees with itself. Two suites passed under GCC and failed under Clang for
 test_formations' pin). Neither compiler warns about it and GCC has no option that takes the other order, so it is looked for in the text:
 a second compiler is the only other thing that sees it.
 
-WHAT IS A DRAW. A call on a generator (a variable named like `rng` or `random`, or declared as Rng, std::mt19937, RandomStream or
-PresentationStream), any call that is handed one (`distribution(rng)`), and a call of a function or lambda of the same file that advances a
-`seed` or `state` it holds by reference (`jitter(seed)`, `pick(n)`, and what calls them).
+WHAT IS A DRAW. A call on a generator, any call that is handed one (`distribution(rng)`), and a call of a function or lambda of the same
+file that advances one. A generator is:
+  - a variable named like `rng` or `random`, or declared (`T x`, `T& x`, `auto x = T(..)`) as Rng, RandomStream, PresentationStream, a
+    standard engine, or a class of ANY file of the tree that takes a generator's step;
+  - in the same file: a class, function or lambda that updates a `seed` or `state` it holds, whatever the update, or that takes a
+    generator's step on a member, a capture or a reference parameter of any name. The steps known are `x ^= x << n` (or `>>`),
+    `x += <large>` and `x = x * <multiplier> + c` (or `% m`, `& mask`), from x and literals alone. Not `x *= <prime>`: that is a hash;
+  - a lambda, or a function with a reference parameter, that returns `n++` or `++n` of what it holds by reference: an id handed out,
+    which is as ordered. `rand()` counts too.
 
 WHAT IS LEFT OPEN. Two draws of one statement with nothing between them that orders them: the arguments of one call or constructor, the two
 sides of an arithmetic or comparison operator. Ordered, and not reported: separate statements and declarators, a braced list, `&&`, `||`,
 `?:`, `<<`, `>>`, assignment, a draw inside another draw's own arguments, and an `if`, `for`, `while` or `switch` header before its body.
 
-It reads spelling and not types, so it can miss a draw behind a name it does not know (a generator passed on under another name, one in
-another file) and it can report two that are ordered in a way it does not follow. A line holding `draw-order-ok:` and a reason is not
+It reads spelling and not types, so it MISSES draws it cannot recognise: a generator passed on under another name, a step written another
+way (through a helper, with a named constant), a function or lambda of another file that draws from a generator of its own, a member of a
+class that is declared in another file and not named like a generator. No finding means none that it can see; only a build and run under a
+second compiler shows there is none. It can also report two that are ordered in a way it does not follow. A line holding `draw-order-ok:` and a reason is not
 reported. Exit status: 0 none, 1 found (or a control that did not behave), 2 a usage error.
 """
 
@@ -32,10 +40,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIRECTORIES = ("src", "tests", "plugins", "tools")
 EXTENSIONS = (".cpp", ".hpp", ".h", ".inc")
 
-GENERATOR_TYPES = {"Rng", "mt19937", "mt19937_64", "RandomStream", "PresentationStream"}
+STD_ENGINES = {"mt19937", "mt19937_64", "minstd_rand", "minstd_rand0", "default_random_engine", "ranlux24", "ranlux48", "knuth_b"}
+GENERATOR_TYPES = {"Rng", "RandomStream", "PresentationStream"} | STD_ENGINES
 GENERATOR_NAME = re.compile(r"^(rng|random|\w*Rng|\w+_rng)$")
 NOT_DRAWS = {"seed", "State", "Reseed", "Restore", "Get", "Stream", "Root", "Claim", "ClaimRunSeed", "size", "empty", "clear"}
 STATE_NAMES = {"seed", "state"}
+# What may stand beside the state on the right of a step: casts and the types they name. Anything else is an input, as a hash takes.
+CASTS = {"static_cast", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int32_t", "int64_t", "size_t", "unsigned", "int", "long", "std"}
+INTEGER = re.compile(r"^(0[xX][0-9a-fA-F']+|\d[\d']*)[uUlL]*$")
 UPDATES = {"=", "+=", "-=", "*=", "^=", "|=", "&=", "<<=", ">>=", "++", "--"}
 CONTROL = {"if", "for", "while", "switch", "catch"}
 ALWAYS_ORDERS = {"&&", "||", "?", ":", ";", "=", "+=", "-=", "*=", "/=", "%=", "^=", "|=", "&=", "<<=", ">>=", "<<", ">>"}
@@ -89,8 +101,17 @@ def declared_here(words, begin, end, name):
     return False
 
 
+def by_value(params):
+    """The parameters taken by value: what is done to them is not seen outside."""
+    return {w for k, w in enumerate(params) if is_name(w) and (k + 1 == len(params) or params[k + 1] in (",", "=")) and (not k or params[k - 1] != "&")}
+
+
+def by_reference(params):
+    return {params[k + 1] for k in range(len(params) - 1) if params[k] == "&" and is_name(params[k + 1])}
+
+
 def methods_of(words, begin, end):
-    """The (name, body) pairs of the member functions written in the class body that the span holds."""
+    """The (name, parameters, body) of each member function written in the class body that the span holds."""
     out = []
     i = begin + 1
     while i < end - 1:
@@ -98,6 +119,7 @@ def methods_of(words, begin, end):
             i = closing(words, i) + 1
             continue
         if is_name(words[i]) and words[i + 1] == "(" and words[i] not in CONTROL:
+            params = words[i + 2 : closing(words, i + 1)]
             j = closing(words, i + 1) + 1
             while j < end and words[j] in ("const", "noexcept", "override"):
                 j += 1
@@ -105,15 +127,15 @@ def methods_of(words, begin, end):
                 while j < end and words[j] != "{":
                     j += 1
             if words[j] == "{":
-                out.append((words[i], j, closing(words, j)))
+                out.append((words[i], params, j, closing(words, j)))
                 i = closing(words, j) + 1
                 continue
         i += 1
     return out
 
 
-def generator_classes(words):
-    """The classes of a file that hold a `seed` or `state` and advance it: name -> (body, methods that draw)."""
+def generator_classes(words, advancing):
+    """The classes of a file with a method that advances a member, as `advancing` judges it: name -> (body, methods that draw)."""
     out = {}
     for i, w in enumerate(words[:-2]):
         if w not in ("struct", "class") or not is_name(words[i + 1]):
@@ -128,11 +150,11 @@ def generator_classes(words):
         changed = True
         while changed:
             changed = False
-            for name, begin, end in methods:
+            for name, params, begin, end in methods:
                 if name in drawing or name == words[i + 1]:
                     continue
                 for k in range(begin, end):
-                    if (advances(words, k) and not declared_here(words, begin, end, words[k])) or (
+                    if (advancing(words, k) and words[k] not in by_value(params) and not declared_here(words, begin, end, words[k])) or (
                         words[k] in drawing and words[k + 1] == "(" and words[k - 1] not in (".", "->", "::")
                     ):
                         drawing.add(name)
@@ -147,58 +169,187 @@ def advances(words, i):
     return words[i] in STATE_NAMES and words[i - 1] not in (".", "->") and (words[i + 1] in UPDATES or words[i - 1] in ("++", "--"))
 
 
-def generators(words, classes):
-    """The generator variables of a file, those that are handed to what draws from them, and its functions and lambdas that draw."""
-    types = GENERATOR_TYPES | set(classes)
-    objects = {w for w in words if GENERATOR_NAME.match(w) and w not in types}
-    handed = set(objects)
-    for i, w in enumerate(words):
-        if w in types:
-            j = i + 1
-            while j < len(words) and words[j] in ("&", "*", "const"):
-                j += 1
-            if j + 1 < len(words) and is_name(words[j]) and words[j + 1] != "::":
-                objects.add(words[j])
-                if w.startswith("mt19937") or w in classes:
-                    handed.add(words[j])
+def integer(word):
+    match = INTEGER.match(word)
+    if not match:
+        return None
+    digits = match.group(1).replace("'", "")
+    return int(digits, 16 if digits[:2] in ("0x", "0X") else 10)
 
-    # Each candidate: a name with the span of its body. A lambda is `name = [..`; a function is `name(.. & seed ..) {`.
+
+def steps(words, i):
+    """Whether word `i` takes its next value from itself and literals alone, as a generator's state does, whatever it is called."""
+    name = words[i]
+    if not is_name(name) or (i and words[i - 1] in (".", "->")) or i + 3 >= len(words):
+        return False
+    op = words[i + 1]
+    if op == "^=":  # xorshift
+        after = words[i + 2 : i + 7]
+        after = after[1:] if after[:1] == ["("] else after
+        return len(after) >= 3 and after[0] == name and after[1] in ("<<", ">>") and integer(after[2]) is not None
+    if op == "+=":  # Weyl; a smaller literal is a count
+        n = integer(words[i + 2])
+        return n is not None and n >= 1 << 16 and words[i + 3] in (";", ")")
+    if op != "=":
+        return False
+    right, depth = [], 0
+    for word in words[i + 2 :]:
+        depth += {"(": 1, ")": -1}.get(word, 0)
+        if depth < 0 or (not depth and word in (";", ",")):
+            break
+        right.append(word)
+    if name not in right or any(is_name(w) and w != name and w not in CASTS for w in right):
+        return False
+
+    def beside(k):
+        return [n for n in map(integer, right[max(k - 1, 0) : k] + right[k + 1 : k + 2]) if n is not None]
+
+    multiplies = any(w == "*" and any(n >= 1000 for n in beside(k)) for k, w in enumerate(right))
+    return multiplies and any(w in ("%", "&") or (w == "+" and beside(k)) for k, w in enumerate(right))
+
+
+def declared_name(words, at):
+    """The variable that the generator type at `at` declares, as `T x`, `T& x` or `auto x = T(..);`, or None."""
+    j = at + 1
+    while j < len(words) and words[j] in ("&", "*", "const"):
+        j += 1
+    if j + 1 < len(words) and is_name(words[j]) and words[j + 1] != "::":
+        return words[j]
+    if at + 1 < len(words) and words[at + 1] in ("(", "{"):
+        end = closing(words, at + 1)
+        k = at
+        while k >= 2 and words[k - 1] == "::":
+            k -= 2
+        if k >= 2 and words[k - 1] == "=" and is_name(words[k - 2]) and words[end + 1 : end + 2] == [";"]:
+            return words[k - 2]
+    return None
+
+
+def scope_of(words, at):
+    """Where a name declared at `at` is seen: from there to the end of its block, or of the body that follows a parameter list. None,
+    the whole file, for a member or a name at file or namespace scope."""
+    depth = 0
+    for i in range(at - 1, -1, -1):
+        if words[i] in (")", "]", "}"):
+            depth += 1
+        elif words[i] in ("(", "[", "{"):
+            if depth:
+                depth -= 1
+            elif words[i] == "{":
+                head = i - 1
+                while head >= 0 and words[head] not in (";", "{", "}"):
+                    head -= 1
+                head = words[head + 1 : i]
+                if ")" not in head and any(w in ("struct", "class", "union", "namespace") for w in head):
+                    return None
+                return at, closing(words, i)
+            elif words[i] == "(":
+                j = closing(words, i) + 1
+                while j < len(words) and words[j] not in ("{", ";"):
+                    j += 1
+                return (at, closing(words, j)) if j < len(words) and words[j] == "{" else None
+    return None
+
+
+class Names:
+    """The names that are generators, each where it is seen."""
+
+    def __init__(self):
+        self.spans = {}
+
+    def add(self, name, span):
+        self.spans.setdefault(name, []).append(span)
+
+    def has(self, name, at):
+        return any(span is None or span[0] <= at <= span[1] for span in self.spans.get(name, ()))
+
+
+def counted(words, begin, end):
+    """The names a `return` of the body increments or decrements: a number handed out, once."""
+    out = []
+    for i in range(begin, end):
+        if words[i] != "return":
+            continue
+        for k in range(i + 1, end):
+            if words[k] == ";":
+                break
+            if words[k] in ("++", "--"):
+                at = k + 1 if is_name(words[k + 1]) else k - 1
+                if is_name(words[at]) and words[at - 1] not in (".", "->") and words[at + 1] not in (".", "->", "["):
+                    out.append(words[at])
+    return out
+
+
+def generators(words, classes, known):
+    """The generator variables of a file, those that are handed to what draws from them, and its functions and lambdas that draw.
+    `known` names the generator classes of the whole tree."""
+    types = GENERATOR_TYPES | set(classes) | known
+    objects, handed = Names(), Names()
+    for i, w in enumerate(words):
+        if GENERATOR_NAME.match(w) and w not in types:
+            objects.add(w, None)
+            handed.add(w, None)
+        name = declared_name(words, i) if w in types else None
+        if name:
+            span = scope_of(words, i)
+            objects.add(name, span)
+            if w in STD_ENGINES or w in classes or w in known:
+                handed.add(name, span)
+
+    # Each candidate: a name, the span of its body, its parameters and whether it is a lambda. A lambda is `name = [..`; a function is
+    # `name(..&..) {`, one that can advance what its caller holds.
     bodies = []
     for i, w in enumerate(words[:-2]):
         if not is_name(w) or w in CONTROL:
             continue
         if words[i + 1] == "=" and words[i + 2] == "[":
+            params = []
             j = closing(words, i + 2) + 1
             if j < len(words) and words[j] == "(":
+                params = words[j + 1 : closing(words, j)]
                 j = closing(words, j) + 1
             while j < len(words) and words[j] not in ("{", ";"):
                 j += 1
             if j < len(words) and words[j] == "{":
-                bodies.append((w, j, closing(words, j), False))
+                bodies.append((w, j, closing(words, j), params, True))
         elif words[i + 1] == "(":
             end = closing(words, i + 1)
             params = words[i + 2 : end]
-            by_reference = any(params[k] == "&" and params[k + 1] in STATE_NAMES for k in range(len(params) - 1))
-            if by_reference and end + 1 < len(words) and words[end + 1] == "{":
-                bodies.append((w, end + 1, closing(words, end + 1), True))
+            if by_reference(params) and end + 1 < len(words) and words[end + 1] == "{":
+                bodies.append((w, end + 1, closing(words, end + 1), params, False))
 
     # name -> what a call of it advances: the name of a captured seed or generator, or None for the one the call is handed.
     functions = {}
     changed = True
     while changed:
         changed = False
-        for name, begin, end, by_parameter in bodies:
+        for name, begin, end, params, is_lambda in bodies:
             if name in functions:
                 continue
-            for i in range(begin, end):
-                what = words[i] if advances(words, i) else None
-                if what is None:
-                    call = draw_at(words, i, objects, handed, functions)
-                    what = call[1] if call else None
-                if what is not None and (by_parameter or not declared_here(words, begin, end, what.split(".")[0])):
-                    functions[name] = None if by_parameter else what
-                    changed = True
-                    break
+            references, values = by_reference(params), by_value(params)
+
+            def found():
+                """(what is advanced, whether the body updates it itself)"""
+                for what in counted(words, begin, end):
+                    yield what, True
+                for i in range(begin, end):
+                    if advances(words, i) or steps(words, i):
+                        yield words[i], True
+                    else:
+                        call = draw_at(words, i, objects, handed, functions)
+                        if call:
+                            yield call[1], False
+
+            for what, updated in found():
+                root = what.split(".")[0]
+                if root in references:  # what it is handed
+                    functions[name] = None
+                elif (is_lambda or not updated) and root not in values and not declared_here(words, begin, end, root):
+                    functions[name] = what
+                else:
+                    continue
+                changed = True
+                break
     return objects, handed, functions
 
 
@@ -209,7 +360,7 @@ def draw_at(words, i, objects, handed, functions):
         return None
     before = words[i - 1] if i else ""
     following = words[i + 1] if i + 1 < len(words) else ""
-    if w in objects:
+    if objects.has(w, i):
         owner = w
         k = i
         while k >= 2 and words[k - 1] in (".", "->") and is_name(words[k - 2]):
@@ -219,6 +370,8 @@ def draw_at(words, i, objects, handed, functions):
             return i + 1, owner  # rng(), an operator call
         if following in (".", "->") and i + 3 < len(words) and words[i + 3] == "(" and words[i + 2] not in NOT_DRAWS:
             return i + 3, owner
+    if w == "rand" and words[i + 1 : i + 3] == ["(", ")"] and before not in (".", "->") and (not is_name(before) or before == "return"):
+        return i + 1, "rand"
     j = i + 1
     if following == "<":  # f<T>(..)
         depth = 0
@@ -233,7 +386,8 @@ def draw_at(words, i, objects, handed, functions):
         advanced = functions[w]
         if advanced is None:  # it advances what it is handed
             argument = words[j + 1 : closing(words, j)]
-            advanced = argument[0] if len(argument) == 1 else ""
+            generator = [a for a in argument if handed.has(a, j)]
+            advanced = argument[0] if len(argument) == 1 else generator[0] if len(generator) == 1 else ""
         return j, advanced
     depth = 0
     for k in range(j, closing(words, j) + 1):
@@ -241,7 +395,7 @@ def draw_at(words, i, objects, handed, functions):
             depth += 1
         elif words[k] in (")", "]", "}"):
             depth -= 1
-        elif depth == 1 and words[k] in handed and words[k - 1] in ("(", ",") and words[k + 1] in (",", ")"):
+        elif depth == 1 and handed.has(words[k], k) and words[k - 1] in ("(", ",") and words[k + 1] in (",", ")"):
             # A declaration's parameters are types and names, never a bare generator, so this is a call.
             return j, words[k]
     return None
@@ -281,12 +435,12 @@ def unordered(first, second):
     return True
 
 
-def scan(text):
-    """The lines of `text` that hold two draws in an order the compiler chooses."""
+def scan(text, known=frozenset()):
+    """The lines of `text` that hold two draws in an order the compiler chooses. `known`: the generator classes of other files."""
     tokens = tokens_of(text)
     words = [t for t, _ in tokens]
-    classes = generator_classes(words)
-    objects, handed, functions = generators(words, classes)
+    classes = generator_classes(words, lambda w, k: advances(w, k) or steps(w, k))
+    objects, handed, functions = generators(words, classes, known)
     found = []
     serial = [0]
 
@@ -361,13 +515,27 @@ def scan(text):
     return found
 
 
+def read(path):
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
+def elsewhere(texts):
+    """The classes that take a generator's step: what another file may declare a variable as. A `state` that is only assigned is no
+    sign of one outside its own file."""
+    out = set()
+    for text in texts:
+        out.update(generator_classes([t for t, _ in tokens_of(text)], steps))
+    return frozenset(out)
+
+
 def check(paths):
     found = 0
+    known = elsewhere(read(p) for p in sorted(set(tree()) | {os.path.abspath(p) for p in paths}))
     for path in paths:
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            text = handle.read()
+        text = read(path)
         lines = text.split("\n")
-        for first, second in scan(text):
+        for first, second in scan(text, known):
             if any("draw-order-ok:" in lines[n - 1] for n in (first, second)):
                 continue
             found += 1
@@ -410,7 +578,26 @@ FOUND = {
     "a generator of the engine": "RandomStream stream = service.Stream(1); place(stream.Unit(), stream.Range(0.0f, 1.0f));",
     "in the condition of an if": "if (rng.unit() < rng.unit()) {}",
     "inside a lambda that is an argument": "each([&](int) { place(rng.unit(), rng.unit()); });",
+    "a class of another file": "other::Mix64 gen(5); compare(grid, Cell{ gen.below(40), gen.below(30) }, Cell{ gen.below(40), gen.below(30) });",
+    "a class of another file, built with auto": "const auto gen = other::Mix64(5); same(open[gen.below(9)], open[gen.below(9)]);",
+    "a lambda over x": "uint32_t x = 1; const auto next = [&x] { x = x * 1103515245u + 12345u; return x; }; place(next(), next());",
+    "a lambda over s": "uint64_t s = 1; const auto next = [&] { s ^= s << 13; s ^= s >> 7; return s; }; place(next(), next());",
+    "a Weyl step": "uint64_t w = 1; const auto next = [&w] { w += 0x9E3779B97F4A7C15ull; return w; }; place(next(), next());",
+    "a member called x": "struct G { uint32_t x; uint32_t next() { x = x * 1664525u + 1013904223u; return x; } };\n    G g{1u}; place(g.next(), g.next());",
+    "a member called s": "struct G { uint64_t s; uint64_t next() { s = s * 6364136223846793005ull + 1442695040888963407ull; return s; } };\n    G g{1u}; place(g.next(), g.next());",
+    "a lambda handed a state": "const auto roll = [](uint64_t& s) { s ^= s << 13; return s; }; uint64_t t = 1; place(roll(t), roll(t));",
+    "an engine declared with auto": "auto gen = std::mt19937(5); place(spread(gen), spread(gen));",
+    "a generator declared with auto": "auto two = Rng(7); place(two.unit(), two.unit());",
+    "the C library's": "place(std::rand(), std::rand());",
+    "an id counter": "uint32_t n = 0; const auto id = [&n] { return ++n; }; make(id(), id());",
 }
+
+# Another file of the tree, for the controls above and below: one generator, and one class that only has a `state`.
+ELSEWHERE = """
+struct Mix64 { uint64_t state; uint64_t next() { state += 0x9E3779B97F4A7C15ull; return state ^ (state >> 31); }
+               uint32_t below(uint32_t n) { return next() % n; } };
+struct Door { int state; void shut() { state = 1; } int look() const { return state; } };
+"""
 
 PASSED = {
     "a statement each": "const float x = rng.unit();\n    const float y = rng.unit();",
@@ -431,16 +618,25 @@ PASSED = {
     "a local called state": "const auto levels = [&](int e) { const auto* state = find(e); return state; };\n    same(levels(1) == levels(2));",
     "an assignment and a stream": "cells[pick(3)] = pick(4);\n    out << rng.unit() << rng.unit();",
     "marked": "place(rng.unit(), rng.unit());  // draw-order-ok: both are the same distribution and only the set is used",
+    "a class of another file that is no generator": "other::Door door; same(door.look(), door.look());",
+    "a hash of its argument": "const auto mix = [](uint64_t v) { v ^= v >> 33; return v; }; same(mix(1), mix(2));",
+    "a hash of its input": "const auto fold = [](uint64_t h, int v) { h = (h ^ uint64_t(v)) * 1099511628211ull; return h; }; same(fold(1, 2), fold(3, 4));",
+    "an FNV hash": "uint64_t h = 1; const auto byte = [&h](int v) { h ^= v; h *= 1099511628211ull; return h; }; same(byte(1), byte(2));",
+    "a scale": "int size = 1; const auto grown = [&](float by) { size = size * 1000; return by; }; same(grown(1.0f), grown(2.0f));",
+    "a count that is not returned": "int calls = 0; const auto twice = [&calls](int v) { ++calls; return v * 2; }; same(twice(1), twice(2));",
+    "a count only read": "int n = 0; const auto after = [&n] { return n + 1; }; same(after(), after());",
+    "another block's generator name": "{ other::Mix64 a(7); (void)a.next(); }\n    { Grid a = open(9); same(picture(a), picture(a)); }",
 }
 
 
 def selftest():
     broken = 0
+    known = elsewhere([ELSEWHERE])
     for expected, cases in ((True, FOUND), (False, PASSED)):
         for name, code in cases.items():
             text = PREAMBLE + "    " + code + "\n}\n"
             lines = text.split("\n")
-            reported = [p for p in scan(text) if not any("draw-order-ok:" in lines[n - 1] for n in p)]
+            reported = [p for p in scan(text, known) if not any("draw-order-ok:" in lines[n - 1] for n in p)]
             if bool(reported) != expected:
                 print("CONTROL BROKEN: %s: %s" % (name, "not found" if expected else "reported, lines %s" % reported))
                 broken += 1
@@ -466,7 +662,7 @@ def main(argv):
         print("draw order: %d found. Give each draw its own statement, in the order GCC takes them (usually the last argument's first) "
               "where a value was recorded with it." % found)
         return 1
-    print("draw order: no two draws left to the compiler's order in %d files." % len(paths))
+    print("draw order: no two draws it can recognise are left to the compiler's order in %d files." % len(paths))
     return 0
 
 

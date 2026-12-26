@@ -733,8 +733,16 @@ therefore builds one world under GCC 13 (the last argument's draw first, on x86-
 under either alone agrees with itself: `test_crowd`'s soak control and `test_formations`' pin failed under Clang for that reason
 while GCC passed. Neither compiler warns. Give each draw its own statement; where a pin or a checksum was recorded under GCC,
 keep GCC's order (check it in `-fdump-tree-gimple`, not by rule: of two operands of one operator GCC took the left first in one
-place here and the right first in another). The check reads spelling, so it can miss a generator passed on under another name
-or drawn from in another file; a line holding `draw-order-ok:` and a reason is not reported. Clang is still the only full check.
+place here and the right first in another). The braces of `Cell{a(), b()}` order the two draws inside them and not the draws of two
+such arguments.
+
+The check reads spelling and not types. What it takes for a generator: a name like `rng` or `random`; a variable declared as `Rng`,
+`RandomStream`, `PresentationStream`, a standard engine, or a class of any file whose method takes a generator's step; in the same
+file, a class, function or lambda that updates a `seed` or `state` it holds, or takes such a step on any member, capture or reference
+parameter (`x ^= x << n`, `x += <large>`, `x = x * <multiplier> + c`); a lambda that hands out `n++`; `rand()`. It MISSES a generator
+passed on under another name, a step written another way (through a helper, with a named constant) and a function of another file that
+draws from a generator of its own, so a clean run is not proof: a build and run under Clang is the only full check. A line holding
+`draw-order-ok:` and a reason is not reported.
 
 #### The tick's twenty step names, held to the driver (HU17, C8)
 
