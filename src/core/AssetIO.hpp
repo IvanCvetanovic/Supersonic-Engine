@@ -4,7 +4,8 @@
 //
 // Every read of game content by the runtime goes through here: a list of MOUNTED sources (a pack file, a folder, an APK's assets), searched in priority order, and then
 // the filesystem. With nothing mounted a read opens the same file, with the same flags, as it did before this existed. What stays on the filesystem is what the engine or
-// a developer WRITES, user data, the caches it keeps, native libraries, command-line files, editor scans and the asset watcher (cards/HU12.md has the list).
+// a developer WRITES, user data, the caches it keeps, native libraries, recordings, state dumps and captures, editor scans and the asset watcher (cards/HU12.md has the
+// list). Content a command line names (--scene, --fonts) is read like any other: a mounted file wins over a loose one.
 //
 // A mounted source answers only LOGICAL paths: relative to the game folder, '/' between the parts, no "." or "..". A path the engine names with '\' or "./" is the same
 // logical path; an absolute one, or one that climbs above the root, is answered by no source and goes to the filesystem. A pack and an APK match names CASE-SENSITIVELY;
