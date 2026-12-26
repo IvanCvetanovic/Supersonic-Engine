@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A source that is not a device, and claimed fingers (HU14)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Nothing changes unless something calls `Input::SetVirtualInput`.
+Changed:    `Input::SetVirtualInput(VirtualInput)` (`core/Input.hpp`) holds named actions and axes beside the devices: an action is held if a binding or the source holds it, an axis is whichever is pushed further, both are recorded and replayed by name, `ApplyMap` keeps them and `ClearBindings` drops them. `claimedContacts` takes fingers until they lift: `ContactCount`/`GetContact`, the recording (`TickInput::contacts`) and so gestures do not see them, and a claimed pointer's left button reads as up with no movement. `DeviceContacts`, `ContactClaimed` and `PointerClaimed` say what was taken.
+Affects:    A game that calls it (or uses the on-screen widgets). A run with no virtual input writes the same recording bytes as before.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_touch`, `test_inputmap`, `test_replay`, `test_simdriver`, `test_determinism`. No game suite run.
+
 ### A gesture recogniser that runs once a tick (HU14)    the commit that carries this entry, 26 December 2026
 Level:      Compile (additive). Nothing changes unless a game calls it.
 Changed:    `core/PointerGestures.hpp` has `TickGestures` with `TickGestureSettings` (ticks for time, UI units for distance), `TickGesturePixelsPerUnit` and `TickGesturesFromInput`: the recogniser of HS11 run from a game's fixed update, reading only what a recording keeps (contacts, view, `pointerOverGame`), so a replay gives the same gestures. `UpdateFromInput` is unchanged (frame level).

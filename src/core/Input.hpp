@@ -297,6 +297,17 @@ struct StickProcessing {
     float exponent{1.0f};      // 0.25..8: 1 is linear, 2 is a gentler start (x squared)
 };
 
+// What a source that is not a device holds this frame (card HU14): an on-screen stick or button, or a game's own. It joins the devices' input by NAME. An action is held if a
+// binding or the source holds it; an axis reads whichever of the two is pushed further (a tie is the binding's). Both are recorded and replayed like any other. A name that is
+// empty or holds a line break is ignored (the recording is line based), and an axis value is held to [-1, 1] (not a number reads as 0).
+struct VirtualInput {
+    std::vector<std::string> actions;
+    std::vector<std::pair<std::string, float>> axes;
+    // Contacts the source takes. A claimed contact is the source's until it lifts, whatever a later call says: ContactCount/GetContact, the recording and so gestures do not
+    // see it, and where it is the pointer its left button and movement are hidden too.
+    std::vector<int> claimedContacts;
+};
+
 struct InputMap;   // core/InputMap.hpp: the bindings as data, which includes this header
 
 // What a rebinding screen is listening for (Input::BeginListening). All four on is "anything", which is what a
@@ -895,6 +906,15 @@ public:
     // are a second thing derived from the mouse and would otherwise be the one
     // path around it.
     static void SynthesiseMouseContact(RawInputState& state);
+
+    // ---- A source that is not a device ----
+    // Call on the frame, after Update and before the ticks: replaces what the source held and adds its claims. ApplyMap keeps it; ClearBindings drops it.
+    static void SetVirtualInput(const VirtualInput& input);
+    // Every contact the devices report this frame, claimed or not (the other contact queries leave the claimed ones out).
+    static const std::vector<Contact>& DeviceContacts();
+    static bool ContactClaimed(int id);
+    // Is the contact that is the pointer a claimed one? A UI must not press with it.
+    static bool PointerClaimed();
 
     static int ContactCount();
 

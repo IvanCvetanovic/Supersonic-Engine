@@ -7,12 +7,16 @@
 #include "TestHarness.hpp"
 
 #include "core/Input.hpp"
+#include "core/InputMap.hpp"
 #include "core/InputRecording.hpp"
 #include "core/PointerGestures.hpp"
 #include "core/ViewportInfo.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
+
+#include <algorithm>
+#include <limits>
 
 #include <cmath>
 #include <initializer_list>
@@ -492,6 +496,258 @@ void testRecordedContactsReplayTheSameGestures() {
     CHECK(play(changed.ticks) != said);
 }
 
+// ---- The source that is not a device --------------------------------------------------------------------------------------------------------------
+
+bool listed(const std::vector<std::string>& names, const std::string& name) { return std::find(names.begin(), names.end(), name) != names.end(); }
+
+// Holds these, as a widget would: a fresh frame of the devices and then the source's word.
+void frameWith(const VirtualInput& source, const RawInputState& devices = RawInputState{}) {
+    Input::Update(devices);
+    Input::SetVirtualInput(source);
+}
+
+VirtualInput holding(std::initializer_list<std::string> actions, std::initializer_list<std::pair<std::string, float>> axes = {}) {
+    VirtualInput v;
+    v.actions = actions;
+    v.axes = axes;
+    return v;
+}
+
+VirtualInput claiming(std::initializer_list<int> ids) {
+    VirtualInput v;
+    v.claimedContacts = ids;
+    return v;
+}
+
+void testVirtualActionsAreLikeKeys() {
+    quietInput();
+    frameWith(holding({"Jump"}));
+    CHECK(Input::IsDown("Jump") && Input::WasPressed("Jump"));
+    Input::BeginTickInput();
+    CHECK(Input::TickWasPressed("Jump") && !Input::TickWasReleased("Jump"));
+    const Input::TickInput first = Input::CaptureTickInput();
+    CHECK(listed(first.down, "Jump") && listed(first.pressed, "Jump"));
+
+    // A second frame of holding is not a second press, and no release is left behind.
+    frameWith(holding({"Jump"}));
+    CHECK(Input::IsDown("Jump") && !Input::WasPressed("Jump") && !Input::WasReleased("Jump"));
+    Input::BeginTickInput();
+    CHECK(!Input::TickWasPressed("Jump") && !Input::TickWasReleased("Jump"));
+
+    // A frame on which the source says nothing again still holds it.
+    Input::Update(RawInputState{});
+    CHECK(Input::IsDown("Jump"));
+    Input::BeginTickInput();
+    CHECK(!Input::TickWasReleased("Jump"));
+
+    frameWith(holding({}));
+    CHECK(!Input::IsDown("Jump") && Input::WasReleased("Jump"));
+    Input::BeginTickInput();
+    CHECK(Input::TickWasReleased("Jump") && !Input::TickWasPressed("Jump"));
+
+    // A press and a release between two ticks are both there for the next one.
+    frameWith(holding({"Jump"}));
+    frameWith(holding({}));
+    Input::BeginTickInput();
+    CHECK(Input::TickWasPressed("Jump") && Input::TickWasReleased("Jump") && !Input::IsDown("Jump"));
+}
+
+void testVirtualAndDeviceHoldTogether() {
+    quietInput();
+    Input::BindActionKey("Fire", Key::Space);
+    RawInputState space;
+    space.keys[Key::Space] = true;
+
+    frameWith(holding({"Fire"}));   // the key is up, the source holds it, for two frames
+    Input::BeginTickInput();
+    frameWith(holding({"Fire"}));
+    CHECK(Input::IsDown("Fire") && !Input::WasReleased("Fire"));
+    Input::BeginTickInput();
+    CHECK_MSG(!Input::TickWasReleased("Fire"), "an unheld key behind a held source is not a release");
+
+    frameWith(holding({"Fire"}), space);   // the key goes down while the source holds: no second press
+    CHECK(!Input::WasPressed("Fire"));
+    frameWith(holding({}), space);         // and the source lets go: the key still holds
+    CHECK(Input::IsDown("Fire") && !Input::WasReleased("Fire"));
+    Input::BeginTickInput();
+    CHECK(!Input::TickWasReleased("Fire"));
+    frameWith(holding({}));
+    CHECK(!Input::IsDown("Fire") && Input::WasReleased("Fire"));
+
+    // A name first held by the source in the frame its binding is first seen makes a press.
+    quietInput();
+    Input::Update(RawInputState{});
+    Input::BindActionKey("Late", Key::L);
+    frameWith(holding({"Late"}));
+    CHECK(Input::WasPressed("Late"));
+}
+
+void testVirtualAxesTakeTheStronger() {
+    quietInput();
+    Input::BindAxisKeys("MoveX", Key::D, Key::A);
+    RawInputState right;
+    right.keys[Key::D] = true;
+
+    frameWith(holding({}, {{"MoveX", 0.5f}}), right);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+    frameWith(holding({}, {{"MoveX", -1.0f}}), right);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);   // a tie is the binding's
+    frameWith(holding({}, {{"MoveX", -0.5f}}));
+    CHECK_NEAR(Input::GetAxis("MoveX"), -0.5f);
+    frameWith(holding({}, {{"Aim", 0.25f}, {"Hold", std::numeric_limits<float>::quiet_NaN()}, {"Big", 5.0f}}));
+    CHECK_NEAR(Input::GetAxis("Aim"), 0.25f);
+    CHECK_NEAR(Input::GetAxis("Hold"), 0.0f);
+    CHECK_NEAR(Input::GetAxis("Big"), 1.0f);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 0.0f);
+    const Input::TickInput captured = Input::CaptureTickInput();
+    CHECK(std::find(captured.axes.begin(), captured.axes.end(), std::make_pair(std::string("Aim"), 0.25f)) != captured.axes.end());
+    CHECK(std::count_if(captured.axes.begin(), captured.axes.end(), [](const auto& a) { return a.first == "MoveX"; }) == 1);
+}
+
+void testApplyMapKeepsTheSourceAndClearDropsIt() {
+    quietInput();
+    Input::BindActionKey("Jump", Key::Space);
+    frameWith(holding({"Jump", "Talk"}, {{"Aim", 0.5f}}));
+    Input::BeginTickInput();
+    InputMap map;
+    InputBinding other;
+    other.name = "Other";
+    other.sources.push_back(InputSource{InputSource::Kind::Key, Key::O});
+    map.actions.push_back(other);
+    CHECK(Input::ApplyMap(map));
+    CHECK(Input::IsDown("Jump") && Input::IsDown("Talk"));
+    CHECK_NEAR(Input::GetAxis("Aim"), 0.5f);
+    Input::Update(RawInputState{});
+    CHECK(Input::IsDown("Jump") && !Input::WasReleased("Jump"));
+    CHECK(listed(Input::CaptureTickInput().down, "Talk"));
+
+    Input::ClearBindings();
+    CHECK(!Input::IsDown("Jump") && !Input::IsDown("Talk"));
+    CHECK_NEAR(Input::GetAxis("Aim"), 0.0f);
+    Input::Update(RawInputState{});
+    CHECK(!Input::IsDown("Talk"));
+    CHECK(Input::CaptureTickInput().down.empty() && Input::CaptureTickInput().axes.empty());
+}
+
+void testNamesAFileCannotHoldAreIgnored() {
+    quietInput();
+    frameWith(holding({"", "a\nb", "c\rd", "Fine Name"}, {{"", 0.5f}, {"x\ny", 0.5f}}));
+    const Input::TickInput captured = Input::CaptureTickInput();
+    CHECK_EQ(captured.down.size(), std::size_t{1});
+    CHECK(listed(captured.down, "Fine Name"));
+    CHECK(captured.axes.empty());
+    CHECK(!Input::IsDown("a\nb"));
+}
+
+void testVirtualInputReplaysFromTheFile() {
+    quietInput();
+    InputRecording recording;
+    recording.scenePath = "touch.scene";
+    const auto tick = [&](const VirtualInput& source) {
+        frameWith(source);
+        Input::BeginTickInput();
+        recording.ticks.push_back(Input::CaptureTickInput());
+    };
+    tick(holding({"Jump"}, {{"MoveX", 0.75f}}));
+    tick(holding({"Jump"}, {{"MoveX", -0.25f}}));
+    tick(holding({}, {{"MoveX", 0.0f}}));
+    const InputRecording read = InputRecording::Parse(InputRecording::Write(recording), "touch", InputRecording::kMaxWidgetLevels);
+    CHECK_MSG(read.ok, read.error);
+    CHECK_EQ(read.ticks.size(), std::size_t{3});
+    Input::ClearBindings();
+
+    std::vector<std::string> seen;
+    for (const Input::TickInput& t : read.ticks) {
+        Input::BeginReplayedTick(t);
+        seen.push_back(std::string(Input::IsDown("Jump") ? "d" : "u") + (Input::TickWasPressed("Jump") ? "p" : "-") +
+                       (Input::TickWasReleased("Jump") ? "r" : "-") + std::to_string(Input::GetAxis("MoveX")));
+        Input::EndReplayedTick();
+    }
+    const std::vector<std::string> expected{"dp-0.750000", "d---0.250000", "u-r0.000000"};
+    CHECK(seen.size() == 3 && seen[0] == expected[0] && seen[2] == expected[2] && seen[1] == "d---0.250000");
+}
+
+// ---- A claimed finger --------------------------------------------------------------------------------------------------------------------------------
+
+// Two fingers, the first of them also the mouse as a phone reports it.
+RawInputState phone(std::initializer_list<RawContact> contacts) {
+    RawInputState state = fingers(contacts);
+    if (contacts.size() > 0) {
+        state.mouseButtons[MouseButton::Left] = true;
+        state.mousePosition = contacts.begin()->position;
+    }
+    return state;
+}
+
+void testAClaimedFingerIsHidden() {
+    quietInput();
+    Input::BindActionMouseButton("Fire", MouseButton::Left);
+    Input::Update(RawInputState{});
+
+    // CONTROL: a second finger claimed leaves the pointer alone.
+    frameWith(claiming({2}), phone({RawContact{1, {10, 10}}, RawContact{2, {300, 300}}}));
+    CHECK_EQ(Input::ContactCount(), 1);
+    CHECK_EQ(Input::GetContact(0).id, 1);
+    Contact found;
+    CHECK(!Input::TryGetContact(2, found));
+    CHECK_EQ(Input::DeviceContacts().size(), std::size_t{2});
+    CHECK(Input::ContactClaimed(2) && !Input::ContactClaimed(1) && !Input::PointerClaimed());
+    CHECK(Input::IsDown("Fire") && Input::IsMouseButtonDown(MouseButton::Left));
+    CHECK_EQ(Input::CaptureTickInput().contacts.size(), std::size_t{1});
+
+    // The claim is kept when the source does not name it again, and the finger stays hidden while it moves.
+    frameWith(holding({}), phone({RawContact{1, {12, 10}}, RawContact{2, {320, 300}}}));
+    CHECK_EQ(Input::ContactCount(), 1);
+    CHECK(Input::ContactClaimed(2));
+
+    // It lifts (still hidden on the frame that says so), is forgotten, and a new finger with the same id is a game's again.
+    Input::Update(phone({RawContact{1, {12, 10}}}));
+    CHECK_EQ(Input::ContactCount(), 1);
+    Input::Update(phone({RawContact{1, {12, 10}}, RawContact{2, {50, 50}}}));
+    CHECK_EQ(Input::ContactCount(), 2);
+    CHECK(!Input::ContactClaimed(2));
+}
+
+void testTheClaimedPointerDoesNotFire() {
+    quietInput();
+    Input::BindActionMouseButton("Fire", MouseButton::Left);
+    Input::Update(RawInputState{});
+
+    frameWith(claiming({1}), phone({RawContact{1, {10, 10}}}));
+    CHECK_MSG(!Input::IsDown("Fire") && !Input::WasPressed("Fire"), "the thumb on a stick is not a click");
+    CHECK(!Input::IsMouseButtonDown(MouseButton::Left));
+    CHECK(Input::PointerClaimed());
+    CHECK_EQ(Input::ContactCount(), 0);
+    Input::BeginTickInput();
+    CHECK(!Input::TickWasPressed("Fire"));
+    CHECK_EQ(Input::TickMouseDelta().x, 0.0f);
+
+    frameWith(claiming({1}), phone({RawContact{1, {60, 10}}}));
+    CHECK_EQ(Input::MouseDelta().x, 0.0f);
+    CHECK_EQ(Input::MousePosition().x, 60.0f);
+    Input::BeginTickInput();
+    CHECK_EQ(Input::TickMouseDelta().x, 0.0f);
+
+    Input::Update(phone({}));   // lifted
+    CHECK(Input::PointerClaimed() && !Input::IsDown("Fire") && !Input::WasReleased("Fire"));
+    CHECK_EQ(Input::MouseDelta().x, 0.0f);
+    Input::Update(phone({}));
+    CHECK(!Input::PointerClaimed());
+
+    frameWith(holding({}), phone({RawContact{1, {10, 10}}}));   // a new finger: a game's again
+    CHECK(Input::IsDown("Fire") && Input::WasPressed("Fire") && !Input::PointerClaimed());
+}
+
+void testMovementBeforeAClaimIsKept() {
+    quietInput();
+    Input::Update(phone({RawContact{1, {10, 10}}}));
+    Input::BeginTickInput();   // drains the jump from nowhere to the first place
+    frameWith(holding({}), phone({RawContact{1, {25, 10}}}));   // the pointer moved 15 before anything claimed it
+    frameWith(claiming({1}), phone({RawContact{1, {40, 10}}}));
+    Input::BeginTickInput();
+    CHECK_NEAR(Input::TickMouseDelta().x, 15.0f);
+}
+
 void runTests() {
     testSwipes();
     testPinchAndTurn();
@@ -501,6 +757,15 @@ void runTests() {
     testUnitsFollowTheView();
     testFromInputInATick();
     testRecordedContactsReplayTheSameGestures();
+    testVirtualActionsAreLikeKeys();
+    testVirtualAndDeviceHoldTogether();
+    testVirtualAxesTakeTheStronger();
+    testApplyMapKeepsTheSourceAndClearDropsIt();
+    testNamesAFileCannotHoldAreIgnored();
+    testVirtualInputReplaysFromTheFile();
+    testAClaimedFingerIsHidden();
+    testTheClaimedPointerDoesNotFire();
+    testMovementBeforeAClaimIsKept();
 }
 
 }   // namespace
