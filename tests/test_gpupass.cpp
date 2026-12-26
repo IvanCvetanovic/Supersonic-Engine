@@ -4354,6 +4354,69 @@ void testATargetSeesNoTargetAndSurvivesAResize(DeviceFixture& f) {
     CHECK(textures.PixelSize(textures.Acquire("rt:t", true, textures.GetCheckerTexture()), width, height) && width == 128 && height == 128);
 }
 
+// The composited picture: what a screen overlay quad and a HUD image show. A quad or a UI command drawing it is enough to have it drawn.
+void testAPictureReachesTheOverlayAndTheHud(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, true);   // the window can be read back, for the HUD's picture
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    addSubject(registry, glm::vec3(1.0f, 0.25f, 0.0f));
+    CameraComponent eye = sceneCamera();
+    eye.position = kWatcher;
+    h.Render(eye);   // the reference: the main view looking straight at the subject
+    const Image8 direct = h.Composited();
+    const std::array<int, 3> want = {direct.At(32, 32, 0), direct.At(32, 32, 1), direct.At(32, 32, 2)};
+    CHECK_MSG(want[0] > 100 && want[1] > 20 && want[2] < 10, "the reference is an orange picture");
+    addTargetCamera(registry, kWatcher, "t");
+
+    const auto views = [&h] { return h.Renderer().GetRenderStats().renderTextureViews; };
+    const auto showsWanted = [&](const Image8& image, const std::string& what) {
+        bool near = true;
+        for (uint32_t c = 0; c < 3; ++c) near = near && std::abs(static_cast<int>(image.At(32, 32, c)) - want[c]) <= 2;
+        CHECK_MSG(near, what + ": " + describePixel(image, 32, 32) + ", wanted (" + std::to_string(want[0]) + "," + std::to_string(want[1]) + "," + std::to_string(want[2]) + ")");
+    };
+
+    h.Render(sceneCamera());
+    CHECK_EQ(views(), 0u);   // nothing shows it yet
+    ScreenOverlay::Quad quad;
+    quad.texture = "rt:t";
+    h.Overlay().Add(quad);
+    h.Render(sceneCamera());
+    CHECK_EQ(views(), 1u);
+    showsWanted(h.Composited(), "an overlay quad shows the composited picture");
+    h.Overlay().Add(quad);
+    ScreenOverlay::Quad other;
+    other.texture = "rt:u";
+    h.Overlay().Add(other);   // drawn over: no camera, so black
+    h.Render(sceneCamera());
+    const Image8 covered = h.Composited();
+    CHECK_MSG(covered.At(32, 32, 0) == 0 && covered.At(32, 32, 1) == 0 && covered.At(32, 32, 2) == 0, "a picture with no camera is black on the overlay: " + describePixel(covered, 32, 32));
+
+    // The HUD's path: by name through the UI image store, and a command drawing it.
+    UIImageStore& images = h.Renderer().GetUIImageStore();
+    const UIImageResolver resolve = images.Resolver();
+    const UIImageInfo info = resolve("rt:t");
+    CHECK_MSG(info.texture != 0 && info.size.x == 64.0f && info.size.y == 64.0f, "the HUD resolves the picture, at its size");
+    CHECK_MSG(resolve("rt:nobody").texture == 0, "a picture with no camera is nothing to the HUD");
+    h.Render(sceneCamera());
+    CHECK_EQ(views(), 0u);   // resolved is not drawn
+    if (!h.Renderer().CanCaptureSwapchain()) {
+        ::test::notChecked("a render texture on the HUD read back from the screen: this surface's swapchain cannot be read back");
+        return;
+    }
+
+    const UIPicture shown = drawUIImages(f, h, {UIDraw{info.texture, 0.0f, 0.0f, 64.0f, 64.0f}});
+    CHECK_EQ(views(), 1u);
+    bool near = true;
+    for (int c = 0; c < 3; ++c) near = near && std::abs(shown.at(32, 32)[static_cast<std::size_t>(c)] - want[static_cast<std::size_t>(c)]) <= 2;
+    CHECK_MSG(near, "a UI command drawing the picture shows it: (" + std::to_string(shown.at(32, 32)[0]) + "," + std::to_string(shown.at(32, 32)[1]) + "," +
+                        std::to_string(shown.at(32, 32)[2]) + ")");
+
+    // The camera goes: the HUD has nothing, and nothing is left of the entry.
+    for (const entt::entity camera : std::vector<entt::entity>(registry.view<CameraComponent>().begin(), registry.view<CameraComponent>().end())) registry.destroy(camera);
+    h.Render(sceneCamera());
+    CHECK(resolve("rt:t").texture == 0);
+}
+
 void testAScopeFollowsTheMainView(DeviceFixture& f) {
     FrameHarness h(f, kSize, kSize);
     entt::registry& registry = h.Registry();
@@ -4500,6 +4563,7 @@ int main() {
         guarded("render texture interval", [&] { testTheIntervalKeepsTheOldPicture(f); });
         guarded("render texture feedback and resize", [&] { testATargetSeesNoTargetAndSurvivesAResize(f); });
         guarded("render texture scope", [&] { testAScopeFollowsTheMainView(f); });
+        guarded("render texture overlay and HUD", [&] { testAPictureReachesTheOverlayAndTheHud(f); });
     });
 
     CheckValidationSilent();

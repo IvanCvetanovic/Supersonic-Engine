@@ -237,7 +237,7 @@ void VulkanRenderer::SetOffscreenRenderPass(vk::RenderPass pass, vk::SampleCount
     m_renderTextures.reset();   // its ids are the old registry's
     m_textureRegistry = std::make_unique<TextureRegistry>(
         m_deviceRef, m_commandPool, m_pipeline->GetMaterialSetLayout());
-    m_renderTextures = std::make_unique<RenderTextureTargets>(m_deviceRef, *m_textureRegistry);
+    m_renderTextures = std::make_unique<RenderTextureTargets>(m_deviceRef, *m_textureRegistry, *m_uiImages);
 
     createDescriptorSets();
 }
@@ -2111,10 +2111,23 @@ vk::DescriptorSet VulkanRenderer::prepareOverlayView(std::size_t view, const Uni
     return own.set;
 }
 
+namespace {
+// Whether a command of the UI's frame draws the texture `handle`: a HUD image, or the inspector's preview.
+bool DrawsTexture(const ImDrawData* data, ImTextureID handle) {
+    if (data == nullptr) return false;
+    for (int i = 0; i < data->CmdListsCount; ++i) {
+        for (const ImDrawCmd& command : data->CmdLists[i]->CmdBuffer) {
+            if (command.ElemCount > 0 && command.UserCallback == nullptr && command.TexRef._TexData == nullptr && command.TexRef._TexID == handle) return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
 std::vector<VulkanRenderer::RenderTextureView> VulkanRenderer::planRenderTextures(entt::registry& registry, const VulkanOffscreen& offscreen,
                                                                                   const CameraComponent& presented,
                                                                                   std::span<const CameraComponent> overlays,
-                                                                                  const UniformBufferObject& scene) {
+                                                                                  const UniformBufferObject& scene, const ImDrawData* drawData) {
     std::vector<RenderTextureView> views;
     if (!m_renderTextures) return views;
     std::vector<RenderTextures::Refused> refused;
@@ -2145,11 +2158,22 @@ std::vector<VulkanRenderer::RenderTextureView> VulkanRenderer::planRenderTexture
     std::vector<uint32_t> ids;
     for (const RenderTextures::Target& target : wanted) ids.push_back(m_renderTextures->Find(target.name)->ids.scene);
     const std::vector<bool> sampled = RenderTextures::Sampled(registry, seen, ids);
+    // ... and the screen overlay's quads and the UI's commands, which show the composited picture.
+    ScreenOverlay* overlay = nullptr;
+    if (auto** slot = registry.ctx().find<ScreenOverlay*>()) overlay = *slot;
+    const auto onScreen = [&](const RenderTextureTargets::Picture& picture) {
+        if (overlay != nullptr) {
+            for (const ScreenOverlay::Quad& quad : overlay->Quads()) {
+                if (RenderTextures::NameOf(quad.texture) == picture.name) return true;
+            }
+        }
+        return DrawsTexture(drawData, picture.target->GetTextureID());
+    };
 
     for (std::size_t i = 0; i < wanted.size(); ++i) {
         const RenderTextures::Target& target = wanted[i];
         const RenderTextureTargets::Picture& picture = *m_renderTextures->Find(target.name);
-        if (target.camera == entt::null || !sampled[i] || !RenderTextures::Due(picture.everDrawn, m_absoluteFrame, picture.lastDrawn, target.interval)) {
+        if (target.camera == entt::null || (!sampled[i] && !onScreen(picture)) || !RenderTextures::Due(picture.everDrawn, m_absoluteFrame, picture.lastDrawn, target.interval)) {
             ++m_renderStats.renderTextureSkipped;
             continue;
         }
@@ -2608,7 +2632,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     // HP3: the render textures this frame draws, made and bound before anything asks for a material set, each with view resources of its own as an overlay has.
     const std::size_t overlayCountAsked = std::min(overlays.size(), CameraViews::kMaxOverlayViews);
-    const std::vector<RenderTextureView> renderViews = planRenderTextures(registry, offscreen, camera, overlays.first(overlayCountAsked), ubo);
+    const std::vector<RenderTextureView> renderViews = planRenderTextures(registry, offscreen, camera, overlays.first(overlayCountAsked), ubo, drawData);
 
     // HP2: each view drawn over this one, its own UBO, froxels and set, made before anything binds them.
     const std::size_t overlayCount = overlayCountAsked;
@@ -3262,7 +3286,11 @@ void VulkanRenderer::resolveOverlaySets(const ScreenOverlay& overlay) {
     m_overlaySets.clear();
     m_overlaySets.reserve(overlay.Quads().size());
     for (const ScreenOverlay::Quad& quad : overlay.Quads()) {
-        const uint32_t image = quad.texture.empty() ? white : textures.Acquire(quad.texture, false, white);
+        // HP3: a quad shows a render texture's composited picture, in display values as every quad's texture is.
+        const std::string rendered(RenderTextures::NameOf(quad.texture));
+        const uint32_t image = RenderTextures::ValidName(rendered) ? textures.RenderTexture(rendered).display
+                               : quad.texture.empty()             ? white
+                                                                  : textures.Acquire(quad.texture, false, white);
         m_overlaySets.push_back(textures.AcquireMaterialSet(image, textures.GetFlatNormalTexture(),
                                                             textures.GetNeutralOrmTexture(),
                                                             textures.GetBlackTexture(),

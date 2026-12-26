@@ -10,6 +10,7 @@
 
 #include "core/RenderTextures.hpp"
 #include "renderer/TextureRegistry.hpp"
+#include "renderer/UIImageStore.hpp"
 #include "renderer/VulkanOffscreen.hpp"
 
 namespace Supersonic {
@@ -32,8 +33,8 @@ public:
         uint64_t lastDrawn{0};
     };
 
-    RenderTextureTargets(VulkanDevice& device, TextureRegistry& textures) : m_device(device), m_textures(textures) {}
-    // Drops every target (deferred), unbinding the registry's ids.
+    RenderTextureTargets(VulkanDevice& device, TextureRegistry& textures, UIImageStore& images) : m_device(device), m_textures(textures), m_images(images) {}
+    // Drops every target (deferred), unbinding the registry's ids and the HUD's entries.
     ~RenderTextureTargets();
     RenderTextureTargets(const RenderTextureTargets&) = delete;
     RenderTextureTargets& operator=(const RenderTextureTargets&) = delete;
@@ -49,6 +50,7 @@ private:
 
     VulkanDevice& m_device;
     TextureRegistry& m_textures;
+    UIImageStore& m_images;
     std::vector<Picture> m_pictures;
 };
 

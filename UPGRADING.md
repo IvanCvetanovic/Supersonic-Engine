@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A HUD image and a screen overlay quad can show a render texture (HP3, third part)    the commit that carries this entry, 26 December 2026
+Level:      API, Behaviour
+Changed:    A UI image path or a `ScreenOverlay` quad texture `rt:<name>` shows the picture composited as the main view is. A UI command drawing it, or a quad naming it, is enough to have it drawn. `UIImageStore` has `SetExternal` and `RemoveExternal` (the renderer's), and `Acquire` answers an `rt:` path from them without reading a file.
+Affects:    Only a HUD or overlay that names `rt:`.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     a camera with a target, `targetTexture` empty by default.
+Verified:   `test_gpupass` (an overlay quad and a UI command each show the composited picture and have it drawn; a picture with no camera is black on the overlay and nothing to the HUD).
+
 ### Render textures are drawn (HP3, second part)    the commit that carries this entry, 26 December 2026
 Level:      API, Behaviour
 Changed:    A camera with a `targetTexture` is drawn into its own picture (one `VulkanOffscreen` a name, at the scene's sample count, composited with the main view's bloom settings), before the main view, when something on screen shows it and its interval has come. A material path `rt:<name>` samples that picture; while the pictures themselves are drawn every `rt:` path reads black, so none samples another. `TextureRegistry` has `RenderTexture`, `BindRenderTexture`, `UnbindRenderTexture` and `HideRenderTextures`; `VulkanOffscreen` takes a pipeline cache as an optional last constructor argument and offers its views and sampler; `RenderSystem::Stats` has four `renderTexture*` fields at the end.

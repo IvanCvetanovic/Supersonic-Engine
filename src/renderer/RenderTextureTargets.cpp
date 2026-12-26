@@ -19,6 +19,7 @@ RenderTextureTargets::Picture* RenderTextureTargets::Find(std::string_view name)
 
 void RenderTextureTargets::retire(Picture& picture) {
     m_textures.UnbindRenderTexture(picture.name);
+    m_images.RemoveExternal(std::string(RenderTextures::kPrefix) + picture.name);
     if (!picture.target) return;
     m_device.DeferDestroy([target = std::move(picture.target)]() mutable { target.reset(); });
 }
@@ -51,6 +52,8 @@ void RenderTextureTargets::Sync(const std::vector<RenderTextures::Target>& wante
         picture->everDrawn = false;
         m_textures.BindRenderTexture(target.name, picture->target->GetSceneImageView(), picture->target->GetPresentedImageView(), picture->target->GetSampler(),
                                      target.width, target.height);
+        m_images.SetExternal(std::string(RenderTextures::kPrefix) + target.name,
+                             UIImageStore::PathImage{static_cast<uint64_t>(picture->target->GetTextureID()), target.width, target.height, false});
     }
 }
 

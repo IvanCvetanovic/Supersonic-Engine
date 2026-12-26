@@ -1,4 +1,5 @@
 #include "renderer/UIImageStore.hpp"
+#include "core/RenderTextures.hpp"
 
 #include "core/AssetDatabase.hpp"
 #include "core/ImagePixels.hpp"
@@ -103,6 +104,10 @@ uint64_t UIImageStore::Create(const uint8_t* pixels, uint32_t width, uint32_t he
 }
 
 UIImageStore::PathImage UIImageStore::Acquire(const std::string& path) {
+    if (RenderTextures::IsPath(path)) {   // HP3: a render texture, not a file
+        const auto it = m_external.find(path);
+        return it != m_external.end() ? it->second : PathImage{};
+    }
     const std::string key = AssetDatabase::NormalisePath(path);   // "" and "./" are the same nothing: not even a failure to remember
     if (key.empty()) return PathImage{};
     if (const auto it = m_paths.find(key); it != m_paths.end()) return it->second;
