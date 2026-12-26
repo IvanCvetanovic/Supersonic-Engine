@@ -6,10 +6,18 @@
 
 #include "TestHarness.hpp"
 
+#include "core/AssetDatabase.hpp"
+#include "core/AssetReload.hpp"
+#include "core/AssetWatcher.hpp"
 #include "core/DataAsset.hpp"
+#include "core/DataAssetRegistry.hpp"
+
+#include <entt/entt.hpp>
 
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <string>
 #include <vector>
@@ -18,6 +26,25 @@ using namespace Supersonic;
 using Supersonic::ComponentFields::Field;
 
 namespace {
+
+namespace fs = std::filesystem;
+
+// A folder of this suite's own under TMPDIR, emptied at the start of each case that uses it.
+fs::path scratch() {
+    const fs::path at = fs::temp_directory_path() / "supersonic_dataasset_test";
+    std::error_code ec;
+    fs::remove_all(at, ec);
+    fs::create_directories(at, ec);
+    return at;
+}
+
+void writeText(const fs::path& path, const std::string& text) {
+    fs::create_directories(path.parent_path());
+    std::ofstream file(path, std::ios::binary);
+    file << text;
+}
+
+std::string unitFile(int health) { return "{\"type\": \"unit\", \"fields\": {\"health\": " + std::to_string(health) + "}}\n"; }
 
 struct UnitStats {
     bool armoured{false};
@@ -292,6 +319,187 @@ void testAStructReadsItsOwnTypeBack() {
     CHECK_MSG(!ReadData<Nothing>(asset).has_value(), "a struct that was never registered reads nothing");
 }
 
+void testTheRegistryReadsAFileOnceAndHandsBackTheSameRecord() {
+    DataTypes::Clear();
+    CHECK(registerUnit());
+    const fs::path root = scratch();
+    const std::string path = (root / "units" / "archer.dataasset").generic_string();
+    writeText(path, unitFile(70));
+
+    entt::registry world;
+    CHECK(DataAssetRegistry::Find(world) == nullptr);
+    DataAssetRegistry& assets = DataAssetRegistry::For(world);
+    CHECK(DataAssetRegistry::Find(world) == &assets && &DataAssetRegistry::For(world) == &assets);
+    CHECK(assets.Used().empty());
+
+    const DataAsset* archer = assets.Get(path);
+    CHECK(archer != nullptr);
+    if (archer == nullptr) return;
+    CHECK(archer->Get<int>("health") == 70 && archer->path == path);
+    writeText(path, unitFile(71));
+    CHECK_MSG(assets.Get(path) == archer && archer->Get<int>("health") == 70, "a loaded asset is not read again behind the game's back");
+    CHECK_MSG(assets.Get("./" + path) == archer, "one file is one asset however the path is spelt");
+    CHECK(assets.Used().size() == 1);
+    if (!assets.Used().empty()) {
+        CHECK(assets.Used()[0].path == path);
+        DataAsset asIfRead = DefaultDataAsset(*DataTypes::Find("unit"));
+        asIfRead.fields[1].value = 70;
+        CHECK_MSG(assets.Used()[0].hash == DataContentHash(asIfRead), "the hash kept is of what was loaded");
+    }
+    CHECK(assets.Get("") == nullptr);
+    world.clear();
+    CHECK_MSG(DataAssetRegistry::Find(world) != nullptr && assets.Get(path) == archer, "a scene load does not drop the data");
+}
+
+void testAFailureIsKeptUntilSomethingCouldHaveChanged() {
+    DataTypes::Clear();
+    const fs::path root = scratch();
+    const std::string path = (root / "late.dataasset").generic_string();
+    writeText(path, unitFile(5));
+
+    entt::registry world;
+    DataAssetRegistry& assets = DataAssetRegistry::For(world);
+    CHECK_MSG(assets.Get(path) == nullptr, "no type is registered yet");
+    CHECK_MSG(assets.Used().empty(), "a file that could not be read is not one the run computed with");
+    CHECK(registerUnit());
+    CHECK_MSG(assets.Get(path) != nullptr, "registering a type makes a failure look again");
+
+    const std::string missing = (root / "missing.dataasset").generic_string();
+    CHECK(assets.Get(missing) == nullptr);
+    writeText(missing, unitFile(6));
+    CHECK_MSG(assets.Get(missing) == nullptr, "a failure is cached until the file is reported changed");
+    const std::vector<std::string> watched = assets.Paths();
+    CHECK(watched == std::vector<std::string>({path, missing}) || watched == std::vector<std::string>({missing, path}));
+    CHECK(assets.Reload(missing));
+    CHECK(assets.Get(missing) != nullptr);
+    CHECK_MSG(!assets.Reload((root / "never_asked.dataasset").generic_string()), "a file nobody asked for is not read by a change");
+    CHECK(assets.Paths().size() == 2);
+}
+
+void testAReloadUpdatesTheRecordAGameAlreadyHolds() {
+    DataTypes::Clear();
+    CHECK(registerUnit());
+    const fs::path root = scratch();
+    const std::string path = (root / "hot.dataasset").generic_string();
+    writeText(path, unitFile(10));
+
+    entt::registry world;
+    DataAssetRegistry& assets = DataAssetRegistry::For(world);
+    const DataAsset* held = assets.Get(path);
+    CHECK(held != nullptr);
+    if (held == nullptr) return;
+    writeText(path, unitFile(20));
+    CHECK(assets.Reload(path));
+    CHECK_MSG(assets.Get(path) == held && held->Get<int>("health") == 20, "the same record holds the new values");
+    writeText(path, "{\"type\": \"unit\", \"fields\": {\"health\": 3");
+    CHECK_MSG(!assets.Reload(path), "a broken save is not taken");
+    CHECK_MSG(held->Get<int>("health") == 20 && assets.Get(path) == held, "and the values stay as they were");
+    fs::remove(path);
+    CHECK(!assets.Reload(path));
+    CHECK(held->Get<int>("health") == 20);
+    CHECK_MSG(assets.Used().size() == 1, "a reload is not a second load");
+}
+
+void testARecordedOrReplayedRunReadsNoFileAgain() {
+    DataTypes::Clear();
+    CHECK(registerUnit());
+    const fs::path root = scratch();
+    const std::string path = (root / "frozen.dataasset").generic_string();
+    writeText(path, unitFile(10));
+    const std::string other = (root / "open.dataasset").generic_string();
+    writeText(other, unitFile(10));
+
+    entt::registry frozenWorld;
+    entt::registry openWorld;
+    DataAssetRegistry& frozen = DataAssetRegistry::For(frozenWorld);
+    DataAssetRegistry& open = DataAssetRegistry::For(openWorld);
+    const DataAsset* a = frozen.Get(path);
+    const DataAsset* b = open.Get(other);
+    CHECK(a != nullptr && b != nullptr);
+    if (a == nullptr || b == nullptr) return;
+    CHECK(!frozen.Frozen());
+    frozen.Freeze();
+    CHECK(frozen.Frozen());
+    writeText(path, unitFile(20));
+    writeText(other, unitFile(20));
+    CHECK(!frozen.Reload(path));
+    CHECK_MSG(a->Get<int>("health") == 10, "a frozen registry keeps what the run started with");
+    CHECK(open.Reload(other));
+    CHECK_MSG(b->Get<int>("health") == 20, "the control: the same edit is taken by a registry that is not frozen");
+
+    // A file first asked for during the run is read then, as it stands.
+    CHECK(frozen.Get(other) != nullptr && frozen.Get(other)->Get<int>("health") == 20);
+}
+
+// What the app does with a changed file: the watcher sees it, AssetReload::Dispatch asks each owner, and the data owner is the registry.
+class DataTargets final : public AssetReload::Targets {
+public:
+    explicit DataTargets(entt::registry& registry) : m_registry(registry) {}
+    bool ReloadData(const std::string& path) override {
+        DataAssetRegistry* assets = DataAssetRegistry::Find(m_registry);
+        return assets != nullptr && assets->Reload(path);
+    }
+
+private:
+    entt::registry& m_registry;
+};
+
+void testAChangeOnDiskReachesTheRecordThroughTheWatcher() {
+    DataTypes::Clear();
+    CHECK(registerUnit());
+    const fs::path root = scratch();
+    const std::string path = (root / "watched.dataasset").generic_string();
+    writeText(path, unitFile(1));
+
+    entt::registry world;
+    const DataAsset* held = DataAssetRegistry::For(world).Get(path);
+    CHECK(held != nullptr);
+    if (held == nullptr) return;
+
+    double now = 0.0;
+    AssetWatcher watcher;
+    watcher.SetClock([&now] { return now; });
+    int fired = 0;
+    watcher.SetCallback([&](const std::string& changed) {
+        ++fired;
+        DataTargets targets(world);
+        CHECK_MSG(AssetReload::Dispatch(changed, targets).reloaded, "the dispatch says the data was read again");
+    });
+    for (const std::string& each : DataAssetRegistry::For(world).Paths()) watcher.Watch(each);
+    writeText(path, unitFile(123456));   // a longer number: the size changes, whatever the clock of the file system says
+    for (int i = 0; i < 10 && fired == 0; ++i) {
+        now += 1.0;
+        watcher.Poll();
+    }
+    CHECK(fired == 1);
+    CHECK_MSG(held->Get<int>("health") == 123456, "the record a game holds has the file's new value");
+
+    // A path that is not a data asset leaves the registry alone.
+    DataTargets targets(world);
+    CHECK(!AssetReload::Dispatch((root / "picture.png").generic_string(), targets).reloaded);
+}
+
+void testAReferenceIsTheFileItsGuidNames() {
+    DataTypes::Clear();
+    CHECK(registerUnit());
+    const fs::path root = scratch();
+    const std::string path = (root / "assets" / "units" / "guided.dataasset").generic_string();
+    writeText(path, unitFile(33));
+    CHECK_MSG(AssetDatabase::IsAssetPath(path), "a data asset gets an identity on import");
+    AssetDatabase::Instance().Import((root / "assets").generic_string());
+    const std::string guid = AssetDatabase::Instance().GuidForPath(path);
+    CHECK(!guid.empty());
+
+    entt::registry world;
+    DataAssetRegistry& assets = DataAssetRegistry::For(world);
+    const AssetLink moved{guid, (root / "assets" / "somewhere_else.dataasset").generic_string()};
+    const DataAsset* found = assets.Get(moved);
+    CHECK_MSG(found != nullptr && found->path == path, "the GUID wins over the path the reference remembers");
+    CHECK(found != nullptr && assets.Get(path) == found);
+    CHECK(assets.Get(AssetLink{}) == nullptr);
+    AssetDatabase::Instance().Clear();
+}
+
 void runTests() {
     testRegistrationRefusesWhatCannotBeRead();
     testDefaultsComeFromTheStruct();
@@ -301,6 +509,12 @@ void runTests() {
     testWhatAFileGotWrongIsAWarningAndKeepsTheDefault();
     testTheHashIsOfWhatTheRunComputedWith();
     testAStructReadsItsOwnTypeBack();
+    testTheRegistryReadsAFileOnceAndHandsBackTheSameRecord();
+    testAFailureIsKeptUntilSomethingCouldHaveChanged();
+    testAReloadUpdatesTheRecordAGameAlreadyHolds();
+    testARecordedOrReplayedRunReadsNoFileAgain();
+    testAChangeOnDiskReachesTheRecordThroughTheWatcher();
+    testAReferenceIsTheFileItsGuidNames();
     DataTypes::Clear();
 }
 

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A world keeps the data assets it has read, and the editor reads a changed one again (HU16)    the commit that carries this entry, 26 December 2026
+Level:      Additive: a new class, a new virtual with a default, and a new extension an import gives an identity.
+Changed:    `core/DataAssetRegistry.hpp` (in the registry's context) reads a `.dataasset` once per world and hands the same record back; when the asset watcher reports the file changed, the record is read again in place (a file that no longer parses keeps the old values). `AssetReload::Targets` has `ReloadData`, which answers "nothing" unless overridden, and `Dispatch` calls it. `AssetDatabase::IsAssetPath` accepts `.dataasset`, so an import writes a `.meta` for one.
+Affects:    Nothing that does not use data assets: a project has no `.dataasset` file unless it makes one.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_dataasset` (the watcher, the dispatch and the registry together). The app's own wiring of the three (`SupersonicApp.cpp`) is not run by a suite. No game suite run.
+
 ### Data assets: typed records read from `.dataasset` files (HU16)    the commit that carries this entry, 26 December 2026
 Level:      Additive: new types and functions, nothing existing changes.
 Changed:    `core/DataSchema.hpp`, `core/DataAsset.hpp` and `core/AssetLink.hpp`: a data type is a name and named, typed fields with defaults, registered from one field list (`RegisterDataType<C>`); a `.dataasset` file `{"type": ..., "fields": {...}}` is read into a record of it, with a content hash of what it holds.

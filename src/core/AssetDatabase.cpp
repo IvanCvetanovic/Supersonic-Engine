@@ -78,6 +78,7 @@ bool AssetDatabase::IsAssetPath(const std::string& path) {
         ".obj", ".gltf", ".glb",                     // models
         ".wav",                                      // audio
         ".material",                                 // material assets
+        ".dataasset",                                // data assets (HU16), named by GUID from components and from each other
     };
 
     const size_t dot = normalised.find_last_of('.');

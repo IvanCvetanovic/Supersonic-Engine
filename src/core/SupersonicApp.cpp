@@ -7,6 +7,7 @@
 #include "core/AssetPrefetch.hpp"
 #include "core/AssetRefs.hpp"
 #include "core/AssetReload.hpp"
+#include "core/DataAssetRegistry.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/FrameTiming.hpp"
@@ -729,6 +730,11 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         bool ReloadAnimationGraph(const std::string& path) override {
             if (AnimationGraphLibrary::Find(m_app.m_registry) == nullptr) return false;
             return AnimationGraphLibrary::For(m_app.m_registry).ReloadIfAsked(path);
+        }
+        // A data asset a game has read (HU16) is read again in place; one that no longer parses keeps what it had.
+        bool ReloadData(const std::string& path) override {
+            DataAssetRegistry* data = DataAssetRegistry::Find(m_app.m_registry);
+            return data != nullptr && data->Reload(path);
         }
         // Prefabs are parsed once and kept, so a prefab edited on disk would
         // otherwise keep spawning the version the editor first read. Cheap
@@ -2306,6 +2312,10 @@ void SupersonicApp::Run() {
             // packaged game's players do not re-import a texture while it runs, and each sidecar is one more look every interval.
             AssetRefs::WatchAll(m_registry, m_assetWatcher,
                                 AssetRefs::WatchPolicy{.bulk = m_manifest.assetWatchOverlays, .meta = !m_manifest.isGame});
+            // And every data asset the world has read (HU16), which no component names: a game asks for them by path.
+            if (const DataAssetRegistry* data = DataAssetRegistry::Find(m_registry)) {
+                for (const std::string& path : data->Paths()) m_assetWatcher.Watch(path);
+            }
 
             // And, in the editor, the file of the open scene (S31): an edit made to it in another program. Moved with the scene: the one it was
             // watching is forgotten when another is opened or the scene is saved under another name.
