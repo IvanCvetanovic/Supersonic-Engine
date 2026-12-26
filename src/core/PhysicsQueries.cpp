@@ -221,6 +221,8 @@ struct QueryShape {
 
     // A triangle mesh (HP11), placed by the walk for the length of this visit. It is a surface: nothing is inside it.
     const MeshCollision::Placed* mesh{nullptr};
+    // What the collider says the asset's materials are made of (HP14).
+    const std::vector<MeshSurface>* meshSurfaces{nullptr};
 
     // A part of a compound collider (HP12): its index, and its own surface id (0 takes the entity's). kNoPart for every other collider.
     uint32_t part{kNoPart};
@@ -246,6 +248,18 @@ struct Placed {
 // The surface a result reports: a compound part's own where it has one, else the entity's.
 SurfaceId surfaceOfShape(const entt::registry& registry, const QueryShape& shape) {
     return shape.surface != kDefaultSurface ? shape.surface : PhysicsSystem::SurfaceOf(registry, shape.entity);
+}
+
+// The surface of the triangle of a mesh collider a query met (HP14): what the collider says the asset's material of that triangle is made of, else `fallback`, which is the entity's. Every
+// other shape is `fallback`.
+SurfaceId surfaceOfTriangle(const QueryShape& shape, uint32_t triangle, SurfaceId fallback) {
+    if (shape.meshSurfaces == nullptr || shape.meshSurfaces->empty() || shape.mesh == nullptr || shape.mesh->mesh == nullptr) return fallback;
+    const std::string& name = shape.mesh->mesh->material(triangle);
+    if (name.empty()) return fallback;
+    for (const MeshSurface& entry : *shape.meshSurfaces) {
+        if (entry.name == name) return entry.surface;
+    }
+    return fallback;
 }
 
 // The placement, every output at once, so a slot first filled by an old-shape query is complete for an
@@ -670,6 +684,7 @@ struct ShapeEmitter {
         shape.kind = QueryShape::Kind::Mesh;
         shape.isTrigger = collider->isTrigger;
         shape.mesh = &placed;
+        shape.meshSurfaces = &collider->surfaces;
 
         const glm::vec3 localMin = triangles->boundsMin();
         const glm::vec3 localMax = triangles->boundsMax();
@@ -766,6 +781,8 @@ struct ShapeRay {
     float distance{0.0f};
     glm::vec3 normal{0.0f};
     bool startsInside{false};
+    // Of a mesh: the triangle that was hit.
+    uint32_t triangle{TriangleMesh::kNoTriangle};
 };
 
 // The nearest triangle of a mesh, either face; a mesh has no inside to start in.
@@ -773,6 +790,7 @@ ShapeRay meshRay(const QueryShape& shape, const glm::vec3& origin, const glm::ve
     ShapeRay out;
     uint32_t triangle = 0;
     out.hit = shape.mesh != nullptr && MeshCollision::Ray(*shape.mesh, origin, ray, maxDistance, out.distance, out.normal, triangle);
+    if (out.hit) out.triangle = triangle;
     return out;
 }
 
@@ -1007,7 +1025,7 @@ struct MeshPartHook {
     bool Ask(ShapeCastHit& candidate) const {
         candidate.entity = target->entity;
         candidate.isTrigger = target->isTrigger;
-        candidate.surface = surface;
+        candidate.surface = surfaceOfTriangle(*target, candidate.part, surface);
         return options->acceptPart(options->acceptUser, candidate);
     }
 
@@ -1365,7 +1383,7 @@ PhysicsSystem::RayHit legacyRaycast(const Source& source, const glm::vec3& origi
         result.point = origin + ray * test.distance;
         result.normal = test.normal;
         result.isTrigger = shape.isTrigger;
-        result.surface = surfaceOfShape(registry, shape);
+        result.surface = surfaceOfTriangle(shape, test.triangle, surfaceOfShape(registry, shape));
         result.part = shape.part;
     });
     return result;
@@ -1576,7 +1594,7 @@ PhysicsSystem::RayHit raycastQuery(const Source& source, const glm::vec3& origin
         result.normal = test.normal;
         result.startsInside = test.startsInside;
         result.isTrigger = shape.isTrigger;
-        result.surface = surfaceOfShape(registry, shape);
+        result.surface = surfaceOfTriangle(shape, test.triangle, surfaceOfShape(registry, shape));
         result.part = shape.part;
     });
     return result;
@@ -1614,7 +1632,7 @@ void raycastAllQuery(const Source& source, const glm::vec3& origin, const glm::v
         candidate.hit.normal = test.normal;
         candidate.hit.startsInside = test.startsInside;
         candidate.hit.isTrigger = shape.isTrigger;
-        candidate.hit.surface = surfaceOfShape(registry, shape);
+        candidate.hit.surface = surfaceOfTriangle(shape, test.triangle, surfaceOfShape(registry, shape));
         candidate.hit.part = shape.part;
         candidate.compound = shape.part != kNoPart;
         candidates.push_back(candidate);
@@ -1693,7 +1711,7 @@ void overlapShapeHitsQuery(const Source& source, const PhysicsShape& shape, std:
         if (!overlapAgainstPlaced(target, probe, hit)) return;
         hit.entity = target.entity;
         hit.isTrigger = target.isTrigger;
-        hit.surface = surfaceOfShape(registry, target);
+        hit.surface = surfaceOfTriangle(target, hit.part, surfaceOfShape(registry, target));
         if (target.part != kNoPart) {
             hit.part = target.part;
             // One hit per entity, the deepest part (the earlier one when two are as deep).
@@ -2009,7 +2027,7 @@ bool castAgainst(const entt::registry& registry, const QueryShape& target, const
     const uint32_t surface = surfaceOfShape(registry, target);
     if (target.kind != QueryShape::Kind::TileGrid || options.acceptPart == nullptr) {
         if (!castAgainstOnce(target, probe, caster, motion, length, options, out, nullptr, 0, surface)) return false;
-        out.surface = surface;
+        out.surface = surfaceOfTriangle(target, out.part, surface);
         if (target.part != kNoPart) out.part = target.part;
         return true;
     }

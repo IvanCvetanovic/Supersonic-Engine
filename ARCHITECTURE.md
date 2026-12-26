@@ -4362,7 +4362,7 @@ The solver integrates a body before it looks for contacts, so a body that begins
 A surface is a number. `SurfaceId` (`core/SurfaceId.hpp`, `uint16_t`, 0 is "default") is a field of
 `PhysicsMaterialComponent`, written to the scene as `"Surface": N` only when it is not 0, so a scene that
 uses none is byte for byte what it was. It is per collider: a tile map, a heightfield or a hull is one
-surface, not one per cell or triangle. It is not physics: the solver never reads it, the state hash does
+surface, not one per cell or triangle. A mesh collider may say more (below). It is not physics: the solver never reads it, the state hash does
 not see it, and no query's answer or order moves with it. Restitution and friction of the same component
 do what they always did, and an entity with a `RigidBodyComponent` keeps its own material for those two
 while its surface still applies.
@@ -4375,6 +4375,15 @@ an entity a game has in its hand. A pending contact event in a Runtime checkpoin
 item of the event written only when it is not 0. The one `RayHit` that does not carry it is
 `SpatialIndex::RaycastAll`'s (7s): it answers about a game's points and radii and not about colliders, so its
 `surface` is 0, and `SurfaceOf` answers for the entity it names.
+
+**Per triangle on a mesh collider.** `MeshColliderComponent::surfaces` is a list of `{name, surface}`
+(scene key `"Surfaces"`, written only when not empty). The names are the asset's materials: a glTF material's
+name, or the `usemtl` of an OBJ face. The built `TriangleMesh` keeps the name of each input triangle (a
+degenerate one is dropped, so a kept triangle remembers which input it was), and it is not in
+`contentHash`, since no step reads it. A ray, ray-all, overlap, shape cast and cast hook on the collider,
+and so a projectile hit, report the surface of the triangle they met: the listed one, else the entity's
+(an empty list, an unnamed triangle, a name not listed; a name listed as 0 reads 0). A primitive source has
+no material names. The solver's contacts and the contact events still say the collider's surface.
 
 **What a game does with it.** A surface table says what a number means: a JSON file, by default
 `default.surfaces` in `assets/materials` (a folder an export copies; the engine's own project has no such

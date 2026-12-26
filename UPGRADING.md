@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A mesh collider can say a surface for each material of its asset (HP14)    the commit that carries this entry, 26 December 2026
+Level:      Data (an optional new key) and Compile (a new member at the end of `MeshColliderComponent`)
+Changed:    `MeshColliderComponent::surfaces` (scene key `"Surfaces"` of `MeshCollider`, a list of `[name, id]`) says what each material of the collider's asset (a glTF material name, an OBJ `usemtl`) is made of. A ray, ray-all, overlap, shape cast and cast hook on such a collider, and so a projectile hit, then report the surface of the TRIANGLE they met. A triangle whose material is not listed, and every triangle of a collider with an empty list, reports the entity's surface as before. Also `TriangleMesh::materials()` and `material(triangle)`, `TriangleMesh::Triangle::source`, and an optional `triangleMaterials` output of `ModelLoader::LoadOBJ` and `materials` output of `LoadCollisionPoints`.
+Affects:    nothing unless a collider is given a list: no pinned value, state hash, replay or scene moves (a scene without it is written as before). Aggregate initialisation of `MeshColliderComponent` that names every member still compiles.
+To do:      nothing. To use it, name the materials in the asset, add `"Surfaces"` (or press "Add the asset's materials" in the inspector) and read `hit.surface`.
+Fallout:    none.
+Migrator:   none.
+Switch:     leave the list empty.
+Verified:   `test_surfaces` (the new cases seen to fail first); no game suite run.
+Note:       the solver's contacts and the contact events still say the collider's surface, not the triangle's.
+
 ### A view model can sway behind the view, and a recoil can follow an authored pattern (HP10)    the commit that carries this entry, 26 December 2026
 Level:      Compile, Data (both additive)
 Changed:    `ViewSwayComponent` (`core/ViewSway.hpp`) on an overlay camera (HP2) makes that camera's drawn view trail the main view's turns and steps and spring back, within an angle and a distance; the app steps it once a frame while playing (scene key `ViewSway`). `RecoilComponent` has `pattern`, a list of kicks (right, up, radians; scene key `Pattern` inside `Recoil`, written only when there is one), and `PlayerAimSystem::Fire` kicks by the entry of the current shot.

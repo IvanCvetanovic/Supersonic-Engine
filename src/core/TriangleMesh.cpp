@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace Supersonic {
 
@@ -90,6 +91,8 @@ std::string TriangleMesh::Build(const std::vector<glm::vec3>& positions, const s
     m_order.clear();
     m_vertexStart.clear();
     m_vertexTriangles.clear();
+    m_materials.clear();
+    m_inputMaterial.clear();
     m_contentHash = 0;
 
     if (indices.empty() || positions.empty()) return "no triangles";
@@ -124,6 +127,7 @@ std::string TriangleMesh::Build(const std::vector<glm::vec3>& positions, const s
         // Twice the area against the longest edge squared: a triangle whose height is nothing next to its length has no normal worth the name.
         if (!(area2 > 1e-16f * longest * longest)) continue;
         Triangle triangle;
+        triangle.source = static_cast<uint32_t>(i / 3);
         triangle.normal = cross / std::sqrt(area2);
         const uint32_t corners[3] = {a, b, c};
         for (int k = 0; k < 3; ++k) {
@@ -237,6 +241,19 @@ std::string TriangleMesh::Build(const std::vector<glm::vec3>& positions, const s
     for (const Triangle& t : m_triangles) hash = fnv1a(hash, t.v.data(), sizeof(uint32_t) * 3);
     m_contentHash = hash;
     return {};
+}
+
+void TriangleMesh::SetMaterials(std::vector<std::string> names, std::vector<uint32_t> perInputTriangle) {
+    m_materials = std::move(names);
+    m_inputMaterial = std::move(perInputTriangle);
+}
+
+const std::string& TriangleMesh::material(uint32_t triangle) const {
+    static const std::string none;
+    if (triangle >= m_triangles.size()) return none;
+    const uint32_t source = m_triangles[triangle].source;
+    if (source >= m_inputMaterial.size() || m_inputMaterial[source] >= m_materials.size()) return none;
+    return m_materials[m_inputMaterial[source]];
 }
 
 void TriangleMesh::buildNode(uint32_t first, uint32_t count) {

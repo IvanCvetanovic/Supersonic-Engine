@@ -811,8 +811,17 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             << indent << "  \"DoubleSided\": " << (mesh->doubleSided ? "true" : "false") << ",\n"
             << indent << "  \"IsTrigger\": " << (mesh->isTrigger ? "true" : "false") << ",\n"
             << indent << "  \"Layer\": " << mesh->layer << ",\n"
-            << indent << "  \"CollidesWith\": " << mesh->collidesWith << "\n"
-            << indent << "},\n";
+            << indent << "  \"CollidesWith\": " << mesh->collidesWith;
+        // Only when it says something (HP14), so a scene without them is written as it always was.
+        if (!mesh->surfaces.empty()) {
+            out << ",\n" << indent << "  \"Surfaces\": [";
+            for (std::size_t i = 0; i < mesh->surfaces.size(); ++i) {
+                if (i != 0) out << ", ";
+                out << "[\"" << Json::Escape(mesh->surfaces[i].name) << "\", " << static_cast<uint32_t>(mesh->surfaces[i].surface) << "]";
+            }
+            out << "]";
+        }
+        out << "\n" << indent << "},\n";
     }
 
     if (const auto* terrain = registry.try_get<HeightfieldColliderComponent>(entity)) {
@@ -2294,6 +2303,12 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         mesh.isTrigger = m["IsTrigger"].AsBool(false);
         mesh.layer = asU32(m["Layer"].AsNumber(CollisionLayer::kDefault));
         mesh.collidesWith = asU32(m["CollidesWith"].AsNumber(CollisionLayer::kAll));
+        // [name, surface] pairs; anything else in the list is passed over.
+        for (const Json::Value& pair : m["Surfaces"].AsArray()) {
+            if (!pair.IsArray() || pair.AsArray().size() != 2 || !pair.AsArray()[0].IsString() || !pair.AsArray()[1].IsNumber()) continue;
+            const uint32_t id = std::min<uint32_t>(asCount(pair.AsArray()[1].AsNumber(0.0)), std::numeric_limits<SurfaceId>::max());
+            mesh.surfaces.push_back({pair.AsArray()[0].AsString(), static_cast<SurfaceId>(id)});
+        }
     }
 
     if (node.Has("HeightfieldCollider")) {

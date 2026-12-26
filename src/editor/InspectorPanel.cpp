@@ -1792,6 +1792,30 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (registry.all_of<RigidBodyComponent>(entity)) {
                 ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "A mesh is static level geometry: a Rigid Body moves the entity but the mesh gives nothing a velocity.");
             }
+            // HP14: a surface for each material the asset names, which the queries report for its triangles.
+            const TriangleMesh* named = MeshColliderCache::For(registry).Get(registry, entity, collider);
+            const bool hasNames = named != nullptr && !named->materials().empty();
+            if (hasNames || !collider.surfaces.empty()) {
+                ImGui::TextUnformatted("Surfaces by material");
+                std::size_t removed = collider.surfaces.size();
+                for (std::size_t i = 0; i < collider.surfaces.size(); ++i) {
+                    ImGui::PushID(static_cast<int>(i));
+                    ImGui::BulletText("%s", collider.surfaces[i].name.c_str());
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("x")) removed = i;
+                    PhysicsMaterialComponent chosen;
+                    chosen.surface = collider.surfaces[i].surface;
+                    if (SurfaceInspector::DrawChoice(registry, chosen)) collider.surfaces[i].surface = chosen.surface;
+                    ImGui::PopID();
+                }
+                if (removed < collider.surfaces.size()) collider.surfaces.erase(collider.surfaces.begin() + static_cast<std::ptrdiff_t>(removed));
+                if (hasNames && ImGui::Button("Add the asset's materials##meshcollider")) {
+                    for (const std::string& name : named->materials()) {
+                        if (name.empty() || std::any_of(collider.surfaces.begin(), collider.surfaces.end(), [&](const MeshSurface& entry) { return entry.name == name; })) continue;
+                        collider.surfaces.push_back({name, PhysicsSystem::SurfaceOf(registry, entity)});
+                    }
+                }
+            }
             ImGui::Checkbox("Double Sided##meshcollider", &collider.doubleSided);
             ImGui::Checkbox("Is Trigger##meshcollider", &collider.isTrigger);
             drawCollisionLayers(registry, collider.layer, collider.collidesWith);

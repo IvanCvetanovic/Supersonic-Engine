@@ -2095,6 +2095,12 @@ struct ConvexHullColliderComponent {
 // Which geometry, in the order the hull collider asks: `sourcePath` (a .obj, .gltf or .glb), else `sourcePrimitive`, else the entity's own
 // MeshComponent, so the usual collider is the mesh you see. The triangles are welded and indexed once per source by core/MeshColliderCache, and
 // read again when the file changes. The state hash folds the content of what was built.
+// What one material of a mesh collider's asset is made of (HP14): the material's name as the file says it (a glTF material, an OBJ `usemtl`) and the surface its triangles report.
+struct MeshSurface {
+    std::string name;
+    SurfaceId surface{kDefaultSurface};
+};
+
 struct MeshColliderComponent {
     std::string sourcePath;
     std::string sourcePrimitive;
@@ -2103,6 +2109,9 @@ struct MeshColliderComponent {
     bool isTrigger{false};
     uint32_t layer{CollisionLayer::kDefault};
     uint32_t collidesWith{CollisionLayer::kAll};
+
+    // Surfaces by the asset's material names (HP14). A triangle whose material is not listed, and every triangle when the list is empty, reports the entity's surface.
+    std::vector<MeshSurface> surfaces;
 };
 
 // The terrain, as something you can stand on.

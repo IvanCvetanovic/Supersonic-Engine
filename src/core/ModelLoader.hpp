@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "core/MeshData.hpp"
 
@@ -70,7 +71,8 @@ public:
     static bool GenerateQuad(float width, float height, MeshData& out);
 
     // Parses positions, normals, UVs and faces. Triangulates n-gons as a fan.
-    static bool LoadOBJ(const std::string& filepath, MeshData& out);
+    // `triangleMaterials`, when given, is filled with the `usemtl` name in force for each triangle of `out` ("" before the first).
+    static bool LoadOBJ(const std::string& filepath, MeshData& out, std::vector<std::string>* triangleMaterials = nullptr);
 };
 
 } // namespace Supersonic

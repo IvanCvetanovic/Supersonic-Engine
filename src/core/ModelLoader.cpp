@@ -250,8 +250,10 @@ bool ModelLoader::GeneratePlane(float width, float height, MeshData& out) {
     return true;
 }
 
-bool ModelLoader::LoadOBJ(const std::string& filepath, MeshData& out) {
+bool ModelLoader::LoadOBJ(const std::string& filepath, MeshData& out, std::vector<std::string>* triangleMaterials) {
     out.clear();
+    if (triangleMaterials != nullptr) triangleMaterials->clear();
+    std::string material;
 
     const std::unique_ptr<std::istream> opened = AssetIO::Open(filepath);
     if (!opened) {
@@ -296,6 +298,9 @@ bool ModelLoader::LoadOBJ(const std::string& filepath, MeshData& out) {
             glm::vec2 t{0.0f};
             if (!(ss >> t.x >> t.y)) continue;
             uvs.push_back(t);
+        } else if (prefix == "usemtl") {
+            material.clear();
+            ss >> material;
         } else if (prefix == "f") {
             sawFace = true;
 
@@ -364,6 +369,7 @@ bool ModelLoader::LoadOBJ(const std::string& filepath, MeshData& out) {
                 out.indices.push_back(face[0]);
                 out.indices.push_back(face[i - 1]);
                 out.indices.push_back(face[i]);
+                if (triangleMaterials != nullptr) triangleMaterials->push_back(material);
             }
         }
     }
