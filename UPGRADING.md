@@ -38,26 +38,6 @@ compile error announces itself, and a changed picture does not.
 ## What an entry carries
 
 ```
-### `SceneManager::Prepare` bakes the next level's sky and probe ahead (S21, X4)    the commit that carries this entry, 26 December 2026
-Level:      Behaviour for a game that calls `Prepare` on a scene with an HDRI or a probe; Compile (additive).
-Changed:    `Prepare` now also asks for the two cubemaps of the scene's `hdriPath` and of the first reflection probe that is on and names a file (`EnvironmentBake::kProbeSlots`), baked in a job by the new `PrefetchKind::Environment` (`AssetPrefetch::RequestEnvironment`, `TakeEnvironment`, `EnvironmentKey`, `SetEnvironmentCacheFolder`; `PrefetchDecoders::environment`; `EnvironmentBake::kProbeSizes`). The renderer adopts a finished bake instead of making one, in both loading modes; in background mode a request waits for a bake still running rather than starting a second. `PrepareProgress` counts the bakes, so `IsPrepared` answers true once they are over too; the swap does not wait for them. The app gives the cache the renderer's `cache/ibl` folder.
-Affects:    A game that calls `Prepare` on such a scene: more CPU time while preparing (seconds of convolution on workers), about 7 MB held per environment until taken or two loads old, and a loading screen that waits on `IsPrepared` now waits for the sky.
-To do:      Nothing. A `switch` over `PrefetchKind` without a `default` needs the new value.
-Fallout:    none in hashes or pictures: the bake adopted is the one the renderer would have made.
-Migrator:   none.
-Switch:     none; a run with the decode cache off (`--hidden`, `--replay`, `--headless`) prepares nothing, as before.
-Verified:   `test_assetprefetch`, `test_sceneload`, `test_device` (lavapipe, both loading modes), `tools/verify-background-environment.sh`. No GPU but lavapipe; no game suite run.
-
-### A unit the fog hides can take its particles, beams, lights and world HUD with it (HS12)    the commit that carries this entry, 26 December 2026
-Level:      Additive: off until a game sets it.
-Changed:    `FogHider::extras` (`core/FogExtras.hpp`: `particles`, `beams`, `lights`, `worldUi`), read by `Apply`; `FogAsks` and `FogHidesPart`. With one set, the particle pass, the light selections (3D and 2D), `UISystem`'s world-space shapes and texts, `SelectionDraw::Rings` and the new `HealthBar(..., unit, ...)` overload leave out what is on a hidden unit and its children, and of the effects that follow it or belong to it: `EffectsWorld::SetOwner` (new), `HiddenByFog` (new), `Lights(room, skip)`. `WeaponEffects` now gives a muzzle flash to its shooter and an impact to what it struck.
-Affects:    Nothing that leaves `extras` as it is.
-To do:      Set the parts you want before `Apply`; a game that hid these itself with `FogHides` can stop. Draw a unit's health bar with the overload that takes the unit. Give your own effects an owner with `SetOwner` when they should go with a unit. Sound, and effects that belong to no unit, are still the game's to hide.
-Fallout:    none in hashes or pictures.
-Migrator:   none.
-Switch:     `FogHider::extras`.
-Verified:   `test_vision`, `test_weaponfx`, `test_light2d`, `test_lightselection`, `test_particles`, `test_selection`, `test_worldshapes`. The renderer's own two lines (the effects' lights) have run no suite. No game suite run.
-
 ### <short title>            <commit hash(es)>            <date>
 Level:      Behaviour | Data | Compile | Build   (more than one is fine)
 Changed:    what is different, in one or two sentences
@@ -111,6 +91,26 @@ written for the game that was on the other line: a game on `main` (Penumbra) rea
 cover, not the merge commit, because a commit cannot name its own hash; the follow-up commit that records
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
+
+### `SceneManager::Prepare` bakes the next level's sky and probe ahead (S21, X4)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour for a game that calls `Prepare` on a scene with an HDRI or a probe; Compile (additive).
+Changed:    `Prepare` now also asks for the two cubemaps of the scene's `hdriPath` and of the first reflection probe that is on and names a file (`EnvironmentBake::kProbeSlots`), baked in a job by the new `PrefetchKind::Environment` (`AssetPrefetch::RequestEnvironment`, `TakeEnvironment`, `EnvironmentKey`, `SetEnvironmentCacheFolder`; `PrefetchDecoders::environment`; `EnvironmentBake::kProbeSizes`). The renderer adopts a finished bake instead of making one, in both loading modes; in background mode a request waits for a bake still running rather than starting a second. `PrepareProgress` counts the bakes, so `IsPrepared` answers true once they are over too; the swap does not wait for them. The app gives the cache the renderer's `cache/ibl` folder.
+Affects:    A game that calls `Prepare` on such a scene: more CPU time while preparing (seconds of convolution on workers), about 7 MB held per environment until taken or two loads old, and a loading screen that waits on `IsPrepared` now waits for the sky.
+To do:      Nothing. A `switch` over `PrefetchKind` without a `default` needs the new value.
+Fallout:    none in hashes or pictures: the bake adopted is the one the renderer would have made.
+Migrator:   none.
+Switch:     none; a run with the decode cache off (`--hidden`, `--replay`, `--headless`) prepares nothing, as before.
+Verified:   `test_assetprefetch`, `test_sceneload`, `test_device` (lavapipe, both loading modes), `tools/verify-background-environment.sh`. No GPU but lavapipe; no game suite run.
+
+### A unit the fog hides can take its particles, beams, lights and world HUD with it (HS12)    the commit that carries this entry, 26 December 2026
+Level:      Additive: off until a game sets it.
+Changed:    `FogHider::extras` (`core/FogExtras.hpp`: `particles`, `beams`, `lights`, `worldUi`), read by `Apply`; `FogAsks` and `FogHidesPart`. With one set, the particle pass, the light selections (3D and 2D), `UISystem`'s world-space shapes and texts, `SelectionDraw::Rings` and the new `HealthBar(..., unit, ...)` overload leave out what is on a hidden unit and its children, and of the effects that follow it or belong to it: `EffectsWorld::SetOwner` (new), `HiddenByFog` (new), `Lights(room, skip)`. `WeaponEffects` now gives a muzzle flash to its shooter and an impact to what it struck.
+Affects:    Nothing that leaves `extras` as it is.
+To do:      Set the parts you want before `Apply`; a game that hid these itself with `FogHides` can stop. Draw a unit's health bar with the overload that takes the unit. Give your own effects an owner with `SetOwner` when they should go with a unit. Sound, and effects that belong to no unit, are still the game's to hide.
+Fallout:    none in hashes or pictures.
+Migrator:   none.
+Switch:     `FogHider::extras`.
+Verified:   `test_vision`, `test_weaponfx`, `test_light2d`, `test_lightselection`, `test_particles`, `test_selection`, `test_worldshapes`. The renderer's own two lines (the effects' lights) have run no suite. No game suite run.
 
 ### A picture taken from the editor shows the scene's own materials    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
