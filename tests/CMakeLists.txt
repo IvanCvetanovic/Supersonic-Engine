@@ -976,3 +976,5 @@ add_engine_test(test_touch)
 
 # Accessibility (HU10, core/Accessibility.hpp): text scale, reduce-motion, the flash limit, hold-to-toggle, captions and their persistence. No device.
 add_engine_test(test_accessibility)
+# WORKING_DIRECTORY: its caption face case loads tests/fixtures/ui/fonts.json, which resolves against the repository root.
+set_tests_properties(test_accessibility PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
