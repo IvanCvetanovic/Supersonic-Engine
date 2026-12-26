@@ -4433,6 +4433,26 @@ them), the Debug Draw view outlines each, navigation stamps each part as the sin
 **Not built.** Script ABI calls and part numbers in scripts, viewport handles for the parts (the Collider tool shows a compound and edits none of it), a `CharacterController` with a compound (it needs one
 collider), hull parts, a mass or a density per part, and a friction or restitution per part (the entity's material speaks for all).
 
+### 7x. One order for the walks a tick makes (HS18)
+
+A view walks its pool from the back, and a destroy moves the last element into the hole (EnTT's swap and pop). So the order the entities were made in, what was destroyed and made again, and the order a slot load
+remade them in all decide what `for (entity : view)` sees first. Most passes of a tick do not care, or already order what they walk by id; the ones below did, so the same ids and state could compute different
+ticks. Two switches in `PhysicsSettings`, both off, both written to a scene's `"Physics"` block and folded into the state hash only when on, make those passes walk ascending by `EntityIds::Before`
+(`core/CanonicalOrder.hpp`, one `Walk` that is the view's own iterators when off and a sorted copy of them when on). With both off no order changes: every pinned value, checksum and recording is what it was.
+
+- **`canonicalOrder`**: the solver's gather (one walk a collider kind, the kinds in the order they always were), the joint list (so joints of one `solveOrder` solve by id) and the joint waking pass; the eight walks of
+  the queries and `TerrainPick`'s (so a tie goes to the lowest id and a list comes out by id); the contact **Exits**, which come in the order the pairs were seen the tick before (the solver's, so by id), whatever
+  `sortedContactExits` says (it sorts by handle, which is history too), destroyed partners included; and what a full sprite event list drops (the highest ids).
+- **`canonicalScriptOrder`**: the order scripts run in, so which script draws first from a shared stream, reserves the next spawn's id or writes a velocity does not depend on the pool.
+
+Ordered by id whatever the switches say: projectiles, ragdolls, root motion, hit boxes, camera rigs, the character controller's ties, orders, nav agents, formations, AI agents, vision, the spatial grid, lookups by name
+and group, and the sprite event list itself. Not ordered, because no tick reads it back: particles, the effects world, decals, audio and the consumers of the animation event lists. UI hit testing among elements of one
+layer and z stays in view order, which is the order they are drawn in.
+
+**What a game does.** A layer or script that walks a view and then spends a budget, draws from a shared stream, takes "the first" or writes what another entity reads orders the walk itself, with `EntityIds::Before`. The
+switches mint no ids: a world wants one on every entity (a scene saved with ids, or `EntityIds::Attach` before it is built), and an entity without one is ordered by its slot number, which is history. Turning a switch on
+changes what a scene computes, so it is a re-recording of a baseline that holds it.
+
 ### 8. Concurrency
 
 The engine is single-threaded by default and parallel in three places. `JobSystem`
