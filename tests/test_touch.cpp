@@ -12,6 +12,8 @@
 #include "core/PointerGestures.hpp"
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
+#include "core/Json.hpp"
+#include "core/PlayerSettings.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/TouchControls.hpp"
 #include "editor/InspectorPanel.hpp"
@@ -1342,6 +1344,146 @@ void testTheInspectorShowsTheWidgets() {
     }
 }
 
+// ---- Player layouts and the edit mode ------------------------------------------------------------------------------------------------------------
+
+void testTheOffsetFromACentreIsPlacesInverse() {
+    const UIRect area{{100.0f, 50.0f}, {1700.0f, 950.0f}};
+    const float scale = 0.75f;
+    const float radius = 40.0f;
+    const glm::vec2 centre{600.0f, 420.0f};
+    for (int a = 0; a <= 8; ++a) {
+        const UIAnchor anchor = static_cast<UIAnchor>(a);
+        const glm::vec2 offset = TouchControls::OffsetFor(anchor, centre, radius, area, scale);
+        const UIRect placed = UICanvas::Place(anchor, offset * scale, glm::vec2(2.0f * radius * scale), area);
+        const glm::vec2 got = (placed.min + placed.max) * 0.5f;
+        CHECK_MSG(glm::length(got - centre) < 0.01f, "anchor " + std::to_string(a));
+    }
+}
+
+void testAnEditedWidgetFollowsItsFinger() {
+    Rig rig;
+    const entt::entity stick = rig.stick();
+    const entt::entity button = rig.button();
+    rig.registry.get<UITouchButtonComponent>(button).enabled = false;
+    rig.registry.get<UITouchButtonComponent>(button).haptic = 0.5f;
+    rig.registry.ctx().insert_or_assign(TouchControls::TouchControlSettings{true});
+    const TouchControls::Placed before = rig.placedOf(stick);
+    const glm::vec2 landing = before.centre + glm::vec2(30.0f, -10.0f);
+    rig.frame({RawContact{1, landing}});
+    CHECK(glm::length(rig.placedOf(stick).centre - before.centre) < 0.01f);   // landing moves nothing
+    rig.frame({RawContact{1, landing + glm::vec2(300.0f, -200.0f)}});
+    const TouchControls::Placed after = rig.placedOf(stick);
+    CHECK_MSG(glm::length(after.centre - (before.centre + glm::vec2(300.0f, -200.0f))) < 0.01f, "it keeps the grip it was taken by");
+    CHECK(rig.registry.get<UIVirtualStickComponent>(stick).value == glm::vec2(0.0f));
+    CHECK(Input::GetAxis("MoveX") == 0.0f && Input::GetAxis("MoveY") == 0.0f);
+    CHECK_MSG(Input::ContactCount() == 0, "the finger is the control's while it moves it");
+    rig.frame({});
+    CHECK(glm::length(rig.placedOf(stick).centre - after.centre) < 0.01f);   // it stays where it was let go
+
+    // Dragged off every edge it stops inside the safe area.
+    rig.insets = {40.0f, 30.0f, 20.0f, 10.0f};
+    rig.frame({RawContact{2, rig.placedOf(stick).centre}});
+    rig.frame({RawContact{2, glm::vec2(-5000.0f, -5000.0f)}});
+    CHECK(glm::length(rig.placedOf(stick).centre - glm::vec2(40.0f + before.radius, 30.0f + before.radius)) < 0.01f);
+    rig.frame({RawContact{2, glm::vec2(9000.0f, 9000.0f)}});
+    CHECK(glm::length(rig.placedOf(stick).centre - glm::vec2(1900.0f - before.radius, 1070.0f - before.radius)) < 0.01f);
+    rig.frame({});
+
+    // A disabled button is moved too, and no haptic fires; an action is never written.
+    rig.insets = glm::vec4(0.0f);
+    const glm::vec2 at = rig.placedOf(button).centre;
+    rig.frame({RawContact{3, at}});
+    rig.frame({RawContact{3, at - glm::vec2(100.0f, 0.0f)}});
+    CHECK(glm::length(rig.placedOf(button).centre - (at - glm::vec2(100.0f, 0.0f))) < 0.01f);
+    CHECK(!Input::IsDown("Jump"));
+    rig.frame({});
+
+    // A HUD element above keeps its finger here too.
+    rig.blocked = [](const glm::vec2&, int32_t, int32_t) { return true; };
+    const glm::vec2 held = rig.placedOf(button).centre;
+    rig.frame({RawContact{4, held}});
+    rig.frame({RawContact{4, held - glm::vec2(100.0f, 0.0f)}});
+    CHECK(glm::length(rig.placedOf(button).centre - held) < 0.01f);
+
+    // CONTROL: without the edit mode nothing moves and the stick writes.
+    Rig play;
+    const entt::entity s = play.stick();
+    const glm::vec2 c = play.placedOf(s).centre;
+    play.frame({RawContact{1, c}});
+    play.frame({RawContact{1, c + glm::vec2(500.0f, 0.0f)}});
+    CHECK(glm::length(play.placedOf(s).centre - c) < 0.01f);
+    CHECK(Input::GetAxis("MoveX") > 0.9f);
+}
+
+void testChangingTheModeLetsGo() {
+    Rig rig;
+    const entt::entity stick = rig.stick();
+    const glm::vec2 c = rig.placedOf(stick).centre;
+    rig.frame({RawContact{1, c}});
+    rig.frame({RawContact{1, c + glm::vec2(100.0f, 0.0f)}});
+    CHECK(Input::GetAxis("MoveX") > 0.5f);
+    rig.registry.ctx().insert_or_assign(TouchControls::TouchControlSettings{true});
+    rig.frame({RawContact{1, c + glm::vec2(100.0f, 0.0f)}});
+    CHECK(rig.registry.get<UIVirtualStickComponent>(stick).contact == -1);
+    CHECK(Input::GetAxis("MoveX") == 0.0f);
+    CHECK_MSG(glm::length(rig.placedOf(stick).centre - c) < 0.01f, "a held stick is not dragged by switching modes");
+}
+
+void testALayoutRoundTripsThroughTheSettings() {
+    Rig rig;
+    const entt::entity move = rig.stick();
+    const entt::entity jump = rig.button();
+    const entt::entity second = rig.button();
+    rig.registry.get<UITouchButtonComponent>(second).anchor = UIAnchor::TopRight;
+    const std::vector<TouchControls::ControlPlacement> authored = TouchControls::CurrentLayout(rig.registry);
+    CHECK_EQ(authored.size(), 3u);
+
+    auto& stick = rig.registry.get<UIVirtualStickComponent>(move);
+    stick.offset = {300.0f, 120.0f};
+    stick.anchor = UIAnchor::BottomCenter;
+    stick.radius = 180.0f;
+    rig.registry.get<UITouchButtonComponent>(second).offset = {5.0f, 7.0f};
+    const std::vector<TouchControls::ControlPlacement> mine = TouchControls::CurrentLayout(rig.registry);
+
+    PlayerSettings settings;
+    CHECK(settings.SetExtra("TouchControls", TouchControls::LayoutToJson(mine)));
+    std::string text;
+    CHECK(settings.Serialize(text));
+    PlayerSettings loaded;
+    LoadReport report;
+    CHECK(loaded.Parse(text, report));
+    const Json::Value* kept = loaded.Extra("TouchControls");
+    CHECK(kept != nullptr);
+    const auto parsed = kept != nullptr ? TouchControls::LayoutFromJson(*kept) : std::nullopt;
+    CHECK(parsed && *parsed == mine);
+
+    // Applied to the scene as authored, the player's layout comes back.
+    stick.offset = authored[0].offset;
+    stick.anchor = authored[0].anchor;
+    stick.radius = 140.0f;
+    rig.registry.get<UITouchButtonComponent>(second).offset = glm::vec2(60.0f);
+    CHECK(TouchControls::CurrentLayout(rig.registry) == authored);
+    CHECK(parsed && TouchControls::ApplyLayout(rig.registry, *parsed) == 3);
+    CHECK(TouchControls::CurrentLayout(rig.registry) == mine);
+    CHECK_MSG(rig.registry.get<UITouchButtonComponent>(second).offset == glm::vec2(5.0f, 7.0f) &&
+                  rig.registry.get<UITouchButtonComponent>(jump).offset == glm::vec2(60.0f),
+              "two buttons of one name keep their own places");
+
+    // CONTROLS: another name is not applied; a value that is not a layout is none; a broken entry is skipped.
+    rig.registry.get<UIVirtualStickComponent>(move).name = "other";
+    CHECK(parsed && TouchControls::ApplyLayout(rig.registry, *parsed) == 2);
+    CHECK(!TouchControls::LayoutFromJson(Json::Value(3.0)));
+    Json::Value bad;
+    CHECK(Json::Parse(R"({"Widgets": [{"Kind": "stick", "Name": "a", "Anchor": 99, "Offset": [1, 2], "Radius": 10},
+                                      {"Kind": "stick", "Name": "", "Anchor": 0, "Offset": [1, 2], "Radius": 10},
+                                      {"Kind": "lever", "Name": "b", "Anchor": 0, "Offset": [1, 2], "Radius": 10},
+                                      {"Kind": "button", "Name": "c", "Anchor": 0, "Offset": [1], "Radius": 10},
+                                      {"Kind": "button", "Name": "d", "Anchor": 0, "Offset": [1, 2], "Radius": -1},
+                                      {"Kind": "button", "Name": "ok", "Anchor": 4, "Offset": [1, 2], "Radius": 10}]})", bad, text));
+    const auto kept6 = TouchControls::LayoutFromJson(bad);
+    CHECK(kept6 && kept6->size() == 1 && kept6->front().name == "ok");
+}
+
 void runTests() {
     testSwipes();
     testPinchAndTurn();
@@ -1377,6 +1519,10 @@ void runTests() {
     testAHudButtonUnderAClaimedFingerDoesNotPress();
     testTheOwnershipPassLeavesAClaimedFingerToTheGame();
     testTheInspectorShowsTheWidgets();
+    testTheOffsetFromACentreIsPlacesInverse();
+    testAnEditedWidgetFollowsItsFinger();
+    testChangingTheModeLetsGo();
+    testALayoutRoundTripsThroughTheSettings();
 }
 
 }   // namespace

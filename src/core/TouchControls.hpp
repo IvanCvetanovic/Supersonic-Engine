@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -10,6 +11,7 @@
 #include <glm/glm.hpp>
 
 #include "core/Input.hpp"
+#include "core/Json.hpp"
 #include "core/UICanvas.hpp"
 
 namespace Supersonic {
@@ -42,6 +44,7 @@ struct UIVirtualStickComponent {
     // Runtime: the finger holding it (-1: none) and what it reads.
     int contact{-1};
     glm::vec2 value{0.0f};
+    glm::vec2 grab{0.0f};   // in the edit mode: where the finger took it, from its centre
 };
 
 struct UITouchButtonComponent {
@@ -66,6 +69,7 @@ struct UITouchButtonComponent {
 
     // Runtime: the finger holding it (-1: none).
     int contact{-1};
+    glm::vec2 grab{0.0f};   // in the edit mode: where the finger took it, from its centre
 };
 
 namespace TouchControls {
@@ -83,6 +87,25 @@ struct Placed {
 // What the frame's work last used, kept in the registry context so the drawing places the widgets where a finger finds them.
 struct TouchState {
     glm::vec4 safeInsets{0.0f};
+    bool editing{false};
+};
+
+// A game's layout screen sets `editing` in the registry context: a widget then follows the finger that took it, stays inside the safe area, and writes no input.
+// Switching it either way lets every finger go.
+struct TouchControlSettings {
+    bool editing{false};
+};
+
+// Where a player put one widget: what a saved layout holds. A widget is found by its kind and name; widgets of one name are told apart by their order (nth 0, 1, ...),
+// so give them distinct names for a layout to survive edits of the scene.
+struct ControlPlacement {
+    bool stick{false};
+    std::string name;
+    uint32_t nth{0};
+    UIAnchor anchor{UIAnchor::BottomLeft};
+    glm::vec2 offset{0.0f};
+    float radius{0.0f};
+    bool operator==(const ControlPlacement&) const = default;
 };
 
 // What one frame hands the widgets.
@@ -105,6 +128,20 @@ std::vector<Placed> Layout(const entt::registry& registry, const UIRect& view, c
 
 // What a stick reads with its finger `offset` pixels from its centre, for a radius in pixels: right and up positive, a length of at most 1, the dead zone rescaled.
 glm::vec2 StickValue(const glm::vec2& offset, float radius, float deadZone);
+
+// The offset (authored units) that puts a widget of this radius (authored) with its centre at `centre` pixels in `area`: UICanvas::Place's inverse.
+glm::vec2 OffsetFor(UIAnchor anchor, const glm::vec2& centre, float radius, const UIRect& area, float scale);
+
+// Every widget with a name, sticks first, each kind by name and then order.
+std::vector<ControlPlacement> CurrentLayout(const entt::registry& registry);
+
+// Moves and sizes the widgets a placement names (anchor, offset, radius). Returns how many widgets took one; the rest keep what the scene authored.
+int ApplyLayout(entt::registry& registry, std::span<const ControlPlacement> layout);
+
+// The layout as JSON, for PlayerSettings::SetExtra, and back. A value that is not a layout is nullopt; an entry that does not read (an unknown kind, no name, an
+// anchor out of range, an offset that is not two finite numbers, a radius that is negative or not finite) is left out.
+Json::Value LayoutToJson(std::span<const ControlPlacement> layout);
+std::optional<std::vector<ControlPlacement>> LayoutFromJson(const Json::Value& value);
 
 // The frame's work: release, capture, read the sticks and publish what is held. Call once a frame after Input::Update and before the ticks. A scene with no widget does
 // nothing (and leaves a game's own virtual input alone).

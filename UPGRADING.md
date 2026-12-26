@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Player layouts for the on-screen controls (HU14)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Behaviour only when a game turns the edit mode on.
+Changed:    `TouchControls::CurrentLayout`, `ApplyLayout`, `LayoutToJson`, `LayoutFromJson`, `OffsetFor`, `ControlPlacement` and `TouchControlSettings{editing}` (registry context). In the edit mode a widget follows the finger that took it, stays inside the safe area and writes no input. The engine saves nothing by itself: a game keeps the layout with `PlayerSettings::SetExtra` (any key that is not the engine's) and applies it after its scene loads.
+Affects:    Nothing unless called.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     `TouchControlSettings::editing` (off).
+Verified:   `test_touch`. No game suite run.
+
 ### On-screen controls drawn and run by the engine (HU14)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (only for a scene with a stick or touch button, or a game that claims contacts) and Compile (additive).
 Changed:    `UISystem::Render` draws the two widgets in the HUD's (layer, z) order, under loose text, with ImGui circles and text; its pointer is inactive while `Input::PointerClaimed()`, and so is the pointer of `UISystem::ResolvePointerOwner`. `UISystem::BlockingAbove` is new. The app runs `TouchControls::UpdateFromInput` each frame after the device poll (not while editing), with the window's safe area. The editor has inspector sections, "Add Component" and "Create" entries for both.
