@@ -831,6 +831,18 @@ Fallout:    none.
 Migrator:   none.
 Switch:     do not use it.
 Verified:   not run against a game (no game sources here); `test_highlight`; `test_gpupass` (`testAHighlightOnASpriteStopsAtWhite`, lavapipe); `tests/highlight_host.cpp` under Xvfb on lavapipe (the pictures with and without it differ only at the highlighted units, their rings and their bars). Not seen on a real GPU.
+### Three sample surface shaders (HK9)    the commit that carries this entry, 26 December 2026
+
+Level: Additive.
+
+Changed:    `assets/shaders/surface_lava.frag`, `surface_hologram.frag` and `surface_shield.frag`, three jobs of the engine's shader build (`cmake/ShaderJobs.cmake`, 21 rows), with their CPU twins in `renderer/SurfaceSamples.hpp`. A material names `assets/shaders/surface_lava.spv` (opaque), `surface_hologram.spv` (Transparent) or `surface_shield.spv` (Transparent, blend Additive) and sets `surfaceParams[0]` and `[1]`, whose meaning each shader's header comment gives. The `.spv` are compiled by the pinned compiler, as every engine blob; until they are, a material naming one is drawn with the stock shader and counted.
+Affects:    Nothing that does not name one. No existing job's source or include changed, so no existing blob is stale.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   None.
+Switch:     The material's `surfaceShaderPath`.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_gpupass` against the twins at two world times with controls that fail; the fixture `surface_lava` and its flips; `test_shaderlock` (an edit to `surface_interface.glsl` makes exactly these three jobs stale). The pinned compiler's blobs have not been made. No game suite run.
+
 ### The surface shader include moved to `assets/shaders` (HK9)    the commit that carries this entry, 26 December 2026
 Level:      Build
 Changed:    `surface_interface.glsl` is in `assets/shaders/`, beside `scene_ubo.glsl` and `fog.glsl`, not in `src/renderer/surface/`, which is gone. `supersonic_add_surface_shader` passes `-I <engine>/assets/shaders` only. The file's text is as it was but for its own comment.

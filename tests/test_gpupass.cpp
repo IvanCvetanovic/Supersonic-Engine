@@ -72,6 +72,7 @@
 #include "renderer/PostPlan.hpp"
 #include "renderer/ScreenCapture.hpp"
 #include "renderer/ShadowMap.hpp"
+#include "renderer/SurfaceSamples.hpp"
 #include "renderer/SurfaceShaders.hpp"
 #include "renderer/UIImageStore.hpp"
 #include "renderer/VulkanBuffer.hpp"
@@ -3085,6 +3086,144 @@ void testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(DeviceFixtur
     fs::remove_all(dir);
 }
 
+// HK9, step 5: the engine's three sample surface shaders against their CPU twins (renderer/SurfaceSamples.hpp). One quad turned about y, so that the rim
+// of the hologram and the shield changes across it, drawn alone over a flat backdrop, read back from the HDR scene image at nine pixels and at two
+// values of the world clock, and once in fog, which each sample applies as its header says: the lava and the hologram mix towards the fog colour, the
+// shield is only dimmed. The backdrop is unlit, which fog leaves alone. The compiled samples are read from assets/shaders, where the engine's shader
+// build writes them.
+void testTheSampleSurfaceShadersAgreeWithTheirTwins(DeviceFixture& f, FrameHarness& h) {
+    namespace Samples = Supersonic::SurfaceSamples;
+    constexpr float kTurn = 0.9f;
+    constexpr float kTolerance = 0.01f;
+    constexpr float kFogDensity = 0.08f;   // about a third of the surface's own colour is lost at the ten units to it
+    const glm::vec3 kFogColour(0.0f, 0.0f, 1.0f);
+    const glm::vec3 kBackdrop(0.1f, 0.3f, 0.2f);
+    const std::array<std::array<uint32_t, 2>, 9> points{{{{16, 16}}, {{32, 16}}, {{48, 16}}, {{16, 32}}, {{32, 32}}, {{48, 32}}, {{16, 48}}, {{32, 48}}, {{48, 48}}}};
+
+    enum class Blend { Opaque, Alpha, Additive };
+    struct Sample {
+        const char* path;
+        Blend blend;
+        glm::vec4 param0;
+        glm::vec4 param1;
+        glm::vec4 (*twin)(const Samples::Fragment&);
+    };
+    const std::array<Sample, 3> samples{{
+        {"assets/shaders/surface_lava.spv", Blend::Opaque, glm::vec4(2.0f, 0.6f, 0.1f, 0.45f), glm::vec4(0.05f, 0.02f, 0.01f, 0.35f), &Samples::Lava},
+        {"assets/shaders/surface_hologram.spv", Blend::Alpha, glm::vec4(0.2f, 0.8f, 1.0f, 0.4f), glm::vec4(2.0f, 0.7f, 0.3f, 0.6f), &Samples::Hologram},
+        {"assets/shaders/surface_shield.spv", Blend::Additive, glm::vec4(0.6f, 0.3f, 1.5f, 0.8f), glm::vec4(0.7f, 0.6f, 2.0f, 0.0f), &Samples::Shield},
+    }};
+
+    const bool offered = !f.device->UsesCompactSceneSet();
+    for (const Sample& sample : samples) {
+        const std::string label = fs::path(sample.path).stem().string();
+        if (!fs::exists(sample.path)) {
+            ::test::notChecked(label + ": " + sample.path + " is not built here");
+            continue;
+        }
+
+        // One picture: the backdrop, and in front of it the turned quad.
+        glm::mat4 model(1.0f);
+        const auto draw = [&](double worldTime, const std::string& path, float fogDensity = 0.0f) {
+            h.ResetScene();
+            linearScene(h.Registry());
+            RenderSettings& settings = h.Registry().ctx().get<RenderSettings>();
+            settings.fogDensity = fogDensity;
+            for (int c = 0; c < 3; ++c) settings.fogColor[c] = kFogColour[c];
+            SurfaceClock& clock = SurfaceClock::Get(h.Registry());
+            clock = SurfaceClock{};
+            clock.Advance(worldTime, 0.0);
+            const entt::entity backdrop = addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(kOrthoHeight + 1.0f), flatColor(kBackdrop));
+            h.Registry().get<TransformComponent>(backdrop).position.z = -10.0f;
+            MaterialComponent material = flatColor(glm::vec3(0.5f));
+            material.surfaceShaderPath = path;
+            material.surfaceParams[0] = sample.param0;
+            material.surfaceParams[1] = sample.param1;
+            material.transparent = sample.blend != Blend::Opaque;
+            material.blend = sample.blend == Blend::Additive ? MaterialComponent::BlendMode::Additive : MaterialComponent::BlendMode::Alpha;
+            const entt::entity quad = addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(8.0f, kOrthoHeight + 1.0f), material);
+            TransformComponent& transform = h.Registry().get<TransformComponent>(quad);
+            transform.rotation.y = kTurn;
+            model = transform.getModelMatrix();
+            h.Render(sceneCamera());
+            return h.SceneHdr();
+        };
+
+        // What the picture should read at a pixel: the twin at the point of the quad under it, blended as the material says over the backdrop.
+        // In fog, `addsColour` is the shield mixed towards the fog colour as the other two are, which it must not be.
+        const auto expected = [&](const std::array<uint32_t, 2>& pixel, float worldTime, const glm::vec4& param0, const glm::vec4& param1,
+                                  float fogDensity, bool addsColour) {
+            const glm::vec3 normal = glm::normalize(glm::vec3(model[2]));
+            const glm::vec3 origin(model[3]);
+            const glm::vec2 flat = worldAt(pixel[0], pixel[1]);
+            const glm::vec3 start(flat.x, flat.y, 10.0f);
+            const glm::vec3 along(0.0f, 0.0f, -1.0f);
+            const float t = glm::dot(origin - start, normal) / glm::dot(along, normal);
+
+            Samples::Fragment fragment;
+            fragment.world = start + along * t;
+            fragment.normal = normal;
+            fragment.camera = sceneCamera().position;
+            fragment.worldTime = worldTime;
+            fragment.param0 = param0;
+            fragment.param1 = param1;
+            glm::vec4 out = sample.twin(fragment);
+            const float clear = FogVisibility(fragment.camera, fragment.world, fogDensity, 0.0f, 0.0f);
+            const bool dimmed = sample.blend == Blend::Additive && !addsColour;
+            out = glm::vec4(dimmed ? glm::vec3(out) * clear : glm::mix(kFogColour, glm::vec3(out), clear), out.a);
+            if (sample.blend == Blend::Additive) return kBackdrop + glm::vec3(out) * out.a;
+            if (sample.blend == Blend::Alpha) return glm::vec3(out) * out.a + kBackdrop * (1.0f - out.a);
+            return glm::vec3(out);
+        };
+        const auto worst = [&](const ImageF& picture, float worldTime, const glm::vec4& param0, const glm::vec4& param1, float fogDensity = 0.0f,
+                               bool addsColour = false) {
+            float difference = 0.0f;
+            for (const auto& pixel : points) {
+                const glm::vec3 want = expected(pixel, worldTime, param0, param1, fogDensity, addsColour);
+                for (uint32_t c = 0; c < 3; ++c) difference = std::max(difference, std::fabs(picture.At(pixel[0], pixel[1], c) - want[c]));
+            }
+            return difference;
+        };
+
+        constexpr double kFirst = 0.4, kSecond = 2.9;
+        const ImageF first = draw(kFirst, sample.path);
+        if (!offered) {
+            // A compact scene set offers no surface shaders: the quad is the stock flat colour, blended as the material says (an additive one adds it to the
+            // backdrop), and the fallback is counted.
+            const float stockRed = sample.blend == Blend::Additive ? kBackdrop.r + 0.5f : 0.5f;
+            CHECK_MSG(std::fabs(first.At(32, 32, 0) - stockRed) <= kTolerance,
+                      label + ": drawn with the stock shader, reads " + std::to_string(first.At(32, 32, 0)));
+            CHECK_MSG(h.Renderer().GetRenderStats().surfaceFallbacks == 1, label + ": one fallback counted");
+            continue;
+        }
+        CHECK_MSG(h.Renderer().GetRenderStats().surfaceFallbacks == 0, label + ": drawn with its own shader");
+        const float atFirst = worst(first, static_cast<float>(kFirst), sample.param0, sample.param1);
+        CHECK_MSG(atFirst <= kTolerance, label + ": the twin at the first time, worst difference " + std::to_string(atFirst));
+
+        // The controls: each must be seen to be wrong, or the check above could not fail.
+        const glm::vec4 shifted0(sample.param0.y, sample.param0.z, sample.param0.w, sample.param0.x);
+        CHECK_MSG(worst(first, static_cast<float>(kFirst), shifted0, sample.param1) > kTolerance, label + ": the twin with its first lanes shifted does not match");
+        CHECK_MSG(worst(first, static_cast<float>(kFirst), sample.param1, sample.param0) > kTolerance, label + ": the twin with the two vectors swapped does not match");
+
+        const ImageF second = draw(kSecond, sample.path);
+        const float atSecond = worst(second, static_cast<float>(kSecond), sample.param0, sample.param1);
+        CHECK_MSG(atSecond <= kTolerance, label + ": the twin at the second time, worst difference " + std::to_string(atSecond));
+        CHECK_MSG(worst(second, static_cast<float>(kFirst), sample.param0, sample.param1) > kTolerance, label + ": the picture moved with the clock");
+
+        const ImageF fogged = draw(kFirst, sample.path, kFogDensity);
+        const float inFog = worst(fogged, static_cast<float>(kFirst), sample.param0, sample.param1, kFogDensity);
+        CHECK_MSG(inFog <= kTolerance, label + ": the twin in fog, worst difference " + std::to_string(inFog));
+        CHECK_MSG(worst(fogged, static_cast<float>(kFirst), sample.param0, sample.param1) > kTolerance, label + ": control: the fogged picture is not the clear one");
+        if (sample.blend == Blend::Additive) {
+            CHECK_MSG(worst(fogged, static_cast<float>(kFirst), sample.param0, sample.param1, kFogDensity, true) > kTolerance,
+                      label + ": control: the fog dims what it adds and adds no fog colour");
+        }
+
+        const ImageF stock = draw(kFirst, std::string());
+        CHECK_MSG(worst(stock, static_cast<float>(kFirst), sample.param0, sample.param1) > kTolerance, label + ": the stock picture is not the twin's");
+    }
+}
+
 // HK10's calibrated oracle. A ground quad and a decal quad in one plane, the decal pushed AWAY from the camera by a gap the test finds
 // itself: it doubles the gap from a ten-millionth of a unit until the unbiased decal stops showing through the ground, which is the
 // smallest depth difference this rasteriser can tell, so the number is not tied to one driver. A biased decal at that gap must be
@@ -6069,6 +6208,7 @@ int main() {
             guarded("emissive map", [&] { testAnEmissiveMapGlowsWhereItsTextureSays(f, h); });
             guarded("soil blend", [&] { testASoilBlendIsTheWeightsTimesTheSoils(h); });
             guarded("surface shaders", [&] { testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(f, h); });
+            guarded("surface samples", [&] { testTheSampleSurfaceShadersAgreeWithTheirTwins(f, h); });
             // After the surface shaders, whose test counts the pipelines built for them: this one builds its own.
             guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(f, h); });
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });

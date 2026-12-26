@@ -6473,7 +6473,7 @@ folder outranks the baked root because the root is an absolute path on the
 machine that built the game; a packaged copy has to ignore it.
 
 It moves the directory rather than resolving each path against a root because
-the engine opens its files by relative path from many places — eighteen `.spv`
+the engine opens its files by relative path from many places — twenty-one `.spv`
 in two renderers, the pipeline cache, the scene and prefab folders, the asset
 database's scan, every path inside a scene — and a game passes relative paths of
 its own. One move keeps all of them agreeing; a root applied per call site is a
@@ -7609,7 +7609,7 @@ layout built from two draws in one list differed between them; `test_speed` pins
 
 ### The shader build path: one compiler, a lock, and what a cloud session may do
 
-The renderer reads eighteen `.spv` files from `assets/shaders`, and they are COMMITTED: a game ships them as they are, and the games
+The renderer reads twenty-one `.spv` files from `assets/shaders`, and they are COMMITTED: a game ships them as they are, and the games
 never build the engine's `Shaders` target. So a blob that is stale, or made by a compiler that is not the one the others
 were made by, reaches players unseen. Three things hold that line (`AGENTS.md`, "Shaders", has the commands).
 

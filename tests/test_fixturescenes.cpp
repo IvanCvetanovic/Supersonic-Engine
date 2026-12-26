@@ -3,7 +3,7 @@
 //
 // WHY THIS EXISTS. AllPasses and MainScene have one casting sun, two casting point lights, no environment, no
 // spot, no probe, no cut-out and no 2D light, so a picture gate over them says nothing about the shader paths
-// the next edits touch. tests/fixtures/ holds sixteen small scenes that do, and tools/fixtures.py renders them and
+// the next edits touch. tests/fixtures/ holds seventeen small scenes that do, and tools/fixtures.py renders them and
 // compares md5s. A picture is only worth gating if it is a picture OF something: a fixture whose spot light was
 // edited to not cast, or whose environment file went missing (the loader then falls back to the analytic
 // hemisphere without a word), records a different md5 and still passes every later run. So the claim each
@@ -549,6 +549,36 @@ void noHeightFalloff(entt::registry& registry) {
     if (RenderSettings* settings = registry.ctx().find<RenderSettings>()) settings->fogHeightFalloff = 0.0f;
 }
 
+// HK9: the engine's three sample surface shaders, each on a surface that is drawn with it: the lava on an opaque one, the hologram on an alpha blended one and the
+// shield on an additive one (the blend is the material's, not the shader's). Each named .spv must have its source beside it in assets/shaders: the compiled file is a
+// PC's to make, so it is not looked for here.
+Verdict surfaceSamples(entt::registry& registry) {
+    bool lava = false;
+    bool hologram = false;
+    bool shield = false;
+    std::string missing;
+    registry.view<MaterialComponent, RenderableComponent>().each([&](const MaterialComponent& material, const RenderableComponent&) {
+        if (material.surfaceShaderPath.empty()) return;
+        std::string source = material.surfaceShaderPath;
+        if (source.size() > 4 && source.compare(source.size() - 4, 4, ".spv") == 0) source.replace(source.size() - 4, 4, ".frag");
+        if (!fs::is_regular_file(source)) missing = source;
+        const bool additive = material.transparent && material.blend == MaterialComponent::BlendMode::Additive;
+        const bool alpha = material.transparent && material.blend == MaterialComponent::BlendMode::Alpha;
+        if (material.surfaceShaderPath == "assets/shaders/surface_lava.spv" && !material.transparent) lava = true;
+        if (material.surfaceShaderPath == "assets/shaders/surface_hologram.spv" && alpha) hologram = true;
+        if (material.surfaceShaderPath == "assets/shaders/surface_shield.spv" && additive) shield = true;
+    });
+    if (!missing.empty()) return no("a surface shader names a .spv whose source is not there: " + missing);
+    if (!lava) return no("no opaque surface is drawn with surface_lava");
+    if (!hologram) return no("no alpha blended surface is drawn with surface_hologram");
+    if (!shield) return no("no additive surface is drawn with surface_shield");
+    return yes();
+}
+
+void noSurfaceShaders(entt::registry& registry) {
+    registry.view<MaterialComponent>().each([](MaterialComponent& material) { material.surfaceShaderPath.clear(); });
+}
+
 const std::vector<TagDefinition>& tags() {
     static const std::vector<TagDefinition> table = {
         {"spot-shadow", spotShadow, unspot, true},
@@ -570,6 +600,7 @@ const std::vector<TagDefinition>& tags() {
         {"soil-blend", soilBlend, noSoilBlend, true},
         {"mist-from-above", mistFromAbove, noHeightFalloff, true},
         {"mist-from-inside", mistFromInside, noHeightFalloff, true},
+        {"surface-samples", surfaceSamples, noSurfaceShaders, true},
     };
     return table;
 }
@@ -608,7 +639,7 @@ void testTheCatalogueIsWellFormed(const std::vector<Entry>& entries) {
         }
     }
     CHECK_EQ(references, size_t{2});
-    CHECK_MSG(fixtures == 16, "sixteen fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels; HK10's decal; HK12's emissive map; HK11's soil blend; HK7's two views of the mist)");
+    CHECK_MSG(fixtures == 17, "seventeen fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels; HK10's decal; HK12's emissive map; HK11's soil blend; HK7's two views of the mist; HK9's surface samples)");
 }
 
 void testEveryEntryLoadsAndIsWhatItSays(const std::vector<Entry>& entries) {

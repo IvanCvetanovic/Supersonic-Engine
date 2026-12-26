@@ -1,0 +1,60 @@
+{
+  "Version": 3,
+  "Scene": "surface_lava",
+  "Physics": {"Gravity": [0, -9.81, 0], "GroundPlane": false, "GroundPlaneY": 0},
+  "Environment": {"Hdri": "", "Intensity": 1},
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.4,
+    "Exposure": 1,
+    "FogDensity": 0.02,
+    "FogColor": [0.3, 0.32, 0.4]
+  },
+  "Entities": [
+    {
+      "Tag": "Main Camera",
+      "Transform": {"Position": [0, 2.6, 5.6], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Camera": {"FOV": 50, "NearPlane": 0.1, "FarPlane": 100, "Position": [0, 2.6, 5.6], "Yaw": -90, "Pitch": -22, "IsPrimary": true, "FlyControls": false},
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Sun",
+      "Transform": {"Position": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Light": {"Type": 0, "Direction": [0.4, 0.8, 0.5], "Color": [1, 0.97, 0.9], "Ambient": [0.08, 0.09, 0.11], "AmbientGround": [0.05, 0.045, 0.04], "Intensity": 1.2, "Range": 25, "InnerAngle": 0.35, "OuterAngle": 0.52, "CastsShadow": false},
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Lava Ground",
+      "Transform": {"Position": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [10, 1, 10]},
+      "Mesh": {"Primitive": "Plane", "Path": ""},
+      "Material": {"Albedo": [0.3, 0.3, 0.32, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.9, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0, "SurfaceShader": "assets/shaders/surface_lava.spv", "SurfaceParams": [[2.2, 0.55, 0.08, 0.45], [0.06, 0.025, 0.02, 0.35], [0, 0, 0, 0]]},
+      "Renderable": {"Visible": true, "CastsShadow": false},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Hologram",
+      "Transform": {"Position": [-1.5, 1.2, 0.3], "Rotation": [0, 0.5, 0], "Scale": [1.6, 1.6, 1.6]},
+      "Mesh": {"Primitive": "Sphere", "Path": ""},
+      "Material": {"Albedo": [1, 1, 1, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.5, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": true, "AlphaCutoff": 0, "SurfaceShader": "assets/shaders/surface_hologram.spv", "SurfaceParams": [[0.15, 0.7, 1.0, 0.35], [2.0, 4.0, 0.3, 0.7], [0, 0, 0, 0]]},
+      "Renderable": {"Visible": true, "CastsShadow": false},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Core",
+      "Transform": {"Position": [1.5, 1.2, 0.0], "Rotation": [0, 0.6, 0], "Scale": [0.6, 0.6, 0.6]},
+      "Mesh": {"Primitive": "Cube", "Path": ""},
+      "Material": {"Albedo": [0.35, 0.35, 0.4, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.6, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
+      "Renderable": {"Visible": true, "CastsShadow": false},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Shield",
+      "Transform": {"Position": [1.5, 1.2, 0.3], "Rotation": [0, 0, 0], "Scale": [1.9, 1.9, 1.9]},
+      "Mesh": {"Primitive": "Sphere", "Path": ""},
+      "Material": {"Albedo": [1, 1, 1, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.5, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": true, "Blend": "Additive", "AlphaCutoff": 0, "SurfaceShader": "assets/shaders/surface_shield.spv", "SurfaceParams": [[0.5, 0.3, 1.4, 0.8], [0.7, 1.2, 2.0, 0], [0, 0, 0, 0]]},
+      "Renderable": {"Visible": true, "CastsShadow": false},
+      "HasRenderable": true
+    }
+  ]
+}

@@ -120,6 +120,12 @@
       "frames": 12,
       "window": "640x360",
       "size": [640, 360]
+    },
+    "surface_lava": {
+      "md5": "89abd276d8dd92ec7db9e5050dcc0d60",
+      "frames": 12,
+      "window": "640x360",
+      "size": [640, 360]
     }
   }
 }
