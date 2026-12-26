@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A camera rig is not pushed in by its target's ragdoll (HU18 with HP8)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour
+Changed:    The push-in of a follow, orbit or RTS rig with `collision` on passes through the ragdoll bodies of its target, of the character the target is part of and of anything the target hangs from, as it already passed through their colliders. Before, the bodies of a character that fell limp counted as walls and pulled the camera inside the corpse.
+Affects:    A game with a camera rig whose target can ragdoll. Another character's ragdoll is still an obstacle.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     none.
+Verified:   `test_ragdoll` (the boom stays long over the corpse, on the character and on a child of it, and a wall behind it still shortens it).
+
 ### A decal is drawn only by the views that draw what it lies on (HP4 with HP2)    the merge of the physics lane, 26 December 2026
 Level:      Behaviour
 Changed:    A decal is on the render layers of the entity it lies on (`RenderableComponent::renderLayers`), and on the default layer when it lies on nothing drawn, so an overlay camera or a render texture whose `renderLayerMask` does not share one does not draw it. Without that the two features, built apart, drew every decal in every view: a view-model overlay that clears the depth drew the world's bullet holes over the weapon. A ragdoll taken off a unit that a level of detail is holding (HP8 with HS14) is posed by its clip at once, not kept as the heap.

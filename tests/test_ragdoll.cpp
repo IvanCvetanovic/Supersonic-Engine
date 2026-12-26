@@ -10,6 +10,8 @@
 #include "core/Activation.hpp"
 #include "core/AnimationBudget.hpp"
 #include "core/AnimationSystem.hpp"
+#include "core/CameraRig3D.hpp"
+#include "core/CameraRig3DSystem.hpp"
 #include "core/Ragdoll.hpp"
 #include "core/RagdollSystem.hpp"
 #include "core/SimAnimator.hpp"
@@ -1703,6 +1705,63 @@ std::size_t pictureOf(InspectorPanel& panel, entt::registry& registry, entt::ent
     return vertices;
 }
 
+// A follow rig with collision (HU18) on a character that falls limp: the bones are the character's own body, not a wall that pushes the camera in. A target that only
+// hangs from the character (a head) is the same, and anything else still is a wall.
+void testAFollowCameraIsNotPushedInByTheCorpse() {
+    const auto leastBoom = [](bool ragdoll, bool throughAChild, bool wall) {
+        Town town;
+        found(town);
+        const entt::entity character = person(town, glm::vec3(0.0f));
+        entt::entity target = character;
+        if (throughAChild) {
+            target = town.registry.create();
+            town.registry.emplace<TransformComponent>(target, glm::vec3(0.0f, 1.6f, 0.0f));
+            town.registry.emplace<HierarchyComponent>(target).parent = character;
+        }
+        if (wall) {
+            const entt::entity block = town.registry.create();
+            town.registry.emplace<TransformComponent>(block, glm::vec3(0.0f, 2.0f, 2.0f));
+            town.registry.emplace<BoxColliderComponent>(block).size = glm::vec3(6.0f, 4.0f, 0.2f);
+        }
+        const entt::entity camera = town.registry.create();
+        town.registry.emplace<TransformComponent>(camera, glm::vec3(0.0f, 3.0f, 6.0f));
+        town.registry.emplace<CameraComponent>(camera).isPrimary = true;
+        auto& rig = town.registry.emplace<CameraRig3DComponent>(camera);
+        rig.mode = CameraRigMode::Follow;
+        rig.target.id = EntityIds::Assign(town.registry, target);
+        rig.offset = glm::vec3(0.0f, 1.0f, 4.0f);
+        rig.lookOffset = glm::vec3(0.0f, throughAChild ? -0.3f : 1.3f, 0.0f);
+        rig.damping = 0.0f;
+        rig.collision = true;
+        rig.collisionRadius = 0.25f;
+        TransformSystem::UpdateWorldTransforms(town.registry);
+        CameraRig3DSystem::Update(town.registry, kStep);
+        if (ragdoll) {
+            RagdollActivation knock;
+            knock.impulse = glm::vec3(0.0f, 0.0f, 100.0f);  // toward the camera
+            knock.impulsePoint = glm::vec3(0.0f, 1.4f, 0.0f);
+            CHECK(RagdollSystem::Activate(town.registry, character, knock));
+        }
+        float least = 1.0f;
+        for (int i = 0; i < 180; ++i) {
+            run(town, 1);
+            TransformSystem::UpdateWorldTransforms(town.registry);
+            CameraRig3DSystem::Update(town.registry, kStep);
+            least = std::min(least, town.registry.get<CameraRig3DComponent>(camera).state.boom);
+        }
+        return least;
+    };
+    for (const bool throughAChild : {false, true}) {
+        const std::string who = throughAChild ? "through a child of it" : "on it";
+        const float standing = leastBoom(false, throughAChild, false);
+        CHECK_MSG(standing > 0.99f, "CONTROL: a standing character " + who + " does not push the camera in: " + std::to_string(standing));
+        const float limp = leastBoom(true, throughAChild, false);
+        CHECK_MSG(limp > 0.99f, "nor does its corpse, " + who + ": " + std::to_string(limp));
+    }
+    const float blocked = leastBoom(true, false, true);
+    CHECK_MSG(blocked < 0.6f, "CONTROL: a wall behind the corpse still does: " + std::to_string(blocked));
+}
+
 void testTheInspectorShowsARagdollAndAFrameChangesNothing() {
     HeadlessUi context;
     Town town;
@@ -1767,6 +1826,7 @@ static void runTests() {
     testAMirroredFigureIsRagdolledAsItsMirrorImage();
     testAGeneratedDefinitionCanBeWrittenOnce();
     testTheInspectorShowsARagdollAndAFrameChangesNothing();
+    testAFollowCameraIsNotPushedInByTheCorpse();
 }
 
 TEST_MAIN("test_ragdoll", 595)

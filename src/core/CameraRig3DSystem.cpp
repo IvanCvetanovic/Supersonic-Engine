@@ -15,6 +15,7 @@
 #include "core/PathFollowerSystem.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/PlayerAim.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/ViewportInfo.hpp"
 
@@ -99,7 +100,7 @@ void movePivot(CameraRigState& state, const glm::vec3& goal, float damping, floa
 
 // What the cast goes through, and the direction it goes.
 struct PassThrough {
-    std::vector<entt::entity> entities;   // sorted: the target, the camera and everything under them, the rig and the character the target is part of
+    std::vector<entt::entity> entities;   // sorted: the target, the camera and everything under them, the rig, the character the target is part of and their ragdoll bones
     glm::vec3 motion{0.0f};
     entt::entity only{entt::null};        // when set, a cast against that collider alone
 };
@@ -173,6 +174,16 @@ void pushIn(const Scene& s, CameraRig3DComponent& rig, const glm::vec3& pivot, g
     TransformSystem::CollectSubtree(s.registry, s.cameraEntity, under);
     pass.entities.insert(pass.entities.end(), under.begin(), under.end());
     pass.entities.push_back(s.rigEntity);
+    std::sort(pass.entities.begin(), pass.entities.end());
+    // The bones of a ragdoll (HP8) are no part of the hierarchy: those of anything above, or of a character the target hangs from, are the same body and not a wall.
+    std::vector<entt::entity> bones;
+    for (const auto [bone, part] : s.registry.view<const RagdollBoneComponent>().each()) {
+        if (std::binary_search(pass.entities.begin(), pass.entities.end(), part.owner) ||
+            (target != entt::null && s.registry.valid(part.owner) && TransformSystem::IsDescendantOf(s.registry, target, part.owner))) {
+            bones.push_back(bone);
+        }
+    }
+    pass.entities.insert(pass.entities.end(), bones.begin(), bones.end());
     std::sort(pass.entities.begin(), pass.entities.end());
 
     QueryFilter filter;
