@@ -1440,6 +1440,7 @@ struct VisionWalkLayer final : EngineLayer {
             if (registry.get<VisionComponent>(e).team == 1) transform.position.x = 8.0f - 0.25f * static_cast<float>(tick % 48);
             else transform.position.z = -12.0f + 0.25f * static_cast<float>(tick % 80);
         }
+        if (tick == 12) VisionSystem::SetWall(registry, 16, 13, 2.0f);   // before the save: its digest is in the hash and not in the bytes
         if (tick == 30) VisionSystem::SetWall(registry, 22, 20, 3.0f);
         const entt::entity scout = EntityLookup::FindByName(registry, "Scout");
         if (scout != entt::null && tick == 40) registry.destroy(scout);
@@ -1482,6 +1483,7 @@ static void testVisionComesBack() {
         for (int y = 0; y < 40; ++y)
             for (int x = 0; x < 40; ++x) explored += state->Grid().Explored(0, x, y) && !state->Grid().Visible(0, x, y) ? 1 : 0;
         CHECK_MSG(explored > 20, "cells explored and no longer seen at the save: " + std::to_string(explored));
+        CHECK_MSG(stale > 0, "watchers waiting for their turn to look at the save: " + std::to_string(stale));
     };
     game.atEnd = [](entt::registry& registry) {
         const VisionState* state = VisionSystem::Find(registry);

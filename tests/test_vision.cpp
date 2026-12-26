@@ -1072,6 +1072,16 @@ static void testTheStoreAsBytes() {
             }
     CHECK_EQ(differing, 0);
 
+    // The hash's term is not in the bytes: the walls' digest and the grid's are worked out again on reading, and must come to the same.
+    const auto folded = [](const VisionState& state) {
+        StateHash::Mixer mixer(0);
+        state.FoldInto(mixer);
+        return mixer.Value();
+    };
+    CHECK_EQ(folded(read), folded(*VisionSystem::Find(registry)));
+    VisionSystem::SetWall(registry, 3, 3, 4.0f);
+    CHECK_MSG(folded(read) != folded(*VisionSystem::Find(registry)), "CONTROL: a wall of another height is told apart");
+
     // What does not read leaves the store as it was.
     const std::string before = read.ToBytes();
     CHECK(!read.FromBytes(std::string()));
