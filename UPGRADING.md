@@ -94,13 +94,13 @@ cards landing on the joined engine, newest group first.
 
 ### Two switches for order independence, off (HS18)    the commit that carries this entry, 26 December 2026
 Level:      Data (only for a scene that turns one on)
-Changed:    `PhysicsSettings` has `canonicalOrder` and `canonicalScriptOrder`, both false. A scene's `"Physics"` block writes `"CanonicalOrder": true` and `"CanonicalScriptOrder": true` only when on, and the state hash folds them in its `physics.switches` byte (bits 4 and 8) only when on. What each switch orders is in the entries of the commits that follow.
+Changed:    `PhysicsSettings` has `canonicalOrder` and `canonicalScriptOrder`, both false. A scene's `"Physics"` block writes `"CanonicalOrder": true` and `"CanonicalScriptOrder": true` only when on, and the state hash folds them in its `physics.switches` byte (bits 4 and 8) only when on. With `canonicalOrder` on, the solver gathers the bodies of each collider kind by stable id (`EntityIds::Before`), and solves joints of one `solveOrder` and wakes jointed sleepers in id order.
 Affects:    No game until it sets one. A scene that does not is written and hashed byte for byte as before.
 To do:      Nothing.
 Fallout:    none.
 Migrator:   none.
 Switch:     both are off by default.
-Verified:   not run against a game (no game sources here); `test_serialize`, `test_statebreakdown`.
+Verified:   not run against a game (no game sources here); `test_serialize`, `test_statebreakdown`, `test_orderindependence`.
 
 ### A unit the fog hides shows no decal and cannot be picked (HS12 with HP4 and HS11)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour

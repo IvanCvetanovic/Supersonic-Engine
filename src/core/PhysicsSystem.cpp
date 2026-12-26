@@ -5,6 +5,7 @@
 #include "core/CompoundCollider.hpp"
 #include "core/Heightfield.hpp"
 #include "core/CollisionHull.hpp"
+#include "core/CanonicalOrder.hpp"
 #include "core/ConvexHullCache.hpp"
 #include "core/HeightfieldCache.hpp"
 #include "core/MeshColliderCache.hpp"
@@ -814,6 +815,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     static const PhysicsSettings kDefaults;
     const PhysicsSettings* stored = registry.ctx().find<PhysicsSettings>();
     const PhysicsSettings& settings = stored ? *stored : kDefaults;
+    // Every pass below whose order reaches a result walks its view through this (card HS18): the view's own order, or stable ids when the scene asks.
+    const auto walk = [&](auto view) { return CanonicalOrder::Walk(registry, std::move(view), settings.canonicalOrder); };
 
     // The solver's tuning numbers, made safe to use ONCE for the step and read only through this copy (52 bytes, never an allocation): the
     // settings come from a scene file, from game code that assigns a whole PhysicsSettings every tick and from the Inspector, which edits the
@@ -867,7 +870,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                    glm::dot(rigid->angularVelocity, rigid->angularVelocity) >= sleepAngularSquared;
         };
 
-        for (auto entity : registry.view<JointComponent>()) {
+        for (auto entity : walk(registry.view<JointComponent>())) {
             const auto& joint = registry.get<JointComponent>(entity);
             if (!joint.enabled) continue;
             if (jointIsOff(entity, joint)) continue;
@@ -1305,19 +1308,19 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         proxies.push_back(proxy);
     };
 
-    for (auto entity : registry.view<BoxColliderComponent>()) {
+    for (auto entity : walk(registry.view<BoxColliderComponent>())) {
         const auto& box = registry.get<BoxColliderComponent>(entity);
         collect(entity, Shape::Box, box.size * 0.5f, box.isTrigger,
                 box.center, box.layer, box.collidesWith);
     }
-    for (auto entity : registry.view<CapsuleColliderComponent>()) {
+    for (auto entity : walk(registry.view<CapsuleColliderComponent>())) {
         if (registry.all_of<BoxColliderComponent>(entity)) continue;
         const auto& capsule = registry.get<CapsuleColliderComponent>(entity);
         collect(entity, Shape::Capsule,
                 glm::vec3(capsule.radius, capsule.height * 0.5f, capsule.radius),
                 capsule.isTrigger, capsule.center, capsule.layer, capsule.collidesWith);
     }
-    for (auto entity : registry.view<SphereColliderComponent>()) {
+    for (auto entity : walk(registry.view<SphereColliderComponent>())) {
         // An entity carrying more than one collider would otherwise be added
         // twice and then collide with itself. Box wins, then capsule, then
         // sphere, then heightfield - one order, stated once, and the queries
@@ -1332,7 +1335,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // not a number on the component: everything else here is described by an
     // extent somebody typed, and a hull is described by the mesh.
     ConvexHullCache::For(registry).Trim();
-    for (auto entity : registry.view<ConvexHullColliderComponent>()) {
+    for (auto entity : walk(registry.view<ConvexHullColliderComponent>())) {
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent,
                             SphereColliderComponent, HeightfieldColliderComponent>(entity)) {
             continue;
@@ -1418,7 +1421,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // and the bodies below keep pointers into them for the rest of the step.
     HeightfieldCache::For(registry).Trim();
 
-    for (auto entity : registry.view<HeightfieldColliderComponent>()) {
+    for (auto entity : walk(registry.view<HeightfieldColliderComponent>())) {
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent,
                             SphereColliderComponent>(entity)) continue;
         if (inactive(entity)) continue;
@@ -1494,7 +1497,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // is that and not a grid. The frame is the heightfield's and so is the scale rule (the largest axis, one number, so that a cell stays a unit square), but the
     // bounds are the grid's own: the world box of the uniform-scale frame the narrowphase works in, which is also what the queries use, so that a non-uniformly scaled
     // map is where it collides and the broadphase does not lose a pair at one edge.
-    for (auto entity : registry.view<TilemapColliderComponent>()) {
+    for (auto entity : walk(registry.view<TilemapColliderComponent>())) {
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
                             HeightfieldColliderComponent>(entity)) continue;
         if (inactive(entity)) continue;
@@ -1568,7 +1571,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         MeshColliderCache& cache = MeshColliderCache::For(registry);
         meshStats = &cache.lastStep;
         cache.Trim();
-        for (auto entity : meshes) {
+        for (auto entity : walk(meshes)) {
             if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
                                 HeightfieldColliderComponent, TilemapColliderComponent>(entity)) continue;
             if (inactive(entity)) continue;
@@ -1627,7 +1630,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     }
 
     // COMPOUNDS (HP12), LAST, so that no other body's place in the list moves: one body per part, all sharing the entity's rigid body, mass and inertia.
-    for (auto entity : registry.view<CompoundColliderComponent>()) {
+    for (auto entity : walk(registry.view<CompoundColliderComponent>())) {
         if (!CompoundCollider::Active(registry, entity) || inactive(entity)) continue;
         auto* transform = registry.try_get<TransformComponent>(entity);
         if (!transform) continue;
@@ -2820,7 +2823,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             return end;
         };
 
-        for (auto entity : registry.view<JointComponent>()) {
+        for (auto entity : walk(registry.view<JointComponent>())) {
             const auto& authored = registry.get<JointComponent>(entity);
             if (!authored.enabled) continue;
             // A joint with an end that is switched off is ignored, as one whose partner was destroyed is: a body that
@@ -2997,9 +3000,10 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // sweep and the velocity sweep disagree, which is worse than either order
     // on its own.
     //
-    // Stable, so joints that share a solveOrder keep the order the entity pool
-    // gave them - which is what makes every scene written before this field
-    // existed solve exactly as it did.
+    // Stable, so joints that share a solveOrder keep the order the walk above
+    // gave them: the entity pool's, which is what makes every scene written
+    // before this field existed solve exactly as it did, or stable ids when
+    // the scene asks (canonicalOrder).
     std::stable_sort(joints.begin(), joints.end(),
                      [](const JointRuntime& left, const JointRuntime& right) {
                          return left.solveOrder < right.solveOrder;

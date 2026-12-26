@@ -37,6 +37,7 @@
 #include "core/RandomService.hpp"
 #include "core/RootMotion.hpp"
 #include "core/RuntimeState.hpp"
+#include "core/SaveGame.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptRegistry.hpp"
@@ -1006,12 +1007,197 @@ void testAHistoryIsSeenWithoutTheSwitches() {
     CHECK(firstDifference(run(agentScenario(), History::Natural, {}), run(agentScenario(true), History::Natural, {})).tick != 0);
 }
 
+// ---- each pass, one by one ------------------------------------------------------------------------------------------------------------------------
+// The histories above say that something differs, not which pass. These cases put entities of one kind where their order shows, and read it: ids come
+// out ascending with the switch on, in every history, whatever way the view holds them. A pass that walks its view again reverses the natural history.
+enum class Kind { Box, Capsule, Sphere, Hull, Heightfield, Tiles, Mesh, Compound };
+constexpr Kind kKinds[] = {Kind::Box, Kind::Capsule, Kind::Sphere, Kind::Hull, Kind::Heightfield, Kind::Tiles, Kind::Mesh, Kind::Compound};
+constexpr const char* kKindNames[] = {"box", "capsule", "sphere", "hull", "heightfield", "tile map", "mesh", "compound"};
+constexpr int kStatics = 5;
+
+// A static collider of `kind` around the origin, its top at y = 0.5.
+std::vector<Part> staticOf(Kind kind) {
+    switch (kind) {
+    case Kind::Box: return {place({0.0f, 0.0f, 0.0f}), boxed({2.0f, 1.0f, 2.0f})};
+    case Kind::Capsule: return {place({0.0f, 0.0f, 0.0f}), capsuled(0.5f, 1.0f)};
+    case Kind::Sphere: return {place({0.0f, 0.0f, 0.0f}), ball(0.5f)};
+    case Kind::Hull: return {place({0.0f, 0.0f, 0.0f}, {2.0f, 1.0f, 2.0f}), hulled()};
+    case Kind::Heightfield: {
+        HeightfieldColliderComponent field;
+        field.width = 8;
+        field.depth = 8;
+        field.heightScale = 0.0f;
+        return {place({0.0f, 0.5f, 0.0f}), with(field)};
+    }
+    case Kind::Tiles: {
+        TilemapComponent map;
+        map.width = 2;
+        map.height = 1;
+        map.cells.assign(2, 0);
+        return {place({-1.0f, 0.5f, 0.0f}), with(map), with(TilemapColliderComponent{})};
+    }
+    case Kind::Mesh: return {place({0.0f, 0.0f, 0.0f}, {2.0f, 1.0f, 2.0f}), meshed()};
+    case Kind::Compound: return {place({0.0f, 0.25f, 0.0f}), compounded()};
+    }
+    return {};
+}
+
+std::vector<uint64_t> idsUpTo(int n) {
+    std::vector<uint64_t> ids(static_cast<std::size_t>(n));
+    std::iota(ids.begin(), ids.end(), uint64_t{1});
+    return ids;
+}
+
+std::string listed(const std::vector<uint64_t>& ids) {
+    std::string text;
+    for (const uint64_t id : ids) text += std::to_string(id) + " ";
+    return text;
+}
+
+// Five statics of one kind in one place and a ball touching them. What one tick's layer saw: the ball's contacts, and what the three queries list.
+struct Seen {
+    std::vector<uint64_t> contacts, overlap, cast, rayAll;
+    uint64_t ray{0};
+};
+
+Seen probeKind(Kind kind, History history, const Configure& configure) {
+    Scenario scenario;
+    scenario.name = kKindNames[static_cast<std::size_t>(kind)];
+    scenario.ticks = 1;
+    for (int i = 0; i < kStatics; ++i) scenario.world.add(staticOf(kind));
+    const EntityIds::Id ballId = scenario.world.add({place({0.0f, 0.9f, 0.0f}), body(1.0f), ball(0.5f)});
+    auto seen = std::make_shared<Seen>();
+    scenario.drive = [seen, ballId](entt::registry& registry, uint64_t, std::string&) {
+        const entt::entity probe = EntityIds::Find(registry, ballId);
+        if (auto* const* tracker = registry.ctx().find<ContactTracker*>(); tracker != nullptr) {
+            if (const auto* events = (*tracker)->For(probe)) {
+                for (const ContactTracker::Event& event : *events) seen->contacts.push_back(EntityIds::Of(registry, event.other));
+            }
+        }
+        const glm::vec3 origin(0.2f, 5.0f, 0.0f);
+        const glm::vec3 down(0.0f, -1.0f, 0.0f);
+        const PhysicsSystem::RayHit nearest = PhysicsSystem::Raycast(registry, origin, down, 20.0f, probe);
+        if (nearest.hit) seen->ray = EntityIds::Of(registry, nearest.entity);
+        std::vector<PhysicsSystem::RayHit> all;
+        QueryFilter filter;
+        filter.ignore = probe;
+        PhysicsSystem::RaycastAll(registry, origin, down, 20.0f, filter, all);
+        for (const PhysicsSystem::RayHit& hit : all) seen->rayAll.push_back(EntityIds::Of(registry, hit.entity));
+        std::vector<entt::entity> near;
+        PhysicsSystem::OverlapSphere(registry, {0.0f, 0.7f, 0.0f}, 0.4f, near, probe);
+        for (const entt::entity entity : near) seen->overlap.push_back(EntityIds::Of(registry, entity));
+        std::vector<ShapeCastHit> swept;
+        PhysicsSystem::ShapeCastAll(registry, PhysicsShape::MakeSphere({0.2f, 3.0f, 0.0f}, 0.1f), down * 10.0f, filter, ShapeCastOptions{}, swept);
+        for (const ShapeCastHit& hit : swept) seen->cast.push_back(EntityIds::Of(registry, hit.entity));
+    };
+    run(scenario, history, configure);
+    return *seen;
+}
+
+const Configure kQueriesOnly = [](PhysicsSettings& settings) { settings.canonicalOrder = true; };
+
+void testEachColliderKindIsGatheredByStableId() {
+    const std::vector<uint64_t> expected = idsUpTo(kStatics);
+    for (const Kind kind : kKinds) {
+        const std::string name = kKindNames[static_cast<std::size_t>(kind)];
+        for (const History history : {History::Natural, History::Shuffled, History::Churned}) {
+            const Seen seen = probeKind(kind, history, kQueriesOnly);
+            CHECK_MSG(seen.contacts == expected, name + ": the ball's contacts came as " + listed(seen.contacts));
+        }
+    }
+}
+
+// Joints of one solveOrder solve in the order they are walked. The same two joints solved in id order by solveOrder instead are the oracle.
+std::vector<glm::vec3> hubRun(History history, bool canonical, bool ordered) {
+    Scenario scenario;
+    scenario.name = "joints";
+    scenario.ticks = 4;
+    World& w = scenario.world;
+    const EntityIds::Id hub = 3;
+    const auto tether = [&](float x, float distance, int order) {
+        w.add({place({x, 5.0f, 0.0f}), body(1.0f), [=](entt::registry& registry, entt::entity entity) {
+                   JointComponent made;
+                   made.type = JointComponent::Type::Distance;
+                   made.distance = distance;
+                   made.solveOrder = ordered ? order : 0;
+                   registry.emplace<JointComponent>(entity, made);
+                   registry.emplace<TagComponent>(entity, "joint:" + std::to_string(hub));
+               }});
+    };
+    tether(-1.0f, 0.5f, 0);
+    tether(1.5f, 0.6f, 1);
+    CHECK(w.add({place({0.0f, 5.0f, 0.0f}), body(1.0f)}) == hub);
+    auto positions = std::make_shared<std::vector<glm::vec3>>();
+    scenario.drive = [positions](entt::registry& registry, uint64_t, std::string&) {
+        positions->clear();
+        for (EntityIds::Id id = 1; id <= 3; ++id) positions->push_back(registry.get<TransformComponent>(EntityIds::Find(registry, id)).position);
+    };
+    run(scenario, history, [canonical](PhysicsSettings& settings) { settings.canonicalOrder = canonical; });
+    return *positions;
+}
+
+void testJointsOfOneSolveOrderSolveByStableId() {
+    const std::vector<glm::vec3> oracle = hubRun(History::Natural, false, true);
+    for (const History history : {History::Natural, History::Shuffled, History::Churned}) CHECK(hubRun(history, true, false) == oracle);
+    CHECK(hubRun(History::Natural, false, false) != oracle);   // the control: the pool's order, newest first
+}
+
+// A joint wakes a sleeper only when the walk has already woken what it hangs from, so the order of the walk decides how far a push travels in a tick.
+bool farSleeperWoke(History history, bool canonical) {
+    Scenario scenario;
+    scenario.name = "waking";
+    scenario.ticks = 1;
+    World& w = scenario.world;
+    const auto sleeper = [](const glm::vec3& at, const glm::vec3& velocity) {
+        return [at, velocity](entt::registry& registry, entt::entity entity) {
+            RigidBodyComponent rigid;
+            rigid.useGravity = false;
+            rigid.isSleeping = true;
+            rigid.velocity = velocity;
+            rigid.sleepPosition = at;   // the parts of a history come in any order, so the transform may not be there yet
+            registry.emplace<RigidBodyComponent>(entity, rigid);
+        };
+    };
+    const auto tied = [](EntityIds::Id to) {
+        return [to](entt::registry& registry, entt::entity entity) {
+            JointComponent made;
+            made.type = JointComponent::Type::Distance;
+            made.distance = 1.0f;
+            registry.emplace<JointComponent>(entity, made);
+            registry.emplace<TagComponent>(entity, "joint:" + std::to_string(to));
+        };
+    };
+    // 1 moves; 2 sleeps with a velocity written from outside and hangs from 1; 3 sleeps still and hangs from 2.
+    w.add({place({0.0f, 0.0f, 0.0f}), [](entt::registry& registry, entt::entity entity) {
+               RigidBodyComponent rigid;
+               rigid.useGravity = false;
+               rigid.velocity = {3.0f, 0.0f, 0.0f};
+               registry.emplace<RigidBodyComponent>(entity, rigid);
+           }});
+    w.add({place({1.0f, 0.0f, 0.0f}), sleeper({1.0f, 0.0f, 0.0f}, {3.0f, 0.0f, 0.0f}), tied(1)});
+    w.add({place({2.0f, 0.0f, 0.0f}), sleeper({2.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}), tied(2)});
+    auto awake = std::make_shared<bool>(false);
+    scenario.drive = [awake](entt::registry& registry, uint64_t, std::string&) {
+        *awake = !registry.get<RigidBodyComponent>(EntityIds::Find(registry, 3)).isSleeping;
+    };
+    run(scenario, history, [canonical](PhysicsSettings& settings) { settings.canonicalOrder = canonical; });
+    return *awake;
+}
+
+void testTheWakingPassWalksByStableId() {
+    for (const History history : {History::Natural, History::Shuffled, History::Churned}) CHECK(farSleeperWoke(history, true));
+    CHECK(!farSleeperWoke(History::Natural, false));   // the control: the newest joint is looked at first, before its partner woke
+}
+
 } // namespace
 
 static void runTests() {
     testTheScenariosDoWhatTheyAreFor();
     testNoSwitchIsTheEngineAsItWas();
     testAHistoryIsSeenWithoutTheSwitches();
+    testEachColliderKindIsGatheredByStableId();
+    testJointsOfOneSolveOrderSolveByStableId();
+    testTheWakingPassWalksByStableId();
 }
 
 TEST_MAIN("test_orderindependence", 250)
