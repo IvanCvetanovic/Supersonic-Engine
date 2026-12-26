@@ -563,6 +563,29 @@ bool poseByGraph(entt::registry& registry, const AnimationLibrary& library, Anim
     return true;
 }
 
+// What a graph unit's pose is of besides its phases (HS14): the graph as it was read, each layer's state and the one fading out, and whether a state played once has
+// reached its end. To a level of detail a change of this is a change of clip, and `fading` says that a layer is cross-fading. A blend parameter is not in it: it may
+// change every frame, and a held unit takes it up when its turn comes.
+uint64_t graphPoseKey(entt::registry& registry, const AnimationGraphComponent& driven, bool& fading) {
+    AnimationGraphLibrary& graphs = AnimationGraphLibrary::For(registry);
+    const AnimationGraph* graph = graphs.Acquire(driven.graphPath);
+    const std::hash<std::string> hashed;
+    uint64_t key = RandomService::Mix64(hashed(driven.graphPath) ^ graphs.DigestOf(driven.graphPath));
+    fading = false;
+    for (size_t i = 0; i < driven.layers.size(); ++i) {
+        const AnimationGraphLayerState& at = driven.layers[i];
+        bool ended = false;
+        if (graph != nullptr && i < graph->layers.size()) {
+            const int state = graph->layers[i].findState(at.state);
+            ended = state >= 0 && !graph->layers[i].states[static_cast<size_t>(state)].loop && at.phase >= 1.0;
+        }
+        fading = fading || !at.from.empty();
+        key = RandomService::Mix64(key ^ hashed(at.state));
+        key = RandomService::Mix64(key ^ (hashed(at.from) + (ended ? 1u : 0u)));
+    }
+    return key;
+}
+
 // The posed box, over the bind box the renderable was captured with.
 void applyPosedBounds(RenderableComponent& renderable, const SkinnedMeshComponent& skin) {
     if (!skin.posedBoundsValid || !skin.bindBoundsCaptured) return;
@@ -956,11 +979,11 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         return entt::null;
     };
 
-    // Whether the unit keeps the pose it has: never posed, another rig or clip, a cross-fade and a clip that has just ended are posed whatever its turn.
+    // Whether the unit keeps the pose it has: never posed, another rig, clip or graph state, a cross-fade and a clip that has just ended are posed whatever its turn.
     const auto holds = [&](entt::entity entity, const AnimatorComponent& animator, SkinnedMeshComponent& skin, size_t joints, int32_t clip, float time,
-                           bool blending) {
+                           bool blending, uint64_t graph) {
         const SkinnedMeshComponent::PoseStamp& stamp = skin.poseStamp;
-        if (stamp.skeleton != skin.skeletonID || stamp.generation != library.GenerationOf(skin.skeletonID) || stamp.clip != clip ||
+        if (stamp.skeleton != skin.skeletonID || stamp.generation != library.GenerationOf(skin.skeletonID) || stamp.clip != clip || stamp.graph != graph ||
             skin.jointMatrices.size() != joints || !stamp.settled || blending) {
             return false;
         }
@@ -983,7 +1006,9 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         if (!skeleton || skeleton->empty()) continue;
 
         if (AnimationGraphComponent* driven = drivenByGraph(registry, entity)) {
-            if (detail && holds(entity, animator, skin, skeleton->joints.size(), -1, 0.0f, false)) {
+            bool fading = false;
+            const uint64_t graphKey = detail ? graphPoseKey(registry, *driven, fading) : 0u;
+            if (detail && holds(entity, animator, skin, skeleton->joints.size(), -1, 0.0f, fading, graphKey)) {
                 keep(entity, skin);
                 continue;
             }
@@ -991,7 +1016,7 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
                 finishPose(registry, library, entity, *skeleton, skin, pose, locals, sim);
                 if (budget != nullptr) {
                     ++budget->stats.evaluated;
-                    skin.poseStamp = {skin.skeletonID, library.GenerationOf(skin.skeletonID), -1, 0u, false, true};
+                    skin.poseStamp = {skin.skeletonID, library.GenerationOf(skin.skeletonID), -1, 0u, false, !fading, graphKey};
                 }
             } else {
                 skin.jointMatrices.assign(skeleton->joints.size(), glm::mat4(1.0f));
@@ -1054,7 +1079,7 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         const int32_t clipIndex = budget != nullptr ? static_cast<int32_t>(clip - library.GetClips(skin.skeletonID)->data()) : -1;
 
         // Not its turn (level of detail): it keeps the pose it has, and stands in its group by the time that pose is of.
-        if (detail && holds(entity, animator, skin, skeleton->joints.size(), clipIndex, at.time, blending)) {
+        if (detail && holds(entity, animator, skin, skeleton->joints.size(), clipIndex, at.time, blending, 0u)) {
             keep(entity, skin);
             if (share && skin.poseStamp.shareable) joinGroup(entity, skin, PoseKey{clip, skin.poseStamp.timeBits}, false);
             continue;

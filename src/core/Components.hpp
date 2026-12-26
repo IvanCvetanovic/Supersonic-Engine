@@ -2273,6 +2273,7 @@ struct SkinnedMeshComponent {
         uint32_t timeBits{0};             // the time it was sampled at
         bool shareable{false};            // another unit of the same clip and time has this very pose
         bool settled{false};              // not in the middle of a cross-fade
+        uint64_t graph{0};                // a graph's pose: which graph, states and fades it was of
     } poseStamp;
 
     bool valid() const { return skeletonID != 0xFFFFFFFFu && !jointMatrices.empty(); }

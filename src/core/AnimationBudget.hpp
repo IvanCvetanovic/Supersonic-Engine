@@ -50,7 +50,8 @@ struct AnimationBudget {
     // LEVEL OF DETAIL. A unit's interval is the slower of two: `offscreenInterval` when last frame's camera did not see its posed bounds (or it is not visible),
     // and that of the farthest tier it is beyond. 1 is every frame, N every Nth (units take turns by entity index), 0 not again until it is seen or nearer. A unit
     // not due keeps its matrices and posed bounds. Its CLOCK runs all the same, so events, sounds and cross-fades are on time; it is posed whatever the interval
-    // when it has never been posed, when its rig or clip changed, while it cross-fades, and once when a clip played once reaches its end.
+    // when it has never been posed, when its rig or clip changed, while it cross-fades, and once when a clip played once reaches its end. A graph's unit likewise when
+    // its graph or a layer's state changes, while a layer cross-fades and once when a state played once ends; a change of a blend parameter alone waits its turn.
     uint32_t offscreenInterval{1};
     std::vector<AnimationTier> tiers;
 

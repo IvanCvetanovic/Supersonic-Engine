@@ -838,6 +838,88 @@ static void testHeldUnitsKeepBoundsAndGiveNothing() {
     CHECK_EQ(gather(pair.registry, palette), kJoints);
 }
 
+// A unit on a graph holds its pose while its graph stands where it was. A change of graph or of a layer's state, a layer cross-fading and the end of a state played
+// once are posed whatever its turn, as a clip's are. A twin with no budget says what each posing should show.
+static void testAGraphUnitHoldsItsPoseUntilItsStateChanges() {
+    const std::string text = R"({ "Version": 1, "Parameters": [ { "Name": "turn", "Type": "Trigger" }, { "Name": "die", "Type": "Trigger" } ],
+        "Layers": [ { "Name": "Base", "States": [ { "Name": "Walk", "Clip": "Wave" }, { "Name": "Turn", "Clip": "Twist" }, { "Name": "Die", "Clip": "Twist", "Loop": false } ],
+        "Transitions": [ { "From": "Walk", "To": "Turn", "When": [ { "Param": "turn" } ], "Duration": 0.2 }, { "From": "Turn", "To": "Die", "When": [ { "Param": "die" } ] } ] } ] })";
+    const std::string other = R"({ "Version": 1, "Layers": [ { "Name": "Base", "States": [ { "Name": "Spin", "Clip": "Twist" } ] } ] })";
+    const auto graphUnit = [&] {
+        std::vector<UnitSpec> specs(1);
+        specs[0].x = 1000.0f;   // unseen
+        specs[0].extra = [](entt::registry& registry, entt::entity unit) { registry.emplace<AnimationGraphComponent>(unit).graphPath = "lod.graph"; };
+        return specs;
+    };
+    Crowd crowd(graphUnit());
+    Crowd twin(graphUnit());
+    for (Crowd* c : {&crowd, &twin}) {
+        CHECK(AnimationGraphLibrary::For(c->registry).Insert("lod.graph", text));
+        CHECK(AnimationGraphLibrary::For(c->registry).Insert("other.graph", other));
+    }
+    AnimationBudget& budget = AnimationBudget::Get(crowd.registry);
+    budget.offscreenInterval = 0;
+    seeFromOrigin(crowd.registry);
+    const auto component = [](Crowd& c) -> AnimationGraphComponent& { return c.registry.get<AnimationGraphComponent>(c.units[0]); };
+
+    // One frame on both, and what the pass did with the unit.
+    const auto frame = [&](float dt) {
+        AnimationSystem::Advance(crowd.registry, crowd.library, dt);
+        AnimationSystem::Advance(twin.registry, twin.library, dt);
+        crowd.pose();
+        twin.pose();
+    };
+    const auto posed = [&](const std::string& why) {
+        CHECK_MSG(budget.stats.evaluated == 1u && budget.stats.held == 0u, why + ": posed");
+        CHECK_MSG(sameBytes(crowd.matrices(0), twin.matrices(0)), why + ": as the twin with no budget");
+    };
+    const auto heldThrough = [&](float dt, const std::string& why) {
+        const std::vector<glm::mat4> before = crowd.matrices(0);
+        frame(dt);
+        CHECK_MSG(budget.stats.evaluated == 0u && budget.stats.held == 1u, why + ": held");
+        CHECK_MSG(sameBytes(crowd.matrices(0), before), why + ": its matrices are what they were");
+        CHECK_MSG(!sameBytes(crowd.matrices(0), twin.matrices(0)), why + ": the twin moved on (the control)");
+    };
+
+    frame(0.1f);
+    posed("never posed");
+    heldThrough(0.1f, "walking off screen");
+
+    // A transition and its cross-fade are on time, and the end of the fade is posed once more.
+    for (Crowd* c : {&crowd, &twin}) AnimationGraphSystem::SetParameter(component(*c), "turn", 1.0);
+    frame(0.05f);
+    CHECK(component(crowd).layers[0].from == "Walk");
+    posed("a transition starting");
+    frame(0.05f);
+    posed("cross-fading");
+    frame(0.2f);
+    CHECK(component(crowd).layers[0].from.empty());
+    posed("the fade over");
+    heldThrough(0.1f, "turning off screen");
+
+    // An instant change of state is posed once, and so is the end of a state played once.
+    for (Crowd* c : {&crowd, &twin}) AnimationGraphSystem::SetParameter(component(*c), "die", 1.0);
+    frame(0.05f);
+    CHECK(component(crowd).layers[0].state == "Die");
+    posed("an instant change of state");
+    heldThrough(0.5f, "dying off screen");
+    frame(3.0f);
+    CHECK_EQ(component(crowd).layers[0].phase, 1.0);
+    posed("the state played once at its end");
+    frame(0.5f);
+    CHECK_EQ(budget.stats.held, 1u);
+    CHECK_EQ(budget.stats.evaluated, 0u);
+
+    // Another graph, and the same graph read again as something else.
+    for (Crowd* c : {&crowd, &twin}) component(*c).graphPath = "other.graph";
+    frame(0.1f);
+    posed("another graph");
+    heldThrough(0.1f, "spinning off screen");
+    for (Crowd* c : {&crowd, &twin}) CHECK(AnimationGraphLibrary::For(c->registry).Insert("other.graph", text));
+    frame(0.0f);
+    posed("the graph read again");
+}
+
 // Three hundred units of every kind: plain ones of two clips at many times, some blending, some turned by an override, some on the tick.
 std::vector<UnitSpec> mixedCrowd() {
     std::vector<UnitSpec> specs;
@@ -944,6 +1026,7 @@ void runTests() {
     testWhatForcesAPose();
     testARigChangePosesAgain();
     testHeldUnitsKeepBoundsAndGiveNothing();
+    testAGraphUnitHoldsItsPoseUntilItsStateChanges();
     testPosingOnTheJobSystem();
 }
 
