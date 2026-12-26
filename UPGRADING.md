@@ -94,13 +94,13 @@ cards landing on the joined engine, newest group first.
 
 ### A weapon's surface table follows renames and is read again    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (editor and watched runs only), Compile (additive).
-Changed:    `WeaponFeedbackComponent::surfaceTable` is a row of `AssetRefs` (the new `AssetKind::SurfaceTable`): a rename in the editor moves it with the file, the watcher of a watched run watches it, and a changed table is read again by the next hit (`AssetReload::Targets::ReloadSurfaceTable`, `EffectsWorld::ReloadTable`). Before, a rename left the old path and a change on disk was never read. The strict export checks no component's asset paths, this one included. The game's default table (`SurfaceLibrary`) is unchanged and not watched.
-Affects:    A game that switches over `AssetKind` with no default case (one more value). No saved scene, picture, hash or recording changes.
-To do:      Nothing.
+Changed:    `WeaponFeedbackComponent::surfaceTable` is a row of `AssetRefs` (the new `AssetKind::SurfaceTable`): the watcher of a watched run watches it, and a changed table is read again by the next hit (`AssetReload::Targets::ReloadSurfaceTable`, `EffectsWorld::ReloadTable`). `AssetDatabase::IsAssetPath` lists `.surfaces`, so **Import Assets** writes a `.meta` beside a surface table and a rename made outside the engine is recovered by the next import, which moves the path of the open scene with it (as for a texture). Before, a rename left the old path and a change on disk was never read. The strict export checks no component's asset paths, this one included. The game's default table (`SurfaceLibrary`) is unchanged and not watched.
+Affects:    A game that switches over `AssetKind` with no default case (one more value). After an import, each `.surfaces` file under `assets/` has a `.meta` to commit, and a scene saved after it holds `SurfaceTableGuid` beside `SurfaceTable`; until then every saved byte is as before. The startup line "Assets: N with an identity, M without" counts one more without per `.surfaces` file that has none. No picture, hash or recording changes.
+To do:      Commit the new `.meta` files after the next import.
 Fallout:    none.
 Migrator:   none.
 Switch:     none.
-Verified:   `test_assetwatcher`, `test_weaponfx`. No game suite run.
+Verified:   `test_assetwatcher`, `test_weaponfx`, `test_assetdatabase`. No game suite run.
 
 ### An APK's assets as a source, on Android (HU12)    the commit that carries this entry, 26 December 2026
 Level:      Additive (Android only).
