@@ -47,6 +47,7 @@
 #include "core/Skeleton.hpp"
 #include "core/SplineComponents.hpp"
 #include "core/SpriteEvents.hpp"
+#include "core/TerrainPick.hpp"
 #include "core/StateBreakdown.hpp"
 #include "core/StateHash.hpp"
 #include "core/TweenSystem.hpp"
@@ -1188,6 +1189,7 @@ std::string listed(const std::vector<uint64_t>& ids) {
 struct Seen {
     std::vector<uint64_t> contacts, overlap, cast, rayAll;
     uint64_t ray{0};
+    uint64_t pick{0};   // the terrain a pick met first, where the statics are terrains
 };
 
 Seen probeKind(Kind kind, History history, const Configure& configure) {
@@ -1219,6 +1221,9 @@ Seen probeKind(Kind kind, History history, const Configure& configure) {
         std::vector<ShapeCastHit> swept;
         PhysicsSystem::ShapeCastAll(registry, PhysicsShape::MakeSphere({0.2f, 3.0f, 0.0f}, 0.1f), down * 10.0f, filter, ShapeCastOptions{}, swept);
         for (const ShapeCastHit& hit : swept) seen->cast.push_back(EntityIds::Of(registry, hit.entity));
+        if (const std::optional<GroundHit> picked = TerrainPick::Raycast(registry, Ray{{0.2f, 5.0f, 0.0f}, down}, 20.0f)) {
+            seen->pick = EntityIds::Of(registry, picked->terrain);
+        }
     };
     run(scenario, history, configure);
     return *seen;
@@ -1247,12 +1252,14 @@ void testEachQueryWalkIsByStableId() {
             CHECK_MSG(seen.rayAll == expected, name + ": RaycastAll listed " + listed(seen.rayAll));
             CHECK_MSG(seen.cast == expected, name + ": ShapeCastAll listed " + listed(seen.cast));
             CHECK_MSG(seen.ray == 1u, name + ": a tie went to " + std::to_string(seen.ray));
+            if (kind == Kind::Heightfield) CHECK_MSG(seen.pick == 1u, "a terrain pick's tie went to " + std::to_string(seen.pick));
         }
     }
     // The control: with the switch off the walk is the view's, and the natural history lists the newest first.
     const Seen off = probeKind(Kind::Box, History::Natural, {});
     CHECK(off.overlap != expected);
     CHECK(off.ray != 1u);
+    CHECK(probeKind(Kind::Heightfield, History::Natural, {}).pick != 1u);
 }
 
 // Joints of one solveOrder solve in the order they are walked. The same two joints solved in id order by solveOrder instead are the oracle.

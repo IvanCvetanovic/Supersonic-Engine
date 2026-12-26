@@ -30,7 +30,7 @@ struct GroundHit {
 class TerrainPick {
 public:
     // The nearest terrain the ray meets within `maxDistance` (an infinite one is as far as floats go), or nothing. The direction need not be unit length; a ray that is not
-    // finite, a zero direction or a distance that is not above zero is nothing. Of two terrains at the same distance, the one the registry walks first.
+    // finite, a zero direction or a distance that is not above zero is nothing. Of two terrains at the same distance, the one the registry walks first (under PhysicsSettings::canonicalOrder, the lowest stable id).
     static std::optional<GroundHit> Raycast(entt::registry& registry, const Ray& ray, float maxDistance, const QueryFilter& filter = {});
 
     // Raycast, else the plane y = planeHeight for a ray that comes down onto it from above, within maxDistance. A ray that runs level or up meets no plane.
