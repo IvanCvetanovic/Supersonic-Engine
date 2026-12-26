@@ -1044,6 +1044,99 @@ Trail runFromSlot(const Scenario& scenario, const std::filesystem::path& folder,
     return trail;
 }
 
+// ---- the switches --------------------------------------------------------------------------------------------------------------------------------
+const Configure kOrdered = [](PhysicsSettings& settings) {
+    settings.canonicalOrder = true;
+    settings.canonicalScriptOrder = true;
+};
+
+// Every other history of `scenario` computes the natural one's ticks with `configure` on both; where one does not, the first tick and the state
+// that differs there.
+void checkEveryHistoryAgrees(const Scenario& scenario, const Configure& configure, const std::string& label) {
+    const Trail natural = run(scenario, History::Natural, configure);
+    CHECK_EQ(natural.hashes.size(), static_cast<std::size_t>(scenario.ticks));
+    for (std::size_t h = 0; h < std::size(kOthers); ++h) {
+        const History history = kOthers[h];
+        const Trail other = run(scenario, history, configure);
+        const Difference difference = firstDifference(natural, other);
+        std::string where;
+        if (difference.tick != 0) {
+            const Trail a = run(scenario, History::Natural, configure, difference.tick);
+            const Trail b = run(scenario, history, configure, difference.tick);
+            where = " at tick " + std::to_string(difference.tick) + ": " + difference.what + "\n" + StateHash::DescribeDivergence(a.state, b.state);
+        }
+        CHECK_MSG(difference.tick == 0, label + ", " + scenario.name + ", history " + std::to_string(h + 1) + " differs" + where);
+    }
+}
+
+void testEveryHistoryComputesTheSameTicksWithTheSwitches() {
+    for (const Scenario& scenario : {yardScenario(), scriptScenario(), agentScenario()}) checkEveryHistoryAgrees(scenario, kOrdered, "switches on");
+}
+
+// ---- a slot and a checkpoint ---------------------------------------------------------------------------------------------------------------------
+// The world made in `history`, written to a Gameplay slot before its first tick: the loader remakes it in the order of the file, which is the order
+// of the pool it was written from.
+Trail runFromAGameplaySlot(const Scenario& scenario, History history, const Configure& configure) {
+    const std::filesystem::path folder = scratch("gameplay");
+    restProcess();
+    {
+        SimulationHost host(headless());
+        entt::registry& registry = host.Registry();
+        if (scenario.setup) scenario.setup(registry);
+        build(registry, scenario.world, history);
+        linkJoints(registry);
+        if (configure) configure(settingsOf(registry));
+        writeSlot(registry, folder, sg::SnapshotMode::Gameplay);
+    }
+    return runFromSlot(scenario, folder, sg::SnapshotMode::Gameplay, scenario.ticks);
+}
+
+void testAGameplaySlotLoadComputesTheSameTicks() {
+    for (const Scenario& scenario : {yardScenario(), scriptScenario()}) {
+        const Trail loaded = runFromAGameplaySlot(scenario, History::Natural, kOrdered);
+        const Difference asMade = firstDifference(run(scenario, History::Natural, kOrdered), loaded);
+        CHECK_MSG(asMade.tick == 0, scenario.name + " loaded from its slot differs from the world it was made as at tick " + std::to_string(asMade.tick) +
+                                        ": " + asMade.what);
+        for (const History history : {History::Churned, History::ChurnedAgain}) {
+            const Difference difference = firstDifference(loaded, runFromAGameplaySlot(scenario, history, kOrdered));
+            CHECK_MSG(difference.tick == 0, scenario.name + " from a churned world's slot differs at tick " + std::to_string(difference.tick) + ": " + difference.what);
+        }
+        // The control: without the switches the slot of a churned world gives other ticks.
+        CHECK(firstDifference(runFromAGameplaySlot(scenario, History::Natural, {}), runFromAGameplaySlot(scenario, History::Churned, {})).tick != 0);
+    }
+}
+
+// A Runtime checkpoint half way, restored into a fresh host, continues as the run it was taken from. The layer of the services holds its state
+// outside the registry, so this is the yard and the scripts (test_ai and test_orders hold the services' checkpoints).
+void testACheckpointResumesTheSameTicks() {
+    for (const Scenario& scenario : {yardScenario(), scriptScenario()}) {
+        const int saveAt = scenario.ticks / 3;
+        const std::filesystem::path folder = scratch("runtime");
+        Trail original;
+        restProcess();
+        {
+            SimulationHost host(headless());
+            entt::registry& registry = host.Registry();
+            if (scenario.setup) scenario.setup(registry);
+            build(registry, scenario.world, History::Churned);
+            linkJoints(registry);
+            kOrdered(settingsOf(registry));
+            host.PushLayer(std::make_unique<Watch>(scenario, original));
+            host.RunFrames(saveAt);
+            writeSlot(registry, folder, sg::SnapshotMode::Runtime);
+            for (int i = saveAt; i < scenario.ticks; ++i) {
+                host.RunFrames(1);
+                original.hashes[clockOf(registry)] = host.Hash();
+            }
+        }
+        restProcess();
+        const Trail resumed = runFromSlot(scenario, folder, sg::SnapshotMode::Runtime, scenario.ticks - saveAt);
+        CHECK_EQ(resumed.hashes.size(), original.hashes.size());
+        const Difference difference = firstDifference(original, resumed, static_cast<uint64_t>(saveAt) + 1);
+        CHECK_MSG(difference.tick == 0, scenario.name + " restored at tick " + std::to_string(saveAt) + " differs at tick " + std::to_string(difference.tick) + ": " + difference.what);
+    }
+}
+
 // ---- each pass, one by one ------------------------------------------------------------------------------------------------------------------------
 // The histories above say that something differs, not which pass. These cases put entities of one kind where their order shows, and read it: ids come
 // out ascending with the switch on, in every history, whatever way the view holds them. A pass that walks its view again reverses the natural history.
@@ -1323,18 +1416,90 @@ void testARestoredTrackerReportsItsExitsById() {
     CHECK_MSG(*resumed.exits == idsUpTo(kStatics), "restored exits came as " + listed(*resumed.exits));
 }
 
+// What ran, in the order it ran.
+std::vector<uint64_t>& ranOrder() {
+    static std::vector<uint64_t> ran;
+    return ran;
+}
+
+void recordScript(SupersonicScriptContext* ctx) { ranOrder().push_back(ctx->entityId); }
+
+std::vector<uint64_t> scriptsRanIn(History history, const Configure& configure) {
+    ScriptRegistry::Get().Register("Hs18Record", recordScript, ScriptRegistry::Origin::Plugin);
+    Scenario scenario;
+    scenario.name = "script order";
+    scenario.ticks = 1;
+    for (int i = 0; i < kStatics; ++i) scenario.world.add({place({static_cast<float>(i), 0.0f, 0.0f}), [](entt::registry& registry, entt::entity entity) {
+                                                               ScriptComponent script;
+                                                               script.scriptName = "Hs18Record";
+                                                               registry.emplace<ScriptComponent>(entity, script);
+                                                           }});
+    ranOrder().clear();
+    run(scenario, history, configure);
+    return ranOrder();
+}
+
+void testScriptsRunByStableId() {
+    const Configure scripts = [](PhysicsSettings& settings) { settings.canonicalScriptOrder = true; };
+    for (const History history : {History::Natural, History::Shuffled, History::Churned}) {
+        const std::vector<uint64_t> ran = scriptsRanIn(history, scripts);
+        CHECK_EQ(ran.size(), static_cast<std::size_t>(kStatics));
+        CHECK_MSG(std::is_sorted(ran.begin(), ran.end()), "the scripts ran out of order");
+    }
+    // The control: the solver's switch alone leaves the scripts in pool order.
+    const std::vector<uint64_t> off = scriptsRanIn(History::Natural, kQueriesOnly);
+    CHECK(!std::is_sorted(off.begin(), off.end()));
+}
+
+// A full event list drops what its walk reaches last: ten flipbooks of five hundred events each.
+std::vector<std::size_t> eventsKept(History history, const Configure& configure) {
+    constexpr int kSprites = 10;
+    constexpr int kEach = 500;
+    Scenario scenario;
+    scenario.name = "sprite cap";
+    scenario.ticks = 1;
+    for (int i = 0; i < kSprites; ++i) {
+        SpriteAnimationComponent flipbook;
+        flipbook.columns = 4;
+        flipbook.frameCount = 4;
+        flipbook.framesPerSecond = 60.0f;
+        SpriteEventsComponent events;
+        for (int e = 0; e < kEach; ++e) events.events.push_back({1, "step"});
+        scenario.world.add({place({static_cast<float>(i), 0.0f, 0.0f}), with(flipbook), with(events)});
+    }
+    auto counts = std::make_shared<std::vector<std::size_t>>(kSprites, 0);
+    scenario.drive = [counts](entt::registry& registry, uint64_t, std::string&) {
+        const auto* events = registry.ctx().find<const AnimationEvents>();
+        if (events == nullptr) return;
+        for (const AnimationEvent& event : events->sprite) ++counts->at(static_cast<std::size_t>(EntityIds::Of(registry, event.entity) - 1));
+    };
+    run(scenario, history, configure);
+    return *counts;
+}
+
+void testAFullSpriteEventListDropsByStableId() {
+    const std::vector<std::size_t> expected = {500, 500, 500, 500, 500, 500, 500, 500, 96, 0};
+    for (const History history : {History::Natural, History::Shuffled, History::Churned}) CHECK(eventsKept(history, kQueriesOnly) == expected);
+    CHECK(eventsKept(History::Natural, {}) != expected);   // the control: the newest flipbooks are kept
+}
+
 } // namespace
 
 static void runTests() {
     testTheScenariosDoWhatTheyAreFor();
     testNoSwitchIsTheEngineAsItWas();
     testAHistoryIsSeenWithoutTheSwitches();
+    testEveryHistoryComputesTheSameTicksWithTheSwitches();
+    testAGameplaySlotLoadComputesTheSameTicks();
+    testACheckpointResumesTheSameTicks();
     testEachColliderKindIsGatheredByStableId();
     testEachQueryWalkIsByStableId();
     testJointsOfOneSolveOrderSolveByStableId();
     testTheWakingPassWalksByStableId();
     testContactExitsComeByStableId();
     testARestoredTrackerReportsItsExitsById();
+    testScriptsRunByStableId();
+    testAFullSpriteEventListDropsByStableId();
 }
 
 TEST_MAIN("test_orderindependence", 250)

@@ -1,6 +1,7 @@
 #include "core/Activation.hpp"
 #include "core/AnimationEvents.hpp"
 #include "core/AudioLedger.hpp"
+#include "core/CanonicalOrder.hpp"
 #include "core/CharacterController.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptEmitterBlock.hpp"
@@ -1957,7 +1958,10 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
     // script clock keeps running with the simulation and is not restarted when the entity comes back.
     const bool anyInactive = Activation::Any(registry);
 
-    for (auto entity : view) {
+    // Which script runs first decides which draws first from a shared random stream and which reserves the next spawn's id, so under
+    // PhysicsSettings::canonicalScriptOrder (card HS18) they run by stable id; off, in the view's own order. No script adds or destroys a
+    // ScriptComponent during the pass: spawns and destroys wait for the command step.
+    for (auto entity : CanonicalOrder::Walk(registry, view, CanonicalOrder::Scripts(registry))) {
         auto* transform = registry.try_get<TransformComponent>(entity);
         auto& script = view.get<ScriptComponent>(entity);
 
