@@ -39,6 +39,7 @@ enum class AssetKind {
     CollisionMesh, // a model file a triangle-mesh collider is built from (MeshColliderCache, HP11), not a mesh anybody draws
     AnimationGraph, // a .animgraph file (AnimationGraphLibrary, HP13)
     Ragdoll,        // a ragdoll definition (RagdollLibrary, HP8)
+    SurfaceTable,   // a .surfaces file a weapon's hits read (WeaponFeedbackComponent::surfaceTable, HP9, HP14)
 };
 
 // Standard: watched by default. Bulk: a path a game names in the hundreds (an overlay, one sprite's own baked light), watched only when the game says so

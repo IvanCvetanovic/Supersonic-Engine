@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A weapon's surface table follows renames and is read again    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (editor and watched runs only), Compile (additive).
+Changed:    `WeaponFeedbackComponent::surfaceTable` is a row of `AssetRefs` (the new `AssetKind::SurfaceTable`): a rename in the editor moves it with the file, the watcher of a watched run watches it, and a changed table is read again by the next hit (`AssetReload::Targets::ReloadSurfaceTable`, `EffectsWorld::ReloadTable`). Before, a rename left the old path and a change on disk was never read. The strict export checks no component's asset paths, this one included. The game's default table (`SurfaceLibrary`) is unchanged and not watched.
+Affects:    A game that switches over `AssetKind` with no default case (one more value). No saved scene, picture, hash or recording changes.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_assetwatcher`, `test_weaponfx`. No game suite run.
+
 ### An APK's assets as a source, on Android (HU12)    the commit that carries this entry, 26 December 2026
 Level:      Additive (Android only).
 Changed:    `platform/android/AndroidAssetSource.hpp`: `Android::MakeApkAssetSource` (the APK's assets as a mounted source, listed through `supersonic.assetindex` when it is there) and `Android::OpenApkPackReader` (a pack that is one APK asset). `core/AssetIndex.hpp` parses the index. The engine mounts neither by itself. **Not compiled with an NDK** (syntax-checked against a stand-in header): BK.HU12 in the local testing queue.

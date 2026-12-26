@@ -1220,6 +1220,27 @@ void testASampleImpactsLightStandsOffTheSurfaceItHit() {
     CHECK_EQ(lit, size_t{4});   // the metal hit's, on the wall and on the floor, twice each: a test with no light would pass empty
 }
 
+// A weapon's own table is read by the effects world and kept. The asset watcher says its file changed, and the next hit reads it again.
+void testAWeaponsTableIsReadAgainWhenItsFileChanges() {
+    const std::string table = writeSurfaces("reload", "", "assets/audio/before.cue");
+    entt::registry sim;
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    CHECK_MSG(!effects.ReloadTable(table), "a table nothing has read is not held");
+    WeaponEffects::ImpactSite site;
+    site.surface = 1;
+    site.table = table;
+    WeaponEffects::Impact(sim, site);
+    CHECK_MSG(effects.Table(table).Table().Get(1).impactCue == "assets/audio/before.cue", "the first hit read the file");
+    writeSurfaces("reload", "", "assets/audio/after.cue");
+    CHECK_MSG(effects.Table(table).Table().Get(1).impactCue == "assets/audio/before.cue", "and the table is kept: nothing reads the file again by itself");
+    CHECK(effects.ReloadTable(table));
+    CHECK_MSG(!effects.ReloadTable("assets/materials/other.surfaces"), "another path is not this table");
+    PresentationCueQueue::For(sim).requests.clear();
+    WeaponEffects::Impact(sim, site);
+    const PresentationCueQueue* queue = PresentationCueQueue::Find(sim);
+    CHECK_MSG(queue != nullptr && queue->requests.size() == 1 && queue->requests[0].cue == "assets/audio/after.cue", "the next hit reads the new file");
+}
+
 void testTheSampleSceneShootsThreeWalls() {
     LaunchOptions options;
     options.headless = true;
@@ -1282,6 +1303,7 @@ void runTests() {
     testTheSampleSurfaceTableAndPrefabsAreWhatTheyShouldBe();
     testASampleImpactsLightStandsOffTheSurfaceItHit();
     testTheSampleSceneShootsThreeWalls();
+    testAWeaponsTableIsReadAgainWhenItsFileChanges();
 }
 
 } // namespace

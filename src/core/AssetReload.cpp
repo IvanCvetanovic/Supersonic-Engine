@@ -35,6 +35,7 @@ Outcome Dispatch(const std::string& path, Targets& targets) {
     outcome.reloaded |= targets.ReloadAnimationGraph(path);
     outcome.reloaded |= targets.ReloadRagdoll(path);
     outcome.reloaded |= targets.ReloadData(path);
+    outcome.reloaded |= targets.ReloadSurfaceTable(path);
     targets.ClearPrefabCache();
     return outcome;
 }

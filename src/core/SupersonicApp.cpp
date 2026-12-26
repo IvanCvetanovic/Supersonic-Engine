@@ -746,6 +746,11 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
             DataAssetRegistry* data = DataAssetRegistry::Find(m_app.m_registry);
             return data != nullptr && data->Reload(path);
         }
+        // A weapon's own surface table (HP9, HP14) the effects world has read is read again by the next hit.
+        bool ReloadSurfaceTable(const std::string& path) override {
+            EffectsWorld* effects = EffectsWorld::Find(m_app.m_registry);
+            return effects != nullptr && effects->ReloadTable(path);
+        }
         // Prefabs are parsed once and kept, so a prefab edited on disk would
         // otherwise keep spawning the version the editor first read. Cheap
         // enough to do unconditionally: the cache is small and a path that is

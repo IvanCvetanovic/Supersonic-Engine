@@ -396,7 +396,8 @@ acknowledged through `SceneManager::SetSavedHook`).
 Which owner is told about a changed path, and in what order, is
 `AssetReload::Dispatch` over a `Targets` interface (editor panel, texture
 registry, mesh registry, HUD image store, environment slots, material library,
-animation library, audio engine, hull cache, then the prefab cache), implemented
+animation library, audio engine, hull cache and the later owners `Targets`
+declares, the effects world's weapon surface tables among them, then the prefab cache), implemented
 over the real owners by `SupersonicApp` and over fakes by a test. A `.meta` path is
 told only to the texture and the HUD image store of the picture beside it.
 
@@ -5913,6 +5914,7 @@ What a shot looks and sounds like, all of it presentation: nothing here is in a 
 | The effects world | `EffectsWorld` (`core/EffectsWorld.hpp`): a second registry in the simulation registry's context. Prefabs played there draw emitters, beams and lights only; they age by the world delta, end by their `Lifetime`, number at most 256 (the oldest is dropped) and are emptied when the scene is replaced. A tracer of a hitscan shot and following an entity or a joint are here |
 | Lights | `LightPulseComponent` fades an effect's light; effect lights fill only the slots the scene leaves and cast no shadow. An impact's root stands on the struck surface, where a point light lights none of it: give an impact prefab's light a child lifted along +Y, as `impact_metal.prefab` does |
 | The glue | `WeaponEffects` (`core/WeaponEffects.hpp`): `Muzzle` and `Impact` (the surface table's `impactEffect`, `impactCue` and `decal` (8q), 7u). A `WeaponFeedbackComponent` on a projectile has the tick call them: a flash on the tick the mover first moves it, an impact per non-trigger hit, inside the `physics` step |
+| Its table | A `surfaceTable` is a row of `AssetRefs` (kind `SurfaceTable`): a rename follows it, and the watcher of a watched run sees its file change, after which the next hit reads it again (`EffectsWorld::ReloadTable`). The game's default table is no component's field and is not watched |
 | Not built | Trails and ribbons, shell and debris spawns or their bounce, soft particles, a script verb, effects in a save or replay |
 
 ### 8q. Decals (HP4)
