@@ -702,6 +702,16 @@ public:
     static bool WasPressed(const std::string& action);
     static bool WasReleased(const std::string& action);
 
+    // HOLD-TO-TOGGLE (HU10). A player who cannot hold a button makes an action a switch: the level a script reads is turned over by each press of the joined device and
+    // widget level (a press being a change from up to down that was observed), and the edges follow that level. It is applied where the levels are joined, before the edges
+    // are latched, so a tick and a recording see the toggled action and a replay needs no setting (the recording names the switches in its header, for a reader). A frame
+    // whose input is discarded (DiscardPendingTickInput: a pause, edit mode, a rewind) flips nothing. The navigation actions are refused, and so is a name a recording
+    // cannot carry (empty, or with a CR or LF). The set is the player's choice and survives ClearBindings; the switches' state does not.
+    static void SetToggleActions(const std::vector<std::string>& actions);
+    static std::vector<std::string> ToggleActions();   // sorted
+    // Every switch off, without an edge. A key held over it is not a new press. PlayMode does this at Play and Stop.
+    static void ResetToggles();
+
     // -1..1 for a key pair, deadzoned for a stick. Returns 0 for an unbound
     // name rather than failing, so a typo is a dead control rather than a crash.
     static float GetAxis(const std::string& axis);

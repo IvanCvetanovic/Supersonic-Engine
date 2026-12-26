@@ -154,6 +154,10 @@ struct InputRecording {
     // each load that happens against the next of these, and diverges AT the load's tick when they disagree (RecordingSession).
     std::vector<ReplaySceneLoad> sceneLoads;
 
+    // The actions the recorded run had as switches (HU10, Input::SetToggleActions), taken on the first tick: `toggle <name>` header lines, a version 3 key, written only when
+    // there are any. A replay does not apply them (the ticks hold the levels the switches made); they are what the player had, for whoever reads the file.
+    std::vector<std::string> toggleActions;
+
     // The data assets the run read (core/DataAssetRegistry.hpp). Empty for a run that read none, and then the file is what it always was; a `data` line
     // is a version 3 key. A replay compares each one it reads with these, and diverges where they disagree (RecordingSession).
     std::vector<ReplayDataAsset> dataAssets;

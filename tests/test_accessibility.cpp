@@ -4,12 +4,22 @@
 #include "TestHarness.hpp"
 
 #include "core/Accessibility.hpp"
+#include "core/Application.hpp"
 #include "core/CameraFeel.hpp"
 #include "core/CameraPresentation.hpp"
 #include "core/CameraRig3D.hpp"
 #include "core/Components.hpp"
 #include "core/EffectsWorld.hpp"
+#include "core/EngineLayer.hpp"
+#include "core/HeadlessRun.hpp"
+#include "core/Input.hpp"
+#include "core/InputMap.hpp"
+#include "core/InputRecording.hpp"
+#include "core/LaunchOptions.hpp"
+#include "core/PlayMode.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/SimulationHost.hpp"
 #include "core/StrategyCamera.hpp"
 #include "core/StrategyCameraSystem.hpp"
 #include "core/TouchControls.hpp"
@@ -23,7 +33,9 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -378,6 +390,278 @@ void testTheFlashLimitDimsAPulseFromItsFirstFrame() {
     if (full != entt::null) CHECK_NEAR(intensityOf(EffectsWorld::For(plain), full), 8.0f);
 }
 
+
+// ============================================ Hold-to-toggle =============================================================================
+
+constexpr int kSprintKey = Key::LeftShift;
+
+RawInputState held(bool down) {
+    RawInputState state{};
+    state.keys[kSprintKey] = down;
+    return state;
+}
+
+// Bindings and toggles back to nothing, and two empty frames so that the edges settle.
+void restInput() {
+    Input::IgnoreLiveDevices(false);
+    Input::SetToggleActions({});
+    Input::ClearBindings();
+    Input::DiscardPendingTickInput();
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+}
+
+// Bound, and seen once with nothing held: an edge needs a change that was observed.
+void bindSprint() {
+    Input::BindActionKey("Sprint", kSprintKey);
+    Input::Update(RawInputState{});
+}
+
+struct Level {
+    bool down{false}, pressed{false}, released{false};
+    bool operator==(const Level&) const = default;
+};
+
+// One frame and one tick, and what a script is told about "Sprint" in it.
+Level tickOf(bool keyDown) {
+    Input::Update(held(keyDown));
+    Input::BeginTickInput();
+    return {Input::IsDown("Sprint"), Input::TickWasPressed("Sprint"), Input::TickWasReleased("Sprint")};
+}
+
+void testAHeldActionBecomesASwitch() {
+    restInput();
+    bindSprint();
+    // CONTROL: without the toggle, the level is the key's.
+    CHECK((tickOf(true) == Level{true, true, false}));
+    CHECK((tickOf(false) == Level{false, false, true}));
+
+    restInput();
+    bindSprint();
+    Input::SetToggleActions({"Sprint"});
+    CHECK((tickOf(true) == Level{true, true, false}));    // the press turns it on
+    CHECK((tickOf(true) == Level{true, false, false}));   // held: nothing more happens
+    CHECK((tickOf(false) == Level{true, false, false}));  // let go: still on, no release
+    CHECK((tickOf(false) == Level{true, false, false}));
+    CHECK((tickOf(true) == Level{false, false, true}));   // pressed again: off, and that is the release
+    CHECK((tickOf(false) == Level{false, false, false}));
+    restInput();
+}
+
+void testAWidgetFlipsItAndAPauseDoesNot() {
+    restInput();
+    bindSprint();
+    Input::SetToggleActions({"Sprint"});
+    VirtualInput touch;
+    touch.actions = {"Sprint"};
+    Input::Update(RawInputState{});
+    Input::SetVirtualInput(touch);   // the widget's finger lands: after the frame's Update, as the app does it
+    Input::BeginTickInput();
+    CHECK(Input::IsDown("Sprint") && Input::TickWasPressed("Sprint"));
+    Input::Update(RawInputState{});
+    Input::SetVirtualInput(VirtualInput{});   // lifts
+    Input::BeginTickInput();
+    CHECK(Input::IsDown("Sprint") && !Input::TickWasReleased("Sprint"));
+    Input::Update(RawInputState{});
+    Input::SetVirtualInput(touch);
+    Input::SetVirtualInput(touch);   // said twice in one frame is one press
+    Input::BeginTickInput();
+    CHECK(!Input::IsDown("Sprint") && Input::TickWasReleased("Sprint"));
+
+    // A frame whose input is discarded (a pause menu, the editor) flips nothing, and neither does the key still being held after it.
+    restInput();
+    bindSprint();
+    Input::SetToggleActions({"Sprint"});
+    Input::Update(held(true));
+    Input::DiscardPendingTickInput();
+    CHECK(!Input::IsDown("Sprint"));
+    CHECK((tickOf(true) == Level{false, false, false}));
+    CHECK((tickOf(false) == Level{false, false, false}));
+    CHECK((tickOf(true) == Level{true, true, false}));   // CONTROL: the next press does
+    restInput();
+}
+
+void testTogglesStartOffAndAreNotForMenus() {
+    // A key already down when the game starts, or when the toggle is chosen, turns nothing on.
+    restInput();
+    Input::BindActionKey("Sprint", kSprintKey);
+    Input::SetToggleActions({"Sprint"});
+    CHECK((tickOf(true) == Level{false, false, false}));
+    CHECK((tickOf(false) == Level{false, false, false}));
+    CHECK((tickOf(true) == Level{true, true, false}));
+
+    Input::ResetToggles();
+    CHECK(!Input::IsDown("Sprint"));
+    CHECK((tickOf(true) == Level{false, false, false}));   // still held: a reset is not a press
+    CHECK((tickOf(false) == Level{false, false, false}));
+    CHECK((tickOf(true) == Level{true, true, false}));
+
+    Input::SetToggleActions({NavAction::Accept, "Sprint", "", "Two\nLines", "Aim", "Sprint"});
+    const std::vector<std::string> names = Input::ToggleActions();
+    CHECK((names == std::vector<std::string>{"Aim", "Sprint"}));
+    Input::ClearBindings();   // controls back to nothing: the player's choice of switches stays
+    CHECK_EQ(Input::ToggleActions().size(), std::size_t{2});
+
+    // Turned off: the level is the key's again, and the change of level is an ordinary edge.
+    restInput();
+    bindSprint();
+    Input::SetToggleActions({"Sprint"});
+    tickOf(true);
+    CHECK((tickOf(false) == Level{true, false, false}));
+    Input::SetToggleActions({});
+    CHECK((tickOf(false) == Level{false, false, true}));
+    restInput();
+}
+
+void testPlayAndStopStartWithEverySwitchOff() {
+    restInput();
+    bindSprint();
+    Input::SetToggleActions({"Sprint"});
+    tickOf(true);
+    tickOf(false);
+    CHECK(Input::IsDown("Sprint"));
+    entt::registry registry;
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    CHECK(!Input::IsDown("Sprint"));   // a play session starts with nothing switched on
+    tickOf(true);
+    tickOf(false);
+    play.Pause();
+    CHECK(play.Play(registry).ok);   // a resume, which starts nothing over
+    CHECK(Input::IsDown("Sprint"));   // CONTROL
+    CHECK(play.Stop(registry).ok);
+    CHECK(!Input::IsDown("Sprint"));
+    restInput();
+}
+
+void testAnActionTakenOutOfTheMapLosesWhereItsSwitchStood() {
+    restInput();
+    bindSprint();
+    Input::SetToggleActions({"Sprint"});
+    tickOf(true);   // on, with the key down
+    const InputMap with = Input::CurrentMap();
+    InputMap without = with;
+    without.actions.clear();
+    CHECK(Input::ApplyMap(without));
+    CHECK(Input::ApplyMap(with));
+    Input::Update(RawInputState{});
+    VirtualInput touch;
+    touch.actions = {"Sprint"};
+    Input::SetVirtualInput(touch);   // the first press after it came back is a press
+    Input::BeginTickInput();
+    CHECK(Input::IsDown("Sprint") && Input::TickWasPressed("Sprint"));
+    restInput();
+}
+
+std::string lineStarting(const std::string& text, const std::string& start) {
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line);) {
+        if (line.rfind(start, 0) == 0) return line;
+    }
+    return {};
+}
+
+void testARecordingHoldsTheToggledLevels() {
+    restInput();
+    bindSprint();
+    Input::SetToggleActions({"Sprint"});
+    const bool keys[] = {false, true, true, false, false, true, false, false, true};
+    InputRecording recording;
+    std::vector<Level> seen;
+    for (const bool key : keys) {
+        seen.push_back(tickOf(key));
+        recording.ticks.push_back(Input::CaptureTickInput());
+    }
+    recording.toggleActions = Input::ToggleActions();
+    const std::string text = InputRecording::Write(recording);
+    CHECK(lineStarting(text, "SUPERSONICREPLAY") == "SUPERSONICREPLAY 3");
+    CHECK(lineStarting(text, "toggle ") == "toggle Sprint");
+    const InputRecording back = InputRecording::Parse(text, "t");
+    CHECK_MSG(back.ok, back.error);
+    CHECK(back.toggleActions == recording.toggleActions && back.ticks.size() == recording.ticks.size());
+
+    // Replayed with no switch chosen: the same levels and the same edges, because the recording holds what the tick was handed.
+    restInput();
+    for (std::size_t i = 0; i < back.ticks.size() && i < seen.size(); ++i) {
+        Input::BeginReplayedTick(back.ticks[i]);
+        const Level got{Input::IsDown("Sprint"), Input::TickWasPressed("Sprint"), Input::TickWasReleased("Sprint")};
+        CHECK_MSG(got == seen[i], "tick " + std::to_string(i));
+        Input::EndReplayedTick();
+    }
+    CHECK(seen[3].down && !seen[3].released && !seen[6].down);   // the run did use the switch: on with the key up, and off again after the second press
+
+    // A run with no switch says nothing about it: the file is what it was, byte for byte.
+    InputRecording plain = recording;
+    plain.toggleActions.clear();
+    const std::string without = InputRecording::Write(plain);
+    CHECK(without.find("toggle ") == std::string::npos);
+    CHECK(lineStarting(without, "SUPERSONICREPLAY") == "SUPERSONICREPLAY 2");
+    const std::string line = "toggle Sprint\n";
+    CHECK(text.find(line) != std::string::npos);
+    if (text.find(line) != std::string::npos) {   // every change below is to this line
+        std::string removed = text;
+        removed.erase(removed.find(line), line.size());
+        removed.replace(removed.find("SUPERSONICREPLAY 3"), 18, "SUPERSONICREPLAY 2");
+        CHECK(removed == without);
+
+        // What is refused: a toggle line in a version 2 file, a name said twice, a line with no name.
+        std::string old = text;
+        old.replace(old.find("SUPERSONICREPLAY 3"), 18, "SUPERSONICREPLAY 2");
+        const InputRecording older = InputRecording::Parse(old, "t");
+        CHECK(!older.ok && older.error.find("toggle") != std::string::npos);
+        std::string twice = text;
+        twice.insert(twice.find(line), line);
+        CHECK(!InputRecording::Parse(twice, "t").ok);
+        std::string nameless = text;
+        nameless.replace(nameless.find(line), line.size(), "toggle \n");
+        CHECK(!InputRecording::Parse(nameless, "t").ok);
+    }
+    restInput();
+}
+
+class ChoosesToggle final : public EngineLayer {
+public:
+    const char* Name() const override { return "toggles"; }
+    void OnAttach(entt::registry&) override { Input::SetToggleActions({"Sprint"}); }
+};
+
+void testARunThatRecordsNamesItsSwitches() {
+    restInput();
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "supersonic_test_accessibility";
+    std::filesystem::create_directories(folder);
+    const std::string scene = (folder / "one.scene").generic_string();
+    {
+        entt::registry registry;
+        const entt::entity mover = registry.create();
+        registry.emplace<TagComponent>(mover, "Mover");
+        registry.emplace<TransformComponent>(mover);
+        CHECK(SceneSerializer::Serialize(registry, scene).ok);
+    }
+    const auto run = [&](const std::string& record, bool toggles) {
+        restInput();
+        Application::ClearQuitRequest();
+        LaunchOptions options;
+        options.headless = true;
+        options.scenePath = scene;
+        options.maxFrames = 5;
+        options.fixedDelta = 1.0f / 60.0f;
+        options.recordPath = record;
+        std::ostringstream out, err;
+        return RunHeadless(options, nullptr, [&](SimulationHost& host) { if (toggles) host.PushLayer(std::make_unique<ChoosesToggle>()); }, {&out, &err});
+    };
+    const std::string with = (folder / "with.replay").generic_string();
+    const std::string plain = (folder / "plain.replay").generic_string();
+    CHECK_EQ(run(with, true), 0);
+    CHECK_EQ(run(plain, false), 0);
+    const InputRecording a = InputRecording::Load(with);
+    const InputRecording b = InputRecording::Load(plain);
+    CHECK(a.ok && b.ok);
+    CHECK((a.toggleActions == std::vector<std::string>{"Sprint"}));
+    CHECK(b.toggleActions.empty());
+    restInput();
+    Application::ClearQuitRequest();
+}
+
 void runTests() {
     testTheSettingsDefaultToTodayAndAreHeld();
     testTextScaleGrowsWhatTheHudDraws();
@@ -387,6 +671,13 @@ void runTests() {
     testReduceMotionStillsTheFirstPersonFeelAndThe3DRig();
     testReduceMotionStillsTheStrategyCameraShake();
     testTheFlashLimitDimsAPulseFromItsFirstFrame();
+    testAHeldActionBecomesASwitch();
+    testAWidgetFlipsItAndAPauseDoesNot();
+    testTogglesStartOffAndAreNotForMenus();
+    testARecordingHoldsTheToggledLevels();
+    testARunThatRecordsNamesItsSwitches();
+    testPlayAndStopStartWithEverySwitchOff();
+    testAnActionTakenOutOfTheMapLosesWhereItsSwitchStood();
 }
 
 } // namespace

@@ -80,6 +80,11 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
         // too (it claimed none), and a game that claims one anyway meets a recording that did not need it.
         loaded->PinRunSeed(registry);
         if (loaded->hasSeed) SUPERSONIC_LOG_INFO("Replay") << "The run seed is pinned to the recorded one." << std::endl;
+        if (!loaded->toggleActions.empty()) {
+            std::string names;
+            for (const std::string& name : loaded->toggleActions) names += (names.empty() ? "" : ", ") + name;
+            SUPERSONIC_LOG_INFO("Replay") << "Recorded with switches (hold-to-toggle) on: " << names << ". The ticks hold what they made." << std::endl;
+        }
 
         SUPERSONIC_LOG_INFO("Replay")
             << "Replaying " << loaded->ticks.size() << " tick(s) from "
@@ -340,7 +345,10 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
         // seed taken again after one would not be the run's. A claim made after the
         // first tick is not recorded, and a game that reseeds mid-run does it from simulation state, which a
         // replay reproduces.
-        if (m_recording->ticks.empty()) m_recording->CaptureRunSeed(registry);
+        if (m_recording->ticks.empty()) {
+            m_recording->CaptureRunSeed(registry);
+            m_recording->toggleActions = Input::ToggleActions();   // HU10: what the player had as switches, for whoever reads the file
+        }
 
         if (atCheckpoint) {
             m_recording->checkpoints.push_back(

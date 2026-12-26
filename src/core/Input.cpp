@@ -52,6 +52,11 @@ VirtualState g_virtual[2];   // by VirtualSource
 std::vector<std::string> g_virtualActionNames;
 std::vector<std::string> g_virtualAxisNames;
 
+// HU10, hold-to-toggle: the actions that are switches, and each one's joined level before the switch (now and at the last frame), from which a press is read.
+std::set<std::string> g_toggleActions;
+std::unordered_map<std::string, bool> g_rawCurrent;
+std::unordered_map<std::string, bool> g_rawPrevious;
+
 // The contacts the source has claimed, and which of them is the pointer (-1: none).
 std::vector<int> g_claims;
 int g_pointerClaim = -1;
@@ -400,6 +405,19 @@ void joinAndLatch() {
         for (const std::string& name : source.actions) g_actionCurrent[name] = true;
     }
 
+    // A switch's level is the last one, turned over by a press of the joined level (HU10). Worked out from the last frame's levels only, so it can be worked out
+    // again in the same frame when a source's word changes.
+    for (const std::string& name : g_toggleActions) {
+        const auto joined = g_actionCurrent.find(name);
+        if (joined == g_actionCurrent.end()) continue;
+        const bool raw = joined->second;
+        g_rawCurrent[name] = raw;
+        const auto before = g_rawPrevious.find(name);
+        const bool pressed = raw && !(before != g_rawPrevious.end() && before->second);
+        const auto was = g_actionPrevious.find(name);
+        joined->second = (was != g_actionPrevious.end() && was->second) != pressed;
+    }
+
     g_framePress.clear();
     g_frameRelease.clear();
     for (const auto& [name, down] : g_actionCurrent) {
@@ -433,6 +451,8 @@ void Input::ClearBindings() {
     g_actionCurrent.clear();
     g_actionPrevious.clear();
     g_deviceCurrent.clear();
+    g_rawCurrent.clear();   // the switches' positions go with the levels; which actions are switches is the player's and stays
+    g_rawPrevious.clear();
     g_virtual[0] = g_virtual[1] = VirtualState{};
     g_virtualActionNames.clear();
     g_virtualAxisNames.clear();
@@ -583,6 +603,37 @@ void Input::EnsureNavigationBindings() {
         if (g_actions.find(d.action) != g_actions.end()) continue;
         BindActionKey(d.action, d.key);
         BindActionPadButton(d.action, d.button);
+    }
+}
+
+void Input::SetToggleActions(const std::vector<std::string>& actions) {
+    std::set<std::string> next;
+    for (const std::string& name : actions) {
+        if (validVirtualName(name) && !IsNavigationAction(name)) next.insert(name);
+    }
+    // An action that becomes a switch keeps the level it has, and whatever holds it now is not a new press. One that stops being one goes back to the joined level at
+    // the next frame, with the edge that makes.
+    for (const std::string& name : next) {
+        if (g_toggleActions.count(name) != 0) continue;
+        if (const auto level = g_actionCurrent.find(name); level != g_actionCurrent.end()) g_rawCurrent[name] = level->second;
+    }
+    for (const std::string& name : g_toggleActions) {
+        if (next.count(name) != 0) continue;
+        g_rawCurrent.erase(name);
+        g_rawPrevious.erase(name);
+    }
+    g_toggleActions = std::move(next);
+}
+
+std::vector<std::string> Input::ToggleActions() { return {g_toggleActions.begin(), g_toggleActions.end()}; }
+
+void Input::ResetToggles() {
+    for (const std::string& name : g_toggleActions) {
+        if (const auto level = g_actionCurrent.find(name); level != g_actionCurrent.end()) level->second = false;
+        if (const auto level = g_actionPrevious.find(name); level != g_actionPrevious.end()) level->second = false;
+        if (const auto raw = g_rawCurrent.find(name); raw != g_rawCurrent.end()) g_rawPrevious[name] = raw->second;
+        g_pendingPress.erase(name);
+        g_pendingRelease.erase(name);
     }
 }
 
@@ -912,6 +963,8 @@ bool Input::ApplyMap(const InputMap& map) {
     const auto gone = [&](const auto& entry) { return g_actions.find(entry.first) == g_actions.end() && !held(entry.first); };
     std::erase_if(g_actionCurrent, gone);
     std::erase_if(g_actionPrevious, gone);
+    std::erase_if(g_rawCurrent, gone);
+    std::erase_if(g_rawPrevious, gone);
     std::erase_if(g_deviceCurrent, [](const auto& entry) { return g_actions.find(entry.first) == g_actions.end(); });
     const auto goneName = [&](const std::string& name) { return g_actions.find(name) == g_actions.end() && !held(name); };
     std::erase_if(g_pendingPress, goneName);
@@ -1058,14 +1111,17 @@ void Input::Update(const RawInputState& devices) {
     maskClaimedPointer();
 
     g_actionPrevious = g_actionCurrent;
+    g_rawPrevious = g_rawCurrent;
     evaluateDevices();
     for (const auto& [name, down] : g_deviceCurrent) {
         // An action observed for the very first time - the first frame of the
         // program, or the frame after it was bound - has no previous value to
         // compare against. Seeding it with the current one means an edge always
         // requires a transition that was actually observed, rather than every
-        // key already held at startup firing its action on frame one.
-        g_actionPrevious.try_emplace(name, down);
+        // key already held at startup firing its action on frame one. A switch starts off, and its key, if held, is not a press.
+        const bool isSwitch = g_toggleActions.count(name) != 0;
+        g_actionPrevious.try_emplace(name, !isSwitch && down);
+        if (isSwitch) g_rawPrevious.try_emplace(name, down);
     }
 
     // Latch this frame's edges for whichever tick asks next, with what the source that is not a device still holds.
@@ -1123,6 +1179,12 @@ void Input::DiscardPendingTickInput() {
     // The pending sets only, NOT g_tickPress and g_tickRelease. Those belong to
     // a tick that has already begun and may still be reading them; the pending
     // ones are edges waiting for a tick that is not coming.
+    // A switch turned in a frame nothing will consume is turned back: a press in a pause menu or the editor changes nothing (HU10).
+    for (const std::string& name : g_toggleActions) {
+        const auto level = g_actionCurrent.find(name);
+        const auto before = g_actionPrevious.find(name);
+        if (level != g_actionCurrent.end()) level->second = before != g_actionPrevious.end() && before->second;
+    }
     g_pendingPress.clear();
     g_pendingRelease.clear();
     g_pendingScroll = 0.0f;

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Hold-to-toggle (HU10)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour only when a game or a player sets it. Compile (additive). Data (a replay header line, version 3).
+Changed:    `Input::SetToggleActions({"Sprint", ...})` (`ToggleActions`, `ResetToggles`) makes an action a switch: each press of the joined key, button or touch level turns the level a script reads over, and the edges follow that level. It is applied where the levels are joined, before the edges are latched, so ticks and recordings see the switched action, not the key. A switch is off at Play and Stop (`PlayMode`) and stays as it is through a level load or lost focus; a frame whose input is discarded (pause, edit, rewind) turns nothing. The navigation actions are refused. A recording of a run with switches has one `toggle <name>` line each and is version 3; a run with none writes the file it wrote before, byte for byte. A replay logs the names and applies nothing.
+Affects:    Nothing unless set. An older build refuses a version 3 file, as ever.
+To do:      A game with a settings menu calls `SetToggleActions` from the player's choice, or stores it in `PlayerSettings` (the section added by the same card). Code that reads a raw key (`Input::Update`'s state) is not switched.
+Fallout:    none: no switch is set by default; no pinned value, hash or replay moves.
+Migrator:   none.
+Switch:     do not call it.
+Verified:   `test_accessibility`, `test_input`, `test_inputmap`, `test_replay`, `test_simdriver`, `test_touch`, `test_pads`, `test_timecontrol`, `test_scriptabi`, `test_uiinput`, `test_savegame` (the last two comma-locale legs NOT CHECKED: no such locale here). No game suite run.
+
 ### Reduce motion and a flash limit (HU10)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour only when a game or a player sets it. Compile (additive).
 Changed:    `AccessibilitySettings::reduceMotion` draws no camera shake (the 2D and 3D rigs', the strategy camera's and the first-person feel's) and none of the first-person view bob or field-of-view kick, and `PickingCamera` follows so a click lands on what is drawn; trauma, recoil and aim are untouched. `flashLimit` (0 to 1) draws an effect's light pulse at that fraction of its authored intensity, from its first frame. There is no other engine flash and no bloom pulse; an unlit flash material or a game's own shake is the game's to read `Accessibility::ReduceMotion` / `FlashLimit` for.

@@ -56,6 +56,8 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
     AudioLedger::Reset(registry);
     // A play session starts with nothing focused (S14, stage 4).
     UIInput::ResetNavigation(registry);
+    // And with every switch of hold-to-toggle off (HU10): what the editor left on is not the run's.
+    Input::ResetToggles();
 
     // And with every emitter as a scene load makes it (X6): the editor previews an emitter in Edit mode, and a preview's pool, spawn counter and play
     // state live in the component, which the snapshot does not hold and Play restores nothing of. Only entering Play does it; a resume returned above.
@@ -106,6 +108,7 @@ SerializationResult PlayMode::Stop(entt::registry& registry) {
     m_state = State::Edit;
     m_singleStepRequested = false;
     Input::StopRumble(-1);                      // as Pause does: the play that asked for it is over (S12)
+    Input::ResetToggles();                      // and so is what it switched on (HU10)
     forgetTheLastLoad(registry);                // and so is the load it failed (SceneManager::ForgetLastLoad)
 
     if (m_snapshot.empty()) {
