@@ -373,6 +373,32 @@ void testAReplacedBrainForgetsAndARestoreStartsOver() {
     CHECK(world.Trace().Thinks(ida) == 0 && world.Trace().Watching(ida));
 }
 
+// Add again is how a game switches an agent's brain: the blackboard starts at the new brain's defaults, which nobody "set".
+void testAddingAnAgentAgainStartsItsHistoryOver() {
+    AiLeafRegistry leaves;
+    registerLeaves(leaves);
+    AiWorld world(leaves);
+    loads(world, "t", kTree);
+    loads(world, "u", R"({"Version": 1, "Blackboard": [ {"Key": "other", "Type": "Int", "Default": 9}, {"Key": "also", "Type": "Int"} ], "Tree": {"Type": "Action", "Leaf": "wander"}})");
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry);
+    CHECK(world.Add(registry, unit, "t"));
+    const uint64_t id = idOf(registry, unit);
+    CHECK(world.Trace().Watch(id));
+    world.Update(registry);
+    CHECK(world.Trace().Thinks(id) == 1);
+
+    CHECK(world.Add(registry, unit, "u"));
+    CHECK_MSG(world.Trace().Thinks(id) == 0 && world.Trace().Watching(id), "the history of the agent it was is kept");
+    world.Update(registry);
+    const AiTraceThink* think = last(world, id);
+    CHECK(think != nullptr);
+    if (think != nullptr) CHECK_TEXT(changes(*think), "");
+    // Refused: nothing is forgotten.
+    CHECK(!world.Add(registry, unit, "nobody"));
+    CHECK(world.Trace().Thinks(id) == 1);
+}
+
 void testInspectShowsAnAgent() {
     AiLeafRegistry leaves;
     registerLeaves(leaves);
@@ -1282,6 +1308,7 @@ static void runTests() {
     testTheRingKeepsTheNewest();
     testALeafMayStopItsOwnWatch();
     testAReplacedBrainForgetsAndARestoreStartsOver();
+    testAddingAnAgentAgainStartsItsHistoryOver();
     testInspectShowsAnAgent();
     testPublishedWorlds();
     testDescribeAndDumpOfATree();

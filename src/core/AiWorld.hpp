@@ -166,7 +166,7 @@ public:
     // ---- debugging (card HS9) ----------------------------------------------------------------------------------------------------------------
 
     // The history of the watched agents. Debug only: the world fills it at a think and nothing reads it back; it is in no checkpoint and no hash.
-    // Clear and a successful Decode empty the histories and keep the watches; loading a brain again empties its agents' histories.
+    // Clear and a successful Decode empty the histories and keep the watches; loading a brain again empties its agents' histories, and adding an agent again its own.
     AiTrace& Trace() { return m_trace; }
     const AiTrace& Trace() const { return m_trace; }
 

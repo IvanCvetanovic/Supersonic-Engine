@@ -340,6 +340,7 @@ bool AiWorld::Add(entt::registry& registry, entt::entity entity, std::string_vie
     const auto at = std::lower_bound(m_agents.begin(), m_agents.end(), agent.id, [](const Agent& a, uint64_t wanted) { return a.id < wanted; });
     if (at != m_agents.end() && at->id == agent.id) *at = agent;
     else m_agents.insert(at, agent);
+    m_trace.Forget(id);   // added again it starts over, and so does its history: the node numbers and keys are this brain's
     return true;
 }
 
