@@ -297,6 +297,20 @@ struct StickProcessing {
     float exponent{1.0f};      // 0.25..8: 1 is linear, 2 is a gentler start (x squared)
 };
 
+// What a source that is not a device holds this frame (card HU14): an on-screen stick or button, or a game's own. It joins the devices' input by NAME. An action is held if a
+// binding or the source holds it; an axis reads whichever of the two is pushed further (a tie is the binding's). Both are recorded and replayed like any other. A name that is
+// empty or holds a line break is ignored (the recording is line based), and an axis value is held to [-1, 1] (not a number reads as 0).
+// Who holds it: the game's own code, or the engine's on-screen widgets (core/TouchControls.hpp). Each replaces only its own word, so one does not undo the other.
+enum class VirtualSource : uint8_t { Game = 0, Widgets = 1 };
+
+struct VirtualInput {
+    std::vector<std::string> actions;
+    std::vector<std::pair<std::string, float>> axes;
+    // Contacts the source takes. A claimed contact is the source's until it lifts, whatever a later call says: ContactCount/GetContact, the recording and so gestures do not
+    // see it, and where it is the pointer its left button and movement are hidden too.
+    std::vector<int> claimedContacts;
+};
+
 struct InputMap;   // core/InputMap.hpp: the bindings as data, which includes this header
 
 // What a rebinding screen is listening for (Input::BeginListening). All four on is "anything", which is what a
@@ -681,12 +695,24 @@ public:
     // End, which is exactly the span the tick occupies, so nothing that runs
     // per frame can see a replayed value even by accident.
     static void BeginReplayedTick(const TickInput& input);
+    // Also says that the tick BeginTickInput began is over, replayed or not, so it is called at the end of every tick (SetVirtualInput waits for it).
     static void EndReplayedTick();
     static bool ReplayingTick();
 
     static bool IsDown(const std::string& action);
     static bool WasPressed(const std::string& action);
     static bool WasReleased(const std::string& action);
+
+    // HOLD-TO-TOGGLE (HU10). A player who cannot hold a button makes an action a switch: the level a script reads is turned over by each press of the joined device and
+    // widget level (a press being a change from up to down that was observed), and the edges follow that level. It is applied where the levels are joined, before the edges
+    // are latched, so a tick and a recording see the toggled action and a replay needs no setting (the recording names the switches in its header, for a reader). A frame
+    // whose input is discarded (DiscardPendingTickInput: a pause, edit mode, a rewind) flips nothing; on such a frame a switch's WasPressed and WasReleased answer for
+    // the key itself, so a menu still sees it, and IsDown is where the switch stands. The navigation actions are refused, and so is a name a recording
+    // cannot carry (empty, or with a CR or LF). The set is the player's choice and survives ClearBindings; the switches' state does not.
+    static void SetToggleActions(const std::vector<std::string>& actions);
+    static std::vector<std::string> ToggleActions();   // sorted
+    // Every switch off, without an edge. A key held over it is not a new press. PlayMode does this at Play and Stop.
+    static void ResetToggles();
 
     // -1..1 for a key pair, deadzoned for a stick. Returns 0 for an unbound
     // name rather than failing, so a typo is a dead control rather than a crash.
@@ -895,6 +921,20 @@ public:
     // are a second thing derived from the mouse and would otherwise be the one
     // path around it.
     static void SynthesiseMouseContact(RawInputState& state);
+
+    // ---- A source that is not a device ----
+    // Replaces what this source held and adds its claims; call it from any point of the frame, and each press and release it makes reaches one tick, once. After
+    // Update and before the ticks, or after them (a layer's OnUpdate), it takes effect at once. Inside a tick (BeginTickInput to EndReplayedTick, so a layer's
+    // OnFixedUpdate) the tick in progress keeps its input and the next one is handed the word. On a frame whose input was discarded the levels follow it, no edge is
+    // delivered and no switch turns. ApplyMap keeps it; ClearBindings drops it.
+    static void SetVirtualInput(const VirtualInput& input, VirtualSource source = VirtualSource::Game);
+    // Does this source hold any action or axis?
+    static bool HasVirtualInput(VirtualSource source);
+    // Every contact the devices report this frame, claimed or not (the other contact queries leave the claimed ones out).
+    static const std::vector<Contact>& DeviceContacts();
+    static bool ContactClaimed(int id);
+    // Is the contact that is the pointer a claimed one? A UI must not press with it.
+    static bool PointerClaimed();
 
     static int ContactCount();
 

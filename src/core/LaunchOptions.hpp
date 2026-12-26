@@ -167,6 +167,10 @@ struct LaunchOptions {
     // run prints what it always did. Refused beside --headless, which has no audio.
     bool audioStats = false;
 
+    // --report-resources: print what is resident and in what memory (a [Resources] block, core/ResourceControl.hpp) at each change of the loaded world and at
+    // the end of a --frames run. Off, a run prints what it always did. Refused beside --headless, which holds nothing resident.
+    bool reportResources = false;
+
     // --debug-labels: name every pass for a capture tool (RenderDoc, Nsight, AGI) with VK_EXT_debug_utils labels, asking the
     // instance for the extension if the loader offers it. The same as GameManifest::debugLabels. Off, the instance asks for
     // nothing the validation layers do not.

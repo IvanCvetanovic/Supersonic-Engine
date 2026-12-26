@@ -59,6 +59,10 @@ int versionNeededBy(const InputRecording& recording) {
     if (recording.hasSeed) needed = std::max(needed, 3);
     // A `load` line is a version 3 key: a recording that crossed a scene load (S19). One that never did is the file it always was.
     if (!recording.sceneLoads.empty()) needed = std::max(needed, 3);
+    // A `data` line too (HU16): a run that read a data asset. One that read none is the file it always was.
+    if (!recording.dataAssets.empty()) needed = std::max(needed, 3);
+    // And a `toggle` line (HU10): a run with a switch chosen.
+    if (!recording.toggleActions.empty()) needed = std::max(needed, 3);
     for (const Input::TickInput& tick : recording.ticks) {
         for (const uint64_t key : tick.clicked) {
             if (!isIndexKey(key)) needed = std::max(needed, 3);
@@ -333,6 +337,14 @@ std::string InputRecording::Write(const InputRecording& recording) {
     // Only when a game claimed a seed, and then the file is version 3 (versionNeededBy): a recording
     // that never claimed one is the version 2 file it always was, byte for byte.
     if (recording.hasSeed) out << "seed " << hex(recording.seed, 16) << '\n';
+    // The data assets the run computed with (HU16), sorted by path so that the order they were first read in does not move a byte of the file.
+    std::vector<ReplayDataAsset> data = recording.dataAssets;
+    std::sort(data.begin(), data.end(), [](const ReplayDataAsset& a, const ReplayDataAsset& b) { return a.path < b.path; });
+    for (const ReplayDataAsset& asset : data) out << "data " << hex(asset.hash, 16) << ' ' << pathTheFileCanCarry(asset.path) << '\n';
+    // The actions the run had as switches (HU10), sorted, for whoever reads the file; the ticks already hold what the switches made of them.
+    std::vector<std::string> toggles = recording.toggleActions;
+    std::sort(toggles.begin(), toggles.end());
+    for (const std::string& name : toggles) out << "toggle " << name << '\n';
     out << "ticks " << recording.ticks.size() << '\n';
 
     // One name per line, rest-of-line, so a name containing a space is not a
@@ -595,6 +607,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
     // The version the file says, kept for the whole parse: what a click entry means depends
     // on it, and it is read on the first line while the entries are on later ones.
     int fileVersion = 0;
+    std::set<std::string> dataPaths;   // the paths of the `data` lines, to refuse a file listed twice
     bool sawEnd = false;
     bool startedTicks = false;
     uint64_t declaredTicks = 0;
@@ -991,6 +1004,35 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
             recording.hasSeed = true;
             recording.seed = value;
             sawSeed = true;
+        } else if (keyword == "data") {
+            // A data asset the run computed with (HU16): `data <16 hex> <path>`, one a file, a version 3 key.
+            if (fileVersion < 3) {
+                return fail(lineNumber, "a 'data' line belongs to version 3 and this file says version " + std::to_string(fileVersion));
+            }
+            std::string token;
+            uint64_t value = 0;
+            if (!(line >> token) || token.size() != 16 || !parseHex(token, 16, value)) {
+                return fail(lineNumber, "a data line is sixteen hex digits and a path");
+            }
+            std::string path;
+            std::getline(line, path);
+            if (!path.empty() && path.front() == ' ') path.erase(0, 1);
+            if (path.find_first_not_of(" \t") == std::string::npos) return fail(lineNumber, "a data line needs a path after its hash");
+            if (!dataPaths.insert(path).second) return fail(lineNumber, "'" + path + "' is listed twice");
+            recording.dataAssets.push_back(ReplayDataAsset{path, value});
+        } else if (keyword == "toggle") {
+            // An action that was a switch (HU10): `toggle <name>`, once each, a version 3 key.
+            if (fileVersion < 3) {
+                return fail(lineNumber, "a 'toggle' line belongs to version 3 and this file says version " + std::to_string(fileVersion));
+            }
+            std::string name;
+            std::getline(line, name);
+            if (!name.empty() && name.front() == ' ') name.erase(0, 1);
+            if (name.find_first_not_of(" \t") == std::string::npos) return fail(lineNumber, "a toggle needs an action name");
+            if (std::find(recording.toggleActions.begin(), recording.toggleActions.end(), name) != recording.toggleActions.end()) {
+                return fail(lineNumber, "'" + name + "' is listed twice");
+            }
+            recording.toggleActions.push_back(name);
         } else if (keyword == "ticks") {
             std::string token;
             if (!(line >> token) || !parseIndex(token, declaredTicks)) {

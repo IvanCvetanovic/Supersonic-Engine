@@ -22,6 +22,7 @@
 #include "core/ProjectileSystem.hpp"
 #include "core/NavAgentSystem.hpp"
 #include "core/OrderSystem.hpp"
+#include "core/TouchControls.hpp"
 #include "core/VisionSystem.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/NineSliceSystem.hpp"
@@ -1058,6 +1059,51 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Enabled\": " << (slider->enabled ? "true" : "false") << ",\n";
         if (!slider->blocksGame) out << indent << "  \"BlocksGame\": false,\n";
         out << indent << "  \"Visible\": " << (slider->visible ? "true" : "false") << "\n";
+        out << indent << "},\n";
+    }
+
+    if (const auto* stick = registry.try_get<UIVirtualStickComponent>(entity)) {
+        const auto colour = [](const glm::vec4& c, const char* field) {
+            std::ostringstream text;
+            text << "[" << jsonSafe(c.x, field) << ", " << jsonSafe(c.y, field) << ", " << jsonSafe(c.z, field) << ", " << jsonSafe(c.w, field) << "]";
+            return text.str();
+        };
+        out << indent << "\"UIVirtualStick\": {\n";
+        out << indent << "  \"Name\": \"" << Json::Escape(stick->name) << "\",\n";
+        out << indent << "  \"AxisX\": \"" << Json::Escape(stick->axisX) << "\",\n";
+        out << indent << "  \"AxisY\": \"" << Json::Escape(stick->axisY) << "\",\n";
+        out << indent << "  \"Anchor\": " << static_cast<int>(stick->anchor) << ",\n";
+        out << indent << "  \"Offset\": [" << jsonSafe(stick->offset.x, "UIVirtualStick") << ", " << jsonSafe(stick->offset.y, "UIVirtualStick") << "],\n";
+        out << indent << "  \"Radius\": " << jsonSafe(stick->radius, "UIVirtualStick") << ",\n";
+        out << indent << "  \"KnobRadius\": " << jsonSafe(stick->knobRadius, "UIVirtualStick") << ",\n";
+        out << indent << "  \"DeadZone\": " << jsonSafe(stick->deadZone, "UIVirtualStick") << ",\n";
+        out << indent << "  \"Color\": " << colour(stick->color, "UIVirtualStick") << ",\n";
+        out << indent << "  \"KnobColor\": " << colour(stick->knobColor, "UIVirtualStick") << ",\n";
+        out << indent << "  \"Visible\": " << (stick->visible ? "true" : "false") << "\n";
+        out << indent << "},\n";
+    }
+
+    if (const auto* button = registry.try_get<UITouchButtonComponent>(entity)) {
+        const auto colour = [](const glm::vec4& c, const char* field) {
+            std::ostringstream text;
+            text << "[" << jsonSafe(c.x, field) << ", " << jsonSafe(c.y, field) << ", " << jsonSafe(c.z, field) << ", " << jsonSafe(c.w, field) << "]";
+            return text.str();
+        };
+        out << indent << "\"UITouchButton\": {\n";
+        out << indent << "  \"Name\": \"" << Json::Escape(button->name) << "\",\n";
+        out << indent << "  \"Action\": \"" << Json::Escape(button->action) << "\",\n";
+        out << indent << "  \"Label\": \"" << Json::Escape(button->label) << "\",\n";
+        out << indent << "  \"Anchor\": " << static_cast<int>(button->anchor) << ",\n";
+        out << indent << "  \"Offset\": [" << jsonSafe(button->offset.x, "UITouchButton") << ", " << jsonSafe(button->offset.y, "UITouchButton") << "],\n";
+        out << indent << "  \"Radius\": " << jsonSafe(button->radius, "UITouchButton") << ",\n";
+        out << indent << "  \"FontSize\": " << jsonSafe(button->fontSize, "UITouchButton") << ",\n";
+        if (!button->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(button->font) << "\",\n";
+        out << indent << "  \"Color\": " << colour(button->color, "UITouchButton") << ",\n";
+        out << indent << "  \"PressedColor\": " << colour(button->pressedColor, "UITouchButton") << ",\n";
+        out << indent << "  \"TextColor\": " << colour(button->textColor, "UITouchButton") << ",\n";
+        out << indent << "  \"Haptic\": " << jsonSafe(button->haptic, "UITouchButton") << ",\n";
+        out << indent << "  \"Enabled\": " << (button->enabled ? "true" : "false") << ",\n";
+        out << indent << "  \"Visible\": " << (button->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
 
@@ -2382,6 +2428,41 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         slider.enabled = sl["Enabled"].AsBool(true);
         slider.blocksGame = sl["BlocksGame"].AsBool(true);
         slider.visible = sl["Visible"].AsBool(true);
+    }
+
+    if (node.Has("UIVirtualStick")) {
+        const auto& n = node["UIVirtualStick"];
+        auto& stick = registry.emplace_or_replace<UIVirtualStickComponent>(entity);
+        stick.name = n["Name"].AsString(stick.name);
+        stick.axisX = n["AxisX"].AsString(stick.axisX);
+        stick.axisY = n["AxisY"].AsString(stick.axisY);
+        stick.anchor = readAnchor(n["Anchor"], stick.anchor);
+        stick.offset = readVec2(n["Offset"], stick.offset);
+        stick.radius = n["Radius"].AsFloat(stick.radius);
+        stick.knobRadius = n["KnobRadius"].AsFloat(stick.knobRadius);
+        stick.deadZone = n["DeadZone"].AsFloat(stick.deadZone);
+        stick.color = readVec4(n["Color"], stick.color);
+        stick.knobColor = readVec4(n["KnobColor"], stick.knobColor);
+        stick.visible = n["Visible"].AsBool(true);
+    }
+
+    if (node.Has("UITouchButton")) {
+        const auto& n = node["UITouchButton"];
+        auto& button = registry.emplace_or_replace<UITouchButtonComponent>(entity);
+        button.name = n["Name"].AsString(button.name);
+        button.action = n["Action"].AsString(button.action);
+        button.label = n["Label"].AsString("");
+        button.anchor = readAnchor(n["Anchor"], button.anchor);
+        button.offset = readVec2(n["Offset"], button.offset);
+        button.radius = n["Radius"].AsFloat(button.radius);
+        button.fontSize = n["FontSize"].AsFloat(button.fontSize);
+        button.font = n["Font"].AsString("");
+        button.color = readVec4(n["Color"], button.color);
+        button.pressedColor = readVec4(n["PressedColor"], button.pressedColor);
+        button.textColor = readVec4(n["TextColor"], button.textColor);
+        button.haptic = n["Haptic"].AsFloat(0.0f);
+        button.enabled = n["Enabled"].AsBool(true);
+        button.visible = n["Visible"].AsBool(true);
     }
 
     if (node.Has("UIPanel")) {

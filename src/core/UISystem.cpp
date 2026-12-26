@@ -1,5 +1,8 @@
 #include "core/Activation.hpp"
 #include "core/UISystem.hpp"
+
+#include "core/Accessibility.hpp"
+#include "core/Captions.hpp"
 #include "core/UIFonts.hpp"
 
 #include "core/Components.hpp"
@@ -7,6 +10,7 @@
 #include "core/Localisation.hpp"
 #include "core/Log.hpp"
 #include "core/UIImageFiles.hpp"
+#include "core/TouchControls.hpp"
 #include "core/UIInput.hpp"
 #include "core/ViewportInfo.hpp"
 
@@ -54,6 +58,7 @@ int32_t layerOf(const entt::registry& registry, entt::entity entity) {
 // Without layers a pause menu draws underneath the HUD it is meant to cover, which reads as the menu being broken rather than as a z-order question.
 struct LayerElements {
     std::vector<entt::entity> shapes, images, panels, buttons, toggles, sliders, fields, texts;
+    std::vector<TouchControls::Placed> widgets;   // the on-screen controls (HU14), drawn after the fields and under the loose text
 };
 
 // Keyed by (layer, z), which std::map walks low to high: the layer first, then z inside it.
@@ -152,9 +157,10 @@ void drawFitted(ImDrawList* draw, ImFont* face, const FittedText& fitted, const 
     if (clipped) draw->PopClipRect();
 }
 
-UIText::Style labelStyle(const UITextComponent& text, float scale, const UICanvas::UIFlow& flow) {
+// `textScale` is the player's (HU10, core/Accessibility.hpp): it grows the letters and nothing else, so a box, a wrap width and a maximum width keep their authored size.
+UIText::Style labelStyle(const UITextComponent& text, float scale, float textScale, const UICanvas::UIFlow& flow) {
     UIText::Style style;
-    style.size = text.fontSize * scale;
+    style.size = text.fontSize * scale * textScale;
     // Scaled, because a width is authored at the reference height like every other size here. A wrap width in raw pixels would break at a different word on every
     // display, which is the bug the whole authored-units convention exists to prevent.
     style.wrapWidth = text.wrapWidth * scale;
@@ -514,6 +520,7 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
     }
 
     const Localisation* const strings = registry.ctx().find<Localisation>();
+    const float textScale = Accessibility::TextScale(registry);
 
     // What one element measures, in authored units.
     //
@@ -548,7 +555,7 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
             // in advance, so a stack that measured it unwrapped would reserve
             // one line and let the rest print over whatever came next.
             std::string scratch;
-            out = fitText(faceOr(text->font, font), shownText(strings, text->text, text->textKey, text->args, scratch), labelStyle(*text, scale, flow)).size / scale;
+            out = fitText(faceOr(text->font, font), shownText(strings, text->text, text->textKey, text->args, scratch), labelStyle(*text, scale, textScale, flow)).size / scale;
             return true;
         }
         if (const auto* panel = registry.try_get<UIPanelComponent>(entity)) {
@@ -750,6 +757,14 @@ UICanvas::StackedLayout LayoutStacks(entt::registry& registry, const UIRect& gam
     return layoutStacksImpl(registry, gameRect, font, scale);
 }
 
+bool BlockingAbove(entt::registry& registry, ImFont* font, const glm::vec2& point, int32_t layer, int32_t z) {
+    const auto* viewport = registry.ctx().find<ViewportInfo>();
+    if (viewport == nullptr || !(viewport->rect.size().x >= 1.0f && viewport->rect.size().y >= 1.0f) || !UICanvas::HudVisible(registry)) return false;
+    const UIRect rect = viewport->rect;
+    const float scale = UICanvas::ScaleOf(registry, rect);
+    return UIInput::BlockingElementAbove(registry, rect, scale, layoutStacksImpl(registry, rect, font, scale), point, layer, z);
+}
+
 std::optional<glm::vec2> MeasureText(const entt::registry& registry, const std::string& text, const std::string& faceName, float pixelSize,
                                      float wrapWidthPixels) {
     if (EventQueue::InTick(registry)) {
@@ -768,7 +783,7 @@ std::optional<glm::vec2> MeasureText(const entt::registry& registry, const std::
         refuseMeasure("the face '" + faceName + "' is defined and not built");
         return std::nullopt;
     }
-    UIText::Style style = captionStyle(pixelSize, UICanvas::FlowOf(registry));
+    UIText::Style style = captionStyle(pixelSize * Accessibility::TextScale(registry), UICanvas::FlowOf(registry));
     style.wrapWidth = wrapWidthPixels;
     return fitText(faceOr(faceName, ImGui::GetFont()), text, style).size;
 }
@@ -781,7 +796,8 @@ bool ResolvePointerOwner(entt::registry& registry, ImFont* font, const glm::vec2
     pointer.position = pointerPosition;
     pointer.down = pointerDown;
     // Active only while the window says the pointer is over the game, and the cursor is a cursor at all. The rectangle is the one the frame before published.
-    pointer.active = viewport != nullptr && viewport->pointerOverGame && cursorFree;
+    // A finger an on-screen control has claimed (HU14) is the control's: it takes nothing from the game, which does not see it anyway.
+    pointer.active = viewport != nullptr && viewport->pointerOverGame && cursorFree && !Input::PointerClaimed();
     const UIRect rect = viewport != nullptr ? viewport->rect : UIRect{};
 
     // The layout, only when something can own the pointer and there is a rectangle to lay it out in. An empty one is not read by UIInput in the other case.
@@ -797,17 +813,53 @@ bool ResolvePointerOwner(entt::registry& registry, ImFont* font, const glm::vec2
     return laidOut;
 }
 
+// HU10: the captions of the sounds that are being heard, at the bottom middle of the game rectangle (above its safe area), each on a box, over everything else of the
+// HUD and whether or not the HUD is shown. What to say is AudioSystem's (ShownCaptions); the player's size and backing are AccessibilitySettings.
+static void drawCaptions(entt::registry& registry, const UIRect& gameRect) {
+    const ShownCaptions* shown = registry.ctx().find<ShownCaptions>();
+    if (shown == nullptr || shown->keys.empty()) return;
+    const AccessibilitySettings settings = Accessibility::Of(registry);
+    ImDrawList* draw = settings.captions && gameRect.size().x >= 1.0f && gameRect.size().y >= 1.0f ? ImGui::GetWindowDrawList() : nullptr;
+    if (draw == nullptr) return;
+    const float scale = UICanvas::ScaleOf(registry, gameRect);
+    const Localisation* const strings = registry.ctx().find<Localisation>();
+    UIText::Style style = captionStyle(settings.captionSize * scale * settings.textScale, UICanvas::FlowOf(registry));
+    style.wrapWidth = std::min(1400.0f * scale, gameRect.size().x * 0.9f);
+    const auto* touch = registry.ctx().find<TouchControls::TouchState>();
+    const glm::vec2 pad = glm::vec2(12.0f, 6.0f) * scale;
+    const ImU32 backing = IM_COL32(0, 0, 0, static_cast<int>(settings.captionBacking * 255.0f + 0.5f));
+    const float centre = (gameRect.min.x + gameRect.max.x) * 0.5f;
+    float bottom = gameRect.max.y - (touch != nullptr ? touch->safeInsets.w : 0.0f) - 60.0f * scale;
+
+    draw->PushClipRect(toVec(gameRect.min), toVec(gameRect.max), true);
+    for (auto key = shown->keys.rbegin(); key != shown->keys.rend(); ++key) {   // the newest line lowest
+        const std::string text = strings != nullptr ? strings->Text(*key, {}) : *key;
+        const FittedText fitted = fitText(ImGui::GetFont(), text, style, true);
+        const glm::vec2 size = fitted.size + pad * 2.0f;
+        const glm::vec2 at(centre - size.x * 0.5f, bottom - size.y);
+        if (backing >> IM_COL32_A_SHIFT) draw->AddRectFilled(toVec(at), toVec(at + size), backing, 6.0f * scale);
+        drawFitted(draw, ImGui::GetFont(), fitted, text, at + pad, IM_COL32_WHITE);
+        bottom = at.y - 6.0f * scale;
+    }
+    draw->PopClipRect();
+}
+
 void Render(entt::registry& registry, const UIRect& gameRect,
-            const UICanvas::UIPointer& pointer,
+            const UICanvas::UIPointer& given,
             const UICanvas::UIKeyboard& keyboard,
             const glm::mat4& viewProj) {
     // HK15: what [Counts] reads. Zeroed first, so every way out of this function (a hidden HUD, no window, no rectangle) says nothing was examined.
     registry.ctx().insert_or_assign(UIDrawCounts{});
 
+    // A finger an on-screen control has claimed (HU14) is not the HUD's: the window's own pointer (ImGui's) still says it is down.
+    UICanvas::UIPointer pointer = given;
+    if (Input::PointerClaimed()) pointer.active = false;
+
     // A HIDDEN HUD (UICanvas::UIHudSettings) draws nothing and lays nothing out, and the input pass still runs: it is what lets go of every flag, focus and drag the
     // shown HUD left behind, so nothing stays held until the day it is shown again.
     if (!UICanvas::HudVisible(registry)) {
         UIInput::Update(registry, gameRect, pointer, keyboard, UICanvas::StackedLayout{});
+        drawCaptions(registry, gameRect);   // captions are what a sound says, not part of the HUD: a hidden one keeps them
         return;
     }
 
@@ -829,6 +881,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
     ImFont* font = ImGui::GetFont();
     const Localisation* const strings = registry.ctx().find<Localisation>();
+    const float textScale = Accessibility::TextScale(registry);   // HU10
     std::string scratch;
 
     // Layout BEFORE input, and input before drawing. A stacked button has to
@@ -850,7 +903,15 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     // over. Within a layer and z: shapes, then panels, then text, so a label always
     // reads on top of its backdrop regardless of the order the entities happen
     // to be in, and a selection marker stays under the HUD it is not part of.
-    const std::map<DrawRank, LayerElements> ranks = elementsByRank(registry);
+    std::map<DrawRank, LayerElements> ranks = elementsByRank(registry);
+    {
+        // Where the frame's work put the safe area (TouchControls::Update), so what is drawn is what a finger finds.
+        const auto* touch = registry.ctx().find<TouchControls::TouchState>();
+        const glm::vec4 insets = touch != nullptr ? touch->safeInsets : glm::vec4(0.0f);
+        for (const TouchControls::Placed& widget : TouchControls::Layout(registry, gameRect, insets, scale)) {
+            ranks[DrawRank{widget.layer, widget.z}].widgets.push_back(widget);
+        }
+    }
     for (auto rank = ranks.begin(); rank != ranks.end(); ++rank) {
         const int32_t layer = rank->first.first;
         const LayerElements& elements = rank->second;
@@ -1068,7 +1129,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         }
 
         if (const std::string& caption = shownText(strings, button.label, button.textKey, button.args, scratch); !caption.empty()) {
-            const float size = button.fontSize * scale;
+            const float size = button.fontSize * scale * textScale;
             if (size >= 1.0f) {
                 ImFont* face = faceOr(button.font, font);
                 UIText::Style style = captionStyle(size, flow);
@@ -1133,7 +1194,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
             }
         }
 
-        const float size = toggle.fontSize * scale;
+        const float size = toggle.fontSize * scale * textScale;
         if (!toggle.label.empty() && size >= 1.0f) {
             ImFont* face = faceOr(toggle.font, font);
             UIText::Style style = captionStyle(size, flow);
@@ -1211,7 +1272,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
                       toColor(live ? field.focusBorderColor : field.borderColor),
                       field.cornerRadius * scale, 0, live ? 2.0f * scale : 1.0f * scale);
 
-        const float size = field.fontSize * scale;
+        const float size = field.fontSize * scale * textScale;
         if (size < 1.0f) continue;
 
         // The placeholder only while there is nothing to show. Dimmed, and
@@ -1256,6 +1317,27 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         }
     }
 
+    for (const TouchControls::Placed& widget : elements.widgets) {
+        ++visits;
+        const ImVec2 centre(widget.centre.x, widget.centre.y);
+        if (widget.stick) {
+            const auto& stick = registry.get<UIVirtualStickComponent>(widget.entity);
+            draw->AddCircleFilled(centre, widget.radius, toColor(stick.color), 48);
+            // The knob goes where the value says: up is positive and the screen's y runs down.
+            const glm::vec2 knob = widget.centre + glm::vec2(stick.value.x, -stick.value.y) * widget.radius;
+            draw->AddCircleFilled(ImVec2(knob.x, knob.y), std::max(stick.knobRadius, 0.0f) * scale, toColor(stick.knobColor), 32);
+            continue;
+        }
+        const auto& button = registry.get<UITouchButtonComponent>(widget.entity);
+        const float dim = button.enabled ? 1.0f : 0.45f;
+        draw->AddCircleFilled(centre, widget.radius, toColor(withAlpha(button.contact >= 0 ? button.pressedColor : button.color, dim)), 48);
+        const float size = button.fontSize * scale * textScale;
+        if (button.label.empty() || size < 1.0f) continue;
+        ImFont* face = faceOr(button.font, font);
+        const FittedText fitted = fitText(face, button.label, captionStyle(size, flow));
+        drawFitted(draw, face, fitted, button.label, widget.centre - fitted.size * 0.5f, toColor(withAlpha(button.textColor, dim)));
+    }
+
     for (const entt::entity entity : elements.texts) {
         auto& text = registry.get<UITextComponent>(entity);
         ++visits;
@@ -1264,14 +1346,14 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         if (shown.empty()) continue;
         const ClipScope clip(draw, stacked, entity);
 
-        const float size = text.fontSize * scale;
+        const float size = text.fontSize * scale * textScale;
         if (size < 1.0f) continue;
 
         // Measured before placing: a right-anchored label has to know its own
         // width to put its right edge where it belongs - and a wrapped one has
         // to know its own HEIGHT, which is what the wrap decides.
         ImFont* face = faceOr(text.font, font);
-        const FittedText fitted = fitText(face, shown, labelStyle(text, scale, flow));
+        const FittedText fitted = fitText(face, shown, labelStyle(text, scale, textScale, flow));
         const glm::vec2 measured = fitted.size;
 
         UIRect rect;
@@ -1334,6 +1416,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     }  // layer
 
     draw->PopClipRect();
+    drawCaptions(registry, gameRect);
     registry.ctx().insert_or_assign(UIDrawCounts{visits});
 }
 

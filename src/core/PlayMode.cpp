@@ -1,5 +1,6 @@
 #include "core/PlayMode.hpp"
 #include "core/AudioLedger.hpp"
+#include "core/Captions.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Input.hpp"
 #include "core/Components.hpp"
@@ -56,6 +57,8 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
     AudioLedger::Reset(registry);
     // A play session starts with nothing focused (S14, stage 4).
     UIInput::ResetNavigation(registry);
+    // And with every switch of hold-to-toggle off (HU10): what the editor left on is not the run's.
+    Input::ResetToggles();
 
     // And with every emitter as a scene load makes it (X6): the editor previews an emitter in Edit mode, and a preview's pool, spawn counter and play
     // state live in the component, which the snapshot does not hold and Play restores nothing of. Only entering Play does it; a resume returned above.
@@ -73,6 +76,8 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
     m_directionBefore = direction != nullptr ? std::optional<UICanvas::UIDirectionSettings>(*direction) : std::nullopt;
     const auto* hud = registry.ctx().find<UICanvas::UIHudSettings>();
     m_hudBefore = hud != nullptr ? std::optional<UICanvas::UIHudSettings>(*hud) : std::nullopt;
+    const auto* accessibility = registry.ctx().find<AccessibilitySettings>();
+    m_accessibilityBefore = accessibility != nullptr ? std::optional<AccessibilitySettings>(*accessibility) : std::nullopt;
 
     // The answer of the last load belongs to the run it was made in (see forgetTheLastLoad): this one starts with none.
     forgetTheLastLoad(registry);
@@ -106,6 +111,8 @@ SerializationResult PlayMode::Stop(entt::registry& registry) {
     m_state = State::Edit;
     m_singleStepRequested = false;
     Input::StopRumble(-1);                      // as Pause does: the play that asked for it is over (S12)
+    Input::ResetToggles();                      // and so is what it switched on (HU10)
+    registry.ctx().erase<ShownCaptions>();      // and what its sounds were saying
     forgetTheLastLoad(registry);                // and so is the load it failed (SceneManager::ForgetLastLoad)
 
     if (m_snapshot.empty()) {
@@ -127,6 +134,9 @@ SerializationResult PlayMode::Stop(entt::registry& registry) {
     else registry.ctx().erase<UICanvas::UIDirectionSettings>();
     if (m_hudBefore) registry.ctx().insert_or_assign(*m_hudBefore);
     else registry.ctx().erase<UICanvas::UIHudSettings>();
+    if (m_accessibilityBefore) registry.ctx().insert_or_assign(*m_accessibilityBefore);
+    else registry.ctx().erase<AccessibilitySettings>();
+    m_accessibilityBefore.reset();
     m_navigationBefore.reset();
     m_scaleBefore.reset();
     m_directionBefore.reset();

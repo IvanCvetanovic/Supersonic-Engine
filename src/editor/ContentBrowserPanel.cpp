@@ -45,6 +45,8 @@ const char* DragPayloadFor(const std::filesystem::path& path) {
     // HP14: a surface table's footstep and impact cues, and the table itself, are dropped on the Surface table's boxes in the inspector.
     if (ext == ".cue")                                    return "SUPERSONIC_CUE";
     if (ext == ".surfaces")                               return "SUPERSONIC_SURFACES";
+    // HU16: a data asset, dropped on an AssetLink field.
+    if (ext == ".dataasset")                              return "SUPERSONIC_DATA";
     return nullptr;
 }
 
@@ -65,6 +67,7 @@ const char* iconForFile(const std::filesystem::path& path) {
     if (ext == ".svg")                                                     return ICON_FA_IMAGE;
     if (ext == ".inputmap")                                                return ICON_FA_GEAR;
     if (ext == ".r16" || ext == ".raw")                                    return ICON_FA_MOUNTAIN;
+    if (ext == ".dataasset")                                               return ICON_FA_CHART;
     return ICON_FA_FILE;
 }
 
@@ -101,6 +104,12 @@ std::string ContentBrowserPanel::ConsumeSceneClick() {
 std::string ContentBrowserPanel::ConsumeInputMapClick() {
     std::string out;
     out.swap(m_clickedInputMap);
+    return out;
+}
+
+std::string ContentBrowserPanel::ConsumeDataAssetClick() {
+    std::string out;
+    out.swap(m_clickedDataAsset);
     return out;
 }
 
@@ -316,6 +325,16 @@ std::string ContentBrowserPanel::OnImGuiRender() {
                         }
                         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ImGui::IsItemHovered()) {
                             m_clickedInputMap = path.string();
+                        }
+                    }
+
+                    // A data asset opens in the Data Asset panel (HU16). A click that starts a drag onto a reference field is not a double click.
+                    if (path.extension() == ".dataasset") {
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("Double-click to edit this data asset");
+                        }
+                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ImGui::IsItemHovered()) {
+                            m_clickedDataAsset = path.string();
                         }
                     }
 

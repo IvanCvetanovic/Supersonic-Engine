@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "core/Accessibility.hpp"
 #include "core/CameraFeel.hpp"
 #include "core/CameraRig3D.hpp"
 #include "core/CameraRig3DSystem.hpp"
@@ -45,16 +46,19 @@ CameraComponent build(const entt::registry& registry, entt::entity cameraEntity,
         if (fitted > 0.0f) drawn.orthoHeight = fitted;
     }
 
-    // 2. SHAKE, of the 2D rig and of the 3D one.
-    if (rig != nullptr && (!picking || rig->shakeAffectsPicking)) {
+    // 2. SHAKE, of the 2D rig and of the 3D one. Not drawn, and so not picked through either, for a player who asked for less motion (HU10); the trauma is the tick's
+    // and is left alone.
+    const bool still = Accessibility::ReduceMotion(registry);
+    if (!still && rig != nullptr && (!picking || rig->shakeAffectsPicking)) {
         shake(registry, drawn, rig->shakeSeed, rig->trauma, rig->shakeMaxOffset, rig->shakeFrequency);
     }
-    if (rig3d != nullptr && (!picking || rig3d->shakeAffectsPicking)) {
+    if (!still && rig3d != nullptr && (!picking || rig3d->shakeAffectsPicking)) {
         shake(registry, drawn, rig3d->shakeSeed, rig3d->state.trauma, rig3d->shakeMaxOffset, rig3d->shakeFrequency);
     }
 
     // THE FIRST-PERSON FEEL (HP10, core/CameraFeel.hpp): the bob, the field of view kick and, when asked, the shake. Before the snap, so a pixel-art picture stays on its grid.
-    if (feels) CameraFeelSystem::Present(registry, cameraEntity, drawn, withFeelShake);
+    // All three are motion the player did not ask for (HU10): none under reduce-motion.
+    if (!still && feels) CameraFeelSystem::Present(registry, cameraEntity, drawn, withFeelShake);
 
     // 3. SNAP: the view plane's position rounded to a whole target pixel, so that a pixel-art picture is not resampled between
     // two grids. Orthographic with a known target height only.

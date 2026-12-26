@@ -1,9 +1,11 @@
+#include "core/Accessibility.hpp"
 #include "core/Activation.hpp"
 #include "core/AnimationFeedback.hpp"
 #include "core/AudioClipInfo.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/AudioMixer.hpp"
 #include "core/AudioSystem.hpp"
+#include "core/Captions.hpp"
 #include "core/Components.hpp"
 #include "core/EcsUtils.hpp"
 #include "core/RandomService.hpp"
@@ -689,6 +691,17 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
     // changes nothing: the next Update finds PathOf empty, which is already how
     // it decides to restart one.
     audio.ReapFinishedVoices();
+
+    // CAPTIONS (HU10, core/Captions.hpp): what the voices that are being heard say, for UISystem::Render to draw. Only for a player who turned them on; turned off,
+    // what was shown is taken down. Presentation only, on the frame: nothing here is read by a tick.
+    if (Accessibility::Of(registry).captions) {
+        std::vector<CaptionVoice> heard;
+        for (AudioEngine::PlayingVoice& voice : audio.PlayingVoices()) heard.push_back(CaptionVoice{voice.voice, std::move(voice.path), voice.position});
+        const CaptionTracks* tracks = registry.ctx().find<CaptionTracks>();
+        registry.ctx().insert_or_assign(ShownCaptions{tracks != nullptr ? Captions::Lines(*tracks, std::move(heard)) : std::vector<std::string>{}});
+    } else if (ShownCaptions* shown = registry.ctx().find<ShownCaptions>()) {
+        shown->keys.clear();
+    }
 }
 
 } // namespace Supersonic

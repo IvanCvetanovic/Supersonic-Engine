@@ -6021,6 +6021,72 @@ A skinned character whose joints are moved by bodies (`core/RagdollSystem.hpp`, 
 
 Not built: blending from an animation into a ragdoll or back, self-collision that knows which limbs touch at rest, per-limb ignore, a limit cone that is not circular, motors (a ragdoll that tries to stand), and a script ABI call.
 
+### 8y. Touch gestures and on-screen controls (HU14)
+
+A game on a phone needs swipes and pinches, and a stick and buttons on the screen. A scene without either widget, and a game that calls none of this, is unchanged.
+
+| | |
+|---|---|
+| Gestures | `core/PointerGestures.hpp` (HS11's recogniser, extended): taps, holds, drags, two-finger drags, and swipe (`swipePixels`, `swipeSeconds`), pinch (`pinchPixels`, `scale`) and rotate (`rotateRadians`, `rotation`, clockwise positive, `DetMath::atan2`). Every new threshold is off by default |
+| Once a tick | `TickGestures` owns a recogniser whose time is ticks and whose distances are UI units (1/1080 of the recorded view's height, `TickGesturePixelsPerUnit`). `TickGesturesFromInput` reads only what a recording keeps (contacts, view, `pointerOverGame`); phases are worked out from the last tick's contacts, so a landing or lift on a frame with no tick is seen |
+| A source that is not a device | `Input::SetVirtualInput({held actions, axis values, claimed contacts}, VirtualSource)`: joins the frame's input, so bindings, latches and the recording see the same names as a keyboard. It may be called at any point of the frame and each edge reaches one tick: before or after the ticks it takes effect at once (edges are measured from what a tick has already taken), inside a tick it waits for the next one (a tick never sees its input change), on a discarded frame it delivers no edge. Two sources (a game's and the widgets') are kept apart. A claimed contact is hidden from the game and from recordings until it lifts; a claimed pointer also reads as no left button and no movement, and the HUD ignores it |
+| The widgets | `UIVirtualStickComponent` and `UITouchButtonComponent` (`core/TouchControls.hpp`): circles at an anchor inside the view less the safe area. `TouchControls::Update` runs once a frame, after the poll and before the ticks: a finger takes a widget only where it lands, keeps it until it lifts, the one drawn on top of the free ones wins, a finger on a held widget with no free one under it is claimed and does nothing (the game sees no tap through a button), and a blocking HUD element above wins over it. Release does not give the finger back. A button with `haptic` calls `Input::Vibrate`. `contact` and `value` are runtime state, not saved or hashed: they reach the simulation only as recorded names |
+| Drawn | `UISystem::Render`, in the HUD's layer and z order (after fields, under loose text) with ImGui's circles and text: no shader |
+| Player layouts | `TouchControls::CurrentLayout`/`ApplyLayout`/`LayoutToJson`/`LayoutFromJson` and `TouchControlSettings{editing}` (a widget follows its finger, inside the safe area, writing nothing). A game keeps the JSON in `PlayerSettings` |
+| Held by | `test_touch` (recogniser, ticks, record and replay, the virtual source, the widgets, drawing, layouts, inspector); `test_selection` (HS11's events unchanged). Touch hardware and haptics are not checked by any suite (the local testing queue, BK.HU14) |
+| Not built | iOS impact feedback; a display density service; a second finger on the existing `UIButton`/`UISlider`; a layout editor screen; a D-pad widget; a script ABI for gestures or widgets |
+
+### 8z. Accessibility (HU10)
+
+A player's choices so a game can be read, followed and played. Every default is what the engine did before, and a game with nothing chosen is unchanged.
+
+| | |
+|---|---|
+| Settings | `AccessibilitySettings` in the registry context (`core/Accessibility.hpp`): `textScale`, `reduceMotion`, `flashLimit`, `highContrast`, `colourVision`, `captions`, `captionSize`, `captionBacking`. Presentation only: nothing here is saved in a scene, hashed, recorded or read by a tick |
+| Text scale | `UISystem` draws every HUD text size (and `MeasureText`, and what a stack sizes itself by) times `textScale`, on top of `UIScaleSettings::userScale`. Boxes and wrap widths keep their authored size |
+| Reduce motion | `CameraPresentation` skips the rig shakes and the first-person bob, kick and field-of-view kick, and the strategy camera's shake. The state they are computed from is untouched |
+| Flash limit | `EffectsWorld` multiplies a light pulse's intensity by `flashLimit` (0 to 1) from its first frame |
+| Hold-to-toggle | `Input::SetToggleActions`: a named action becomes a switch (a press flips it). Applied before the edges are latched, so the tick, the recording and a replay see the switched levels; a recording names the switched actions (`toggle <name>` header lines, file version 3 only when there are any). Play and Stop, `DiscardPendingTickInput` and an action leaving the map reset or undo; on a discarded frame the switched action's `WasPressed`/`WasReleased` answer for the key |
+| Captions | `core/Captions.hpp`: a `CaptionTracks` table per clip path or file name (`{"Captions": {"clip.wav": [{"At": 0, "For": 2.5, "Key": "caption.hello"}]}}`), refused whole on any bad entry. `AudioSystem` writes the lines of the voices that sound into `ShownCaptions` when `captions` is on; `UISystem::Render` draws up to four bottom middle, through the string tables, also with the HUD hidden |
+| Persistence | `PlayerSettings` has the `"Accessibility"` section, per field, and `Apply` sets only what is stated; Play's Stop puts the context's settings back |
+| Colour vision | `Accessibility::ColourFilterMatrix(mode, daltonise)`, a 3x3 linear-RGB matrix (Machado 2009, severity 1; daltonised by error redistribution). Nothing draws with it: the composite filter that reads `colourVision` and `highContrast` is a later shader batch |
+| Held by | `test_accessibility`. Whether captions read well and the choices feel right is the local testing queue's, BK.HU10 |
+| Not built | The composite colour filter and contrast shader; screen readers and text-to-speech; a phone's OS text scale; an editor options panel; a script ABI block (a game's own C++ options menu uses `PlayerSettings`) |
+
+### 8aa. Data assets (HU16)
+
+A game keeps its tables of numbers (a unit's health, a weapon's damage) in files it can edit without compiling: a data asset, `<name>.dataasset`, a JSON object `{"type": "unit", "fields": {...}}`. Read-only while the game runs. Nothing in the engine reads one unless a game asks.
+
+| | |
+|---|---|
+| What a game calls | `RegisterDataType<C>(name, ComponentFields::Field(...)...)` once, before the first read (in `OnAttach`), then `DataAssetRegistry::For(registry).Get(path or AssetLink)` and `ReadData(asset, C&)`, or `asset.Get<float>("speed")`. A component names one with a field of type `AssetLink` (`core/AssetLink.hpp`: the file's GUID and path, resolved by `AssetDatabase` so that a moved file is found) |
+| The schema | `core/DataSchema.hpp`: a list of named fields, each a kind (number, boolean, text, vector, colour, stable entity id, asset link) and a default. Registered from the same `ComponentFields` list a component is described with, or built at run time (`DataTypes::Register`), which is the shape a script-defined component would need (HU1, not built) |
+| The file | `core/DataAsset.hpp`: a field that is absent takes the default; a field the type does not have, or one of the wrong type, is a warning and takes the default; a broken document, an unknown type or an unknown top-level member is an error and the file is not read |
+| Cached | `core/DataAssetRegistry.hpp`, one a world in the EnTT context. A file is parsed on its first `Get` and the same record is handed out after; a failure is cached too and said once. The record's address does not move when the file is read again, and neither does a field's `DataValue` while the type keeps its fields (after a change of shape the old pointer reads what it last had) |
+| Hot reload | The editor watches what the registry has read and reloads it in place (`AssetReload::Targets::ReloadData`); a file that no longer parses keeps the old values and says why |
+| Determinism | A recorded or replayed run freezes the registry: a change on disk is refused with a warning. The recording names each file the run read with a hash of the values (`data <16 hex> <path>`, sorted; only then is it version 3, so a run with no data asset records what it always did). A replay compares each file as it is first read and diverges in words if it differs; a listed file it cannot read fails at the end. The hash is over the values by field name (`DataContentHash`), so formatting and field order do not change it, and a number is hashed by its bits |
+| Editor | The content browser opens a `.dataasset` in a Data Asset window (`editor/DataAssetPanel.hpp` over `DataAssetDocument`): a widget a field, undo, redo, save, revert. It edits only types the running program registered |
+| Packaging | Every `*.dataasset` and its sidecar anywhere under `assets/` is packaged (section 9) |
+| Held by | `test_dataasset`; `test_componentfields` and `test_undo` for the field; `test_packaging` for the package |
+| Not built | Arrays and nested tables, references checked against a type, a "New data asset" button, the script ABI, script-defined components (HU1), a type registry the engine's own editor knows |
+
+### 8ab. Unloading unused assets and the memory figures (HU13)
+
+A game that moves through many levels can let go of what no level names any more, and read what is resident and in what memory. Nothing is unloaded unless asked. GPU and cache state only: nothing here is a component, saved, hashed or read by the simulation.
+
+| | |
+|---|---|
+| What a game calls | `ResourceControl*` in the registry context (`core/ResourceControl.hpp`; none in a headless run): `Trim(budget)` once, `SetSceneLoadBudget` at every change of the loaded world, `RequestReport`, `LastReport`, `LastTrim`. A `ResourceBudget` is two pools, `gpuBytes` (textures, meshes, HUD pictures) and `audioBytes` (whole clips), unlimited by default |
+| When it runs | The app's safe point: after `SyncResources` and pose evaluation, before the frame is recorded, so the census is of a resolved world. A changed world is `AssetRefs::SweepSignal` (load, additive load or unload, Stop, undo) |
+| The ledger | `core/ResourceLedger.hpp`: each `ResourceSource` (texture, mesh and UI image registries, the audio engine) reports its entries. The plan takes, oldest use first, only an entry that is evictable and that nothing names, and never a texture a resident mesh's surfaces hold, until its pool is within budget |
+| Who names what | `core/ResourceCensus.hpp`: every asset path `AssetRefs` finds (cues and derived paths too), the ids on renderables, levels of detail, emitters, beams and decal looks, in the loaded world, the effects world and the screen overlay. An inactive entity holds what it names |
+| Evictable | A texture or model read from a file, and a whole clip read from a file that no voice reads. Never built-ins, the cube, primitives, a game's own uploads (`UploadRGBA`, `Upload`, `AddClip`), a slot `ReplaceRGBA` or `Replace` wrote, or a HUD picture (reported only) |
+| Ids stay good | An evicted texture or mesh keeps its id (a texture its size, a mesh its bounds and material) and is read back on its next use: `Acquire`, `Prewarm`, a material set naming it, or `SyncResources` for one a renderable holds. No registry generation moves; the shadow cache also mixes the eviction count. An evicted clip keeps its length in `AudioClipInfo` and is read whole again on its next play, never streamed |
+| Memory | `VulkanDevice::MemoryHeaps()` (`vmaGetHeapBudgets`); `VK_EXT_memory_budget` is enabled where offered on a 1.1+ device and instance, and the figures say whether they are the driver's or an estimate |
+| Seen | `--report-resources` (a `[Resources]` block at each change of world, after a trim and at the end of a `--frames` run); the editor's statistics panel, RESOURCES, with "Unload unused" |
+| Held by | `test_resourceledger` (planner, census, audio, control); `test_device` (bytes freed as VMA counts them, ids and pixels back, the figures); `test_launchoptions` |
+| Not built | Environments and probes, surface shaders, font atlases, animation-library models, the prefetch cache and prefab templates are not in the ledger; no script ABI call, no pin call, no automatic trim; a reload after a trim is read on the main thread unless a prefetch had decoded it |
+
 ### 9. Game runtime and packaging
 
 #### The manifest
@@ -6123,7 +6189,8 @@ Three callers use it.
   the libraries beside it, ten trees (shaders, scenes, textures, models, materials, audio, prefabs, branding, input, fonts),
   `cache/gltf`, the UI font table and its faces, and a manifest with the folder's name as `Title` and the open scene as `StartupScene`
   (the hardcoded `MainScene` only when no scene is open). A tree that is not there is noted and skipped, and a file that will not copy
-  is a note: the same as it always was.
+  is a note: the same as it always was. Every
+  `*.dataasset` and its sidecar anywhere under `assets/` goes too (HU16, 8aa), by this and by an export.
 - **Export presets** (X5) are `export_presets.json` at the project root, read strictly (`core/ExportPreset.hpp`: an unknown or repeated
   key or a wrong type is an error naming the preset and the key, and a broken file is never written over). *File > Export...* lists
   them; `editor/ExportRunner` turns one into options and runs it **strict**. A preset chooses the output folder, another program and

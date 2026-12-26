@@ -72,6 +72,8 @@ public:
     VulkanImage& operator=(const VulkanImage&) = delete;
 
     vk::Image GetImage() const { return m_image; }
+    // The bytes VMA gave this image (HU13): the whole chain and its alignment, not the pixels asked for.
+    uint64_t GetAllocationBytes() const;
     vk::ImageView GetImageView() const { return m_imageView; }
 
     // Single-layer view, for use as a framebuffer attachment: a render pass

@@ -296,4 +296,20 @@ void UIImageStore::Destroy(uint64_t handle) {
     m_images.erase(it);
 }
 
+void UIImageStore::ReportResources(std::vector<ResourceEntry>& out) const {
+    std::unordered_map<uint64_t, const std::string*> paths;
+    for (const auto& [path, image] : m_paths) {
+        if (image.handle != 0) paths.emplace(image.handle, &path);
+    }
+    for (const auto& [handle, image] : m_images) {
+        const auto path = paths.find(handle);
+        ResourceEntry entry;
+        entry.kind = ResourceKind::UIImage;
+        entry.path = path == paths.end() ? std::string() : *path->second;
+        entry.key = entry.path.empty() ? "generated:" + std::to_string(handle) : entry.path;
+        entry.bytes = image.image ? image.image->GetAllocationBytes() : 0;
+        out.push_back(std::move(entry));
+    }
+}
+
 } // namespace Supersonic

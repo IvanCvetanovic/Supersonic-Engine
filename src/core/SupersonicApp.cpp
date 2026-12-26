@@ -7,6 +7,7 @@
 #include "core/AssetPrefetch.hpp"
 #include "core/AssetRefs.hpp"
 #include "core/AssetReload.hpp"
+#include "core/DataAssetRegistry.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/FrameTiming.hpp"
@@ -60,6 +61,7 @@
 #include "core/SimulationClock.hpp"
 #include "core/SurfaceClock.hpp"
 #include "core/TimeControl.hpp"
+#include "core/TouchControls.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/StateHash.hpp"
 #include "core/Application.hpp"
@@ -737,6 +739,11 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
             if (m_app.m_registry.ctx().find<RagdollLibrary>() == nullptr) return false;
             return RagdollLibrary::For(m_app.m_registry).ReloadIfAsked(path);
         }
+        // A data asset a game has read (HU16) is read again in place; one that no longer parses keeps what it had.
+        bool ReloadData(const std::string& path) override {
+            DataAssetRegistry* data = DataAssetRegistry::Find(m_app.m_registry);
+            return data != nullptr && data->Reload(path);
+        }
         // Prefabs are parsed once and kept, so a prefab edited on disk would
         // otherwise keep spawning the version the editor first read. Cheap
         // enough to do unconditionally: the cache is small and a path that is
@@ -796,6 +803,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     // And the size of the scene target, for a game's options screen (RenderScaleControl.hpp).
     m_registry.ctx().insert_or_assign<RenderScaleControl*>(&m_renderScaleControl);
+    // And what is resident: a game asks for a trim or a report here (ResourceControl.hpp).
+    m_registry.ctx().insert_or_assign<ResourceControl*>(&m_resourceControl);
     // And its shadows' quality (ShadowQualityControl.hpp), which lives here so that a player's choice outlasts a scene load.
     m_shadowQualityControl.Publish(m_renderer->GetShadowMapSizes());
     m_shadowQualityControl.PublishBudget(m_renderer->GetShadowCasterBudget());
@@ -1031,6 +1040,7 @@ SupersonicApp::~SupersonicApp() {
     // to, both of which go below.
     m_registry.ctx().erase<WindowControl*>();
     m_registry.ctx().erase<RenderScaleControl*>();
+    m_registry.ctx().erase<ResourceControl*>();
     m_registry.ctx().erase<ShadowQualityControl*>();
     m_registry.ctx().erase<SceneDepthControl*>();
 
@@ -1581,6 +1591,12 @@ void SupersonicApp::Run() {
                 }
                 std::cout << FormatAudioBlock(audio);
             }
+            // What is resident, only when asked (--report-resources), with what a trim let go given back to the allocator first.
+            if (m_options.reportResources) {
+                m_vulkanDevice->GetDevice().waitIdle();
+                m_vulkanDevice->FlushDeferredDestroys();
+                serviceResources(false, true);
+            }
             std::cout << std::flush;
             // One line, only when a limit timed frames: what the limiter achieved, for a script that holds it to (frames - 1) / limit.
             if (const std::string limited = m_limiter.Summary(); !limited.empty()) {
@@ -2055,6 +2071,17 @@ void SupersonicApp::Run() {
         // the same frame, and edge detection would fire more than once.
         InputPolling::Poll(*m_window);
 
+        // THE ON-SCREEN CONTROLS (HU14): this frame's fingers, against the view BuildUI of the frame before published and inside the window's safe area, write their named
+        // actions and axes before anything reads input (the ticks, the camera, the HUD). Not while editing (a scene's stick is a thing being placed, not held) or while
+        // the window does not have the focus.
+        {
+            const SafeAreaInsets safe = SafeArea::Get();
+            TouchControls::UpdateFromInput(m_registry, {safe.left, safe.top, safe.right, safe.bottom}, !m_playMode.IsEditing() && Input::WindowFocused(),
+                                           [this](const glm::vec2& point, int32_t layer, int32_t z) {
+                                               return UISystem::BlockingAbove(m_registry, ImGui::GetFont(), point, layer, z);
+                                           });
+        }
+
         // What a tick asked of the motors last frame, sent now that this frame's pads are known (S12).
         PumpRumble();
         // WHO OWNS THE POINTER, decided here and not in BuildUI (S14, UIInput.hpp): the ticks below read the ViewportInfo the frame before published, and BuildUI
@@ -2314,6 +2341,10 @@ void SupersonicApp::Run() {
             // packaged game's players do not re-import a texture while it runs, and each sidecar is one more look every interval.
             AssetRefs::WatchAll(m_registry, m_assetWatcher,
                                 AssetRefs::WatchPolicy{.bulk = m_manifest.assetWatchOverlays, .meta = !m_manifest.isGame});
+            // And every data asset the world has read (HU16), which no component names: a game asks for them by path.
+            if (const DataAssetRegistry* data = DataAssetRegistry::Find(m_registry)) {
+                for (const std::string& path : data->Paths()) m_assetWatcher.Watch(path);
+            }
 
             // And, in the editor, the file of the open scene (S31): an edit made to it in another program. Moved with the scene: the one it was
             // watching is forgotten when another is opened or the scene is saved under another name.
@@ -2350,6 +2381,10 @@ void SupersonicApp::Run() {
             // its children were is kept so the next frame can put it back (Restore, at the top of the loop). Presentation only.
             SocketSystem::Apply(m_registry, *m_animationLibrary);
         }
+
+        // A game's trim or report (HU13) and --report-resources: here, where every component has been resolved for this frame and nothing of it is recorded
+        // yet. A frame that asked for nothing compares two counters.
+        serviceResources(m_resourceSignal.Moved(m_registry), false);
 
         // Whichever camera the viewport is showing - the same choice the
         // editor makes for picking and the gizmo, so all three agree on WHICH
@@ -2501,6 +2536,19 @@ void SupersonicApp::reportPresentChange() {
     // Whether the DISPLAY paces the loop, which is all this is about: a limit's own sleep is not a display pace (it is subtracted
     // from what the controller sees, FrameLimiter::WorkSeconds).
     if (m_dynamicResolution) m_dynamicResolution->SetLoopPaced(mode == "Fifo" || mode == "FifoRelaxed");
+}
+
+void SupersonicApp::serviceResources(bool worldChanged, bool endOfRun) {
+    if (m_options.reportResources && (worldChanged || endOfRun)) m_resourceControl.RequestReport();
+    ResourceSource* const sources[] = {&m_renderer->GetTextureRegistry(), &m_renderer->GetMeshRegistry(), &m_renderer->GetUIImageStore(),
+                                       m_audioEngine.get()};
+    const uint64_t trims = m_resourceControl.Trims();
+    if (!m_resourceControl.Service(m_registry, sources, [this] { return m_vulkanDevice->MemoryHeaps(); }, worldChanged)) return;
+    // Printed at a change of the world, after a trim and at the end; a report something else asked for (the editor's panel, a game) is theirs to read.
+    const bool trimmed = m_resourceControl.Trims() != trims;
+    if (!m_options.reportResources || !(worldChanged || endOfRun || trimmed)) return;
+    const char* when = endOfRun ? "at the end of the run" : worldChanged ? "at a change of the loaded world" : "after a trim";
+    std::cout << FormatResourceReport(*m_resourceControl.LastReport(), trimmed ? m_resourceControl.LastTrim() : nullptr, when) << std::flush;
 }
 
 void SupersonicApp::writeScreenshot(const std::string& path) {

@@ -1519,6 +1519,34 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS14 with HP2 and HP3: which views a crowd's level of detail judges by | As built: every view the frame draws, the fastest interval among them; a render texture counts while something shows it, drawn that frame or not. Other way: the main camera only, cheaper, with units seen on a monitor allowed to stutter or stand. | [HS14](2026-11-27-plan/cards/HS14.md) |
 | HS12 with HS11: whether a fogged unit can be picked | As built: `SelectionPick` never picks a unit the fog hides, whatever the game's index holds. Other way: the game's `accept` filter decides, and a game that shows last-seen ghosts keeps them clickable that way. | [HS12](2026-11-27-plan/cards/HS12.md), [HS11](2026-11-27-plan/cards/HS11.md) |
 | HS12: what of a hidden unit the fog hides | As built: its meshes, its decals and its picking. Its particle emitters, beams, lights and world-space HUD are still drawn: a game hides them with `FogHides`. Other way: the engine hides them too, a larger change to four presentation systems. | [HS12](2026-11-27-plan/cards/HS12.md) |
+| HU16: is a replay with other data a failure? | As built: Yes: it diverges at the first tick after the changed file is read, and exits 1. Other way: warn and go on to the checkpoints. | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU16: what does an unknown field or a wrong-typed value do? | As built: A warning, and the field takes its default; an unknown top-level member of the file is an error. Other way: refuse the file. | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU16: arrays, nested records and row tables? | As built: None: a list is several files, or several `AssetLink` fields. Other way: add an array field kind (additive). | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU13: is anything unloaded without being asked? | As built: No: only a game's `Trim` or scene budget, or the editor's button. Other way: an automatic trim as usage nears the driver's budget. | [HU13](2026-11-27-plan/cards/HU13.md) |
+| HU13: one budget per kind of asset? | As built: Two pools, GPU (textures, meshes, HUD pictures) and audio. Other way: a budget each (additive fields). | [HU13](2026-11-27-plan/cards/HU13.md) |
+| HU13: can a game pin an asset it will need again? | As built: No call; a component that names it keeps it. Other way: a pin by path. | [HU13](2026-11-27-plan/cards/HU13.md) |
+| HU13: are HUD pictures unloaded? | As built: No, reported only: a HUD holds their handles. Other way: unload the unreferenced ones named by path. | [HU13](2026-11-27-plan/cards/HU13.md) |
+| HU13: is `VK_EXT_memory_budget` on for every run? | As built: Yes, where offered; it changes no picture. Other way: only when asked, which device creation would have to know early. | [HU13](2026-11-27-plan/cards/HU13.md) |
+| HU13: should a reload after a trim be read in a job? | As built: On the main thread at first use, unless `Prepare` decoded it ahead. Other way: route restores through the prefetch jobs. | [HU13](2026-11-27-plan/cards/HU13.md) |
+| HU16: where are data types declared? | As built: In code (`RegisterDataType`), with no schema files; an editor edits only the types its own process registered. Other way: schema files the editor reads. | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU16: is data part of the state hash? | As built: No: it is read-only and the recording names each file it read with a content hash. Other way: fold it into the state hash, which moves hashes of games that use data. | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU16: which data assets does a package hold? | As built: Every `.dataasset` under `assets/`, whatever trees the preset lists, unless an exclude matches. Other way: only the listed trees. | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU16: does HU1 use the same schema mechanism? | As built: Yes: `DataSchema` holds no C++ type, so a script can build one. Other way: HU1 gets its own. | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU16: what are data files called and where do they live? | As built: `.dataasset`, with `assets/data/` as the convention and not required. Other way: another extension, or a fixed folder. | [HU16](2026-11-27-plan/cards/HU16.md) |
+| HU14: what unit are gesture distances in? | As built: UI units of the recorded view's height (1/1080), not physical density. Other way: a density per platform, recorded. | [HU14](2026-11-27-plan/cards/HU14.md) |
+| HU14: do the widgets run on the frame or the tick? | As built: The frame, like HUD clicks, reaching a tick as recorded names. Other way: a tick-scoped system with the layout and safe area recorded. | [HU14](2026-11-27-plan/cards/HU14.md) |
+| HU14: does the game see a finger a widget has taken? | As built: No, neither it nor a recording. Other way: show it with an "owned" flag the recording keeps. | [HU14](2026-11-27-plan/cards/HU14.md) |
+| HU14: can a finger slide onto a button? | As built: No: a widget takes a finger only where it lands. Other way: sliding on presses it. | [HU14](2026-11-27-plan/cards/HU14.md) |
+| HU14: is the stick fixed or floating? | As built: Fixed at its anchor. Other way: it appears where the thumb lands (an additive field). | [HU14](2026-11-27-plan/cards/HU14.md) |
+| HU14: does the engine run the gesture recogniser and offer it to scripts? | As built: No: a layer owns a `TickGestures`; no script ABI block. Other way: an engine-run recogniser and an ABI block. | [HU14](2026-11-27-plan/cards/HU14.md) |
+| HU14: what is a widget in a saved player layout? | As built: Its kind and name, then its order among equal names; anchor, offset and radius are kept, and a dragged widget keeps its anchor. Other way: re-anchor to the nearest corner, or a stored id. | [HU14](2026-11-27-plan/cards/HU14.md) |
+| HU10: does text scale move boxes too? | As built: No, text only (boxes are `uiScale`). Other way: scale both. | [HU10](2026-11-27-plan/cards/HU10.md) |
+| HU10: does reduce motion also dim flashes? | As built: No, `flashLimit` is its own setting. Other way: one switch that does both. | [HU10](2026-11-27-plan/cards/HU10.md) |
+| HU10: does reduce motion drop the field-of-view kick a game uses as a zoom? | As built: Yes. Other way: keep the kick, or a setting per part. | [HU10](2026-11-27-plan/cards/HU10.md) |
+| HU10: does a switched action survive a level load or a lost focus? | As built: Yes. Other way: reset on either. | [HU10](2026-11-27-plan/cards/HU10.md) |
+| HU10: which sounds are captioned? | As built: Every playing voice whose clip has a track, however far or quiet, also with the HUD hidden. Other way: a volume or distance cut, a caption layer tied to the HUD. | [HU10](2026-11-27-plan/cards/HU10.md) |
+| HU10: store `highContrast` and `colourVision` before the filter exists? | As built: Yes, so a game's menu and settings files are ready. Other way: add them with the shader. | [HU10](2026-11-27-plan/cards/HU10.md) |
+| HU10: is a store or publisher requirement forcing this (the row's open question)? | None known: the basic set is built with every default as before. | [HU10](2026-11-27-plan/cards/HU10.md) |
 
 ## 6. What the cloud already ran
 
@@ -4215,3 +4243,54 @@ Card: [HP8.md](2026-11-27-plan/cards/HP8.md). No scene ragdolls a character by i
 | [ ] | one laptop | person | BK.HP8.02: a humanoid glTF with a skeleton and a `Simulated` animator: Add Component > Ragdoll, and in a layer's `OnFixedUpdate` call `RagdollSystem::Activate` with an impulse on a key press | It falls like a body: no joint pulls apart to the eye, no limb stays through the floor, it settles within a few seconds and stays still, and after it freezes the pose holds. Known: a hard push can leave one limb a few centimetres inside the floor, where the soft swing-limit spring holds it against the contact (in a sweep of 72 pushes of the test figure, 9 left a limb more than 2 cm in, about 8 cm at most; none with the swing limit off). Note how often and how deep a real figure does it |
 | [ ] | one laptop | person | BK.HP8.03: the same character: "Write Generated Definition", change a swing limit and a mass in the file, ragdoll again | The file is beside the model and the change shows without restarting |
 | [ ] | one laptop | person | BK.HP8.04: ten ragdolls within a few seconds (past the cap of 96 bodies), then twenty; watch the frame and physics times | The oldest freeze as new ones spawn; record the physics ms per frame at six live ragdolls |
+
+#### HU16, data assets (branch `cloud/bk-universal`)
+
+Card: [HU16.md](2026-11-27-plan/cards/HU16.md). The engine's own editor registers no data type, so the eyes rows need a game, or a host, whose editor build registers one.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HU16.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_dataasset`, `test_componentfields`, `test_undo`, `test_packaging`, `test_assetwatcher` | No warning; 0 failures; `test_dataasset` 260 checks. A content hash or a path that differs on Windows is a finding to report |
+| [ ] | a laptop, then the other | agent | BK.HU16.02: when a game (or a host) reads a data asset in a tick: record 600 ticks on one machine with `--record` and replay them on the other | Every tick reproduced, the `data` line's hash the same on both; a changed value on one side diverges and names the file |
+| [ ] | one laptop | person | BK.HU16.03: in such an editor: double click a `.dataasset` in the content browser, drag a number, type a text, undo, redo, save; edit the file outside the editor once with no unsaved edits and once with some | A drag is one undo step; the save is the file; the outside edit is taken when the window is clean and kept off with a notice when it is not; the running game sees the new values |
+| [ ] | one laptop | person | BK.HU16.04: drag a `.dataasset` from the content browser onto an `AssetLink` field in the Inspector, save the scene, move the file, open the scene again | The field shows the file and finds it after the move |
+
+#### HU13, resource lifetime (branch `cloud/bk-universal`)
+
+Card: [HU13.md](2026-11-27-plan/cards/HU13.md). Neither game asks for a trim yet, so the eyes rows use the editor's button and the report flag.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HU13.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_resourceledger`, `test_launchoptions`, and with a GPU `test_device` | No warning; 0 failures; `test_resourceledger` 161 checks, `test_device` at least its floor of 367 |
+| [ ] | both | agent | BK.HU13.02: with the validation layers on, run `SupersonicEngine --hidden --frames 300 --fixed-step --scene assets/scenes/MainScene.scene --report-resources` and `ctest -L device` | No validation message; the `[Resources]` blocks show the same counts on both; each heap line says "(the driver's figures)" or "(estimated)". Record the device-local budget of each (integrated shares system memory, discrete does not) |
+| [ ] | both | person | BK.HU13.03: in the editor with `MainScene`, open RESOURCES in the statistics panel, delete the textured entities (and the audio source), press "Unload unused", then undo the deletions | After the deletions the unused counts rise; at the press the resident counts fall, and the heap figure after a few frames; the undone entities look and sound as they did; no validation message |
+| [ ] | a laptop, then a phone when a game opts in | person | BK.HU13.04: a game (or a host) sets `SetSceneLoadBudget` and goes through several levels and back | No missing picture, mesh or sound on return; record the longest frame at a level change (a reload after a trim is read on the main thread) |
+
+#### HU14, touch gestures and on-screen controls (branch `cloud/bk-universal`)
+
+Card: [HU14.md](2026-11-27-plan/cards/HU14.md). No game uses the widgets yet: the eyes rows need a scene (or a host) with a stick and a button, made in the editor with "Create Touch Stick" and "Create Touch Button".
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HU14.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_touch`, `test_selection`, `test_checkpoint`, `test_assetwatcher`, `test_uiinput` | No warning; 0 failures; `test_touch` 323 checks. A different count or a gesture off by a rounding step is a finding to report |
+| [ ] | one laptop | person | BK.HU14.02: in the editor, Play a scene with a stick and a button bound to what moves and jumps; drive both with the mouse; click a HUD button placed over the touch button | The stick moves the game and its knob follows the mouse, the button acts while held; the HUD button above wins; no click reaches the game as `Fire` while a widget is held |
+| [ ] | a phone (Android) | person | BK.HU14.03: a packaged game with both widgets: thumb on the stick, other thumb on the button, slide off each, lift in either order; a third finger on the world | Both work at once, sliding off keeps holding until the finger lifts, the world finger is the only contact the game sees; no stuck axis or action after any order of lifts |
+| [ ] | a phone (Android) | person | BK.HU14.04: the same on a phone with a notch or rounded corners, in both landscape rotations | The widgets sit inside the safe area and are fully visible and reachable; the HUD labels are as before (the HUD itself is not moved by this item) |
+| [ ] | a phone (Android) | person | BK.HU14.05: a button with `haptic` 0.03 | One short buzz on each press, none on a held or released finger |
+| [ ] | a phone (Android) | person | BK.HU14.06: a game (or host) with `TickGestures`: swipe in four directions, pinch, rotate, double tap, long hold; record it (`--record`) and replay on the PC | The named gesture each time, none twice; the replay reproduces every tick and the same gestures |
+| [ ] | a phone (Android) | person | BK.HU14.07: a game (or host) with the layout edit mode: move both widgets, save the layout in the settings, restart | They stay where they were put, inside the safe area; while editing, nothing moves in the game |
+| [ ] | an iPhone | person | BK.HU14.08: BK.HU14.03 and BK.HU14.04 on iOS | As Android; no haptics (not built) |
+
+#### HU10, accessibility basics (branch `cloud/bk-universal`)
+
+Card: [HU10.md](2026-11-27-plan/cards/HU10.md). No game and no editor panel sets these yet: the eyes rows need a game, or a host, that sets `AccessibilitySettings` (or applies a `PlayerSettings` with an `"Accessibility"` section) and, for captions, emplaces a `CaptionTracks`.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HU10.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_accessibility`, `test_input`, `test_inputmap`, `test_replay`, `test_savegame`, `test_uiinput` | No warning; 0 failures; `test_accessibility` 340 checks. A matrix or a settings text that differs on MSVC is a finding to report |
+| [ ] | one laptop | person | BK.HU10.02: a HUD with labels, a button, a toggle, a text field and a stack, at `textScale` 1, 1.5 and 2, at 1280x720 and 1920x1080 | Text grows, boxes keep their size, wrapped lines stay readable; say which layouts overflow their boxes |
+| [ ] | one laptop | person | BK.HU10.03: captions on for a scene with two voices and a looping one; `captionSize` 28 and 48, `captionBacking` 0.6 and 0 | Each line comes with its sound and goes when it should, is readable over a bright scene, sits above the HUD's bottom row or not (say which), and keeps showing with the HUD hidden |
+| [ ] | a phone (Android), then an iPhone | person | BK.HU10.04: the same captions on a notched phone in both landscape rotations | The lines are inside the safe area, readable at arm's length |
+| [ ] | one laptop | person | BK.HU10.05: an action named in `holdToToggle` on a keyboard key and on a pad button: press, let go, press; open a pause menu, press there, close it; record with `--record` and replay on the other laptop | One press switches it on, the next off; nothing pressed in the pause menu counts; the replay reproduces every tick |
+| [ ] | one laptop | person | BK.HU10.06: camera shake, first-person bob and field-of-view kick, then `reduceMotion` | No shake, bob or kick on the screen; aim, hits and the pointer's clicks are where they look |
+| [ ] | one laptop | person | BK.HU10.07: a muzzle flash effect at `flashLimit` 1, 0.25 and 0 | Dimmer, then none; the fade as before |

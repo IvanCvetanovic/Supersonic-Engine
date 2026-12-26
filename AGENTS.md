@@ -139,7 +139,7 @@ The probe's suite runs with `ctest --no-tests=error`, so a suite that was no lon
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-144 suites. Rather than repeat the list here - the copy that used to
+148 suites. Rather than repeat the list here - the copy that used to
 live in this file had fallen thirteen entries behind - see the table in
 [README.md](README.md#testing), or read it from the build, which is where CI
 gets it:
@@ -559,6 +559,16 @@ joined and ordered, and Japanese wraps with kinsoku, whatever the direction (`AR
 
 `--audio-stats` (S34) is refused beside `--headless`, which has no audio. With `--no-audio` the block says `backend headless`, so it is a
 check of the plumbing and not of a device; `tools/verify-no-audio.sh` holds that. Without the flag nothing new is printed.
+
+```bash
+# What is resident: [Resources] blocks at each change of the loaded world, after each trim, and at the end of a --frames run.
+./build/Debug/SupersonicEngine.exe --hidden --frames 300 --fixed-step --scene assets/scenes/MainScene.scene --report-resources
+```
+
+`--report-resources` (HU13) prints the textures, meshes, HUD pictures and whole clips resident (with what nothing loaded names), the two
+budget pools, and each memory heap's figures (the driver's where `VK_EXT_memory_budget` is offered, an estimate where not). Refused beside
+`--headless`. Unloading is never automatic: a game asks through `ResourceControl*` (`core/ResourceControl.hpp`) or a person presses
+"Unload unused" in the editor's statistics panel. Without the flag nothing new is printed.
 
 ```bash
 # The UI's named font faces (S13): a table of faces, each a list of font files, merged so a later file fills in what an earlier one lacks.

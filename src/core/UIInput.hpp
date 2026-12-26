@@ -97,6 +97,11 @@ void DiscardPendingClicks(entt::registry& registry);
 // A click travels as a plain uint64_t KEY for the reason key codes are plain ints
 // in that file: the value passes through, and no header describing it has to.
 //
+// Is the HUD element that takes a tap at this point both one the game must not see (`blocksGame`) and drawn above (layer, z)? What decides between a widget of the
+// on-screen controls (core/TouchControls.hpp) and the HUD over it: the pointer-ownership pass's own topmost rule. The layout is the stacks' (empty: none).
+bool BlockingElementAbove(const entt::registry& registry, const UIRect& gameRect, float scale, const UICanvas::StackedLayout& stacked, const glm::vec2& point,
+                          int32_t layer, int32_t z);
+
 // A BUTTON'S KEY is its stable id (core/EntityIds.hpp) when it has one, and otherwise
 // kIndexKeyFlag plus its EnTT index. The id is what makes a recording survive the
 // process it was made in: an index is a slot, slots are reused, and a process that had

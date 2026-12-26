@@ -1,7 +1,7 @@
 #pragma once
 
 // PLAYER SETTINGS (S20): the options a player chose, kept in one file that a game reads at startup and writes when the player
-// changes them - the window, the picture, the sound, the controls.
+// changes them - the window, the picture, the sound, the controls, and (HU10) what makes a game readable and playable.
 //
 //     PlayerSettings settings;                                   // what the game defaults to: fill what it wants set
 //     settings.volumes["Music"] = 0.7f;
@@ -17,7 +17,8 @@
 //
 // NOTHING HERE IS SIMULATION STATE. Nothing reaches StateHash, a snapshot, a recording or a replay, and the engine never calls
 // it: a game opts in from a layer or `main`, never from a tick step (ARCHITECTURE.md 8f). Apply touches the window, the
-// swapchain choice, the UI scale, the audio gains and the live bindings. A recording stores RESOLVED input values by name and
+// swapchain choice, the UI scale, the audio gains, the live bindings, the AccessibilitySettings and which actions are
+// switches (Input::SetToggleActions: a recording holds the switched levels and names the actions). A recording stores RESOLVED input values by name and
 // audio is outside the hash, so a replay reproduces under any controls and any volumes, and under any window (the view of each
 // tick is recorded). A replay therefore reproduces under any settings file FOR A GAME WHOSE TICKS DO NOT READ ONE, and three
 // things let a tick read one: a game's own layer reading a setting into the simulation (a difficulty: put it in the game's own
@@ -40,13 +41,17 @@
 //       "Audio": { "Volumes": { "Master": 0.8, "Music": 0.5 } },
 //       "Language": "sr",
 //       "Controls": { ...the player's difference from the authored map, as controls.inputmap writes it... },
+//       "Accessibility": { "TextScale": 1.25, "ReduceMotion": true, "FlashLimit": 0.5, "HighContrast": false,
+//                          "ColourVision": "deuteranopia", "Captions": true, "CaptionSize": 32, "CaptionBacking": 0.8,
+//                          "HoldToToggle": ["Aim", "Sprint"] },
 //       "MyGame": { ...a game's own key, any JSON... }
 //     }
 //
 // Each key is written only when it is stated. UNKNOWN KEYS ARE KEPT and written back: at the top level as `extras` (a game's own
-// keys), inside Video and Audio and RenderScale as a private copy, so a newer build's field survives an older build's save.
+// keys), inside Video, Audio, RenderScale and Accessibility as a private copy, so a newer build's field survives an older build's save.
 // `Version` is 1; a larger one reads what it knows, warns, and is written back as it was.
 
+#include "core/Accessibility.hpp"
 #include "core/InputMap.hpp"
 #include "core/Json.hpp"
 #include "core/PresentChoice.hpp"
@@ -118,6 +123,7 @@ struct PlayerSettings {
     static constexpr std::size_t kMaxNameBytes = 64;                // a volume group's name, and a game's extra key
     static constexpr std::size_t kMaxLanguageBytes = 32;
     static constexpr std::size_t kMaxKeptKeys = 1024;               // a game's own top-level keys, and the unknown keys of each section: more are left out, and said
+    static constexpr std::size_t kMaxToggles = 64;                  // actions that are switches (Accessibility.HoldToToggle)
 
     struct Size {
         std::uint32_t width{0};
@@ -147,9 +153,20 @@ struct PlayerSettings {
     // ---- The player's controls: the DIFFERENCE from the authored map, in controls.inputmap's format (ExportPlayerControls). ----
     std::optional<InputMap> controls;
 
+    // ---- Accessibility (HU10, core/Accessibility.hpp): each optional, as Video's; the ranges are AccessibilitySettings'. ----
+    std::optional<float> textScale;                  // 0.5 to 3
+    std::optional<bool> reduceMotion;
+    std::optional<float> flashLimit;                 // 0 to 1
+    std::optional<bool> highContrast;
+    std::optional<ColourVision> colourVision;
+    std::optional<bool> captions;
+    std::optional<float> captionSize;                // 12 to 96
+    std::optional<float> captionBacking;             // 0 to 1
+    std::optional<std::vector<std::string>> holdToToggle;   // the actions that are switches (Input::SetToggleActions); empty is "none"
+
     // ---- A game's own keys, in file order, any JSON. ----
     // A name must be 1 to kMaxNameBytes printable bytes, ASCII or UTF-8, and not one of the engine's (Version, Video, Audio,
-    // Language, Controls). False, with `why`, and nothing stored otherwise, and the same when there are kMaxKeptKeys already and
+    // Language, Controls, Accessibility). False, with `why`, and nothing stored otherwise, and the same when there are kMaxKeptKeys already and
     // the name is not one of them. A name already there is replaced in place.
     bool SetExtra(const std::string& name, Json::Value value, std::string* why = nullptr);
     const Json::Value* Extra(const std::string& name) const;
@@ -198,7 +215,8 @@ struct PlayerSettings {
         AudioVoiceControl* audio{nullptr};
         ShadowQualityControl* shadowQuality{nullptr};
         Localisation* localisation{nullptr};   // HU4: nullptr (a game with no string tables) says nothing about the language
-        bool applyControls{true};
+        bool applyControls{true};   // the controls and the hold-to-toggle actions
+        AccessibilitySettings* accessibility{nullptr};   // HU10
         float volumeRampSeconds{0.1f};   // AudioVoiceControl::SetGroupGain's ramp; before the first frame it applies at once
     };
 
@@ -208,7 +226,7 @@ struct PlayerSettings {
     // window changes at the top of the next frame.
     ApplyReport Apply(const Targets& targets) const;
     // The same through the registry's context: WindowControl*, RenderScaleControl* and AudioEngine*, and the UIScaleSettings
-    // value (made when absent, and only when a UI scale is stated).
+    // and AccessibilitySettings values (each made when absent, and only when something of it is stated).
     ApplyReport Apply(entt::registry& registry) const;
 
     // What exists BEFORE a window does: width and height (windowed), fullscreen, present and frame limit; fitWindowToMonitor
@@ -226,6 +244,7 @@ private:
     std::vector<std::pair<std::string, Json::Value>> m_keptVideo;
     std::vector<std::pair<std::string, Json::Value>> m_keptRenderScale;
     std::vector<std::pair<std::string, Json::Value>> m_keptAudio;
+    std::vector<std::pair<std::string, Json::Value>> m_keptAccessibility;
 };
 
 } // namespace Supersonic

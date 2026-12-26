@@ -19,6 +19,7 @@
 #include "editor/EmitterInspector.hpp"
 #include "editor/ContentBrowserPanel.hpp"
 #include "editor/AiDebugPanel.hpp"
+#include "editor/DataAssetPanel.hpp"
 #include "editor/InputMapPanel.hpp"
 #include "editor/ExportDialog.hpp"
 #include "editor/CameraListPanel.hpp"
@@ -179,10 +180,19 @@ public:
     // false, and says why in the status line, for a file that does not read. The watcher is the app's: an edit made to the open
     // file in another program reaches the panel through NotifyAssetChanged.
     bool OpenInputMap(const std::string& path);
-    void SetAssetWatcher(AssetWatcher* watcher) { m_inputMapPanel.SetAssetWatcher(watcher); }
-    void NotifyAssetChanged(const std::string& path) { m_inputMapPanel.OnFileChanged(path); }
+    void SetAssetWatcher(AssetWatcher* watcher) {
+        m_inputMapPanel.SetAssetWatcher(watcher);
+        m_dataAssetPanel.SetAssetWatcher(watcher);
+    }
+    void NotifyAssetChanged(const std::string& path) {
+        m_inputMapPanel.OnFileChanged(path);
+        m_dataAssetPanel.OnFileChanged(path);
+    }
     InputMapPanel& GetInputMapPanel() { return m_inputMapPanel; }
     AiDebugPanel& GetAiDebugPanel() { return m_aiDebugPanel; }
+    // The Data Asset panel (HU16): opens a .dataasset file for editing, from the content browser's double click. Returns false, and says why
+    // in the status line, for a file that does not read.
+    bool OpenDataAsset(const std::string& path);
 
     // S15: what the Texture Import panel does with a texture it has just rewritten the settings of: the app's asset-reload function.
     void SetAssetReloadHook(TextureImportPanel::ReloadHook hook) { m_textureImportPanel.SetReloadHook(std::move(hook)); }
@@ -273,6 +283,7 @@ private:
     const AnimationLibrary* m_animationLibrary{nullptr};   // the rigs, for a preview on a socket (HK2)
     ContentBrowserPanel m_contentBrowserPanel;
     InputMapPanel m_inputMapPanel;
+    DataAssetPanel m_dataAssetPanel;
     TextureImportPanel m_textureImportPanel;
     AiDebugPanel m_aiDebugPanel;
     CameraListPanel m_cameraListPanel;   // HP2
@@ -349,6 +360,9 @@ private:
     AudioDiagnostics m_audioShown;
     double m_audioDue{0.0};
     void drawSoundSection();
+    // HU13: what is resident and in what memory, and the button that lets go of what nothing names. Asked for twice a second, only while the section is open.
+    double m_resourceDue{0.0};
+    void drawResourceSection(entt::registry& registry);
 
     // Rolling frame-time history for the statistics graph. A single number
     // jitters too much to read; the shape of the last two seconds does not.

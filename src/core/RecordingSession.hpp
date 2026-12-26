@@ -177,6 +177,11 @@ private:
     void writeStateDump(const entt::registry& registry, uint64_t tick, const std::string& headline);
 
     // The first `load` line of the file being replayed that no applied load has matched yet (S19).
+    // How many of the registry's used data assets (core/DataAssetRegistry.hpp) a replay has compared with the file's.
+    size_t m_nextDataUse{0};
+    // Holds the data assets the run has read since the last call to the file's, and `final`: a listed one it asked for and could not read.
+    void checkDataAssets(const entt::registry& registry, uint64_t tick, bool final);
+
     size_t m_nextSceneLoad{0};
 
     // Keeps the FIRST divergence, as the checkpoint compare does, with its reason in words.

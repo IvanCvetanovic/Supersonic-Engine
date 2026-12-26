@@ -9,12 +9,15 @@
 
 #include "TestHarness.hpp"
 
+#include "core/AssetDatabase.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/ComponentFields.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/SceneSerializer.hpp"
 
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <string>
 #include <vector>
@@ -31,6 +34,12 @@ struct Boss {
     glm::vec2 patrol{1.0f, 2.0f};
     glm::vec3 lair{0.0f, 1.0f, 0.0f};
     glm::vec4 tint{1.0f, 1.0f, 1.0f, 1.0f};
+};
+
+// A component that points at a project file, by the file's identity.
+struct Badge {
+    AssetLink icon;
+    int rank{1};
 };
 
 // A component that points at another entity, by its stable id.
@@ -70,6 +79,8 @@ struct Recorder final : FieldVisitor {
     void Vec3(const char* n, glm::vec3&) override { seen.push_back(std::string(n) + ":Vec3"); }
     void Vec4(const char* n, glm::vec4&) override { seen.push_back(std::string(n) + ":Vec4"); }
     void Entity(const char* n, EntityRef& v) override { seen.push_back(std::string(n) + ":Entity"); if (editEntity) v.id += 100; }
+    void Asset(const char* n, AssetLink& v) override { seen.push_back(std::string(n) + ":Asset"); if (editAsset) v.path += "!"; }
+    bool editAsset{false};
     bool editEntity{false};
     bool editBool{false};
     bool editInt{false};
@@ -427,6 +438,64 @@ static void testAnEntityRefFieldRoundTripsAndTheVisitorSeesIt() {
     unregister();
 }
 
+static void testAnAssetLinkFieldIsSavedByIdentityAndOfferedToTheInspector() {
+    ComponentFields::Clear();
+    ComponentCodec::ClearRegisteredComponents();
+    CHECK(RegisterDescribedComponent<Badge>("Badge", ComponentFields::Field("icon", &Badge::icon), ComponentFields::Field("rank", &Badge::rank)));
+
+    // A folder of real files with identities, so that a moved one can be found again.
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "supersonic_componentfields_test";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    std::filesystem::create_directories(root / "assets", ec);
+    const std::string picture = (root / "assets" / "badge.png").generic_string();
+    std::ofstream(picture, std::ios::binary) << "not really a picture";
+    AssetDatabase::Instance().Import((root / "assets").generic_string());
+    const std::string guid = AssetDatabase::Instance().GuidForPath(picture);
+    CHECK(!guid.empty());
+
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<Badge>(entity, Badge{AssetLink{"", picture}, 3});
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find(guid) != std::string::npos, "a reference written from a path alone is saved with its file's identity");
+
+    auto loadBadge = [](const std::string& scene) {
+        entt::registry loaded;
+        CHECK(SceneSerializer::DeserializeFromString(loaded, scene).ok);
+        Badge out;
+        bool found = false;
+        for (auto e : loaded.view<Badge>()) {
+            out = loaded.get<Badge>(e);
+            found = true;
+        }
+        CHECK_MSG(found, "the component loads");
+        return out;
+    };
+    const Badge back = loadBadge(text);
+    CHECK(back.icon == (AssetLink{guid, picture}) && back.rank == 3);
+
+    auto sceneWith = [](const std::string& icon) {
+        return "{\"Version\": 2, \"Entities\": [ { \"Tag\": \"B\", \"Game\": { \"Badge\": { \"icon\": " + icon + " } } } ] }";
+    };
+    const std::string moved = (root / "assets" / "old_name.png").generic_string();
+    CHECK_MSG(loadBadge(sceneWith("{\"guid\": \"" + guid + "\", \"path\": \"" + moved + "\"}")).icon.path == picture,
+              "the identity wins over the path the file says");
+    CHECK(loadBadge(sceneWith("\"assets/written/by/hand.png\"")).icon == (AssetLink{"", "assets/written/by/hand.png"}));
+    CHECK_MSG(loadBadge(sceneWith("7")).icon.IsEmpty(), "a value that is not a reference leaves the default");
+
+    const auto& described = ComponentFields::All().front();
+    Recorder recorder;
+    recorder.editAsset = true;
+    registry.emplace_or_replace<Badge>(entity, Badge{AssetLink{"", "a"}, 0});
+    described.visit(registry, entity, recorder);
+    CHECK(recorder.seen == std::vector<std::string>({"icon:Asset", "rank:Int"}));
+    CHECK_MSG(registry.get<Badge>(entity).icon.path == "a!", "and the visitor edits the live component");
+    AssetDatabase::Instance().Clear();
+    unregister();
+}
+
 static void runTests() {
     testASnapshotKeepsEveryBitOfADescribedFloat();
     testRegisteringAgainAfterTheCodecWasClearedWorks();
@@ -439,6 +508,7 @@ static void runTests() {
     testAddAndRemoveWorkThroughTheEntries();
     testAKeyTakenIsRefusedAndNothingIsHalfRegistered();
     testAnEntityRefFieldRoundTripsAndTheVisitorSeesIt();
+    testAnAssetLinkFieldIsSavedByIdentityAndOfferedToTheInspector();
 }
 
 TEST_MAIN("test_componentfields", 40)

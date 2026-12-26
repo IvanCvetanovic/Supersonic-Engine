@@ -7,6 +7,7 @@
 #include <cstdio>
 #include "editor/EditorIcons.hpp"
 #include "core/Components.hpp"
+#include "core/TouchControls.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <cstdio>
@@ -511,6 +512,20 @@ void SceneHierarchyPanel::drawCreateMenu() {
         EntityIds::AssignIfInUse(*m_registry, entity);
         m_registry->emplace<TagComponent>(entity, "HUD Slider");
         m_registry->emplace<UISliderComponent>(entity);
+        m_selectedEntity = entity;
+    }
+    if (ImGui::MenuItem("Create Touch Stick")) {
+        const auto entity = m_registry->create();
+        EntityIds::AssignIfInUse(*m_registry, entity);
+        m_registry->emplace<TagComponent>(entity, "Touch Stick");
+        m_registry->emplace<UIVirtualStickComponent>(entity);
+        m_selectedEntity = entity;
+    }
+    if (ImGui::MenuItem("Create Touch Button")) {
+        const auto entity = m_registry->create();
+        EntityIds::AssignIfInUse(*m_registry, entity);
+        m_registry->emplace<TagComponent>(entity, "Touch Button");
+        m_registry->emplace<UITouchButtonComponent>(entity);
         m_selectedEntity = entity;
     }
     if (ImGui::MenuItem("Create HUD Image")) {

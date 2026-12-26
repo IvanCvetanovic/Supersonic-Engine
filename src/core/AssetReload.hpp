@@ -49,6 +49,8 @@ public:
     virtual bool ReloadAnimationGraph(const std::string& path) { (void)path; return false; }
     // The ragdoll library (HP8): a definition is read again, and one that no longer loads keeps what it had.
     virtual bool ReloadRagdoll(const std::string& path) { (void)path; return false; }
+    // A data asset a game has read (HU16, core/DataAssetRegistry.hpp) is read again in place.
+    virtual bool ReloadData(const std::string& path) { (void)path; return false; }
     // The prefab serializer's parse cache, whole.
     virtual void ClearPrefabCache() {}
 };

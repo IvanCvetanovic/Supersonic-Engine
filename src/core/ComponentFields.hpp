@@ -33,7 +33,8 @@
 // is still open to it.
 //
 // Supported field types: bool, int, float, std::string, glm::vec2, glm::vec3,
-// glm::vec4, and EntityRef, a reference to another entity by its stable id (below).
+// glm::vec4, EntityRef, a reference to another entity by its stable id (below), and
+// AssetLink (core/AssetLink.hpp), a reference to a project file by its identity.
 // Anything else is a compile error that names the type - a component with a field this
 // cannot describe should be written by hand, not half-saved. So is a component with no
 // data at all (a tag): there is nothing to describe, and the registry returns nothing
@@ -49,6 +50,7 @@
 // from a file leaves the field at the value a default-constructed component gives
 // it, which is what makes adding a field later safe for scenes already saved.
 
+#include "core/AssetLink.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Json.hpp"
@@ -108,6 +110,8 @@ public:
     // Not pure, so a visitor written before EntityRef existed still compiles; it shows
     // nothing for such a field, which is what it would have done for a type it did not know.
     virtual void Entity(const char* name, EntityRef& value) { (void)name; (void)value; }
+    // A reference to a project file (HU16). Not pure for the same reason.
+    virtual void Asset(const char* name, AssetLink& value) { (void)name; (void)value; }
 };
 
 namespace ComponentFields {
@@ -182,10 +186,15 @@ void WriteValue(std::ostream& out, const T& value) {
     } else if constexpr (std::is_same_v<T, EntityRef>) {
         // An integer, never through the float path: the largest id is exact only as one.
         out << value.id;
+    } else if constexpr (std::is_same_v<T, AssetLink>) {
+        // With the identity of the file it names, as the engine's own references are saved, so that a file moved
+        // afterwards is still found.
+        const std::string guid = value.guid.empty() && !value.path.empty() ? AssetDatabase::Instance().GuidForPath(value.path) : value.guid;
+        out << "{ \"guid\": \"" << Json::Escape(guid) << "\", \"path\": \"" << Json::Escape(value.path) << "\" }";
     } else {
         static_assert(kAlwaysFalse<T>,
                       "ComponentFields: this field type cannot be described. Supported: bool, int, "
-                      "float, std::string, glm::vec2, glm::vec3, glm::vec4, EntityRef. Write a codec "
+                      "float, std::string, glm::vec2, glm::vec3, glm::vec4, EntityRef, AssetLink. Write a codec "
                       "and an inspector section by hand for a component that needs more.");
     }
 }
@@ -222,6 +231,8 @@ void ReadValue(const Json::Value& node, T& value) {
         // A number that is not an id (zero, negative, fractional, past 2^53 - 1) is no
         // reference; a value that is not a number leaves the field as it was.
         if (node.IsNumber()) value.id = asId(node.AsNumber(0.0));
+    } else if constexpr (std::is_same_v<T, AssetLink>) {
+        if (ReadAssetLink(node, value)) ResolveAssetLink(value);
     } else {
         static_assert(kAlwaysFalse<T>, "ComponentFields: unsupported field type");
     }
@@ -245,6 +256,8 @@ void VisitValue(FieldVisitor& visitor, const char* name, T& value) {
         visitor.Vec4(name, value);
     } else if constexpr (std::is_same_v<T, EntityRef>) {
         visitor.Entity(name, value);
+    } else if constexpr (std::is_same_v<T, AssetLink>) {
+        visitor.Asset(name, value);
     } else {
         static_assert(kAlwaysFalse<T>, "ComponentFields: unsupported field type");
     }

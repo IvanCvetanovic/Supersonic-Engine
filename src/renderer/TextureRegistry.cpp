@@ -32,6 +32,18 @@ namespace {
 using MaterialKey = std::array<uint32_t, VulkanPipeline::kMaterialBindingCount>;
 } // namespace
 
+struct TextureRegistry::FilePixels {
+    // Forced to 4 channels so the upload path only ever deals with RGBA8. Owned from the moment it exists: everything after the decode can throw.
+    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> decoded{nullptr, &stbi_image_free};
+    DecodedImage prefetched;
+    uint8_t* pixels{nullptr};   // into one of the two above
+    uint32_t width{0};
+    uint32_t height{0};
+    int channels{0};
+    UploadChoice choice;
+    std::string error;
+};
+
 TextureRegistry::TextureRegistry(VulkanDevice& device, vk::CommandPool commandPool,
                                  vk::DescriptorSetLayout materialLayout)
     : m_deviceRef(device), m_commandPool(commandPool), m_materialLayout(materialLayout) {
@@ -209,15 +221,29 @@ uint32_t TextureRegistry::UploadRGBA(const std::string& key, const uint8_t* pixe
         return m_checkerTexture;
     }
 
+    Texture texture;
+    texture.width = width;
+    texture.height = height;
+    texture.key = key;
+    texture.srgb = srgb;
+    texture.lastUse = ResourceLedger::NextUseStamp();
+    texture.image = createImage(key, pixels, width, height, srgb, filter, addressMode, mipmaps);
+
+    const auto id = static_cast<uint32_t>(m_textures.size());
+    m_textures.push_back(std::move(texture));
+    m_lookup.emplace(key, id);
+    return id;
+}
+
+std::unique_ptr<VulkanImage> TextureRegistry::createImage(const std::string& key, const uint8_t* pixels, uint32_t width, uint32_t height, bool srgb,
+                                                          vk::Filter filter, vk::SamplerAddressMode addressMode, bool mipmaps) {
     const vk::DeviceSize imageSize = static_cast<vk::DeviceSize>(width) * height * 4;
 
     VulkanBuffer staging(m_deviceRef.GetAllocator(), imageSize,
                          vk::BufferUsageFlagBits::eTransferSrc, VMA_MEMORY_USAGE_CPU_ONLY);
     staging.UploadData(pixels, imageSize);
 
-    Texture texture;
-    texture.width = width;
-    texture.height = height;
+    std::unique_ptr<VulkanImage> image;
 
     // SRGB for colour data so the hardware decodes to linear on read, which is
     // what the PBR maths expects. Normal maps and other data textures must pass
@@ -229,7 +255,7 @@ uint32_t TextureRegistry::UploadRGBA(const std::string& key, const uint8_t* pixe
     // shimmered as the camera moved - which 4x MSAA does nothing about,
     // because it anti-aliases geometry edges rather than texture minification.
     // Unless the caller said otherwise (`mipmaps`), for art drawn without one.
-    texture.image = std::make_unique<VulkanImage>(
+    image = std::make_unique<VulkanImage>(
         m_deviceRef, width, height, format,
         vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
         vk::ImageAspectFlagBits::eColor,
@@ -241,12 +267,12 @@ uint32_t TextureRegistry::UploadRGBA(const std::string& key, const uint8_t* pixe
     // The filter arrives from the caller, which is the only one that knows the
     // PATH - see the header. So does the wrap: only the caller knows whether the
     // image tiles or is drawn once, edge to edge.
-    texture.image->CreateSampler(filter, addressMode);
+    image->CreateSampler(filter, addressMode);
 
-    VulkanImage::TransitionLayout(m_deviceRef, m_commandPool, texture.image->GetImage(),
+    VulkanImage::TransitionLayout(m_deviceRef, m_commandPool, image->GetImage(),
                                   vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal);
     VulkanImage::CopyBufferToImage(m_deviceRef, m_commandPool, staging.GetBuffer(),
-                                   texture.image->GetImage(), width, height);
+                                   image->GetImage(), width, height);
 
     // GenerateMipmaps leaves every level in eShaderReadOnlyOptimal, so it
     // REPLACES the transition that used to follow the copy rather than adding
@@ -255,23 +281,19 @@ uint32_t TextureRegistry::UploadRGBA(const std::string& key, const uint8_t* pixe
     // to build, and the transition is the one that always followed a copy.
     if (mipmaps) {
         const bool filtered = VulkanImage::GenerateMipmaps(
-            m_deviceRef, m_commandPool, texture.image->GetImage(), format, width, height,
-            texture.image->GetMipLevels());
+            m_deviceRef, m_commandPool, image->GetImage(), format, width, height,
+            image->GetMipLevels());
         if (!filtered) {
             SUPERSONIC_LOG_WARN("TextureRegistry")
                 << key << ": this format cannot be linearly filtered on this device, "
                 << "so only the base level is populated";
         }
     } else {
-        VulkanImage::TransitionLayout(m_deviceRef, m_commandPool, texture.image->GetImage(),
+        VulkanImage::TransitionLayout(m_deviceRef, m_commandPool, image->GetImage(),
                                       vk::ImageLayout::eTransferDstOptimal,
                                       vk::ImageLayout::eShaderReadOnlyOptimal);
     }
-
-    const auto id = static_cast<uint32_t>(m_textures.size());
-    m_textures.push_back(std::move(texture));
-    m_lookup.emplace(key, id);
-    return id;
+    return image;
 }
 
 uint32_t TextureRegistry::Acquire(const std::string& path, bool srgb, uint32_t fallback) {
@@ -287,7 +309,15 @@ uint32_t TextureRegistry::acquire(const std::string& path, bool srgb, uint32_t f
 
     const std::string key = (srgb ? "srgb:" : "data:") + path;
     if (auto it = m_lookup.find(key); it != m_lookup.end()) {
-        return prewarm ? kNoTexture : it->second;   // already held: nothing for a prewarm to upload
+        const uint32_t id = it->second;
+        if (id < m_textures.size() && m_textures[id].evicted) {
+            // Let go by a trim (HU13): read back into the same id. A prewarm does so only from a decode made ahead of it.
+            if (restore(id, prewarm)) return id;
+            if (prewarm) return kNoTexture;
+            // The file can no longer be read: restore forgot the key, and it is read afresh below, caching the caller's fallback like any missing file.
+        } else {
+            return prewarm ? kNoTexture : id;   // already held: nothing for a prewarm to upload
+        }
     }
 
     // HP3: a render texture's name, never a file. A bad one is a failed load like any other: said once and cached as the caller's fallback.
@@ -301,23 +331,51 @@ uint32_t TextureRegistry::acquire(const std::string& path, bool srgb, uint32_t f
         return fallback;
     }
 
+    FilePixels file;
+    switch (readFile(path, key, prewarm, file)) {
+        case Read::Unready: return kNoTexture;
+        case Read::Failed:
+            // Cache the failure against this key so it is not retried every frame.
+            //
+            // Which is why every built-in has to be protected from Invalidate: this
+            // line puts a BUILT-IN id under a real file's key, so invalidating that
+            // file would otherwise reach in and destroy a texture every material in
+            // the scene is sharing.
+            SUPERSONIC_LOG_ERROR("TextureRegistry") << file.error << " - using the caller's fallback texture." << std::endl;
+            m_lookup.emplace(key, fallback);
+            return fallback;
+        case Read::Done: break;
+    }
+
+    const uint32_t id = UploadRGBA(key, file.pixels, file.width, file.height, srgb, file.choice.filter, file.choice.addressMode, file.choice.mipmaps);
+    if (id >= m_textures.size() || isBuiltIn(id)) return id;
+    m_textures[id].path = path;
+
+    const auto* uploaded = get(id);
+    const uint32_t mips = uploaded && uploaded->image ? uploaded->image->GetMipLevels() : 1;
+    SUPERSONIC_LOG_INFO("TextureRegistry") << "Loaded " << path << " (" << file.width << "x" << file.height
+              << ", " << file.channels << " source channels, " << (srgb ? "sRGB" : "linear")
+              << ", " << mips << " mip level(s))." << std::endl;
+    return id;
+}
+
+TextureRegistry::Read TextureRegistry::readFile(const std::string& path, const std::string& key, bool prewarm, FilePixels& out) {
     int width = 0;
     int height = 0;
     int channels = 0;
     // A decode a worker made ahead of the request (core/AssetPrefetch.hpp, X4): taken, waited for if it is still running, and never installed when it
     // failed - a failed or absent one falls through to the decode below, which logs and caches the caller's fallback exactly as it always did. The pixels
     // are ours once taken, so FixAlphaBorder may rewrite them in place as it does the stb_image buffer.
-    DecodedImage prefetched;
+    DecodedImage& prefetched = out.prefetched;
     const bool prefetchHit = AssetPrefetch::Get().TakeImage(key, prefetched);
-    if (prewarm && !prefetchHit) return kNoTexture;   // a prewarm uploads what a worker decoded and never reads a file itself
+    if (prewarm && !prefetchHit) return Read::Unready;   // a prewarm uploads what a worker decoded and never reads a file itself
     // Forced to 4 channels so the upload path only ever deals with RGBA8.
     //
     // Owned by a unique_ptr from the moment it exists: everything below can throw
     // (the upload, the .meta read), and a manual stbi_image_free at the end of the
     // function was skipped by every one of those, leaking the whole decoded image.
-    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> decoded(
-        prefetchHit ? nullptr : stbi_load(path.c_str(), &width, &height, &channels, STBI_rgb_alpha), &stbi_image_free);
-    stbi_uc* pixels = decoded.get();
+    out.decoded.reset(prefetchHit ? nullptr : stbi_load(path.c_str(), &width, &height, &channels, STBI_rgb_alpha));
+    stbi_uc* pixels = out.decoded.get();
     if (prefetchHit) {
         pixels = prefetched.rgba.data();
         width = prefetched.width;
@@ -326,18 +384,9 @@ uint32_t TextureRegistry::acquire(const std::string& path, bool srgb, uint32_t f
     }
 
     if (!pixels || width <= 0 || height <= 0) {
-        if (prewarm) return kNoTexture;   // not reachable from a ready entry; but a prewarm must never cache kNoTexture as a key's answer
-        SUPERSONIC_LOG_ERROR("TextureRegistry") << "Could not load '" << path << "': "
-                  << (stbi_failure_reason() ? stbi_failure_reason() : "unknown")
-                  << " - using the caller's fallback texture." << std::endl;
-        // Cache the failure against this key so it is not retried every frame.
-        //
-        // Which is why every built-in has to be protected from Invalidate: this
-        // line puts a BUILT-IN id under a real file's key, so invalidating that
-        // file would otherwise reach in and destroy a texture every material in
-        // the scene is sharing.
-        m_lookup.emplace(key, fallback);
-        return fallback;
+        if (prewarm) return Read::Unready;   // not reachable from a ready entry; but a prewarm must never cache kNoTexture as a key's answer
+        out.error = "Could not load '" + path + "': " + (stbi_failure_reason() ? stbi_failure_reason() : "unknown");
+        return Read::Failed;
     }
 
     // A file the device cannot hold an image of is a failed load like an unreadable
@@ -347,12 +396,10 @@ uint32_t TextureRegistry::acquire(const std::string& path, bool srgb, uint32_t f
         m_deviceRef.GetPhysicalDevice().getProperties().limits.maxImageDimension2D;
     if (!FitsTheDevice(static_cast<uint32_t>(width), static_cast<uint32_t>(height), maxDimension)) {
         // A prewarm leaves it to the consumer's own Acquire, which decodes the file again, logs this and caches ITS fallback: see Prewarm in the header.
-        if (prewarm) return kNoTexture;
-        SUPERSONIC_LOG_ERROR("TextureRegistry") << "'" << path << "' is " << width << "x" << height
-            << ", larger than the " << maxDimension << " this device can make an image of"
-            << " - using the caller's fallback texture." << std::endl;
-        m_lookup.emplace(key, fallback);
-        return fallback;
+        if (prewarm) return Read::Unready;
+        out.error = "'" + path + "' is " + std::to_string(width) + "x" + std::to_string(height) + ", larger than the " + std::to_string(maxDimension) +
+                    " this device can make an image of";
+        return Read::Failed;
     }
 
     // THE FILTER COMES FROM THE ASSET, not from here and not from the material
@@ -381,16 +428,12 @@ uint32_t TextureRegistry::acquire(const std::string& path, bool srgb, uint32_t f
             << (choice.fixAlphaBorder ? ", alpha border fixed" : "") << ", as its .meta asks." << std::endl;
     }
 
-    const uint32_t id = UploadRGBA(key, pixels,
-                                   static_cast<uint32_t>(width), static_cast<uint32_t>(height), srgb,
-                                   choice.filter, choice.addressMode, choice.mipmaps);
-
-    const auto* uploaded = get(id);
-    const uint32_t mips = uploaded && uploaded->image ? uploaded->image->GetMipLevels() : 1;
-    SUPERSONIC_LOG_INFO("TextureRegistry") << "Loaded " << path << " (" << width << "x" << height
-              << ", " << channels << " source channels, " << (srgb ? "sRGB" : "linear")
-              << ", " << mips << " mip level(s))." << std::endl;
-    return id;
+    out.pixels = pixels;
+    out.width = static_cast<uint32_t>(width);
+    out.height = static_cast<uint32_t>(height);
+    out.channels = channels;
+    out.choice = choice;
+    return Read::Done;
 }
 
 vk::DescriptorSet TextureRegistry::AcquireMaterialSet(uint32_t albedoId, uint32_t normalId,
@@ -402,12 +445,17 @@ vk::DescriptorSet TextureRegistry::AcquireMaterialSet(uint32_t albedoId, uint32_
     // none of them - so they get values that change nothing at all. The gloss
     // is white, what an unnamed one resolves to: a sprite asking for a
     // highlight with no map gets it uniform.
-    // HP3: a render texture with no picture to show (none bound, or the targets are being drawn) stands for the slot's neutral, black for an albedo and an overlay.
+    // HU13: a picture a trim let go is read back before a set names it (a game may draw with an id nothing else holds), and one whose file is gone is no
+    // texture, so its slot takes its own neutral. HP3: a render texture with no picture to show (none bound, or the targets are being drawn) stands for the
+    // slot's neutral too, black for an albedo and an overlay.
     MaterialKey asked{albedoId, normalId, ormId, overlayId, glossId};
     const MaterialKey standIn{m_blackTexture, m_flatNormalTexture, m_neutralOrmTexture, m_blackTexture, m_whiteTexture};
     for (uint32_t i = 0; i < VulkanPipeline::kMaterialBindingCount; ++i) {
-        const Texture* texture = get(asked[i]);
-        if (texture != nullptr && texture->renderTexture && (m_renderTexturesHidden || !texture->view)) asked[i] = standIn[i];
+        uint32_t& id = asked[i];
+        if (id >= m_textures.size()) continue;
+        if (m_textures[id].evicted) restore(id, false);
+        if (m_textures[id].gone) { id = kInvalidTexture; continue; }
+        if (m_textures[id].renderTexture && (m_renderTexturesHidden || !m_textures[id].view)) id = standIn[i];
     }
     const MaterialSets::Key<VulkanPipeline::kMaterialBindingCount> key{
         MaterialSets::ResolveKey(
@@ -538,6 +586,12 @@ bool TextureRegistry::Invalidate(const std::string& path) {
         if (id >= m_textures.size()) continue;
 
         deadIds.push_back(id);
+        // One a trim had let go holds no image, and the next use of the path reads the new file into a new id: this one is left naming nothing.
+        if (m_textures[id].evicted) {
+            markGone(id);
+            continue;
+        }
+        m_textures[id].path.clear();
         auto image = std::move(m_textures[id].image);
         m_textures[id].width = 0;
         m_textures[id].height = 0;
@@ -588,6 +642,12 @@ bool TextureRegistry::ReplaceRGBA(uint32_t id, const uint8_t* pixels,
     m_textures[id].image = std::move(m_textures[scratchId].image);
     m_textures[id].width = width;
     m_textures[id].height = height;
+    // These pixels have no file to come back from, so they are not let go (HU13).
+    if (m_textures[id].evicted) --m_evictedCount;
+    m_textures[id].evicted = false;
+    m_textures[id].gone = false;
+    m_textures[id].path.clear();
+    m_textures[id].lastUse = ResourceLedger::NextUseStamp();
 
     // The scratch slot is the one the upload just pushed, now holding
     // nothing. Dropped, or every replace left a dead slot behind - one per
@@ -654,6 +714,84 @@ void TextureRegistry::UnbindRenderTexture(const std::string& name) {
     if (it == m_renderTextures.end()) return;
     rebind(it->second.scene, vk::ImageView{}, vk::Sampler{}, 0, 0);
     rebind(it->second.display, vk::ImageView{}, vk::Sampler{}, 0, 0);
+}
+
+void TextureRegistry::ReportResources(std::vector<ResourceEntry>& out) const {
+    for (uint32_t id = 0; id < m_textures.size(); ++id) {
+        const Texture& texture = m_textures[id];
+        if (!texture.image) continue;
+        ResourceEntry entry;
+        entry.kind = ResourceKind::Texture;
+        entry.key = texture.key;
+        entry.path = texture.path;
+        entry.id = id;
+        entry.bytes = texture.image->GetAllocationBytes();
+        entry.lastUse = texture.lastUse;
+        entry.evictable = !texture.path.empty() && !isBuiltIn(id);
+        out.push_back(std::move(entry));
+    }
+}
+
+bool TextureRegistry::EvictResource(const ResourceEntry& entry) {
+    if (entry.id >= m_textures.size() || isBuiltIn(entry.id)) return false;
+    Texture& texture = m_textures[entry.id];
+    if (!texture.image || texture.path.empty() || texture.key != entry.key) return false;
+    m_deviceRef.DeferDestroy([img = std::shared_ptr<VulkanImage>(std::move(texture.image))]() mutable { img.reset(); });
+    texture.evicted = true;   // the size stays: a nine-slice is cut against it, and nothing about the picture has changed
+    ++m_evictedCount;
+    ++m_evictions;
+    // Every set naming it goes back to the pool, deferred with the image.
+    giveBack(MaterialSets::TakeNaming(m_materialSets, std::vector<uint32_t>{entry.id}));
+    return true;
+}
+
+void TextureRegistry::TouchResource(const ResourceEntry& entry) {
+    if (entry.id < m_textures.size()) m_textures[entry.id].lastUse = ResourceLedger::NextUseStamp();
+}
+
+bool TextureRegistry::IsEvicted(uint32_t id) const { return id < m_textures.size() && m_textures[id].evicted; }
+
+bool TextureRegistry::Restore(uint32_t id) {
+    if (id >= m_textures.size()) return false;
+    if (!m_textures[id].evicted) return m_textures[id].image != nullptr;
+    return restore(id, false);
+}
+
+bool TextureRegistry::restore(uint32_t id, bool prewarm) {
+    Texture& texture = m_textures[id];
+    FilePixels file;
+    const Read read = readFile(texture.path, texture.key, prewarm, file);
+    if (read == Read::Unready) return false;
+    if (read == Read::Failed) {
+        SUPERSONIC_LOG_ERROR("TextureRegistry") << file.error << " - a picture unloaded by a trim cannot come back." << std::endl;
+        markGone(id);
+        ++m_generation;   // what resolved to this id is wrong now, as after a reload
+        return false;
+    }
+    texture.image = createImage(texture.key, file.pixels, file.width, file.height, texture.srgb, file.choice.filter, file.choice.addressMode,
+                                file.choice.mipmaps);
+    texture.width = file.width;
+    texture.height = file.height;
+    texture.evicted = false;
+    texture.lastUse = ResourceLedger::NextUseStamp();
+    --m_evictedCount;
+    return true;
+}
+
+void TextureRegistry::markGone(uint32_t id) {
+    Texture& texture = m_textures[id];
+    if (texture.evicted) --m_evictedCount;
+    texture.evicted = false;
+    texture.gone = true;
+    texture.width = 0;
+    texture.height = 0;
+    if (const auto it = m_lookup.find(texture.key); it != m_lookup.end() && it->second == id) m_lookup.erase(it);
+    texture.path.clear();
+}
+
+const VulkanImage* TextureRegistry::ImageOf(uint32_t id) const {
+    const Texture* texture = get(id);
+    return texture ? texture->image.get() : nullptr;
 }
 
 } // namespace Supersonic

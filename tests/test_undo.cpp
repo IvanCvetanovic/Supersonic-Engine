@@ -8,6 +8,8 @@
 #include "TestHarness.hpp"
 #include "editor/EditHistory.hpp"
 #include "core/Activation.hpp"
+#include "core/ComponentCodec.hpp"
+#include "core/ComponentFields.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
@@ -1918,6 +1920,37 @@ static void testTheCompoundColliderSurvivesAnUndoAndPlayStop() {
     check("after Play and Stop");
 }
 
+// HU16: a game's component that names a data asset (a ComponentFields AssetLink field) is one undo step like any other value.
+namespace {
+struct Loadout {
+    AssetLink weapon;
+};
+}  // namespace
+
+static void testAReferenceToADataAssetSurvivesUndoAndRedo() {
+    ComponentFields::Clear();
+    ComponentCodec::ClearRegisteredComponents();
+    CHECK(RegisterDescribedComponent<Loadout>("Loadout", ComponentFields::Field("weapon", &Loadout::weapon)));
+    const auto weaponOf = [](entt::registry& registry) {
+        for (const auto entity : registry.view<Loadout>()) return registry.get<Loadout>(entity).weapon.path;
+        return std::string("no loadout");
+    };
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<Loadout>(entity, Loadout{AssetLink{"", "assets/data/bow.dataasset"}});
+    EditHistory history;
+    history.Reset(registry);
+    registry.get<Loadout>(entity).weapon = AssetLink{"", "assets/data/sword.dataasset"};
+    CHECK_MSG(history.CommitIfChanged(registry), "a new reference is an edit");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(weaponOf(registry) == "assets/data/bow.dataasset", weaponOf(registry));
+    CHECK(history.Redo(registry));
+    CHECK_MSG(weaponOf(registry) == "assets/data/sword.dataasset", weaponOf(registry));
+    ComponentFields::Clear();
+    ComponentCodec::ClearRegisteredComponents();
+}
+
 static void runTests() {
     testCommitAfterUndoRecordsNothing();
     testUndoWalksBackSeveralStepsThroughFrameCommits();
@@ -1958,6 +1991,7 @@ static void runTests() {
     testALevelOfDetailSurvivesAnUndoAndPlayStopAndItsRuntimeStateIsNotAStep();
     // S13.
     testUiComponentsSurviveUndoAndPlayStop();
+    testAReferenceToADataAssetSurvivesUndoAndRedo();
     // S15.
     testTheSortingLayerYSortAndANineSliceSurviveAnUndoAndPlayStop();
     // S16.

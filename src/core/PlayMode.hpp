@@ -5,6 +5,7 @@
 
 #include <entt/entt.hpp>
 
+#include "core/Accessibility.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/UICanvas.hpp"
 
@@ -54,6 +55,7 @@ private:
     std::optional<UICanvas::UIScaleSettings> m_scaleBefore;
     std::optional<UICanvas::UIDirectionSettings> m_directionBefore;   // HU5
     std::optional<UICanvas::UIHudSettings> m_hudBefore;   // HK15: a layer's hide of the HUD is put back the same way
+    std::optional<AccessibilitySettings> m_accessibilityBefore;   // HU10
     bool m_singleStepRequested{false};
 };
 

@@ -570,4 +570,11 @@ void VulkanImage::CopyBufferToImage(
     device.GetDevice().freeCommandBuffers(commandPool, 1, &commandBuffer);
 }
 
+uint64_t VulkanImage::GetAllocationBytes() const {
+    if (!m_allocation) return 0;
+    VmaAllocationInfo info{};
+    vmaGetAllocationInfo(m_allocator, m_allocation, &info);
+    return info.size;
+}
+
 } // namespace Supersonic

@@ -1345,6 +1345,7 @@ static void testTheTableAndTheHeadersAgree() {
         "src/core/OrderSystem.hpp",    // HS10: the owner and the order queue
         "src/core/VisionSystem.hpp",      // HS12: a watcher and a blocker, no path
         "src/core/RagdollSystem.hpp",         // HP8: a definition's path
+        "src/core/TouchControls.hpp",     // HU14: a stick and a touch button, no path (the font is a face's name)
     };
     std::vector<AssetRefs::HeaderText> headers;
     for (const char* path : kScanned) headers.push_back({path, readHeader(path)});
@@ -1819,7 +1820,7 @@ static void testTheMetaIsWatchedInTheEditorOnly() {
 
 namespace {
 
-// Twelve owners in the engine (S25 added the heightmap cache, HP11 the mesh collider cache, HP13 the graph library, HP8 the ragdoll library), and one fake that records which of them a path reached and in what order. Each owner answers true only for a path that is in
+// Twelve owners in the engine (S25 added the heightmap cache, HP11 the mesh collider cache, HP13 the graph library, HP8 the ragdoll library; HU16's data registry is test_dataasset's), and one fake that records which of them a path reached and in what order. Each owner answers true only for a path that is in
 // its own set, as a registry answers for what it holds, so what a call's answer does to the outcome is held too.
 class RecordingTargets : public AssetReload::Targets {
 public:

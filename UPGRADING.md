@@ -92,6 +92,266 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Captions keep above the safe area without on-screen controls (HU10, HU14)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (captions only).
+Changed:    The captions read the safe area from the on-screen controls' state, which was written only in a scene with a stick or button, so on a phone without them the captions ignored the bottom inset, and an earlier scene's inset could stay. The state is written every frame now.
+Affects:    A game with captions on a screen with a bottom inset.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_accessibility`. No game suite run.
+
+### A reload keeps a pointer to a data asset's value (HU16)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only a game that holds a `const DataValue*` from `DataAsset::Find`).
+Changed:    A reload freed the record's fields, so a held `const DataValue*` dangled. The values are now written into the fields that are there, and a record of another shape (type changed, schema registered again) keeps the old fields alive.
+Affects:    The editor during Play: no game code needs to change. A pointer into a string value's characters is still not kept.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_dataasset`. No game suite run.
+
+### A second finger on a held stick or button is the widget's (HU14)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only a scene with on-screen controls).
+Changed:    A second finger that landed on a stick or button already held by another, with no free widget under it, was left to the game, which saw a tap through the button. It is now claimed and does nothing, as on a disabled button.
+Affects:    A game with `UIVirtualStickComponent` or `UITouchButtonComponent` widgets that read contacts or clicks under them.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_touch`. No game suite run.
+
+### A switched action on a paused frame answers for the key (HU10)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only a hold-to-toggle action, on a frame whose input is discarded: a pause, edit mode, a rewind).
+Changed:    Such a frame turned the switch back, so `Input::WasPressed`, `WasReleased` and `IsDown` all said nothing happened and a pause menu read no press. `WasPressed` and `WasReleased` now answer for the key (the press and release the switch ignored); `IsDown` is where the switch stands, as before.
+Affects:    A game that lets the player make an action a switch and reads it while paused.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_accessibility`. No game suite run.
+
+### A source's word is delivered once from any point of the frame (HU14, HU10)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only a game that calls `Input::SetVirtualInput`).
+Changed:    `SetVirtualInput` called after a tick (a layer's `OnUpdate`) no longer hands the next tick a press or release that a tick already had. Called inside a tick (`OnFixedUpdate`) it no longer changes that tick: the next one hears it. On a discarded frame (a pause, the editor) it delivers no edge and turns no switch. `EndReplayedTick` also ends the tick for this purpose; the driver calls it after every tick.
+Affects:    A game that calls `SetVirtualInput` from a layer hook. The on-screen widgets, which call before the ticks, do as before.
+To do:      Nothing. A host that drives `Input` by hand calls `EndReplayedTick` at the end of each tick, or a word said after `BeginTickInput` waits for the next `Update`.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_touch`, `test_accessibility`. No game suite run.
+
+### The player's settings file holds the accessibility options (HU10)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Data (a new settings section). Behaviour only when a game states a field.
+Changed:    `PlayerSettings` has new optional fields `textScale`, `reduceMotion`, `flashLimit`, `highContrast`, `colourVision`, `captions`, `captionSize`, `captionBacking` and `holdToToggle`, written in a new `"Accessibility"` section and read per field like `Video`'s. `Apply` sets only what is stated (the context's `AccessibilitySettings` is made only then), and with `applyControls` the switches go to `Input::SetToggleActions`. `PlayMode`'s Stop puts the context's `AccessibilitySettings` back as it was. `Accessibility::ColourFilterMatrix(mode, daltonise)` (new) gives the 3x3 linear-RGB matrix a later composite shader will use; nothing draws with it yet. `"Accessibility"` is now a reserved name.
+Affects:    A settings file is unchanged until a game states one of these fields. A game that kept its own top-level key `"Accessibility"` with `SetExtra` is now refused (`SetExtra` returns false), and a file that already holds that key is read as this section.
+To do:      Nothing, unless the game used `"Accessibility"` as its own key: rename it.
+Fallout:    none: no pinned value, hash or replay involves the settings file.
+Migrator:   none.
+Switch:     state none of the fields.
+Verified:   `test_accessibility`, `test_savegame` (its comma-locale legs NOT CHECKED: no such locale here), `test_replay`, `test_input`, `test_inputmap`. No game suite run.
+
+### Captions for sounds (HU10)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Data (a captions file, a game's own). Behaviour only when a player turns captions on.
+Changed:    A game gives its clips lines in a JSON file, `{"Captions": {"<clip path or file name>": [{"At": 0, "For": 2.5, "Key": "caption.hello"}]}}` (`At` and `For` in seconds of the clip, `For` absent or 0 to the end), loaded into `CaptionTracks` in the registry context. With `AccessibilitySettings::captions` on, `AudioSystem::Update` writes `ShownCaptions` from the voices that are being heard (`AudioEngine::PlayingVoices`, new), oldest first, each key once, the newest four at most; `UISystem::Render` draws them bottom middle on a box (`captionSize` units times the text scale, `captionBacking` opacity) through `Localisation`, over the HUD and also while the HUD is hidden. A voice waiting out a start delay is not listed (`AudioMixer::IsWaiting`, new). `PlayMode`'s Stop takes them down.
+Affects:    Nothing unless the player turns captions on and the game gives a file. Voices of any volume or distance caption. Sound played outside the engine's voices does not.
+To do:      A game that wants captions loads its file in `OnAttach` (`registry.ctx().emplace<CaptionTracks>().Load(path, error)`) and adds the keys to its string tables.
+Fallout:    none: presentation only, in no scene, hash, recording or tick.
+Migrator:   none.
+Switch:     `captions` false (the default).
+Verified:   `test_accessibility`; the audio, UI and localisation suites. No game suite run; how the lines read on a real screen is an eyes check (local testing queue).
+
+### Hold-to-toggle (HU10)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour only when a game or a player sets it. Compile (additive). Data (a replay header line, version 3).
+Changed:    `Input::SetToggleActions({"Sprint", ...})` (`ToggleActions`, `ResetToggles`) makes an action a switch: each press of the joined key, button or touch level turns the level a script reads over, and the edges follow that level. It is applied where the levels are joined, before the edges are latched, so ticks and recordings see the switched action, not the key. A switch is off at Play and Stop (`PlayMode`) and stays as it is through a level load or lost focus; a frame whose input is discarded (pause, edit, rewind) turns nothing. The navigation actions are refused. A recording of a run with switches has one `toggle <name>` line each and is version 3; a run with none writes the file it wrote before, byte for byte. A replay logs the names and applies nothing.
+Affects:    Nothing unless set. An older build refuses a version 3 file, as ever.
+To do:      A game with a settings menu calls `SetToggleActions` from the player's choice, or stores it in `PlayerSettings` (the section added by the same card). Code that reads a raw key (`Input::Update`'s state) is not switched.
+Fallout:    none: no switch is set by default; no pinned value, hash or replay moves.
+Migrator:   none.
+Switch:     do not call it.
+Verified:   `test_accessibility`, `test_input`, `test_inputmap`, `test_replay`, `test_simdriver`, `test_touch`, `test_pads`, `test_timecontrol`, `test_scriptabi`, `test_uiinput`, `test_savegame` (the last two comma-locale legs NOT CHECKED: no such locale here). No game suite run.
+
+### Reduce motion and a flash limit (HU10)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour only when a game or a player sets it. Compile (additive).
+Changed:    `AccessibilitySettings::reduceMotion` draws no camera shake (the 2D and 3D rigs', the strategy camera's and the first-person feel's) and none of the first-person view bob or field-of-view kick, and `PickingCamera` follows so a click lands on what is drawn; trauma, recoil and aim are untouched. `flashLimit` (0 to 1) draws an effect's light pulse at that fraction of its authored intensity, from its first frame. There is no other engine flash and no bloom pulse; an unlit flash material or a game's own shake is the game's to read `Accessibility::ReduceMotion` / `FlashLimit` for.
+Affects:    Nothing unless set. A game that zooms with a field-of-view kick that does not recover loses that zoom under reduce-motion (write the camera's `fov` instead).
+To do:      Nothing.
+Fallout:    none: defaults draw what was drawn; no pinned value or hash involves either.
+Migrator:   none.
+Switch:     `reduceMotion` false, `flashLimit` 1.
+Verified:   `test_accessibility`, `test_camera2d`, `test_camerarig3d`, `test_strategycamera`, `test_weaponfx`. No game suite run.
+
+### A player's text scale (HU10)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Behaviour only when a game or a player sets it.
+Changed:    `AccessibilitySettings` in the registry context (`core/Accessibility.hpp`), with helpers `Accessibility::Of`, `TextScale`, `ReduceMotion`, `FlashLimit` that hold every number in its range. `textScale` (1, 0.5 to 3) multiplies every HUD text size (labels, button, toggle, field and touch-button captions, what a stack reserves, and `UISystem::MeasureText`) and nothing else: boxes, wrap widths and maximum widths keep their authored size. Settings for reduce-motion, flash limit, captions and a colour filter are declared here and used by the entries around this one.
+Affects:    Nothing unless set. A game that sizes a box from `MeasureText` gets the scaled size, which is what is drawn.
+To do:      Nothing.
+Fallout:    none: with no settings the HUD is drawn vertex for vertex as before (`test_accessibility` compares a scale of 1 with none).
+Migrator:   none.
+Switch:     `textScale` 1, or no `AccessibilitySettings` in the context.
+Verified:   `test_accessibility`. No game suite run.
+
+### Player layouts for the on-screen controls (HU14)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Behaviour only when a game turns the edit mode on.
+Changed:    `TouchControls::CurrentLayout`, `ApplyLayout`, `LayoutToJson`, `LayoutFromJson`, `OffsetFor`, `ControlPlacement` and `TouchControlSettings{editing}` (registry context). In the edit mode a widget follows the finger that took it, stays inside the safe area and writes no input. The engine saves nothing by itself: a game keeps the layout with `PlayerSettings::SetExtra` (any key that is not the engine's) and applies it after its scene loads.
+Affects:    Nothing unless called.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     `TouchControlSettings::editing` (off).
+Verified:   `test_touch`. No game suite run.
+
+### On-screen controls drawn and run by the engine (HU14)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only for a scene with a stick or touch button, or a game that claims contacts) and Compile (additive).
+Changed:    `UISystem::Render` draws the two widgets in the HUD's (layer, z) order, under loose text, with ImGui circles and text; its pointer is inactive while `Input::PointerClaimed()`, and so is the pointer of `UISystem::ResolvePointerOwner`. `UISystem::BlockingAbove` is new. The app runs `TouchControls::UpdateFromInput` each frame after the device poll (not while editing or while the window lacks the focus), with the window's safe area. The editor has inspector sections, "Add Component" and "Create" entries for both.
+Affects:    A scene with these components; a game that claims the primary contact through `SetVirtualInput` (its HUD then ignores that finger).
+To do:      Nothing.
+Fallout:    "UI element visits" in [Counts] counts each widget, when there are any.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_touch` (drawn where hit, order, claimed finger, inspector). The app line is checked by reading; a device is in the local testing queue (BK.HU14). No game suite run.
+
+### On-screen stick and touch button (HU14)    the commit that carries this entry, 26 December 2026
+Level:      Data (two new components) and Compile (additive). A scene without them runs as before.
+Changed:    `UIVirtualStickComponent` and `UITouchButtonComponent` (`core/TouchControls.hpp`), saved as `UIVirtualStick` and `UITouchButton`, write named axes and actions through `Input::SetVirtualInput(.., VirtualSource::Widgets)`, which a game's own call (`VirtualSource::Game`, the default) does not overwrite. `TouchControls::Update`/`UpdateFromInput` run them; `UIInput::BlockingElementAbove` says whether a HUD element takes the finger first. A Runtime save carries them like any HUD component.
+Affects:    A scene that has them (the engine draws and runs them in later steps).
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_touch`, `test_checkpoint`, `test_assetwatcher`. No game suite run.
+
+### A source that is not a device, and claimed fingers (HU14)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Nothing changes unless something calls `Input::SetVirtualInput`.
+Changed:    `Input::SetVirtualInput(VirtualInput)` (`core/Input.hpp`) holds named actions and axes beside the devices: an action is held if a binding or the source holds it, an axis is whichever is pushed further, both are recorded and replayed by name, `ApplyMap` keeps them and `ClearBindings` drops them. `claimedContacts` takes fingers until they lift: `ContactCount`/`GetContact`, the recording (`TickInput::contacts`) and so gestures do not see them, and a claimed pointer's left button reads as up with no movement. `DeviceContacts`, `ContactClaimed` and `PointerClaimed` say what was taken.
+Affects:    A game that calls it (or uses the on-screen widgets). A run with no virtual input writes the same recording bytes as before.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_touch`, `test_inputmap`, `test_replay`, `test_simdriver`, `test_determinism`. No game suite run.
+
+### A gesture recogniser that runs once a tick (HU14)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Nothing changes unless a game calls it.
+Changed:    `core/PointerGestures.hpp` has `TickGestures` with `TickGestureSettings` (ticks for time, UI units for distance), `TickGesturePixelsPerUnit` and `TickGesturesFromInput`: the recogniser of HS11 run from a game's fixed update, reading only what a recording keeps (contacts, view, `pointerOverGame`), so a replay gives the same gestures. `UpdateFromInput` is unchanged (frame level).
+Affects:    A game that wants gestures in its simulation. Phases come from one tick's contacts against the last: a contact that lands and lifts between two ticks is not seen.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_touch` (a touch session written through `InputRecording` and replayed), `test_selection`. No game suite run.
+
+### Swipes, pinches and turns in the gesture recogniser (HU14)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Every new threshold is 0 (off), and every event is then what it was.
+Changed:    `GestureSettings` has `swipePixels`, `swipeSeconds`, `pinchPixels`, `rotateRadians`; a `DragEnd` carries a `swipe` direction and the two-finger events carry `scale`, `rotation`, `pinching`, `rotating` (`core/PointerGestures.hpp`).
+Affects:    A game that uses `PointerGestures` (HS11) and turns a threshold on. A game that keeps its own touch code is not touched.
+To do:      Nothing.
+Fallout:    none. Aggregate-initialising `GestureSettings` or `GestureEvent` by position would need the new members; nothing in the engine does.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_touch`, `test_selection`. No game suite run.
+
+### A game can ask for a trim or a report, and --report-resources (HU13)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Nothing changes unless a game or a command line asks.
+Changed:    The app publishes `ResourceControl*` in the registry context (like `WindowControl*`; a headless run publishes none): `Trim(budget)`, `SetSceneLoadBudget`, `RequestReport`, `LastReport`, `LastTrim` (`core/ResourceControl.hpp`), run after the frame's resources are resolved and before it is recorded. New flag `--report-resources` (a `[Resources]` block at each change of the loaded world, after each trim and at the end of a `--frames` run; refused with `--headless`). The editor's statistics panel has a RESOURCES section, shut until opened, with an "Unload unused" button.
+Affects:    A game that sets a scene-load budget or calls Trim. A run without either prints and draws what it did.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_resourceledger` and `test_launchoptions`; the app run on lavapipe with the flag, and with a throwaway layer that set the budget and changed scenes under the validation layers. No game suite run.
+
+### The device enables VK_EXT_memory_budget where it is offered (HU13)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (a device extension), Compile (additive).
+Changed:    A device and instance of Vulkan 1.1 or newer that offer `VK_EXT_memory_budget` now have it enabled, and the allocator is told to use it. New: `VulkanDevice::MemoryHeaps()` and `HasMemoryBudget()`.
+Affects:    Every run on such a device creates its device with one more extension. No picture, no hash and no line of output changes.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_device` on lavapipe, plain, with a 1.0 instance, and with the validation layers and synchronization validation loaded. No phone and no discrete card has run it.
+
+### Unused textures and meshes can be unloaded, when a game asks (HU13)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Nothing changes unless a game asks.
+Changed:    `TextureRegistry`, `MeshRegistry` and `UIImageStore` are `ResourceSource`s. A texture or model read from a file that is evicted keeps its id (and a texture its size, a mesh its bounds and material) and is read back on its next use: `Acquire`, `AcquireMaterialSet` naming it, or `RenderSystem::SyncResources` for a renderable holding it. No registry generation moves. `GpuMesh` has new members (`sourcePath`, `key`, `evicted`, `lastUse`); an evicted mesh has no buffers, no sections and `indexCount` 0 until it is back. `VulkanImage` and `VulkanBuffer` have `GetAllocationBytes()`, `TextureRegistry` `ImageOf()`.
+Affects:    A game that draws a registry mesh id itself and trims: an evicted mesh draws nothing until something acquires it again. A game that does not trim: nothing, byte for byte.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_device` on lavapipe (VMA's allocated bytes fall by exactly what the registries report; a picture read back is byte for byte). No game suite run.
+
+### Unused clips can be unloaded, when a game asks (HU13)    the commit that carries this entry, 26 December 2026
+Level:      Compile (additive). Nothing changes unless a game asks.
+Changed:    `AudioEngine` is a `ResourceSource` (`core/ResourceLedger.hpp`): it reports the whole clips it holds (bytes, when last used, whether evictable) and can let go of one that was read from a file and that no voice plays. The simulation keeps the clip's length (`AudioClipInfo`), and the next play reads it whole again, never streamed in its place. A clip a game made (`AddClip`) is never evicted. `AudioMixer::DropFinishedVoicesReading` is new.
+Affects:    Nothing that does not ask: nothing calls the trim by default. A game class deriving from both `AudioEngine` and something with a `ReportResources`, `EvictResource` or `TouchResource` of its own would clash.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed (opt-in).
+Verified:   `test_resourceledger` (a headless engine). No game suite run.
+
+### A package holds every data asset under assets/ (HU16)    the commit that carries this entry, 26 December 2026
+Level:      Data, only for a project that has a `.dataasset` file.
+Changed:    "Package Standalone Game", a preset's export and `--package` copy every `*.dataasset` and `*.dataasset.meta` found anywhere under `assets/`, whatever trees the preset lists, unless an exclude matches it. Nothing else in such a folder is copied.
+Affects:    A project with data assets outside its listed trees, whose package now holds them. A project with none packages as before.
+To do:      Exclude any data asset that must not ship.
+Fallout:    none.
+Migrator:   none.
+Switch:     an export preset's `exclude`.
+Verified:   `test_packaging`. No game suite run.
+
+### The editor edits data assets (HU16)    the commit that carries this entry, 26 December 2026
+Level:      Additive: a new editor window.
+Changed:    A double click on a `.dataasset` in the content browser opens a Data Asset window: a widget for each field, undo, redo, save and revert, and a change on disk taken when the window holds no edits. The types it knows are the ones the running program registered, so the engine's own editor opens only a type a game compiled into its editor registers.
+Affects:    Nothing that has no data asset.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_dataasset` (the document, and the window drawn by a headless ImGui frame). Its look and its double click: not run (the local testing queue, BK.HU16).
+
+### A recording names the data assets its run read, and a replay is held to them (HU16)    the commit that carries this entry, 26 December 2026
+Level:      Data, only for a run that reads a data asset: its recording is version 3 with one `data <hash> <path>` line a file. A recording of a run that reads none is byte for byte what it was.
+Changed:    A recorded or replayed run freezes its data assets (a change on disk is refused with a warning until the next run). A replay whose run reads a listed data asset with another content diverges there ("the data asset X does not hold what the recording computed with") and exits 1; one that cannot read a listed one it asked for diverges at the end; one that reads a file the recording does not list warns.
+Affects:    Nothing that reads no data asset. No pinned replay moves.
+To do:      Nothing. A recording made with a data asset replays only with the same content.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_dataasset` (through `RunHeadless`), `test_replay`. No game suite run.
+
+### A component field can name a project file: `AssetLink` (HU16)    the commit that carries this entry, 26 December 2026
+Level:      Additive: a new field type and a new virtual with a default. Compile only for a `FieldVisitor` written with `override` on a name this adds.
+Changed:    A `ComponentFields` field may be an `AssetLink` (`core/AssetLink.hpp`: a GUID and a path), saved as `{"guid": ..., "path": ...}` with the file's identity and read back by it, a bare string read as a path. `FieldVisitor` has `Asset(name, value)`, which does nothing unless overridden. The inspector draws it as a path box that takes a drop from the content browser, where a `.dataasset` has an icon and a drag payload of its own.
+Affects:    Nothing: no existing component has such a field.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_componentfields`, `test_undo`. No game suite run.
+
+### A world keeps the data assets it has read, and the editor reads a changed one again (HU16)    the commit that carries this entry, 26 December 2026
+Level:      Additive: a new class, a new virtual with a default, and a new extension an import gives an identity.
+Changed:    `core/DataAssetRegistry.hpp` (in the registry's context) reads a `.dataasset` once per world and hands the same record back; when the asset watcher reports the file changed, the record is read again in place (a file that no longer parses keeps the old values). `AssetReload::Targets` has `ReloadData`, which answers "nothing" unless overridden, and `Dispatch` calls it. `AssetDatabase::IsAssetPath` accepts `.dataasset`, so an import writes a `.meta` for one.
+Affects:    Nothing that does not use data assets: a project has no `.dataasset` file unless it makes one.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_dataasset` (the watcher, the dispatch and the registry together). The app's own wiring of the three (`SupersonicApp.cpp`) is not run by a suite. No game suite run.
+
+### Data assets: typed records read from `.dataasset` files (HU16)    the commit that carries this entry, 26 December 2026
+Level:      Additive: new types and functions, nothing existing changes.
+Changed:    `core/DataSchema.hpp`, `core/DataAsset.hpp` and `core/AssetLink.hpp`: a data type is a name and named, typed fields with defaults, registered from one field list (`RegisterDataType<C>`); a `.dataasset` file `{"type": ..., "fields": {...}}` is read into a record of it, with a content hash of what it holds.
+Affects:    Nothing that does not use them.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none. A game's own JSON tables stay as they are; moving one is optional.
+Switch:     none needed.
+Verified:   `test_dataasset`. No game suite run.
+
 ### A unit the fog hides shows no decal and cannot be picked (HS12 with HP4 and HS11)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    `DecalPool` leaves out the decals on a unit (and its children) that the last `FogHider::Apply` hid, and `SelectionPick` (click, box, same type) never picks one. A new `FogHides(registry, entity)` (`core/VisionPresentation.hpp`) answers it. Before, a bullet hole on a hidden enemy was drawn and followed it, and a click or a box found it.

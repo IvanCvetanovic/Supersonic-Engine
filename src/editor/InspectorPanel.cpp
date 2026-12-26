@@ -1,5 +1,6 @@
 #include "editor/InspectorPanel.hpp"
 #include "core/Localisation.hpp"
+#include "core/TouchControls.hpp"
 #include "editor/AnimationGraphInspector.hpp"
 #include "core/Beam.hpp"
 #include "core/EffectsWorld.hpp"
@@ -770,6 +771,33 @@ public:
             ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "resolves");
         } else {
             ImGui::TextColored(ImVec4(0.90f, 0.30f, 0.30f, 1.0f), "no entity");
+        }
+    }
+    // HU16: a reference to a project file. The path is typed (committed on Enter or on leaving the box) or dropped from the content
+    // browser, and the identity follows it, so that a new path never keeps the old file's GUID, which would win over it on load.
+    void Asset(const char* name, AssetLink& value) override {
+        std::string path = value.path;
+        bool changed = drawPathBox(name, path);
+        if (ImGui::BeginDragDropTarget()) {
+            for (const char* payloadType : { "SUPERSONIC_DATA", "SUPERSONIC_TEXTURE", "SUPERSONIC_MESH", "SUPERSONIC_AUDIO", "SUPERSONIC_MATERIAL",
+                                             "SUPERSONIC_PREFAB", "SUPERSONIC_SCENE", "SUPERSONIC_CUE", "SUPERSONIC_SURFACES" }) {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(payloadType)) {
+                    path.assign(static_cast<const char*>(payload->Data));
+                    changed = path != value.path;
+                    break;
+                }
+            }
+            ImGui::EndDragDropTarget();
+        }
+        if (changed) value = AssetLink{AssetDatabase::Instance().GuidForPath(path), path};
+        ImGui::SameLine();
+        std::error_code missing;
+        if (value.IsEmpty()) {
+            ImGui::TextDisabled("none");
+        } else if (std::filesystem::exists(AssetDatabase::Instance().Resolve(value.guid, value.path), missing)) {
+            ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "found");
+        } else {
+            ImGui::TextColored(ImVec4(0.90f, 0.30f, 0.30f, 1.0f), "no file");
         }
     }
 
@@ -3956,6 +3984,59 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
     }
 
+    // The on-screen controls (HU14)
+    if (registry.all_of<UIVirtualStickComponent>(entity)) {
+        if (removableHeader<UIVirtualStickComponent>("Touch Stick", registry, entity)) {
+            auto& stick = registry.get<UIVirtualStickComponent>(entity);
+            const auto text = [](const char* label, std::string& value) {
+                char buffer[96];
+                std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
+                if (ImGui::InputText(label, buffer, sizeof(buffer))) value = buffer;
+            };
+            text("Name##stick", stick.name);
+            text("Axis X##stick", stick.axisX);
+            text("Axis Y##stick", stick.axisY);
+            textDisabledWrapped("The named axes a finger writes: right and up are positive. Bind them like a key or a pad's stick.");
+            drawAnchorCombo("Anchor##stick", stick.anchor);
+            ImGui::DragFloat2("Offset##stick", glm::value_ptr(stick.offset), 1.0f, -4000.0f, 4000.0f);
+            ImGui::DragFloat("Radius##stick", &stick.radius, 1.0f, 8.0f, 2000.0f);
+            ImGui::DragFloat("Knob Radius##stick", &stick.knobRadius, 1.0f, 0.0f, 2000.0f);
+            ImGui::DragFloat("Dead Zone##stick", &stick.deadZone, 0.005f, 0.0f, 0.95f);
+            ImGui::ColorEdit4("Ring##stick", glm::value_ptr(stick.color));
+            ImGui::ColorEdit4("Knob##stick", glm::value_ptr(stick.knobColor));
+            ImGui::Checkbox("Visible##stick", &stick.visible);
+            ImGui::TextDisabled(stick.contact >= 0 ? "held: %.2f %.2f" : "idle: %.2f %.2f", stick.value.x, stick.value.y);
+        }
+    }
+    if (registry.all_of<UITouchButtonComponent>(entity)) {
+        if (removableHeader<UITouchButtonComponent>("Touch Button", registry, entity)) {
+            auto& button = registry.get<UITouchButtonComponent>(entity);
+            const auto text = [](const char* label, std::string& value) {
+                char buffer[96];
+                std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
+                if (ImGui::InputText(label, buffer, sizeof(buffer))) value = buffer;
+            };
+            text("Name##touchbutton", button.name);
+            text("Action##touchbutton", button.action);
+            textDisabledWrapped("The named action a finger holds. Bind it like a key or a pad's button.");
+            text("Label##touchbutton", button.label);
+            drawAnchorCombo("Anchor##touchbutton", button.anchor);
+            ImGui::DragFloat2("Offset##touchbutton", glm::value_ptr(button.offset), 1.0f, -4000.0f, 4000.0f);
+            ImGui::DragFloat("Radius##touchbutton", &button.radius, 1.0f, 8.0f, 2000.0f);
+            ImGui::DragFloat("Font Size##touchbutton", &button.fontSize, 0.5f, 4.0f, 300.0f);
+            drawFontCombo("Font##touchbutton", button.font);
+            ImGui::ColorEdit4("Color##touchbutton", glm::value_ptr(button.color));
+            ImGui::ColorEdit4("Pressed##touchbutton", glm::value_ptr(button.pressedColor));
+            ImGui::ColorEdit4("Label Color##touchbutton", glm::value_ptr(button.textColor));
+            ImGui::DragFloat("Haptic##touchbutton", &button.haptic, 0.005f, 0.0f, 1.0f, "%.3f s");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Seconds the device vibrates when a finger takes the button (Input::Vibrate): 0 is none.");
+            ImGui::Checkbox("Enabled##touchbutton", &button.enabled);
+            ImGui::SameLine();
+            ImGui::Checkbox("Visible##touchbutton", &button.visible);
+            ImGui::TextDisabled("%s", button.contact >= 0 ? "held" : "idle");
+        }
+    }
+
     ImGui::Spacing();
 
     // A game's own components, described with RegisterDescribedComponent: a header
@@ -4284,6 +4365,14 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<UISliderComponent>(entity) && ImGui::MenuItem("HUD Slider")) {
             registry.emplace<UISliderComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<UIVirtualStickComponent>(entity) && ImGui::MenuItem("Touch Stick")) {
+            registry.emplace<UIVirtualStickComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<UITouchButtonComponent>(entity) && ImGui::MenuItem("Touch Button")) {
+            registry.emplace<UITouchButtonComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<UIShapeComponent>(entity) && ImGui::MenuItem("HUD Shape")) {

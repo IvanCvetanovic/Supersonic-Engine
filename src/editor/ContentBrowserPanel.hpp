@@ -40,6 +40,8 @@ public:
 
     // And for a double-clicked .inputmap, which the editor opens in its Input Map panel.
     std::string ConsumeInputMapClick();
+    // And for a double-clicked .dataasset, which the editor opens in its Data Asset panel (HU16).
+    std::string ConsumeDataAssetClick();
 
     // And for a clicked texture (S15), which the editor shows in its Texture Import panel. One click, not two: it only opens a window of
     // settings, as a click on a material only assigns one, and nothing is changed until Apply.
@@ -65,6 +67,7 @@ private:
     std::string m_clickedPrefab;
     std::string m_clickedScene;
     std::string m_clickedInputMap;
+    std::string m_clickedDataAsset;
     std::string m_clickedTexture;
 };
 

@@ -34,6 +34,7 @@ Outcome Dispatch(const std::string& path, Targets& targets) {
     outcome.reloaded |= targets.InvalidateMeshCollider(path);
     outcome.reloaded |= targets.ReloadAnimationGraph(path);
     outcome.reloaded |= targets.ReloadRagdoll(path);
+    outcome.reloaded |= targets.ReloadData(path);
     targets.ClearPrefabCache();
     return outcome;
 }
