@@ -185,11 +185,13 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
              << physics.gravity.z << "], \"GroundPlane\": "
              << (physics.hasGroundPlane ? "true" : "false")
              << ", \"GroundPlaneY\": " << physics.groundPlaneY;
-        // The two opt-in switches, and only when ON. A scene that does not use them
+        // The opt-in switches, and only when ON. A scene that does not use them
         // is written byte for byte as it always was, so a game's baselines and a
         // committed scene file do not move; a reader treats an absent key as off.
         if (physics.stableContactOrder) file << ", \"StableContactOrder\": true";
         if (physics.sortedContactExits) file << ", \"SortedContactExits\": true";
+        if (physics.canonicalOrder) file << ", \"CanonicalOrder\": true";
+        if (physics.canonicalScriptOrder) file << ", \"CanonicalScriptOrder\": true";
         if (physics.interpolateDynamicBodies) file << ", \"InterpolateDynamicBodies\": true";
         writeSolverSettings(file, physics.solver);
         writeLayerNames(file, physics.layerNames);
@@ -521,6 +523,8 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         physics.groundPlaneY = node["GroundPlaneY"].AsFloat(0.0f);
         physics.stableContactOrder = node["StableContactOrder"].AsBool(false);
         physics.sortedContactExits = node["SortedContactExits"].AsBool(false);
+        physics.canonicalOrder = node["CanonicalOrder"].AsBool(false);
+        physics.canonicalScriptOrder = node["CanonicalScriptOrder"].AsBool(false);
         physics.interpolateDynamicBodies = node["InterpolateDynamicBodies"].AsBool(false);
         physics.solver = readSolverSettings(node);
         physics.layerNames = readLayerNames(node);

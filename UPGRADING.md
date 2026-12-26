@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Two switches for order independence, off (HS18)    the commit that carries this entry, 26 December 2026
+Level:      Data (only for a scene that turns one on)
+Changed:    `PhysicsSettings` has `canonicalOrder` and `canonicalScriptOrder`, both false. A scene's `"Physics"` block writes `"CanonicalOrder": true` and `"CanonicalScriptOrder": true` only when on, and the state hash folds them in its `physics.switches` byte (bits 4 and 8) only when on. What each switch orders is in the entries of the commits that follow.
+Affects:    No game until it sets one. A scene that does not is written and hashed byte for byte as before.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     both are off by default.
+Verified:   not run against a game (no game sources here); `test_serialize`, `test_statebreakdown`.
+
 ### A unit the fog hides shows no decal and cannot be picked (HS12 with HP4 and HS11)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    `DecalPool` leaves out the decals on a unit (and its children) that the last `FogHider::Apply` hid, and `SelectionPick` (click, box, same type) never picks one. A new `FogHides(registry, entity)` (`core/VisionPresentation.hpp`) answers it. Before, a bullet hole on a hidden enemy was drawn and followed it, and a click or a box found it.

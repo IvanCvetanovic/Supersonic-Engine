@@ -662,6 +662,8 @@ std::vector<Mutation> mutations() {
     add("physics", {"physics.hasGroundPlane"}, [physics](World& w) { physics(w).hasGroundPlane = false; });
     add("physics", {"physics.groundPlaneY"}, [physics](World& w) { physics(w).groundPlaneY += 1.0f; });
     add("physics", {"physics.switches"}, [physics](World& w) { physics(w).sortedContactExits = true; });
+    add("physics", {"physics.switches"}, [physics](World& w) { physics(w).canonicalOrder = true; });
+    add("physics", {"physics.switches"}, [physics](World& w) { physics(w).canonicalScriptOrder = true; });
     const auto solver = [&](const std::string& field, std::function<void(SolverSettings&)> change) {
         add("physics", {"physics.solver." + field}, [physics, change](World& w) { change(physics(w).solver); });
     };
