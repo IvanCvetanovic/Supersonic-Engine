@@ -1534,6 +1534,12 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Impacts\": " << (feedback->impacts ? "true" : "false");
         if (!feedback->muzzlePrefab.empty()) { out << ",\n"; writeAssetRef(out, indent, "MuzzlePrefab", feedback->muzzlePrefab, ""); }
         if (!feedback->surfaceTable.empty()) { out << ",\n"; writeAssetRef(out, indent, "SurfaceTable", feedback->surfaceTable, ""); }
+        if (!feedback->casingPrefab.empty()) {
+            const WeaponFeedbackComponent fresh{};
+            out << ",\n"; writeAssetRef(out, indent, "CasingPrefab", feedback->casingPrefab, "");
+            if (feedback->casingOffset != fresh.casingOffset) { out << ",\n" << indent << "  \"CasingOffset\": "; writeVec3(out, feedback->casingOffset, "WeaponFeedback CasingOffset"); }
+            if (feedback->casingVelocity != fresh.casingVelocity) { out << ",\n" << indent << "  \"CasingVelocity\": "; writeVec3(out, feedback->casingVelocity, "WeaponFeedback CasingVelocity"); }
+        }
         out << "\n" << indent << "},\n";
     }
 
@@ -2972,6 +2978,10 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         feedback.impacts = w["Impacts"].AsBool(true);
         feedback.muzzlePrefab = readAssetRef(w, "MuzzlePrefab");
         feedback.surfaceTable = readAssetRef(w, "SurfaceTable");
+        const WeaponFeedbackComponent fresh{};
+        feedback.casingPrefab = readAssetRef(w, "CasingPrefab");
+        feedback.casingOffset = readVec3(w["CasingOffset"], fresh.casingOffset);
+        feedback.casingVelocity = readVec3(w["CasingVelocity"], fresh.casingVelocity);
     }
     if (node.Has("LightPulse")) {
         auto& pulse = registry.emplace_or_replace<LightPulseComponent>(entity);

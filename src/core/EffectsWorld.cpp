@@ -19,6 +19,9 @@ namespace Supersonic {
 
 namespace {
 
+// A casing that would leave the floor slower than this, metres a second, stays on it.
+constexpr float kCasingRestSpeed = 0.25f;
+
 // The cue id of the effects world's seeds in the presentation stream (any constant: it keeps them apart from the sounds').
 constexpr std::uint64_t kSeedStream = 0x48503965u;   // "HP9e"
 
@@ -157,6 +160,44 @@ entt::entity EffectsWorld::Tracer(const glm::vec3& from, const glm::vec3& to, fl
     return entity;
 }
 
+entt::entity EffectsWorld::Casing(const std::string& prefab, const glm::vec3& position, const glm::vec3& rotation, const CasingMotion& motion) {
+    const entt::entity root = Play(prefab, position, &rotation);
+    if (root == entt::null) return root;
+    m_effects.back().casing = true;
+    m_effects.back().motion = motion;
+    std::size_t casings = 0;
+    for (const Effect& effect : m_effects) casings += effect.casing ? 1 : 0;
+    if (casings > kMaxCasings) {
+        const auto oldest = std::find_if(m_effects.begin(), m_effects.end(), [](const Effect& effect) { return effect.casing; });
+        destroy(*oldest);
+        m_effects.erase(oldest);
+        ++m_dropped;
+    }
+    return root;
+}
+
+// One step of a casing's flight: gravity, then the floor, which turns it back with less each time until it rests there, lying flat.
+void EffectsWorld::fly(Effect& effect, float dt) {
+    auto* transform = m_registry->try_get<TransformComponent>(effect.root);
+    if (transform == nullptr) return;
+    CasingMotion& motion = effect.motion;
+    motion.velocity.y -= motion.gravity * dt;
+    transform->position += motion.velocity * dt;
+    transform->rotation += motion.spin * dt;
+    const float rest = motion.floor + motion.radius;
+    if (transform->position.y > rest || motion.velocity.y > 0.0f) return;
+    transform->position.y = rest;
+    motion.velocity = glm::vec3(motion.velocity.x * motion.friction, -motion.velocity.y * motion.bounce, motion.velocity.z * motion.friction);
+    motion.spin *= motion.friction;
+    if (motion.velocity.y < kCasingRestSpeed) {
+        effect.resting = true;
+        motion.velocity = glm::vec3(0.0f);
+        motion.spin = glm::vec3(0.0f);
+        transform->rotation.x = 0.0f;
+        transform->rotation.z = 0.0f;
+    }
+}
+
 bool EffectsWorld::Follow(entt::entity effect, entt::entity target, std::string joint) {
     for (Effect& live : m_effects) {
         if (live.root != effect) continue;
@@ -209,6 +250,7 @@ void EffectsWorld::advance(entt::registry& simulation, float deltaTime, const An
             m_effects.erase(m_effects.begin() + static_cast<std::ptrdiff_t>(i));
             continue;
         }
+        if (effect.casing && !effect.resting && dt > 0.0f) fly(effect, dt);
 
         if (effect.target != entt::null && simulation.valid(effect.target)) {
             std::optional<glm::mat4> world;

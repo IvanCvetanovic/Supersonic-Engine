@@ -97,6 +97,8 @@ constexpr AssetRefs::AssetRefExemption kExemptions[] = {
     {"AnimatorComponent", "blendFromClip", "a clip NAME inside the animator's own asset, not a file"},
     {"AnimatorComponent", "activeClip", "a clip NAME inside the animator's own asset, not a file"},
     {"WeaponFeedbackComponent", "muzzlePrefab", "a prefab, which has no asset kind: the Effects world reads it by its path, as Effects::Play's caller does (HP9)"},
+    {"WeaponFeedbackComponent", "casingPrefab", "a prefab, as muzzlePrefab is: the Effects world reads it by its path (HP9)"},
+    {"EjectSite", "prefab", "runtime: WeaponEffects::Eject's argument, copied from casingPrefab or set by a game's code; never serialised"},
     {"ImpactSite", "table", "runtime: WeaponEffects::Impact's argument, copied from a surfaceTable field or set by a game's code; never serialised"},
     {"DecalSpawn", "material", "runtime: what Decals::Place or DecalPool::Spawn is asked for; a placed DecalComponent's materialPath is the row"},
     {"DecalLook", "material", "runtime: the path a look was read from, held by the pool and dropped with the scene"},

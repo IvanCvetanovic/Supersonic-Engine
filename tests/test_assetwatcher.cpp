@@ -1420,7 +1420,7 @@ static void testTheTableAndTheHeadersAgree() {
     // What the exemptions say is exempt, so the list does not grow without a reason.
     for (const AssetRefs::AssetRefExemption& exemption : AssetRefs::Exemptions()) CHECK_MSG(std::string(exemption.reason).size() > 10, std::string(exemption.declaredField) + " has a reason");
     CHECK_EQ(AssetRefs::Table().size(), size_t{40});
-    CHECK_EQ(AssetRefs::Exemptions().size(), size_t{10});
+    CHECK_EQ(AssetRefs::Exemptions().size(), size_t{12});
 }
 
 static void testTheLintReadsEverySuffixItClaimsAndNoOther() {

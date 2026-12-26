@@ -2851,6 +2851,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             effectPath("Surface Table##feedback", "SUPERSONIC_SURFACES", feedback.surfaceTable);
             ImGui::TextDisabled("Empty: the game's own surface table.");
             ImGui::Checkbox("Impacts##feedback", &feedback.impacts);
+            effectPath("Casing Prefab##feedback", "SUPERSONIC_PREFAB", feedback.casingPrefab);
+            ImGui::DragFloat3("Casing Port##feedback", &feedback.casingOffset.x, 0.01f);
+            ImGui::DragFloat3("Casing Velocity##feedback", &feedback.casingVelocity.x, 0.05f);
+            ImGui::TextDisabled("Port and velocity are right, up and forward of the shot.");
         }
     }
     if (registry.all_of<LightPulseComponent>(entity)) {

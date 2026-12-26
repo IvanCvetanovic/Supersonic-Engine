@@ -25,6 +25,7 @@
 #include "core/StateHash.hpp"
 #include "core/Components.hpp"
 #include "core/ProjectileSystem.hpp"
+#include "core/PhysicsSettings.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "renderer/Frustum.hpp"
@@ -707,6 +708,18 @@ std::filesystem::path weaponFolder() {
     return folder;
 }
 
+// A casing's prefab: a short beam along its own x (so a tumble of the entity turns it) and a lifetime.
+std::string writeCasingPrefab(const std::string& stem, float lifetime) {
+    const std::filesystem::path path = weaponFolder() / (stem + ".prefab");
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << "{\n \"Version\": 2, \"Tag\": \"" << stem << "\",\n"
+        << " \"Transform\": {\"Position\": [0,0,0], \"Rotation\": [0,0,0], \"Scale\": [1,1,1]},\n"
+        << " \"Script\": {\"Name\": \"TimedDestroyScript\", \"Enabled\": true, \"Parameters\": {\"Lifetime\": " << lifetime << "}},\n"
+        << " \"Beam\": {\"Start\": [-0.015,0,0], \"End\": [0.015,0,0], \"Width\": 0.012},\n"
+        << " \"HasRenderable\": false\n}\n";
+    return path.generic_string();
+}
+
 std::string writeSurfaces(const std::string& stem, const std::string& effect, const std::string& cue, const std::string& decal = {}) {
     const std::filesystem::path path = weaponFolder() / (stem + ".surfaces");
     std::ofstream(path, std::ios::binary | std::ios::trunc)
@@ -883,6 +896,7 @@ void testTheGlueMovesNoHashAndTouchesNoSimulationStream() {
         const entt::entity shot = bullet(sim, {0.0f, 0.0f, 0.0f}, {30.0f, 0.0f, 0.0f});   // hits on the second tick
         auto& f = sim.emplace<WeaponFeedbackComponent>(shot);
         f.muzzlePrefab = impact;
+        f.casingPrefab = writeCasingPrefab("glue_casing", 30.0f);
         std::vector<uint64_t> hashes;
         for (uint64_t tick = 0; tick < 4; ++tick) {
             if (glue) WeaponEffects::BeforeProjectiles(sim, kTick);
@@ -1192,6 +1206,19 @@ void testTheSampleSurfaceTableAndPrefabsAreWhatTheyShouldBe() {
     }
 }
 
+void testTheSampleCasingIsAShortBeamThatLasts() {
+    entt::registry sim;
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    const entt::entity casing = effects.Casing("assets/prefabs/weapons/casing.prefab", {}, {}, {});
+    CHECK(casing != entt::null);
+    if (casing == entt::null) return;
+    const auto* beam = effects.Registry().try_get<BeamComponent>(casing);
+    CHECK(beam != nullptr && beam->blend == MaterialComponent::BlendMode::Alpha && beam->width < 0.03f);
+    if (beam != nullptr) CHECK(glm::distance(beam->start, beam->end) < 0.05f && beam->start.y == 0.0f && beam->end.y == 0.0f);   // lies flat at rest
+    for (int i = 0; i < 150; ++i) EffectsWorld::Advance(sim, kTick);
+    CHECK(effects.Registry().valid(casing));   // 2.5 s of 3
+}
+
 // A light on the struck surface lights none of it (N.L is 0 all over that plane), so a sample impact's flash has to stand off it, on a wall as on a floor. Looked at both right after the
 // effect is played, when a layer may draw before the next Advance, and after one.
 void testASampleImpactsLightStandsOffTheSurfaceItHit() {
@@ -1269,6 +1296,199 @@ void testTheSampleSceneShootsThreeWalls() {
     CHECK(beams >= 1);
 }
 
+// ---- shell casings (HP9) -----------------------------------------------------------------------------------------------------------
+
+void testACasingFliesBouncesAndComesToRest() {
+    const std::string prefab = writeCasingPrefab("casing", 30.0f);
+    entt::registry sim;
+    const uint64_t before = StateHash::Compute(sim);
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    CasingMotion motion;
+    motion.velocity = {1.0f, 2.0f, 0.0f};
+    motion.spin = {3.0f, 1.0f, 7.0f};
+    motion.floor = -1.0f;
+    const entt::entity casing = effects.Casing(prefab, {0.0f, 0.0f, 0.0f}, {0.1f, 0.2f, 0.3f}, motion);
+    CHECK(casing != entt::null);
+    if (casing == entt::null) return;
+    const auto position = [&] { return effects.Registry().get<TransformComponent>(casing).position; };
+    const auto rotation = [&] { return effects.Registry().get<TransformComponent>(casing).rotation; };
+    CHECK(position() == glm::vec3(0.0f) && rotation() == glm::vec3(0.1f, 0.2f, 0.3f));
+    EffectsWorld::Advance(sim, 0.0f);   // no time, no flight
+    CHECK(position() == glm::vec3(0.0f));
+
+    EffectsWorld::Advance(sim, kTick);
+    CHECK_MSG(position().x > 0.0f && position().y > 0.0f && position().x == position().x, show(position()));
+    CHECK(rotation() != glm::vec3(0.1f, 0.2f, 0.3f));   // it tumbles
+    float highest = position().y;
+    float lowest = position().y;
+    bool rose = false;       // after it had come down to the floor, it went up again: a bounce
+    bool touched = false;
+    for (int i = 0; i < 600; ++i) {
+        const float y = position().y;
+        EffectsWorld::Advance(sim, kTick);
+        highest = std::max(highest, position().y);
+        lowest = std::min(lowest, position().y);
+        touched = touched || position().y <= motion.floor + motion.radius + 1e-5f;
+        rose = rose || (touched && position().y > y + 1e-4f);
+    }
+    CHECK_MSG(highest > 0.1f, std::to_string(highest));                 // 2 m/s up is about 20 cm
+    CHECK_MSG(lowest >= motion.floor + motion.radius - 1e-5f, std::to_string(lowest));   // never through the floor
+    CHECK(rose);
+    // Come to rest, lying flat (no tilt about x or z), and it stays there.
+    CHECK_MSG(test::nearly(position().y, motion.floor + motion.radius, 1e-5f), show(position()));
+    CHECK_MSG(rotation().x == 0.0f && rotation().z == 0.0f, show(rotation()));
+    const glm::vec3 rest = position();
+    const glm::vec3 lying = rotation();
+    EffectsWorld::Advance(sim, 0.5f);
+    CHECK(position() == rest && rotation() == lying);
+    CHECK(StateHash::Compute(sim) == before);   // none of it is the simulation's
+
+    // Without a floor it goes on falling, and it ends with its lifetime.
+    CasingMotion falling;
+    falling.velocity = {0.0f, 1.0f, 0.0f};
+    const entt::entity gone = effects.Casing(writeCasingPrefab("brief", 0.5f), {}, {}, falling);
+    for (int i = 0; i < 25; ++i) EffectsWorld::Advance(sim, kTick);
+    CHECK(effects.Registry().valid(gone) && effects.Registry().get<TransformComponent>(gone).position.y < -0.3f);
+    for (int i = 0; i < 10; ++i) EffectsWorld::Advance(sim, kTick);
+    CHECK(!effects.Registry().valid(gone));
+}
+
+void testTheOldestCasingIsDroppedPastTheirOwnCap() {
+    const std::string prefab = writeCasingPrefab("many_casings", 30.0f);
+    entt::registry sim;
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    const entt::entity other = effects.Play(writeEffectPrefab("kept", 30.0f), {});   // not a casing: casings do not push it out
+    std::vector<entt::entity> casings;
+    for (size_t i = 0; i < EffectsWorld::kMaxCasings; ++i) casings.push_back(effects.Casing(prefab, {}, {}, {}));
+    CHECK_EQ(effects.Live(), EffectsWorld::kMaxCasings + 1);
+    CHECK_EQ(effects.Dropped(), uint64_t{0});
+    for (int i = 0; i < 3; ++i) casings.push_back(effects.Casing(prefab, {}, {}, {}));
+    CHECK_EQ(effects.Live(), EffectsWorld::kMaxCasings + 1);
+    CHECK_EQ(effects.Dropped(), uint64_t{3});
+    CHECK(effects.Registry().valid(other));
+    CHECK(!effects.Registry().valid(casings[0]) && !effects.Registry().valid(casings[2]));
+    CHECK(effects.Registry().valid(casings[3]) && effects.Registry().valid(casings.back()));
+    CHECK(effects.Casing("no/such/file.prefab", {}, {}, {}) == entt::null);
+    CHECK_EQ(effects.Live(), EffectsWorld::kMaxCasings + 1);
+}
+
+// The one casing in the effects world (there is at most one in these scenes).
+entt::entity theCasing(const entt::registry& sim) {
+    const EffectsWorld* world = EffectsWorld::Find(sim);
+    if (world == nullptr) return entt::null;
+    for (auto [entity, beam, transform] : world->Registry().view<BeamComponent, TransformComponent>().each()) return entity;
+    return entt::null;
+}
+
+void testAShotThrowsACasingFromItsPort() {
+    const std::string prefab = writeCasingPrefab("thrown", 30.0f);
+    const auto fire = [&](const glm::vec3& velocity, bool shooterBox) {
+        auto sim = std::make_unique<entt::registry>();
+        EntityIds::Attach(*sim);
+        const entt::entity floor = place(*sim, "Floor", {0.0f, -2.0f, 0.0f});
+        sim->emplace<BoxColliderComponent>(floor).size = glm::vec3(20.0f, 1.0f, 20.0f);   // its top at -1.5
+        const entt::entity shot = bullet(*sim, {0.0f, 0.0f, 0.0f}, velocity);
+        if (shooterBox) {
+            // The shooter, under the port: it is not the floor the casing lands on.
+            const entt::entity shooter = place(*sim, "Shooter", {0.0f, -0.6f, 0.25f});
+            sim->emplace<BoxColliderComponent>(shooter).size = glm::vec3(1.0f, 0.5f, 1.0f);
+            sim->get<ProjectileComponent>(shot).owner.id = EntityIds::Assign(*sim, shooter);
+        }
+        auto& feedback = sim->emplace<WeaponFeedbackComponent>(shot);
+        feedback.casingPrefab = prefab;
+        feedback.casingOffset = {0.2f, 0.1f, -0.3f};     // right, up, forward
+        feedback.casingVelocity = {1.0f, 0.5f, 0.0f};
+        return sim;
+    };
+
+    // Firing along -Z, right is +X; the port is 0.2 right, 0.1 up and 0.3 back.
+    const auto ahead = fire({0.0f, 0.0f, -10.0f}, false);
+    shootingTick(*ahead, 0);
+    const EffectsWorld* world = EffectsWorld::Find(*ahead);
+    CHECK(world != nullptr && world->Live() == 1);
+    const entt::entity casing = theCasing(*ahead);
+    CHECK(casing != entt::null);
+    if (casing == entt::null) return;
+    const glm::vec3 port(0.2f, 0.1f, 0.3f);
+    CHECK_MSG(nearVec(world->Registry().get<TransformComponent>(casing).position, port, 1e-5f), show(world->Registry().get<TransformComponent>(casing).position));
+    shootingTick(*ahead, 1);
+    CHECK_EQ(world->Live(), size_t{1});   // once a shot
+
+    EffectsWorld::Advance(*ahead, kTick);
+    const glm::vec3 moved = world->Registry().get<TransformComponent>(casing).position - port;
+    CHECK_MSG(moved.x > 0.0f && std::fabs(moved.x - 1.0f * kTick) < 0.25f * kTick, show(moved));   // out to the right, varied by up to a fifth
+    CHECK_MSG(moved.y > 0.0f, show(moved));
+    for (int i = 0; i < 300; ++i) EffectsWorld::Advance(*ahead, kTick);
+    CHECK_MSG(std::fabs(world->Registry().get<TransformComponent>(casing).position.y - (-1.5f + CasingMotion{}.radius)) < 1e-4f, show(world->Registry().get<TransformComponent>(casing).position));
+
+    // Firing along +X, right is +Z and back is -X.
+    const auto east = fire({10.0f, 0.0f, 0.0f}, false);
+    shootingTick(*east, 0);
+    const entt::entity eastward = theCasing(*east);
+    CHECK(eastward != entt::null);
+    if (eastward != entt::null) {
+        const glm::vec3 at = EffectsWorld::Find(*east)->Registry().get<TransformComponent>(eastward).position;
+        CHECK_MSG(nearVec(at, {-0.3f, 0.1f, 0.2f}, 1e-5f), show(at));
+    }
+
+    // The shooter's own box, under the port, is not the floor.
+    const auto owned = fire({0.0f, 0.0f, -10.0f}, true);
+    shootingTick(*owned, 0);
+    for (int i = 0; i < 300; ++i) EffectsWorld::Advance(*owned, kTick);
+    const entt::entity dropped = theCasing(*owned);
+    CHECK(dropped != entt::null);
+    if (dropped != entt::null) {
+        const glm::vec3 at = EffectsWorld::Find(*owned)->Registry().get<TransformComponent>(dropped).position;
+        CHECK_MSG(std::fabs(at.y - (-1.5f + CasingMotion{}.radius)) < 1e-4f, show(at));
+    }
+
+    // A scene that stands on the world ground plane, with no floor of its own, catches them on it.
+    entt::registry planed;
+    planed.ctx().emplace<PhysicsSettings>().hasGroundPlane = true;
+    planed.ctx().get<PhysicsSettings>().groundPlaneY = -0.5f;
+    WeaponEffects::EjectSite onPlane;
+    onPlane.prefab = prefab;
+    const entt::entity planted = WeaponEffects::Eject(planed, onPlane);
+    for (int i = 0; i < 300; ++i) EffectsWorld::Advance(planed, kTick);
+    CHECK(planted != entt::null && test::nearly(EffectsWorld::Find(planed)->Registry().get<TransformComponent>(planted).position.y, -0.5f + CasingMotion{}.radius, 1e-4f));
+
+    // Two shots are thrown differently (their own keys), and the same shot the same.
+    const auto velocityAfter = [&](uint64_t key) {
+        entt::registry sim;
+        WeaponEffects::EjectSite site;
+        site.prefab = prefab;
+        site.key = key;
+        const entt::entity e = WeaponEffects::Eject(sim, site);
+        CHECK(e != entt::null);
+        EffectsWorld::Advance(sim, kTick);
+        return e != entt::null ? EffectsWorld::Find(sim)->Registry().get<TransformComponent>(e).position : glm::vec3(0.0f);
+    };
+    CHECK(velocityAfter(1) == velocityAfter(1));
+    CHECK(velocityAfter(1) != velocityAfter(2));
+    entt::registry none;
+    CHECK(WeaponEffects::Eject(none, {}) == entt::null);
+    CHECK(EffectsWorld::Find(none) == nullptr);
+}
+
+void testTheCasingSettingsAreSavedAndLoaded() {
+    entt::registry sim;
+    const entt::entity shot = bullet(sim, {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f});
+    sim.emplace<WeaponFeedbackComponent>(shot);
+    CHECK(SceneSerializer::SerializeToString(sim).find("Casing") == std::string::npos);   // nothing new without one
+    auto& feedback = sim.get<WeaponFeedbackComponent>(shot);
+    feedback.casingPrefab = "assets/prefabs/weapons/casing.prefab";
+    feedback.casingOffset = {0.5f, 0.25f, -1.0f};
+    feedback.casingVelocity = {3.0f, 2.0f, 1.0f};
+    entt::registry again;
+    CHECK(SceneSerializer::DeserializeFromString(again, SceneSerializer::SerializeToString(sim)).ok);
+    size_t read = 0;
+    for (auto [e, f] : again.view<WeaponFeedbackComponent>().each()) {
+        ++read;
+        CHECK(f.casingPrefab == feedback.casingPrefab && f.casingOffset == feedback.casingOffset && f.casingVelocity == feedback.casingVelocity);
+    }
+    CHECK_EQ(read, size_t{1});
+}
+
 void runTests() {
     testTheBeamQuadRunsFromTailToHead();
     testTheBeamQuadIsAcrossTheEyeAtAnyAngle();
@@ -1304,8 +1524,13 @@ void runTests() {
     testASampleImpactsLightStandsOffTheSurfaceItHit();
     testTheSampleSceneShootsThreeWalls();
     testAWeaponsTableIsReadAgainWhenItsFileChanges();
+    testACasingFliesBouncesAndComesToRest();
+    testTheOldestCasingIsDroppedPastTheirOwnCap();
+    testAShotThrowsACasingFromItsPort();
+    testTheCasingSettingsAreSavedAndLoaded();
+    testTheSampleCasingIsAShortBeamThatLasts();
 }
 
 } // namespace
 
-TEST_MAIN("test_weaponfx", 370)
+TEST_MAIN("test_weaponfx", 420)

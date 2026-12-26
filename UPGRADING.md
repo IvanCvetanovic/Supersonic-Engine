@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A shot can throw a shell casing out of its gun (HP9)    the commit that carries this entry, 26 December 2026
+Level:      Compile, Data (both additive)
+Changed:    `EffectsWorld::Casing` (`core/EffectsWorld.hpp`) plays a prefab in the effects world and flies it: gravity, a tumble, a floor it bounces off and rests on; at most 64 at once. `WeaponEffects::Eject` (`core/WeaponEffects.hpp`) throws one from a gun's port, finding the floor with one ray straight down. `WeaponFeedbackComponent` has `casingPrefab`, `casingOffset` and `casingVelocity` (scene keys written only with a prefab), and a shot with one ejects a casing on its first tick. A sample, `assets/prefabs/weapons/casing.prefab`.
+Affects:    A game that builds a `WeaponFeedbackComponent` with positional braces (none known). Nothing else: a shot without a casing prefab does what it did.
+To do:      Nothing.
+Fallout:    none expected. Casings are cosmetic: nothing of them is in the state hash, a save or a recording.
+Migrator:   none
+Switch:     none needed: an empty `casingPrefab` throws nothing
+Verified:   not run against a game
+
 ### A decal can be an entity a level or a game places, and decals can be left out by distance (HP4)    the commit that carries this entry, 26 December 2026
 Level:      Compile, Data (both additive)
 Changed:    `DecalComponent` (`core/Decals.hpp`) is a decal a level or a game places: an entity whose transform is the pose, drawn as a pool decal is, saved as the scene key `Decal`. `Decals::Place` makes one on the tick (riding the entity it lies on) and reuses the one that is over, else the oldest of its own, past a capacity of 256. `DecalSettings::maxDistance` (0: off) leaves out decals farther than that from the camera, both kinds. `RenderSystem::AppendDecalDraws` takes the view position after the frustum.

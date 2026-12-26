@@ -21,6 +21,9 @@ struct WeaponFeedbackComponent {
     std::string muzzlePrefab;            // played where and as the shot leaves, on its first tick; "" is none
     std::string surfaceTable;            // the table its hits read; "" is the game's own (SurfaceLibrary)
     bool impacts{true};                  // whether a hit plays the surface's effect and cue and leaves its decal
+    std::string casingPrefab;            // the shell thrown out of the gun as the shot leaves (EjectSite); "" is none
+    glm::vec3 casingOffset{0.08f, 0.0f, -0.25f};    // the port, from the shot's start: right, up, forward (metres)
+    glm::vec3 casingVelocity{1.5f, 1.0f, -0.3f};    // how it leaves: right, up, forward (metres a second)
 };
 
 namespace WeaponEffects {
@@ -41,12 +44,30 @@ struct ImpactSite {
 // A flash: `prefab` in the effects world at `position`, +Y along `direction`. entt::null for no prefab or one that cannot be had.
 entt::entity Muzzle(entt::registry& simulation, const std::string& prefab, const glm::vec3& position, const glm::vec3& direction);
 
+// A shell thrown out of a gun. The port is `offset` from `position` in the shot's frame (right, up, forward of `direction`), and the casing leaves it at `velocity` of the same frame, each
+// part varied by up to a fifth, tumbling, from the presentation stream with `counter` and `key`. The floor it lands on is what a ray straight down from the port meets first (not `shooter`,
+// not a trigger, nothing that holds the port inside it); with none it falls until its lifetime ends.
+struct EjectSite {
+    std::string prefab;                       // the casing's look: a beam along its x and a `Lifetime`; "" is none
+    glm::vec3 position{0.0f};
+    glm::vec3 direction{0.0f, 0.0f, -1.0f};
+    glm::vec3 offset{0.08f, 0.0f, -0.25f};
+    glm::vec3 velocity{1.5f, 1.0f, -0.3f};
+    std::uint64_t counter{0};
+    std::uint64_t key{0};
+    entt::entity shooter{entt::null};
+};
+
+// The casing in the effects world (EffectsWorld::Casing), or entt::null for no prefab, one that cannot be had, or a port that is not finite. It reads the simulation's colliders and
+// changes nothing of the simulation.
+entt::entity Eject(entt::registry& simulation, const EjectSite& site);
+
 // What the surface table says for `site.surface` (the entry, else the table's entry 0, else the built-in default, which says nothing): its `impactEffect` in the effects world at the
 // point with +Y along the normal, its `impactCue` on the presentation cue queue, and its `decal` in the decal pool (core/Decals.hpp) on `site.on`. A point that is not finite does none of
 // them. The effect's root, or entt::null.
 entt::entity Impact(entt::registry& simulation, const ImpactSite& site);
 
-// The tick's two calls, around ProjectileSystem::Update: the flash of every projectile with a WeaponFeedbackComponent that the mover is about to move for the first time (a tick of
+// The tick's two calls, around ProjectileSystem::Update: the flash (and the casing, from the projectile's owner's gun) of every projectile with a WeaponFeedbackComponent that the mover is about to move for the first time (a tick of
 // `dt` seconds; one that is switched off, stopped, or not movable never flashes), and then the impact of every hit this tick that such a projectile made (a trigger makes none).
 // They also note, for a projectile with a trailing BeamComponent (with feedback or without), where its leg of flight began (the spawn, then each bounce), which is where its trail stops.
 void BeforeProjectiles(entt::registry& simulation, float dt);
