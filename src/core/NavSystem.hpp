@@ -154,6 +154,9 @@ public:
     // entity with another collider is not read, as the solver does not collide it.
     // The mesh is loaded through the registry's MeshColliderCache.
     //
+    // A COMPOUND COLLIDER (HP12) that the solver uses is stamped part by part, each as the single collider of its shape would be, with the part's own layer and
+    // trigger flag (a capsule part only with `options.capsules`).
+    //
     // Additive: it blocks cells and never clears one, so several calls compose
     // and the caller decides when to start again with Fill. Returns how many
     // cells it blocked that were not already blocked.

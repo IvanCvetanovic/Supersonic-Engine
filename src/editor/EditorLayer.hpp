@@ -21,6 +21,7 @@
 #include "editor/AiDebugPanel.hpp"
 #include "editor/InputMapPanel.hpp"
 #include "editor/ExportDialog.hpp"
+#include "editor/CameraListPanel.hpp"
 #include "editor/TextureImportPanel.hpp"
 #include "editor/ThumbnailCache.hpp"
 #include "editor/EditorCamera.hpp"
@@ -274,6 +275,7 @@ private:
     InputMapPanel m_inputMapPanel;
     TextureImportPanel m_textureImportPanel;
     AiDebugPanel m_aiDebugPanel;
+    CameraListPanel m_cameraListPanel;   // HP2
 
     bool m_gameMode{false};
     bool m_viewGrid{true};

@@ -78,6 +78,13 @@ void WarnAboutCopies(const entt::registry& registry, const Plan& plan, const std
 // no frame draws a slide between the scene that was left and the one that opened.
 void CutKept(entt::registry& registry, const Plan& plan);
 
+// The pairs PhysicsSystem::IgnoreCollision holds among a ragdoll's own bodies and between them and its character (HP8), read BEFORE a Switch. Every load empties
+// the exception list (PhysicsSettings.hpp: a game's pair is never inherited), and a ragdoll's pairs are the engine's own: a kept one whose limbs lost them would
+// collide with each other and with the collider of the character they hang in. RestoreExclusions puts back, after the load, the pairs whose two entities are both
+// still alive (the kept ones; what the Switch destroyed is not). Nothing else in the list is put back.
+std::vector<std::pair<entt::entity, entt::entity>> RagdollExclusions(const entt::registry& registry);
+void RestoreExclusions(entt::registry& registry, const std::vector<std::pair<entt::entity, entt::entity>>& pairs);
+
 // Calls `visit` with every EntityRef the entity holds: the camera rig's target, a socket's skinned entity, and the EntityRef fields of every
 // described component (ComponentFields::All). The one list of where a reference can live, for a Switch; a component that gains a hand-written
 // EntityRef field is added here, as it is added to the codec.

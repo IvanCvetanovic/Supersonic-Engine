@@ -30,6 +30,7 @@
 #include "core/CameraFeel.hpp"
 #include "core/PlayerAim.hpp"
 #include "core/ProjectileSystem.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/NavAgentSystem.hpp"
 #include "core/VisionSystem.hpp"
 #include "core/InverseKinematics.hpp"
@@ -172,6 +173,11 @@ struct Out {
     }
     void v2(const glm::vec2& v) { f(v.x); f(v.y); }
     void v3(const glm::vec3& v) { f(v.x); f(v.y); f(v.z); }
+    void m4(const glm::mat4& m) {
+        for (int column = 0; column < 4; ++column) {
+            for (int row = 0; row < 4; ++row) f(m[column][row]);
+        }
+    }
 };
 
 // ---- the reader of a block -------------------------------------------------------------------------------------------------------------
@@ -266,6 +272,13 @@ struct In {
         const float x = f();
         const float y = f();
         return {x, y};
+    }
+    glm::mat4 m4() {
+        glm::mat4 m(1.0f);
+        for (int column = 0; column < 4; ++column) {
+            for (int row = 0; row < 4; ++row) m[column][row] = f();
+        }
+        return m;
     }
     glm::vec3 v3() {
         const float x = f();
@@ -428,6 +441,8 @@ struct Block {
     Records<TweenComponent> tweens;
     Records<SceneId> members;
     Records<RootMotionRun> rootMotions;
+    Records<RagdollStateComponent> ragdolls;
+    Records<RagdollBoneComponent> ragdollBones;
 
     std::uint64_t tick{0};
     std::uint64_t heldTicks{0};
@@ -560,6 +575,10 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(BeamComponent, "Beam", Carry::Scene, ""),
         SS_STORAGE(LightPulseComponent, "LightPulse", Carry::Scene, ""),
         SS_STORAGE(WeaponFeedbackComponent, "WeaponFeedback", Carry::Scene, ""),
+        SS_STORAGE(CompoundColliderComponent, "CompoundCollider", Carry::Scene, ""),
+        SS_STORAGE(RagdollComponent, "Ragdoll", Carry::Scene, ""),
+        SS_STORAGE(RagdollStateComponent, "RagdollState", Carry::Block, ""),
+        SS_STORAGE(RagdollBoneComponent, "RagdollBone", Carry::Block, ""),
     };
     return rules;
 }
@@ -806,6 +825,48 @@ void writeComponents(const entt::registry& registry, Out& out) {
             out.entity(e);
             out.f(motion.verticalSpeed);
             out.v3(motion.givenVelocity);
+            out.close();
+        }
+        out.end();
+    }
+
+    // Written only when there is a ragdoll (HP8): the character's running state, and whose each body is.
+    if (const auto view = registry.view<const RagdollStateComponent>(); view.size() != 0) {
+        out.begin("Ragdolls");
+        for (auto [e, state] : view.each()) {
+            out.where = "a ragdoll";
+            out.open();
+            out.entity(e);
+            out.u64(state.serial);
+            out.boolean(state.frozen);
+            out.boolean(state.resting);
+            out.boolean(state.wasPlaying);
+            out.f(state.asleepFor);
+            out.f(state.stillFor);
+            out.integer(static_cast<long long>(state.stillAt.size()));
+            for (const glm::vec3& at : state.stillAt) out.v3(at);
+            out.integer(static_cast<long long>(state.links.size()));
+            for (const RagdollLink& link : state.links) {
+                out.integer(link.joint);
+                out.entity(link.body);
+                out.m4(link.bind);
+            }
+            out.integer(static_cast<long long>(state.rest.size()));
+            for (const glm::mat4& m : state.rest) out.m4(m);
+            out.integer(static_cast<long long>(state.frozenPose.size()));
+            for (const glm::mat4& m : state.frozenPose) out.m4(m);
+            out.close();
+        }
+        out.end();
+    }
+    if (const auto view = registry.view<const RagdollBoneComponent>(); view.size() != 0) {
+        out.begin("RagdollBones");
+        for (auto [e, bone] : view.each()) {
+            out.where = "a ragdoll body";
+            out.open();
+            out.entity(e);
+            out.entity(bone.owner);
+            out.integer(bone.joint);
             out.close();
         }
         out.end();
@@ -1255,8 +1316,13 @@ void writeDriver(const DriverState& driver, Out& out) {
             out.v3(event.point);
             out.f(event.impulse);
             out.f(event.approachSpeed);
-            // Only when there is one (HP14), so a world with no surface writes the block it always wrote.
-            if (event.surface != kDefaultSurface) out.integer(static_cast<long long>(event.surface));
+            // Only when there is one (HP14), so a world with no surface writes the block it always wrote; the parts (HP12) only for a compound, after the surface.
+            const bool parts = event.part != kNoPart || event.selfPart != kNoPart;
+            if (event.surface != kDefaultSurface || parts) out.integer(static_cast<long long>(event.surface));
+            if (parts) {
+                out.integer(static_cast<long long>(event.part));
+                out.integer(static_cast<long long>(event.selfPart));
+            }
             out.close();
         }
         out.w.EndArray();
@@ -1462,6 +1528,40 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                      r.shots = in.u32();
                      r.quietTicks = in.u32();
                      out.recoils.emplace_back(e, r);
+                 })) &&
+           (!block.Has("Ragdolls") ||
+            each("Ragdolls",
+                 [&](In& in, entt::entity e) {
+                     RagdollStateComponent s;
+                     s.serial = in.u64();
+                     s.frozen = in.boolean();
+                     s.resting = in.boolean();
+                     s.wasPlaying = in.boolean();
+                     s.asleepFor = in.f();
+                     s.stillFor = in.f();
+                     const std::uint32_t still = in.u32();
+                     for (std::uint32_t i = 0; i < still && in.ok(); ++i) s.stillAt.push_back(in.v3());
+                     const std::uint32_t links = in.u32();
+                     for (std::uint32_t i = 0; i < links && in.ok(); ++i) {
+                         RagdollLink link;
+                         link.joint = in.u32();
+                         link.body = in.entity();
+                         link.bind = in.m4();
+                         s.links.push_back(link);
+                     }
+                     const std::uint32_t rest = in.u32();
+                     for (std::uint32_t i = 0; i < rest && in.ok(); ++i) s.rest.push_back(in.m4());
+                     const std::uint32_t frozen = in.u32();
+                     for (std::uint32_t i = 0; i < frozen && in.ok(); ++i) s.frozenPose.push_back(in.m4());
+                     out.ragdolls.emplace_back(e, std::move(s));
+                 })) &&
+           (!block.Has("RagdollBones") ||
+            each("RagdollBones",
+                 [&](In& in, entt::entity e) {
+                     RagdollBoneComponent bone;
+                     bone.owner = in.entity();
+                     bone.joint = in.u32();
+                     out.ragdollBones.emplace_back(e, bone);
                  })) &&
            (!block.Has("RootMotions") || each("RootMotions",
                                               [&](In& in, entt::entity e) {
@@ -1848,6 +1948,10 @@ bool parseDriver(const Json::Value& driver, Block& out, std::string& why) {
                     event.impulse = r.f();
                     event.approachSpeed = r.f();
                     if (r.ok() && r.items != nullptr && r.at < r.items->size()) event.surface = static_cast<SurfaceId>(r.whole(std::numeric_limits<SurfaceId>::max()));
+                    if (r.ok() && r.items != nullptr && r.at < r.items->size()) {
+                        event.part = r.u32();
+                        event.selfPart = r.u32();
+                    }
                     r.done();
                     entry.events.push_back(event);
                 }
@@ -2019,6 +2123,8 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
             recoil->quietTicks = r.quietTicks;
         }
     }
+    for (const auto& [e, state] : block.ragdolls) registry.emplace_or_replace<RagdollStateComponent>(e, state);
+    for (const auto& [e, bone] : block.ragdollBones) registry.emplace_or_replace<RagdollBoneComponent>(e, bone);
     for (const auto& [e, run] : block.rootMotions) {
         if (auto* motion = registry.try_get<RootMotionComponent>(e)) {
             motion->verticalSpeed = run.fall;

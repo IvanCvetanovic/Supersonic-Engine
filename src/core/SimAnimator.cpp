@@ -7,6 +7,7 @@
 #include "core/ClipEvents.hpp"
 #include "core/Components.hpp"
 #include "core/EventQueue.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/RootMotion.hpp"
 #include "core/SimCounts.hpp"
 #include "core/SocketSystem.hpp"
@@ -287,6 +288,16 @@ SimAnimationSystem::RenderClock SimAnimationSystem::RenderAt(const AnimatorCompo
 std::size_t SimAnimationSystem::JointModelMatrices(entt::registry& registry, entt::entity entity, const std::uint32_t* joints,
                                                    std::size_t count, glm::mat4* out) {
     if (joints == nullptr || out == nullptr || count == 0 || !registry.valid(entity)) return 0;
+    // A ragdoll's joints are where its bodies are (HP8), animator or not.
+    if (registry.all_of<RagdollStateComponent>(entity)) {
+        std::vector<glm::mat4> model;
+        if (!RagdollSystem::ModelPose(registry, entity, model)) return 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (joints[i] >= model.size()) return 0;
+        }
+        for (std::size_t i = 0; i < count; ++i) out[i] = model[joints[i]];
+        return count;
+    }
     const auto* animator = registry.try_get<AnimatorComponent>(entity);
     const auto* mesh = registry.try_get<MeshComponent>(entity);
     AnimationLibrary* library = libraryOf(registry);

@@ -1,4 +1,5 @@
 #include "core/ComponentCodec.hpp"
+#include "core/CompoundCollider.hpp"
 
 #include "core/AnimationGraphSystem.hpp"
 #include "core/JsonWriter.hpp"
@@ -25,6 +26,7 @@
 #include "core/HitboxSystem.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/InverseKinematics.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/RootMotion.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/SpriteEvents.hpp"
@@ -455,7 +457,21 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             << (camera->flyControlsEnabled ? "true" : "false") << ",\n";
         // aspect is not persisted: it is recomputed from the viewport panel
         // every frame, so a stored value would be wrong on any other layout.
-        out << indent << "  \"IsPrimary\": " << (camera->isPrimary ? "true" : "false") << "\n";
+        out << indent << "  \"IsPrimary\": " << (camera->isPrimary ? "true" : "false");
+        // HP2: each written only when it is not the default, so a camera that sets none of them is the object it always was, byte for byte.
+        if (!camera->enabled) out << ",\n" << indent << "  \"Enabled\": false";
+        if (camera->priority != 0) out << ",\n" << indent << "  \"Priority\": " << camera->priority;
+        if (camera->renderLayerMask != kAllRenderLayers) out << ",\n" << indent << "  \"RenderLayerMask\": " << camera->renderLayerMask;
+        if (camera->clearMode != CameraClearMode::Colour) {
+            out << ",\n" << indent << "  \"ClearMode\": \"" << (camera->clearMode == CameraClearMode::DepthOnly ? "DepthOnly" : "None") << "\"";
+        }
+        // HP3: the same rule as above, each only when it is not the default.
+        if (!camera->targetTexture.empty()) out << ",\n" << indent << "  \"TargetTexture\": \"" << Json::Escape(std::string(camera->targetTexture.view())) << "\"";
+        if (camera->targetWidth != CameraComponent{}.targetWidth) out << ",\n" << indent << "  \"TargetWidth\": " << camera->targetWidth;
+        if (camera->targetHeight != CameraComponent{}.targetHeight) out << ",\n" << indent << "  \"TargetHeight\": " << camera->targetHeight;
+        if (camera->targetInterval != CameraComponent{}.targetInterval) out << ",\n" << indent << "  \"TargetInterval\": " << camera->targetInterval;
+        if (camera->targetFollowsMain) out << ",\n" << indent << "  \"TargetFollowsMain\": true";
+        out << "\n";
         out << indent << "},\n";
     }
 
@@ -702,6 +718,26 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             << ", \"CollidesWith\": " << capsule->collidesWith << " },\n";
     }
 
+    if (const auto* compound = registry.try_get<CompoundColliderComponent>(entity)) {
+        // HP12. Every part's every field that its shape reads.
+        out << indent << "\"CompoundCollider\": { \"Parts\": [";
+        const std::size_t count = CompoundCollider::Count(*compound);
+        for (std::size_t i = 0; i < count; ++i) {
+            const ColliderPart& part = compound->parts[i];
+            out << (i == 0 ? "\n" : ",\n") << indent << "    { \"Shape\": \""
+                << (part.shape == ColliderPart::Shape::Sphere ? "Sphere" : part.shape == ColliderPart::Shape::Capsule ? "Capsule" : "Box") << "\", \"Center\": ";
+            writeVec3(out, part.center, "CompoundCollider.center");
+            out << ", \"Rotation\": ";
+            writeVec3(out, part.rotation, "CompoundCollider.rotation");
+            out << ", \"Size\": ";
+            writeVec3(out, part.size, "CompoundCollider.size");
+            out << ", \"Radius\": " << jsonSafe(part.radius, "CompoundCollider.radius") << ", \"Height\": " << jsonSafe(part.height, "CompoundCollider.height")
+                << ", \"IsTrigger\": " << (part.isTrigger ? "true" : "false") << ", \"Layer\": " << part.layer << ", \"CollidesWith\": " << part.collidesWith
+                << ", \"Surface\": " << static_cast<uint32_t>(part.surface) << " }";
+        }
+        out << (count == 0 ? "" : "\n" + indent + "  ") << "] },\n";
+    }
+
     if (const auto* joint = registry.try_get<JointComponent>(entity)) {
         // connectedBody is NOT here. An entt handle carries a version and is
         // recycled, so persisting one reattaches to whatever occupies that slot
@@ -742,6 +778,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             << ", \"Enabled\": " << (joint->enabled ? "true" : "false");
         // Only when it is set: a world that never set it writes the line it always wrote, byte for byte.
         if (joint->collideConnected) out << ", \"CollideConnected\": true";
+        // Only a cone twist has a cone, so every other joint writes the line it always wrote.
+        if (joint->type == JointComponent::Type::ConeTwist) out << ", \"SwingLimit\": " << jsonSafe(joint->swingLimit, "Joint.swingLimit");
         out << " },\n";
         // `broken` is deliberately not written. A scene that reloaded with its
         // joints already snapped would be a level you could only play once.
@@ -1307,6 +1345,36 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << "},\n";
     }
 
+    if (const auto* ragdoll = registry.try_get<RagdollComponent>(entity)) {
+        // How a character ragdolls (HP8, core/RagdollSystem.hpp). Written only when present, and only what was changed from the defaults.
+        const RagdollComponent defaults;
+        std::vector<std::string> fields;
+        if (!ragdoll->definitionPath.empty()) fields.push_back("\"DefinitionPath\": \"" + Json::Escape(ragdoll->definitionPath) + "\"");
+        if (ragdoll->layer != defaults.layer) fields.push_back("\"Layer\": " + std::to_string(ragdoll->layer));
+        if (ragdoll->collidesWith != defaults.collidesWith) fields.push_back("\"CollidesWith\": " + std::to_string(ragdoll->collidesWith));
+        if (ragdoll->selfCollide != defaults.selfCollide) fields.push_back(std::string("\"SelfCollide\": ") + (ragdoll->selfCollide ? "true" : "false"));
+        std::ostringstream numbers;
+        const auto number = [&](const char* key, float value, float fallback, const char* what) {
+            if (value == fallback) return;
+            numbers.str("");
+            numbers.clear();
+            numbers << "\"" << key << "\": " << jsonSafe(value, what);
+            fields.push_back(numbers.str());
+        };
+        number("FreezeAfter", ragdoll->freezeAfter, defaults.freezeAfter, "RagdollComponent.freezeAfter");
+        number("RestDistance", ragdoll->restDistance, defaults.restDistance, "RagdollComponent.restDistance");
+        number("LimitFrequency", ragdoll->limitFrequency, defaults.limitFrequency, "RagdollComponent.limitFrequency");
+        out << indent << "\"Ragdoll\": {";
+        for (size_t i = 0; i < fields.size(); ++i) out << (i > 0 ? ", " : "") << fields[i];
+        out << "},\n";
+    }
+
+    if (registry.all_of<RagdollBoneComponent>(entity)) {
+        // A body a ragdoll made (HP8). A marker: whose it is travels only in a Runtime checkpoint, so a body loaded from a scene has no owner and is
+        // destroyed on the first tick.
+        out << indent << "\"RagdollBody\": true,\n";
+    }
+
     if (const auto* tilemap = registry.try_get<TilemapComponent>(entity)) {
         // The cells are written ONE MAP ROW PER LINE, so the scene file shows
         // the map the way the screen does and a diff of one changed tile is
@@ -1560,6 +1628,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (renderable->sortLayer != 0) out << ", \"SortLayer\": " << renderable->sortLayer;
         if (renderable->ySort) out << ", \"YSort\": true";
         if (renderable->ySortOffset != 0.0f) out << ", \"YSortOffset\": " << jsonSafe(renderable->ySortOffset, "RenderableComponent.ySortOffset");
+        if (renderable->renderLayers != kDefaultRenderLayer) out << ", \"RenderLayers\": " << renderable->renderLayers;
         out << " },\n";
     }
 
@@ -1801,6 +1870,19 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         // turn every camera in every existing scene to stone with no error
         // message anywhere.
         camera.flyControlsEnabled = c["FlyControls"].AsBool(true);
+
+        // HP2. Absent is the default, which is every scene written before these existed; a clear mode this build does not know is Colour, so it draws no overlay.
+        camera.enabled = c["Enabled"].AsBool(true);
+        camera.priority = asI32(c["Priority"].AsNumber(0.0));
+        camera.renderLayerMask = asU32(c["RenderLayerMask"].AsNumber(kAllRenderLayers));
+        const std::string clear = c["ClearMode"].AsString("Colour");
+        camera.clearMode = clear == "DepthOnly" ? CameraClearMode::DepthOnly : clear == "None" ? CameraClearMode::None : CameraClearMode::Colour;
+        // HP3. Sizes are held to the limits where they are used (RenderTextures::Select), so what is written is what comes back.
+        camera.targetTexture = c["TargetTexture"].AsString("");
+        camera.targetWidth = asCount(c["TargetWidth"].AsNumber(CameraComponent{}.targetWidth));
+        camera.targetHeight = asCount(c["TargetHeight"].AsNumber(CameraComponent{}.targetHeight));
+        camera.targetInterval = asCount(c["TargetInterval"].AsNumber(CameraComponent{}.targetInterval));
+        camera.targetFollowsMain = c["TargetFollowsMain"].AsBool(false);
         camera.updateCameraVectors();
     }
 
@@ -2002,6 +2084,27 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             node["CapsuleCollider"]["CollidesWith"].AsNumber(CollisionLayer::kAll));
     }
 
+    if (node.Has("CompoundCollider")) {
+        auto& compound = registry.emplace_or_replace<CompoundColliderComponent>(entity);
+        compound.parts.clear();
+        for (const Json::Value& p : node["CompoundCollider"]["Parts"].AsArray()) {
+            if (compound.parts.size() >= CompoundCollider::kMaxParts) break;
+            ColliderPart part;
+            const std::string shape = p["Shape"].AsString("Box");
+            part.shape = shape == "Sphere" ? ColliderPart::Shape::Sphere : shape == "Capsule" ? ColliderPart::Shape::Capsule : ColliderPart::Shape::Box;
+            part.center = readVec3(p["Center"], glm::vec3(0.0f));
+            part.rotation = readVec3(p["Rotation"], glm::vec3(0.0f));
+            part.size = readVec3(p["Size"], glm::vec3(1.0f));
+            part.radius = p["Radius"].AsFloat(0.5f);
+            part.height = p["Height"].AsFloat(2.0f);
+            part.isTrigger = p["IsTrigger"].AsBool(false);
+            part.layer = asU32(p["Layer"].AsNumber(CollisionLayer::kDefault));
+            part.collidesWith = asU32(p["CollidesWith"].AsNumber(CollisionLayer::kAll));
+            part.surface = static_cast<SurfaceId>(std::min<uint32_t>(asCount(p["Surface"].AsNumber(0.0)), std::numeric_limits<SurfaceId>::max()));
+            compound.parts.push_back(part);
+        }
+    }
+
     if (node.Has("Joint")) {
         auto& joint = registry.emplace_or_replace<JointComponent>(entity);
         const auto type = asU32(node["Joint"]["Type"].AsNumber(0.0));
@@ -2011,6 +2114,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         joint.type = (type == 1) ? JointComponent::Type::Distance
                    : (type == 2) ? JointComponent::Type::Hinge
                    : (type == 3) ? JointComponent::Type::Weld
+                   : (type == 4) ? JointComponent::Type::ConeTwist
                                  : JointComponent::Type::Point;
         joint.anchor = readVec3(node["Joint"]["Anchor"], glm::vec3(0.0f));
         joint.connectedAnchor = readVec3(node["Joint"]["ConnectedAnchor"], glm::vec3(0.0f));
@@ -2024,6 +2128,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         joint.useLimit = node["Joint"]["UseLimit"].AsBool(false);
         joint.minAngle = node["Joint"]["MinAngle"].AsFloat(-1.5707963f);
         joint.maxAngle = node["Joint"]["MaxAngle"].AsFloat(1.5707963f);
+        joint.swingLimit = node["Joint"]["SwingLimit"].AsFloat(JointComponent{}.swingLimit);
         joint.solveOrder = asI32(node["Joint"]["SolveOrder"].AsFloat(0.0f));
         joint.useSpring = node["Joint"]["UseSpring"].AsBool(false);
         joint.springFrequency = node["Joint"]["SpringFrequency"].AsFloat(0.0f);
@@ -2577,6 +2682,27 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         }
     }
 
+    if (node.Has("Ragdoll")) {
+        const auto& r = node["Ragdoll"];
+        if (!r.IsObject()) {
+            registry.remove<RagdollComponent>(entity);
+        } else {
+            auto& ragdoll = registry.emplace_or_replace<RagdollComponent>(entity);
+            ragdoll.definitionPath = r["DefinitionPath"].AsString();
+            if (r["Layer"].IsNumber()) ragdoll.layer = asU32(r["Layer"].AsNumber(0.0));
+            if (r["CollidesWith"].IsNumber()) ragdoll.collidesWith = asU32(r["CollidesWith"].AsNumber(0.0));
+            ragdoll.selfCollide = r["SelfCollide"].AsBool(ragdoll.selfCollide);
+            ragdoll.freezeAfter = r["FreezeAfter"].AsFloat(ragdoll.freezeAfter);
+            ragdoll.restDistance = r["RestDistance"].AsFloat(ragdoll.restDistance);
+            ragdoll.limitFrequency = r["LimitFrequency"].AsFloat(ragdoll.limitFrequency);
+        }
+    }
+
+    if (node.Has("RagdollBody")) {
+        if (node["RagdollBody"].AsBool(false)) registry.emplace_or_replace<RagdollBoneComponent>(entity);
+        else registry.remove<RagdollBoneComponent>(entity);
+    }
+
     if (node.Has("Tilemap")) {
         auto& tilemap = registry.emplace_or_replace<TilemapComponent>(entity);
         const auto& t = node["Tilemap"];
@@ -2919,6 +3045,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             renderable.ySort = node["Renderable"]["YSort"].AsBool(false);
             const float offset = node["Renderable"]["YSortOffset"].AsFloat(0.0f);
             renderable.ySortOffset = std::isfinite(offset) ? offset : 0.0f;
+            // HP2: a bit set, so asU32 (a negative number is the pattern of its bits, as for a collision mask).
+            renderable.renderLayers = asU32(node["Renderable"]["RenderLayers"].AsNumber(kDefaultRenderLayer));
         }
     }
 }

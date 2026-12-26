@@ -8,6 +8,8 @@
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Log.hpp"
+#include "core/NavAgentSystem.hpp"
+#include "core/PathFollowerSystem.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/SimAnimator.hpp"
@@ -336,6 +338,16 @@ void turnBody(TransformComponent& transform, float turn) {
     transform.rotation = TransformComponent::EulerFromRotation(turned);
 }
 
+// Who places `body` instead of root motion. THE PRECEDENCE IS PathFollower, then NavAgent, then root motion: a follower (HU8) with a
+// path writes the position every tick, a finished or a still one too (the test PathFollowerSystem makes for itself), and an agent's (HS5)
+// unit is the agent's with an order or without.
+enum class Holder { None, Follower, Agent };
+
+Holder holderOf(const entt::registry& registry, entt::entity body) {
+    if (registry.all_of<PathFollowerComponent>(body) && !PathFollowerSystem::PathOf(registry, body).Empty()) return Holder::Follower;
+    return registry.all_of<NavAgentComponent>(body) ? Holder::Agent : Holder::None;
+}
+
 // Takes back the velocity root motion gave `body`, once it moves it no further. Another writer's velocity is not touched.
 void release(entt::registry& registry, entt::entity body, RootMotionComponent& component) {
     if (component.givenVelocity == glm::vec3(0.0f)) return;
@@ -466,6 +478,16 @@ void RootMotionSystem::Tick(entt::registry& registry, float tickSeconds) {
         }
         component.motion = delta;
         component.turned = turn;
+        const Holder holder = holderOf(registry, body);
+        if (holder != Holder::None) {
+            // The clip is posed in place and the body is the other system's: nothing is written to it, and no fall gathers meanwhile. A
+            // follower has written the velocity itself already this tick, so ours is only forgotten; an agent writes none, so ours is
+            // taken back.
+            component.verticalSpeed = 0.0f;
+            if (holder == Holder::Follower) component.givenVelocity = glm::vec3(0.0f);
+            release(registry, body, component);
+            continue;
+        }
         if (!component.apply || !moveBody(registry, body, component, delta, turn, tickSeconds)) release(registry, body, component);
     }
 }

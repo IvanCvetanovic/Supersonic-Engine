@@ -13,6 +13,8 @@
 #include "core/InterpolationSystem.hpp"
 #include "core/Log.hpp"
 #include "core/PersistOnLoad.hpp"
+#include "core/PhysicsSystem.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/SplineComponents.hpp"
@@ -80,6 +82,10 @@ std::unordered_set<entt::entity> collectKept(entt::registry& registry) {
         for (const entt::entity member : chain) {
             if (anchored) kept.insert(member); else rejected.insert(member);
         }
+    }
+    // A ragdoll's bodies are entities of their own, not children of the character, and they go where it goes (HP8).
+    for (const auto [body, bone] : registry.view<RagdollBoneComponent>().each()) {
+        if (kept.count(bone.owner) != 0) kept.insert(body);
     }
     return kept;
 }
@@ -220,6 +226,32 @@ void WarnAboutCopies(const entt::registry& registry, const Plan& plan, const std
     if (copies == 0) return;
     SUPERSONIC_LOG_WARN("SceneSwitch") << copies << (copies == 1 ? " entity of the scene carries" : " entities of the scene carry") << " the name of an entity that is kept ('" << first
                                        << "' is the first): both stay, a Switch does not de-duplicate. Destroy one, or leave it out of the scene." << std::endl;
+}
+
+std::vector<std::pair<entt::entity, entt::entity>> RagdollExclusions(const entt::registry& registry) {
+    std::vector<std::pair<entt::entity, entt::entity>> pairs;
+    const auto* bones = registry.storage<RagdollBoneComponent>();
+    if (bones == nullptr || bones->empty()) return pairs;
+
+    // By owner, so that a pair is asked about only within one ragdoll.
+    std::unordered_map<entt::entity, std::vector<entt::entity>> ragdolls;
+    for (const auto [body, bone] : registry.view<const RagdollBoneComponent>().each()) ragdolls[bone.owner].push_back(body);
+    const auto hold = [&](entt::entity a, entt::entity b) {
+        if (PhysicsSystem::IsCollisionIgnored(registry, a, b)) pairs.emplace_back(a, b);
+    };
+    for (const auto& [owner, bodies] : ragdolls) {   // the order of the walk reaches nothing: IgnoreCollision keeps the list sorted
+        for (std::size_t i = 0; i < bodies.size(); ++i) {
+            for (std::size_t j = i + 1; j < bodies.size(); ++j) hold(bodies[i], bodies[j]);
+            hold(bodies[i], owner);
+        }
+    }
+    return pairs;
+}
+
+void RestoreExclusions(entt::registry& registry, const std::vector<std::pair<entt::entity, entt::entity>>& pairs) {
+    for (const auto& [a, b] : pairs) {
+        if (registry.valid(a) && registry.valid(b)) PhysicsSystem::IgnoreCollision(registry, a, b);
+    }
 }
 
 void CutKept(entt::registry& registry, const Plan& plan) {

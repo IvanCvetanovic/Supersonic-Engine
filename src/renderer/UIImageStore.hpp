@@ -77,6 +77,11 @@ public:
     // The upload is synchronous like Create's, so a new path costs one hitch: UISystem::PrefetchImages asks for every path of a scene when it loads.
     PathImage Acquire(const std::string& path);
 
+    // HP3: a path "rt:<name>" is a render texture's composited picture, which the renderer owns and no file backs. It is set while the picture exists; a path with none
+    // answers a zero handle and is remembered nowhere, because it may have one next frame. SetExternal replaces what the path answered.
+    void SetExternal(const std::string& path, const PathImage& image) { m_external[path] = image; }
+    void RemoveExternal(const std::string& path) { m_external.erase(path); }
+
     // The file's size in pixels, reading it if it was not read yet; zero for a path that cannot be used. What a nine-slice border is cut against when the
     // component names no texture size.
     glm::vec2 SizeOf(const std::string& path);
@@ -177,6 +182,7 @@ private:
 
     // By normalised path. A failure is an entry with a zero handle.
     std::unordered_map<std::string, PathImage> m_paths;
+    std::unordered_map<std::string, PathImage> m_external;
 };
 
 } // namespace Supersonic

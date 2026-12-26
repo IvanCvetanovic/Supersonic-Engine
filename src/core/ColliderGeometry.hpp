@@ -28,8 +28,8 @@ namespace ColliderGeometry {
 
 // Which collider an entity has, by the solver's precedence: Box, then Capsule (not with a Box), then Sphere (not with either), then
 // a Hull (only with none of those and no Heightfield), then a Heightfield (not with Box, Capsule or Sphere), then, with none of those and no
-// tile-map collider, a triangle Mesh. An entity carrying two collides as the first and never as the second.
-enum class Kind { None, Box, Capsule, Sphere, Hull, Heightfield, Mesh };
+// tile-map collider, a triangle Mesh, then, with none of those either, a Compound of several boxes, spheres and capsules (HP12). An entity carrying two collides as the first and never as the second.
+enum class Kind { None, Box, Capsule, Sphere, Hull, Heightfield, Mesh, Compound };
 
 Kind KindOf(const entt::registry& registry, entt::entity entity);
 
@@ -98,7 +98,7 @@ struct World {
 // without a world transform. Not the solver's gather: it reads the cached world matrix, as the debug view and picking do.
 bool Describe(const entt::registry& registry, entt::entity entity, Kind kind, World& out);
 
-// The same for the collider the solver uses (KindOf). False for None, Hull, Heightfield and Mesh, which have no such description.
+// The same for the collider the solver uses (KindOf). False for None, Hull, Heightfield, Mesh and Compound (whose parts are CompoundCollider::Place's), which have no such description.
 bool DescribeEffective(const entt::registry& registry, entt::entity entity, World& out);
 
 } // namespace ColliderGeometry

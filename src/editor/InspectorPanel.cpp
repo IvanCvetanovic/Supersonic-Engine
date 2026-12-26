@@ -6,6 +6,7 @@
 #include "core/WeaponEffects.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/CameraRig3D.hpp"
+#include "core/CameraViews.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "editor/CameraRigInspector.hpp"
 #include "editor/EmitterInspector.hpp"
@@ -24,6 +25,8 @@
 #include "core/OrderSystem.hpp"
 #include "core/VisionSystem.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/RenderTextures.hpp"
+#include "core/UIImageFiles.hpp"
 #include "core/ShadowQualityControl.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SolverSettingsFields.hpp"
@@ -38,6 +41,7 @@
 #include "core/SocketSystem.hpp"
 #include "core/InverseKinematics.hpp"
 #include "core/RootMotion.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/SoundCue.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/TweenComponent.hpp"
@@ -58,6 +62,7 @@
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/ConvexHullCache.hpp"
+#include "core/CompoundCollider.hpp"
 #include "core/MeshColliderCache.hpp"
 #include "core/Joints.hpp"
 #include "core/Log.hpp"
@@ -474,6 +479,21 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
                             "control existed.");
     }
 }
+
+namespace {
+
+// A 32-bit render layer mask (HP2) as a node that says which bits are set and holds a box for each, eight to a row.
+void drawLayerMask(const char* id, const char* label, uint32_t& mask) {
+    if (!ImGui::TreeNode(id, "%s: %s", label, CameraViews::LayerList(mask).c_str())) return;
+    for (uint32_t bit = 0; bit < 32; ++bit) {
+        bool set = (mask & (uint32_t{1} << bit)) != 0;
+        if (bit % 8 != 0) ImGui::SameLine();
+        if (ImGui::Checkbox(std::to_string(bit).c_str(), &set)) mask ^= uint32_t{1} << bit;
+    }
+    ImGui::TreePop();
+}
+
+} // namespace
 
 void InspectorPanel::OnImGuiRender(entt::registry& registry, entt::entity selectedEntity) {
     ImGui::Begin("Inspector");
@@ -1061,6 +1081,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             // apart with. The tooltip says what it cannot do, because an opaque quad's
             // overlap is still the depth buffer's.
             int sortLayer = static_cast<int>(renderable.sortLayer);
+            drawLayerMask("Render Layers##renderable", "Render Layers", renderable.renderLayers);
             if (ImGui::DragInt("Sorting Layer", &sortLayer, 0.2f, -1000, 1000)) {
                 renderable.sortLayer = static_cast<int32_t>(sortLayer);
             }
@@ -1650,6 +1671,58 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 
     ImGui::Spacing();
 
+    // 4c-iv. CompoundColliderComponent (HP12): several shapes on one body.
+    if (registry.all_of<CompoundColliderComponent>(entity)) {
+        if (removableHeader<CompoundColliderComponent>("Compound Collider", registry, entity)) {
+            auto& compound = registry.get<CompoundColliderComponent>(entity);
+            drawColliderNote(registry, entity, ColliderEdit::Kind::Compound);
+            if (registry.all_of<TilemapColliderComponent>(entity)) {
+                ImGui::TextColored(Brand::Warn, "Not used: a Tilemap Collider on this entity wins.");
+            }
+            int remove = -1;
+            for (std::size_t i = 0; i < CompoundCollider::Count(compound); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                ColliderPart& part = compound.parts[i];
+                const char* shapes[] = {"Box", "Sphere", "Capsule"};
+                if (ImGui::TreeNode("Part##compound", "Part %zu: %s", i, shapes[static_cast<uint32_t>(part.shape) % 3u])) {
+                    int shape = static_cast<int>(part.shape);
+                    if (ImGui::Combo("Shape", &shape, shapes, 3)) part.shape = static_cast<ColliderPart::Shape>(shape);
+                    Theme::DrawVec3Control("Center##part", part.center, 0.0f);
+                    // Written back only when edited, for the reason the Transform's rotation is.
+                    glm::vec3 degrees = glm::degrees(part.rotation);
+                    if (ImGui::DragFloat3("Rotation", &degrees.x, 1.0f)) part.rotation = glm::radians(degrees);
+                    if (part.shape == ColliderPart::Shape::Box) {
+                        Theme::DrawVec3Control("Size##part", part.size, 1.0f);
+                    } else {
+                        ImGui::DragFloat("Radius", &part.radius, 0.01f, 0.01f, 100.0f);
+                        if (part.shape == ColliderPart::Shape::Capsule) ImGui::DragFloat("Height", &part.height, 0.01f, 0.01f, 100.0f);
+                    }
+                    ImGui::Checkbox("Is Trigger", &part.isTrigger);
+                    drawCollisionLayers(registry, part.layer, part.collidesWith);
+                    PhysicsMaterialComponent chosen;
+                    chosen.surface = part.surface;
+                    if (SurfaceInspector::DrawChoice(registry, chosen)) part.surface = chosen.surface;
+                    if (ImGui::SmallButton("Remove part")) remove = static_cast<int>(i);
+                    ImGui::TreePop();
+                }
+                ImGui::PopID();
+            }
+            if (remove >= 0) compound.parts.erase(compound.parts.begin() + remove);
+            ImGui::BeginDisabled(compound.parts.size() >= CompoundCollider::kMaxParts);
+            if (ImGui::Button("Add Part##compound")) {
+                // A copy of the last part, one unit along X so that it is seen.
+                ColliderPart added = compound.parts.empty() ? ColliderPart{} : compound.parts.back();
+                if (!compound.parts.empty()) added.center.x += 1.0f;
+                compound.parts.push_back(added);
+            }
+            ImGui::EndDisabled();
+            if (compound.parts.size() > CompoundCollider::kMaxParts) ImGui::TextDisabled("%zu parts; only the first %zu are used.", compound.parts.size(), CompoundCollider::kMaxParts);
+            ImGui::TextDisabled("One body: its mass is split by the parts' volumes, and the parts never collide with each other.");
+        }
+    }
+
+    ImGui::Spacing();
+
     // 4c-iii. MeshColliderComponent (HP11): the triangles of a mesh, as level geometry.
     if (registry.all_of<MeshColliderComponent>(entity)) {
         if (removableHeader<MeshColliderComponent>("Mesh Collider", registry, entity)) {
@@ -1845,7 +1918,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         if (removableHeader<JointComponent>("Joint", registry, entity)) {
             auto& joint = registry.get<JointComponent>(entity);
 
-            static const char* kTypes[] = { "Point", "Distance", "Hinge", "Weld" };
+            static const char* kTypes[] = { "Point", "Distance", "Hinge", "Weld", "Cone Twist" };
             int type = static_cast<int>(joint.type);
             if (ImGui::Combo("Type##joint", &type, kTypes, IM_ARRAYSIZE(kTypes))) {
                 joint.type = static_cast<JointComponent::Type>(
@@ -1958,6 +2031,26 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                                      0.0f, 10000.0f);
                     ImGui::TextDisabled("Without a torque cap a motor is infinitely strong "
                                         "and drives whatever is in the way through a wall.");
+                }
+            }
+
+            if (joint.type == JointComponent::Type::ConeTwist) {
+                Theme::DrawVec3Control("Bone Axis##joint", joint.axis, 0.0f);
+                Theme::DrawVec3Control("Cone Axis##joint", joint.connectedAxis, 0.0f);
+                ImGui::TextDisabled("The bone's direction, and the middle of the cone it must stay in, seen from each end.");
+                ImGui::Checkbox("Limit##cone", &joint.useLimit);
+                if (joint.useLimit) {
+                    float swing = glm::degrees(joint.swingLimit);
+                    if (ImGui::DragFloat("Swing Limit##cone", &swing, 1.0f, 0.0f, 180.0f)) joint.swingLimit = glm::radians(swing);
+                    float minDegrees = glm::degrees(joint.minAngle);
+                    float maxDegrees = glm::degrees(joint.maxAngle);
+                    if (ImGui::DragFloat("Twist Min##cone", &minDegrees, 1.0f, -360.0f, 360.0f)) joint.minAngle = glm::radians(minDegrees);
+                    if (ImGui::DragFloat("Twist Max##cone", &maxDegrees, 1.0f, -360.0f, 360.0f)) joint.maxAngle = glm::radians(maxDegrees);
+                    ImGui::Checkbox("Soft##cone", &joint.useSpring);
+                    if (joint.useSpring) {
+                        ImGui::DragFloat("Frequency (Hz)##cone", &joint.springFrequency, 0.05f, 0.0f, 30.0f);
+                        ImGui::DragFloat("Damping Ratio##cone", &joint.springDamping, 0.01f, 0.0f, 4.0f);
+                    }
                 }
             }
 
@@ -2489,7 +2582,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             auto& oneWay = registry.get<OneWayPlatformComponent>(entity);
             Theme::DrawVec3Control("Normal##oneway", oneWay.normal, 0.0f);
             ImGui::TextDisabled("The side a mover may stand on, in this entity's own frame (up is +Y). From below, and from the sides, it passes through.");
-            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent>(entity)) {
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent, CompoundColliderComponent>(entity)) {
                 ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No collider on this entity: a one-way platform is a rule for a collider that is there.");
             }
         }
@@ -2506,7 +2599,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Needs a Rigid Body that is Kinematic: nothing else can be moved along a path.");
                 if (ImGui::Button("Make it Kinematic##platform")) registry.get_or_emplace<RigidBodyComponent>(entity).isKinematic = true;
             }
-            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent>(entity)) {
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent, CompoundColliderComponent>(entity)) {
                 ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No collider on this entity: a platform nothing can stand on.");
             }
             ImGui::TextDisabled("Waypoints, in the parent's frame. The entity starts at the first. The parent must not move.");
@@ -3163,6 +3256,44 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         ImGui::Spacing();
     }
 
+    // 8b2. A ragdoll (HP8, core/RagdollSystem.hpp): how this character ragdolls when the game asks. A character without the component ragdolls
+    // with the defaults and a definition made from its rig.
+    if (registry.all_of<RagdollComponent>(entity)) {
+        if (removableHeader<RagdollComponent>("Ragdoll", registry, entity)) {
+            auto& ragdoll = registry.get<RagdollComponent>(entity);
+            InputStdString("Definition##ragdoll", ragdoll.definitionPath);
+            if (ragdoll.definitionPath.empty()) {
+                ImGui::TextDisabled("Empty: a definition is made from the rig.");
+            } else if (const std::string error = RagdollLibrary::For(registry).ErrorOf(ragdoll.definitionPath); !error.empty()) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "%s", error.c_str());
+            }
+            const auto* mesh = registry.try_get<MeshComponent>(entity);
+            ImGui::BeginDisabled(rig == nullptr || mesh == nullptr || !ragdoll.definitionPath.empty());
+            if (ImGui::Button("Write Generated Definition##ragdoll")) {
+                const std::string path = std::filesystem::path(mesh->filePath).replace_extension(".ragdoll").generic_string();
+                std::string error;
+                if (Ragdoll::SaveGenerated(*rig, path, error)) {
+                    ragdoll.definitionPath = path;
+                } else {
+                    SUPERSONIC_LOG_WARN("Inspector") << "No ragdoll definition written: " << error << std::endl;
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::InputScalar("Layer##ragdoll", ImGuiDataType_U32, &ragdoll.layer, nullptr, nullptr, "%08X", ImGuiInputTextFlags_CharsHexadecimal);
+            ImGui::InputScalar("Collides With##ragdoll", ImGuiDataType_U32, &ragdoll.collidesWith, nullptr, nullptr, "%08X",
+                               ImGuiInputTextFlags_CharsHexadecimal);
+            ImGui::Checkbox("Self Collide##ragdoll", &ragdoll.selfCollide);
+            ImGui::DragFloat("Freeze After (s)##ragdoll", &ragdoll.freezeAfter, 0.1f, 0.0f, 120.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Rest Distance##ragdoll", &ragdoll.restDistance, 0.005f, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Limit Frequency##ragdoll", &ragdoll.limitFrequency, 0.5f, 0.0f, 60.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+        }
+        if (const auto* state = registry.try_get<RagdollStateComponent>(entity)) {
+            if (state->frozen) ImGui::TextDisabled("A ragdoll, frozen in its pose.");
+            else ImGui::TextDisabled("A ragdoll of %d bodies.", static_cast<int>(state->links.size()));
+        }
+        ImGui::Spacing();
+    }
+
     // 8c. BoneAttachComponent (S18): a socket. The prop rides a named joint of a skinned entity's skeleton, on the PRESENTATION
     // side only (core/SocketSystem.hpp): where the model's hand is drawn, never where the simulation puts it.
     if (registry.all_of<BoneAttachComponent>(entity)) {
@@ -3317,6 +3448,57 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (camera.flyControlsEnabled) {
                 ImGui::TextDisabled("W/A/S/D, Space, Shift and right-drag fly this camera in Play.");
                 ImGui::TextDisabled("Turn off for a game that binds those keys - the defaults do.");
+            }
+
+            // HP2: whether the camera counts, and what it draws over the main one (core/CameraViews.hpp; the Cameras window lists the roles).
+            ImGui::Checkbox("Enabled##camera", &camera.enabled);
+            int priority = static_cast<int>(camera.priority);
+            if (ImGui::DragInt("Priority##camera", &priority, 0.1f, -1000, 1000)) camera.priority = static_cast<int32_t>(priority);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("The primary of highest priority is the main camera; the others drawn over it are drawn lowest first.");
+            }
+            int clearMode = static_cast<int>(camera.clearMode);
+            if (ImGui::Combo("Clear Mode##camera", &clearMode, "Colour\0Depth Only\0None\0")) {
+                camera.clearMode = static_cast<CameraClearMode>(clearMode);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Depth Only and None draw over the main camera's picture, from its pose, through this lens (a view-model).\n"
+                                  "Depth Only clears the depth first, so nothing in the world cuts it off. Colour is not drawn unless it is the main one.");
+            }
+            drawLayerMask("Layer Mask##camera", "Layer Mask", camera.renderLayerMask);
+
+            // HP3: the camera draws a picture of its own (core/RenderTextures.hpp) and not the screen. The name is committed on Enter or on leaving the box, as a path is:
+            // every prefix of it would otherwise be a picture made and thrown away.
+            std::string target(camera.targetTexture.view());
+            if (drawPathBox("Target Texture##camera", target)) camera.targetTexture = target;
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Names a render texture; empty draws to the screen. A material or a HUD image shows it as rt:<name>.");
+            }
+            if (!camera.targetTexture.empty()) {
+                if (!RenderTextures::ValidName(camera.targetTexture)) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Letters, digits, '_', '-' and '.', at most %d: nothing is drawn.",
+                                       static_cast<int>(RenderTextures::kMaxNameLength));
+                }
+                const auto pixels = [](const char* label, uint32_t& value, int lowest, int highest) {
+                    int edited = static_cast<int>(value);
+                    if (ImGui::DragInt(label, &edited, 1.0f, lowest, highest, "%d", ImGuiSliderFlags_AlwaysClamp)) value = static_cast<uint32_t>(edited);
+                };
+                pixels("Target Width##camera", camera.targetWidth, static_cast<int>(RenderTextures::kMinSide), static_cast<int>(RenderTextures::kMaxSide));
+                pixels("Target Height##camera", camera.targetHeight, static_cast<int>(RenderTextures::kMinSide), static_cast<int>(RenderTextures::kMaxSide));
+                pixels("Target Interval##camera", camera.targetInterval, 1, 3600);
+                ImGui::Checkbox("Target Follows Main##camera", &camera.targetFollowsMain);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drawn from the main view's pose through this camera's lens: a scope.");
+                // The preview is a UI command drawing the picture, which is what keeps it drawn while the camera is inspected.
+                const auto* resolve = registry.ctx().find<UIImageResolver>();
+                const UIImageInfo shown = resolve != nullptr && *resolve && RenderTextures::ValidName(camera.targetTexture)
+                                              ? (*resolve)(std::string(RenderTextures::kPrefix).append(camera.targetTexture.view()))
+                                              : UIImageInfo{};
+                if (shown.texture != 0 && shown.size.x > 0.0f && shown.size.y > 0.0f) {
+                    const float width = std::min(256.0f, std::max(ImGui::GetContentRegionAvail().x, 16.0f));
+                    ImGui::Image(static_cast<ImTextureID>(shown.texture), ImVec2(width, width * shown.size.y / shown.size.x));
+                } else {
+                    ImGui::TextDisabled("No picture: none yet, or over the budget (the log says).");
+                }
             }
         }
     }
@@ -3859,6 +4041,11 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             registry.emplace<MeshColliderComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
+        // One box part to start with, so that there is a shape to see and to copy.
+        if (!registry.all_of<CompoundColliderComponent>(entity) && ImGui::MenuItem("Compound Collider")) {
+            registry.emplace<CompoundColliderComponent>(entity).parts.emplace_back();
+            ImGui::CloseCurrentPopup();
+        }
         if (!registry.all_of<JointComponent>(entity) && ImGui::MenuItem("Joint")) {
             registry.emplace<JointComponent>(entity);
             ImGui::CloseCurrentPopup();
@@ -3894,6 +4081,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<IKComponent>(entity) && ImGui::MenuItem("Inverse Kinematics")) {
             registry.emplace<IKComponent>(entity).chains.emplace_back();
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<RagdollComponent>(entity) && ImGui::MenuItem("Ragdoll")) {
+            registry.emplace<RagdollComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<FootIKComponent>(entity) && ImGui::MenuItem("Foot IK")) {
@@ -3975,7 +4166,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (!MovingPlatformSystem::Attach(registry, entity)) {
                 SUPERSONIC_LOG_WARN("Inspector") << "A Moving Platform was added to an entity whose Rigid Body is not Kinematic: the body is left as it is, and the platform does not move until it is made Kinematic (the Moving Platform section has the button)." << std::endl;
             }
-            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent>(entity)) {
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent, CompoundColliderComponent>(entity)) {
                 SUPERSONIC_LOG_WARN("Inspector") << "A Moving Platform was added to an entity with no collider: nothing can stand on it until it has one." << std::endl;
             }
             ImGui::CloseCurrentPopup();
@@ -4141,6 +4332,7 @@ void InspectorPanel::drawColliderNote(entt::registry& registry, entt::entity ent
     case ColliderEdit::Kind::Hull: name = "Convex Hull"; break;
     case ColliderEdit::Kind::Heightfield: name = "Heightfield"; break;
     case ColliderEdit::Kind::Mesh: name = "Mesh"; break;
+    case ColliderEdit::Kind::Compound: name = "Compound"; break;
     default: break;
     }
     ImGui::TextColored(Brand::Warn, "Not used: the solver collides this entity as its %s collider.", name);

@@ -269,6 +269,32 @@ struct TransformComponent {
 
 };
 
+// What a camera does to what is already in the frame before it draws (HP2). The camera the scene is drawn through (FindPrimaryCamera) ignores it. Any other active, enabled
+// camera whose mode is not Colour is drawn OVER the main one (core/CameraViews.hpp): DepthOnly clears the depth first, so that what it draws is never cut off by the world
+// (a weapon in first person); None keeps it, so that it depth-tests against the world. A camera left at Colour is not drawn: it is a camera the scene may switch to.
+enum class CameraClearMode : uint8_t { Colour = 0, DepthOnly = 1, None = 2 };
+
+// Which layers a camera draws, and which layers a renderable is on (HP2): bit sets, 32 of them, with no names. A renderable is drawn by a camera when the two share a bit.
+inline constexpr uint32_t kAllRenderLayers = 0xFFFFFFFFu;
+inline constexpr uint32_t kDefaultRenderLayer = 1u;
+
+// A render texture's name as a camera holds it (HP3, core/RenderTextures.hpp): held in place and not in a std::string, so that a camera stays a plain value that can be copied and
+// compared byte for byte, as it was. It keeps one character more than the longest name a picture may have ("rt:" and 64 more), so that a name too long stays too long.
+struct RenderTextureName {
+    static constexpr std::size_t kCapacity = 69;
+    std::array<char, kCapacity> text{};
+    RenderTextureName& operator=(std::string_view name) {
+        text.fill('\0');
+        name.copy(text.data(), kCapacity - 1);
+        return *this;
+    }
+    std::string_view view() const { return std::string_view(text.data()); }
+    operator std::string_view() const { return view(); }
+    bool empty() const { return text[0] == '\0'; }
+    void clear() { text.fill('\0'); }
+    friend bool operator==(const RenderTextureName& a, std::string_view b) { return a.view() == b; }
+};
+
 struct CameraComponent {
     // Which projection this camera builds.
     //
@@ -322,6 +348,26 @@ struct CameraComponent {
     // and a silent change to that would be a worse bug than the one being fixed.
     // A game turns it off in the inspector and the scene carries the answer.
     bool flyControlsEnabled{true};
+
+    // HP2. All four default to what every camera did before they existed.
+    //
+    // A disabled camera is not the main camera and is not drawn over it, as though it were not there (it is still an entity: a script or a game turns it on again).
+    bool enabled{true};
+    // Among primary cameras the highest is the main one (a tie keeps the order it always had); overlay cameras are drawn lowest first.
+    int32_t priority{0};
+    // The layers this camera draws (RenderableComponent::renderLayers).
+    uint32_t renderLayerMask{kAllRenderLayers};
+    CameraClearMode clearMode{CameraClearMode::Colour};
+
+    // HP3. A camera with a target draws into a picture instead of the screen (core/RenderTextures.hpp), and is then neither the main camera nor an overlay: a material, a HUD
+    // image or a screen overlay quad names the picture "rt:<targetTexture>". Empty, the default, is no target. Width and height are pixels and the camera's aspect is
+    // their quotient; the picture is drawn every `targetInterval` frames while something shows it (core/RenderTextures.hpp says when).
+    RenderTextureName targetTexture;
+    uint32_t targetWidth{512};
+    uint32_t targetHeight{512};
+    uint32_t targetInterval{1};
+    // Looks from the main view's place (a scope) instead of this camera's own; the lens, planes and layer mask stay this camera's.
+    bool targetFollowsMain{false};
 
     glm::mat4 getViewMatrix() const {
         return glm::lookAt(position, position + front, up);
@@ -1374,6 +1420,10 @@ struct RenderableComponent {
     // Added to the origin's y before the comparison, in world units. A sprite's
     // origin is the centre of its quad; the line it stands on is below it.
     float ySortOffset{0.0f};
+
+    // HP2: the layers this is on, a bit set. Bit 0 by default, which every camera's default mask draws. A camera whose mask shares no bit with it does not draw it;
+    // the shadow it casts is not filtered (castsShadow is the switch for that).
+    uint32_t renderLayers{kDefaultRenderLayer};
 };
 
 // The entity's NAME, and the only one it has: a display string the hierarchy panel draws and a
@@ -1791,6 +1841,31 @@ struct CapsuleColliderComponent {
     uint32_t collidesWith{CollisionLayer::kAll};
 };
 
+// SEVERAL SHAPES ON ONE BODY (HP12, core/CompoundCollider.hpp). A table with a top and four legs, a ship's hull, an L-shaped crate: one RigidBody, one velocity, mass and inertia summed
+// from the parts. Used only when the entity has no other collider (Box, Capsule, Sphere, Hull, Heightfield, Mesh and Tilemap all win), and at most
+// CompoundCollider::kMaxParts parts of it.
+struct ColliderPart {
+    enum class Shape : uint32_t { Box = 0, Sphere = 1, Capsule = 2 };
+    Shape shape{Shape::Box};
+
+    glm::vec3 center{0.0f};   // in the entity's local space
+    glm::vec3 rotation{0.0f}; // Euler radians, the transform's convention; a capsule stands along the part's local Y
+    glm::vec3 size{1.0f};     // Box: full extents
+    float radius{0.5f};       // Sphere and Capsule
+    float height{2.0f};       // Capsule: total, caps included
+
+    bool isTrigger{false};
+    uint32_t layer{CollisionLayer::kDefault};
+    uint32_t collidesWith{CollisionLayer::kAll};
+
+    // What this part is made of (HP14, core/SurfaceId.hpp); 0 is the entity's (PhysicsMaterialComponent).
+    SurfaceId surface{kDefaultSurface};
+};
+
+struct CompoundColliderComponent {
+    std::vector<ColliderPart> parts;
+};
+
 // A constraint holding this body to another, or to a point in the world.
 //
 // The gap this closes was named in the README: nothing held one body to
@@ -1827,6 +1902,10 @@ struct JointComponent {
         // motion on top of its own, so it is CARRIED rather than held - it
         // never pushes back, and the pair has no shared response to being hit.
         Weld = 3,
+
+        // Point, plus a cone and a twist range (HP8): the bone `axis` must stay within `swingLimit` of `connectedAxis`, and the turn about it
+        // within [minAngle, maxAngle]. `useLimit` turns both on; `useSpring` makes both soft. A ragdoll's joints are these.
+        ConeTwist = 4,
     };
 
     Type type{Type::Point};
@@ -1878,6 +1957,8 @@ struct JointComponent {
     bool useLimit{false};
     float minAngle{-1.5707963f};   // -90 degrees
     float maxAngle{1.5707963f};
+    // Cone twist only: the half angle of the cone, radians (0 to pi). For that type minAngle and maxAngle are the twist range.
+    float swingLimit{0.7853981f};   // 45 degrees
 
     // Drive the joint at a speed rather than let it swing. A powered hinge is
     // a wheel, a winch, a lift, a turret.

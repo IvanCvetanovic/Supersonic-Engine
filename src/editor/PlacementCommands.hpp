@@ -42,8 +42,8 @@ struct PlaceResult {
 // It does not select, commit history or mark the scene dirty: that is the caller's, once, so that a drop is ONE undo step.
 PlaceResult PlaceAsset(entt::registry& registry, AssetKind kind, const std::string& path, const glm::vec3& point);
 
-// The box an entity occupies in its OWN space: its render bounds, else its collider's (a box, a capsule's box or a sphere's). False
-// when it has neither. The gizmo's Center pivot reads this; WorldBounds is this under the world matrix.
+// The box an entity occupies in its OWN space: its render bounds, else its collider's (a box, a capsule's box, a sphere's, or the box round a compound's parts).
+// False when it has neither. The gizmo's Center pivot reads this; WorldBounds is this under the world matrix.
 bool LocalBounds(const entt::registry& registry, entt::entity entity, glm::vec3& outMin, glm::vec3& outMax);
 
 // The world-space box an entity occupies: its render bounds, else its collider's, under the world matrix. False when it has neither.

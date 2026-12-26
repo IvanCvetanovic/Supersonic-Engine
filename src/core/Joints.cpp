@@ -363,12 +363,15 @@ void solveSpring(Constraint& joint, Body& a, Body& b) {
 // window of under a turn that was fine before changes by a bit. A window a turn wide or more has no 'nearest copy' (every reading is inside
 // some turn of it) and one with an infinite bound has no middle: those keep the plain reading, as they always had. floor, + - * / only
 // (DetMath's rule: nothing a libm may round differently).
-float limitAngle(const Constraint& joint) {
+float nearestTurn(float angle, float minAngle, float maxAngle) {
     constexpr float kTurn = 6.28318530717958647692f;
-    const float angle = HingeAngle(joint);
-    if (!(joint.maxAngle - joint.minAngle < kTurn)) return angle;   // also false for NaN and for an infinite bound
-    const float middle = 0.5f * (joint.minAngle + joint.maxAngle);
+    if (!(maxAngle - minAngle < kTurn)) return angle;   // also false for NaN and for an infinite bound
+    const float middle = 0.5f * (minAngle + maxAngle);
     return angle + kTurn * std::floor((middle - angle) / kTurn + 0.5f);
+}
+
+float limitAngle(const Constraint& joint) {
+    return nearestTurn(HingeAngle(joint), joint.minAngle, joint.maxAngle);
 }
 
 void solveLimit(Constraint& joint, Body& a, Body& b) {
@@ -426,7 +429,129 @@ void solveLimit(Constraint& joint, Body& a, Body& b) {
     applyAxisImpulse(joint, a, b, joint.axisA, lambda * sign);
 }
 
+// The cone's two stops (HP8). Each removes only speed out of the range, and the hard one keeps no bias for the reason solveLimit keeps none;
+// the soft one is the same spring arithmetic as a hinge's (solveSpring), with the overshoot as the error. With a zero frequency the scales
+// are the rigid ones and the soft expression is the hard one.
+void solveSwing(Constraint& joint, Body& a, Body& b) {
+    if (!joint.useLimit) return;
+
+    const float over = SwingAngle(joint) - joint.swingLimit;
+    if (!(over > 0.0f)) {
+        joint.swingImpulse = 0.0f;
+        return;
+    }
+
+    const glm::vec3 axis = SwingAxis(joint);
+    const float mass = axisMass(a, b, axis);
+    if (mass < kEpsilon) return;
+
+    // Positive is swinging further out.
+    const float rate = axisSpeed(a, b, axis);
+    float lambda = joint.useSpring ? -joint.springMassScale * (rate + over * joint.springBiasRate) / mass - joint.springImpulseScale * joint.swingImpulse
+                                   : -rate / mass;
+
+    const float previous = joint.swingImpulse;
+    joint.swingImpulse = std::min(previous + lambda, 0.0f);
+    lambda = joint.swingImpulse - previous;
+    applyAxisImpulse(joint, a, b, axis, lambda);
+}
+
+void solveTwist(Constraint& joint, Body& a, Body& b) {
+    if (!joint.useLimit) return;
+
+    const float over = TwistOvershoot(joint);
+    if (over == 0.0f) {
+        joint.twistImpulse = 0.0f;
+        return;
+    }
+
+    const glm::vec3 axis = TwistAxis(joint);
+    const float mass = axisMass(a, b, axis);
+    if (mass < kEpsilon) return;
+
+    // Speed toward the range, so both ends are one piece of arithmetic.
+    const float sign = over > 0.0f ? 1.0f : -1.0f;
+    const float returning = axisSpeed(a, b, axis) * sign;
+    float lambda = joint.useSpring ? -joint.springMassScale * (returning - std::fabs(over) * joint.springBiasRate) / mass -
+                                         joint.springImpulseScale * joint.twistImpulse
+                                   : -returning / mass;
+
+    const float previous = joint.twistImpulse;
+    joint.twistImpulse = std::max(previous + lambda, 0.0f);
+    lambda = joint.twistImpulse - previous;
+    applyAxisImpulse(joint, a, b, axis, lambda * sign);
+}
+
 } // namespace
+
+float SwingAngle(const Constraint& joint) {
+    const float sine = glm::length(glm::cross(joint.axisB, joint.axisA));
+    return DetMath::atan2(sine, glm::dot(joint.axisB, joint.axisA));
+}
+
+glm::vec3 SwingAxis(const Constraint& joint) {
+    const glm::vec3 across = glm::cross(joint.axisB, joint.axisA);
+    const float length = glm::length(across);
+    return length > 1.0e-6f ? across / length : PerpendicularTo(joint.axisB);
+}
+
+namespace {
+
+// The shortest turn that takes `from` onto `to`, both unit, from square roots alone. Folded right back there is no one turn: a half turn about
+// an axis across `from`.
+glm::quat shortestArc(const glm::vec3& from, const glm::vec3& to) {
+    const float w = 1.0f + glm::dot(from, to);
+    if (!(w > 1.0e-6f)) {
+        const glm::vec3 axis = PerpendicularTo(from);
+        return glm::quat(0.0f, axis.x, axis.y, axis.z);
+    }
+    const glm::vec3 v = glm::cross(from, to);
+    const float length = std::sqrt(w * w + glm::dot(v, v));
+    return glm::quat(w / length, v.x / length, v.y / length, v.z / length);
+}
+
+} // namespace
+
+glm::vec3 ConeReferenceB(const glm::vec3& axis, const glm::vec3& connectedAxis) {
+    const float bone = glm::length(axis);
+    const float middle = glm::length(connectedAxis);
+    // No middle given: the cone is round the bone, and the two references are one.
+    if (!(bone > kEpsilon) || !(middle > kEpsilon)) return PerpendicularTo(axis);
+    return shortestArc(axis / bone, connectedAxis / middle) * PerpendicularTo(axis);
+}
+
+float TwistAngle(const Constraint& joint) {
+    const glm::vec3 axis = joint.axisA;
+    // B's reference carried along with the swing lies across the bone, where A's does: what is left between them is the twist.
+    const glm::vec3 carried = shortestArc(joint.axisB, joint.axisA) * joint.referenceB;
+    glm::vec3 fromA = joint.referenceA - axis * glm::dot(joint.referenceA, axis);
+    glm::vec3 fromB = carried - axis * glm::dot(carried, axis);
+    const float lengthA = glm::length(fromA);
+    const float lengthB = glm::length(fromB);
+    if (lengthA < kEpsilon || lengthB < kEpsilon) return 0.0f;
+    fromA /= lengthA;
+    fromB /= lengthB;
+    return DetMath::atan2(glm::dot(glm::cross(fromB, fromA), axis), glm::dot(fromB, fromA));
+}
+
+glm::vec3 TwistAxis(const Constraint& joint) {
+    const glm::vec3 sum = joint.axisA + joint.axisB;
+    const float length = glm::length(sum);
+    return length > 1.0e-3f ? sum / length : joint.axisA;
+}
+
+float SwingOvershoot(const Constraint& joint) {
+    if (!joint.useLimit) return 0.0f;
+    return std::max(SwingAngle(joint) - joint.swingLimit, 0.0f);
+}
+
+float TwistOvershoot(const Constraint& joint) {
+    if (!joint.useLimit) return 0.0f;
+    const float angle = nearestTurn(TwistAngle(joint), joint.minAngle, joint.maxAngle);
+    if (angle < joint.minAngle) return joint.minAngle - angle;
+    if (angle > joint.maxAngle) return joint.maxAngle - angle;
+    return 0.0f;
+}
 
 glm::vec3 PerpendicularTo(const glm::vec3& axis) {
     // The reference is chosen by the axis's SMALLEST component, which is what
@@ -514,6 +639,11 @@ void SolveVelocity(Constraint& joint, Body& a, Body& b) {
         break;
     case Type::Point:
         solvePointVelocity(joint, a, b);
+        break;
+    case Type::ConeTwist:
+        solvePointVelocity(joint, a, b);
+        solveSwing(joint, a, b);
+        solveTwist(joint, a, b);
         break;
     }
 }

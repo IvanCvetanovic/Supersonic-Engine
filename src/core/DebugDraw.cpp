@@ -1,6 +1,7 @@
 #include "core/Activation.hpp"
 #include "core/DebugDraw.hpp"
 #include "core/AiDebug.hpp"
+#include "core/CompoundCollider.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -321,6 +322,16 @@ bool boundsOf(entt::registry& registry, entt::entity entity, Bounds& out) {
         }
         return true;
     }
+    case Kind::Compound: {
+        const auto* compound = registry.try_get<CompoundColliderComponent>(entity);
+        if (compound == nullptr) return false;
+        for (std::size_t i = 0; i < CompoundCollider::Count(*compound); ++i) {
+            const CompoundCollider::Placed placed = CompoundCollider::Place(compound->parts[i], *world);
+            growBy(out, placed.centre - placed.halfExtent, first);
+            growBy(out, placed.centre + placed.halfExtent, first);
+        }
+        return !first;
+    }
     case Kind::None:
         break;
     }
@@ -508,6 +519,24 @@ void emitColliderLines(entt::registry& registry, WorldShapes& shapes, entt::enti
         const auto& authored = registry.get<MeshColliderComponent>(entity);
         if (const TriangleMesh* mesh = MeshColliderCache::For(registry).Get(registry, entity, authored)) {
             drawMesh(shapes, *mesh, world, settings.meshBvh, colour, pass);
+        }
+        break;
+    }
+    case Kind::Compound: {
+        // Each part as the solver collides it, in its own trigger colour.
+        const auto& compound = registry.get<CompoundColliderComponent>(entity);
+        for (std::size_t i = 0; i < CompoundCollider::Count(compound); ++i) {
+            const ColliderPart& part = compound.parts[i];
+            const CompoundCollider::Placed placed = CompoundCollider::Place(part, world);
+            const glm::vec4 partColour = classColour(registry, entity, part.isTrigger, palette);
+            if (part.shape == ColliderPart::Shape::Sphere) {
+                shapes.AddSphere(placed.centre, placed.radius, partColour, 24, pass);
+            } else if (part.shape == ColliderPart::Shape::Capsule) {
+                shapes.AddCapsule(placed.centre - placed.axes[1] * placed.halfSegment, placed.centre + placed.axes[1] * placed.halfSegment, placed.radius, partColour, 24, pass);
+            } else {
+                const glm::mat3 halfAxes(placed.axes[0] * placed.localHalfExtent.x, placed.axes[1] * placed.localHalfExtent.y, placed.axes[2] * placed.localHalfExtent.z);
+                shapes.AddOrientedBox(placed.centre, halfAxes, partColour, pass);
+            }
         }
         break;
     }

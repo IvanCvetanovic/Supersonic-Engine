@@ -948,3 +948,16 @@ if (SUPERSONIC_WERROR)
         target_compile_options(anim_budget_host PRIVATE -Werror)
     endif()
 endif()
+
+# HP12: compound colliders. Mass properties, the codec, precedence, the solver's bodies of several parts and the part index of contacts and queries.
+add_engine_test(test_compound)
+
+# HP8: ragdolls and the cone-twist joint they are made of. The joint's arithmetic and solver, the definition made from a skeleton, the spawner
+# and its cap, the pose write-back and what carries it.
+add_engine_test(test_ragdoll)
+
+# HP2: a second camera view: which camera is the main one and which are drawn over it, the composed view, layers, the codec and undo, the camera list. What the views draw is test_gpupass's.
+add_engine_test(test_cameraviews)
+
+# HP3: render-to-texture: names, which cameras get a picture, when one is drawn, the codec and the asset table. What the pictures are is test_gpupass.
+add_engine_test(test_rendertexture)

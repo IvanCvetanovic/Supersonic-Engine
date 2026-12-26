@@ -99,6 +99,7 @@ std::vector<Kind> Shadowed(const entt::registry& registry, entt::entity entity) 
     if (registry.all_of<ConvexHullColliderComponent>(entity) && effective != Kind::Hull) shadowed.push_back(Kind::Hull);
     if (registry.all_of<HeightfieldColliderComponent>(entity) && effective != Kind::Heightfield) shadowed.push_back(Kind::Heightfield);
     if (registry.all_of<MeshColliderComponent>(entity) && effective != Kind::Mesh) shadowed.push_back(Kind::Mesh);
+    if (registry.all_of<CompoundColliderComponent>(entity) && effective != Kind::Compound) shadowed.push_back(Kind::Compound);
     return shadowed;
 }
 

@@ -3,6 +3,7 @@
 #include "core/AssetDatabase.hpp"
 #include "core/ImagePixels.hpp"
 #include "core/Log.hpp"
+#include "core/RenderTextures.hpp"
 #include "renderer/VulkanBuffer.hpp"
 
 #include <array>
@@ -289,6 +290,17 @@ uint32_t TextureRegistry::acquire(const std::string& path, bool srgb, uint32_t f
         return prewarm ? kNoTexture : it->second;   // already held: nothing for a prewarm to upload
     }
 
+    // HP3: a render texture's name, never a file. A bad one is a failed load like any other: said once and cached as the caller's fallback.
+    if (RenderTextures::IsPath(path)) {
+        if (prewarm) return kNoTexture;
+        const std::string name(RenderTextures::NameOf(path));
+        if (RenderTextures::ValidName(name)) return RenderTexture(name).scene;
+        SUPERSONIC_LOG_ERROR("TextureRegistry") << "'" << path << "' does not name a render texture (\"rt:\" and then letters, digits, '_', '.' or '-', at most "
+                                                << RenderTextures::kMaxNameLength << ") - using the caller's fallback texture." << std::endl;
+        m_lookup.emplace(key, fallback);
+        return fallback;
+    }
+
     int width = 0;
     int height = 0;
     int channels = 0;
@@ -390,9 +402,16 @@ vk::DescriptorSet TextureRegistry::AcquireMaterialSet(uint32_t albedoId, uint32_
     // none of them - so they get values that change nothing at all. The gloss
     // is white, what an unnamed one resolves to: a sprite asking for a
     // highlight with no map gets it uniform.
+    // HP3: a render texture with no picture to show (none bound, or the targets are being drawn) stands for the slot's neutral, black for an albedo and an overlay.
+    MaterialKey asked{albedoId, normalId, ormId, overlayId, glossId};
+    const MaterialKey standIn{m_blackTexture, m_flatNormalTexture, m_neutralOrmTexture, m_blackTexture, m_whiteTexture};
+    for (uint32_t i = 0; i < VulkanPipeline::kMaterialBindingCount; ++i) {
+        const Texture* texture = get(asked[i]);
+        if (texture != nullptr && texture->renderTexture && (m_renderTexturesHidden || !texture->view)) asked[i] = standIn[i];
+    }
     const MaterialSets::Key<VulkanPipeline::kMaterialBindingCount> key{
         MaterialSets::ResolveKey(
-            MaterialKey{albedoId, normalId, ormId, overlayId, glossId},
+            asked,
             static_cast<uint32_t>(m_textures.size()),
             MaterialKey{m_checkerTexture, m_flatNormalTexture, m_neutralOrmTexture, m_blackTexture,
                         m_whiteTexture}),
@@ -422,10 +441,15 @@ vk::DescriptorSet TextureRegistry::AcquireMaterialSet(uint32_t albedoId, uint32_
     std::array<vk::DescriptorImageInfo, VulkanPipeline::kMaterialBindingCount> images{};
     for (uint32_t i = 0; i < VulkanPipeline::kMaterialBindingCount; ++i) {
         const Texture* texture = get(key.ids[i]);
+        images[i].imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+        if (texture != nullptr && texture->renderTexture) {   // bound: the unbound ones were replaced above
+            images[i].imageView = texture->view;
+            images[i].sampler = texture->sampler;
+            continue;
+        }
         if (!texture || !texture->image) {
             throw std::runtime_error("Material references a texture that does not exist!");
         }
-        images[i].imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
         images[i].imageView = texture->image->GetImageView();
         // The texture's own sampler unless the material clamps; a clamped read
         // of an image uploaded with repeat is a second sampler over the same
@@ -543,6 +567,7 @@ bool TextureRegistry::Invalidate(const std::string& path) {
 bool TextureRegistry::ReplaceRGBA(uint32_t id, const uint8_t* pixels,
                                   uint32_t width, uint32_t height, bool srgb) {
     if (id >= m_textures.size() || !pixels || width == 0 || height == 0) return false;
+    if (m_textures[id].renderTexture) return false;   // HP3: the renderer draws it
     if (isBuiltIn(id)) {
         return false;  // shared fallbacks; replacing one changes every user
     }
@@ -581,6 +606,54 @@ bool TextureRegistry::ReplaceRGBA(uint32_t id, const uint8_t* pixels,
     // Same id, different image.
     ++m_generation;
     return true;
+}
+
+TextureRegistry::RenderTextureIds TextureRegistry::RenderTexture(const std::string& name) {
+    if (const auto it = m_renderTextures.find(name); it != m_renderTextures.end()) return it->second;
+    const auto make = [this] {
+        const auto id = static_cast<uint32_t>(m_textures.size());
+        Texture texture;
+        texture.renderTexture = true;
+        m_textures.push_back(std::move(texture));
+        return id;
+    };
+    RenderTextureIds ids;
+    ids.scene = make();
+    ids.display = make();
+    m_renderTextures.emplace(name, ids);
+    return ids;
+}
+
+void TextureRegistry::rebind(uint32_t id, vk::ImageView view, vk::Sampler sampler, uint32_t width, uint32_t height) {
+    Texture& texture = m_textures[id];
+    if (texture.view == view && texture.sampler == sampler && texture.width == width && texture.height == height) return;
+    texture.view = view;
+    texture.sampler = sampler;
+    texture.width = width;
+    texture.height = height;
+    // Sets written for the old picture are given back and built again on demand, and whoever cached one is told.
+    giveBack(MaterialSets::TakeNaming(m_materialSets, std::vector<uint32_t>{id}));
+    ++m_generation;
+}
+
+void TextureRegistry::BindRenderTexture(const std::string& name, vk::ImageView scene, vk::ImageView display, vk::Sampler sampler, uint32_t width, uint32_t height) {
+    const RenderTextureIds ids = RenderTexture(name);
+    rebind(ids.scene, scene, sampler, width, height);
+    rebind(ids.display, display, sampler, width, height);
+}
+
+void TextureRegistry::MarkRenderTextureDrawn(const std::string& name) {
+    const auto it = m_renderTextures.find(name);
+    if (it == m_renderTextures.end()) return;
+    ++m_textures[it->second.scene].contentStamp;
+    ++m_textures[it->second.display].contentStamp;
+}
+
+void TextureRegistry::UnbindRenderTexture(const std::string& name) {
+    const auto it = m_renderTextures.find(name);
+    if (it == m_renderTextures.end()) return;
+    rebind(it->second.scene, vk::ImageView{}, vk::Sampler{}, 0, 0);
+    rebind(it->second.display, vk::ImageView{}, vk::Sampler{}, 0, 0);
 }
 
 } // namespace Supersonic

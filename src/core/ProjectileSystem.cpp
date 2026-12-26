@@ -1,4 +1,5 @@
 #include "core/ProjectileSystem.hpp"
+#include "core/CompoundCollider.hpp"
 
 #include "core/CollisionSAT.hpp"
 #include "core/ShapeSweep.hpp"
@@ -70,8 +71,9 @@ bool acceptHit(void* user, const ShapeCastHit& hit) {
     for (const ProjectileComponent::Passed& past : *refusal.passed) {
         // What was passed as one thing is passed whole: a zone records no part (HP7), so a zoned character that loses its zones later is not met again on
         // the triangles of its mesh collider either (HP11).
+        // A compound collider (HP12) is one body: what was passed once is passed whole, its other parts too.
         if (past.entity == hit.entity &&
-            (hit.part == kNoPart || past.part == kNoPart || hit.part == past.part || hit.startsOverlapping ||
+            (hit.part == kNoPart || past.part == kNoPart || hit.part == past.part || hit.startsOverlapping || CompoundCollider::Active(*refusal.registry, hit.entity) ||
              sameSurface(*refusal.registry, past.part, hit, refusal.radius))) {
             return false;
         }

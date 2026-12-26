@@ -18,6 +18,7 @@
 #include "core/EffectsWorld.hpp"
 #include "core/MaterialSystem.hpp"
 #include "core/LightSelection.hpp"
+#include "core/CameraViews.hpp"
 #include "core/ClusterGrid.hpp"
 #include "core/WorldShapes.hpp"
 #include "core/ScreenOverlay.hpp"
@@ -235,8 +236,10 @@ void VulkanRenderer::SetOffscreenRenderPass(vk::RenderPass pass, vk::SampleCount
 
     // The texture registry allocates against the pipeline's material set layout,
     // so it cannot exist until the pipeline does.
+    m_renderTextures.reset();   // its ids are the old registry's
     m_textureRegistry = std::make_unique<TextureRegistry>(
         m_deviceRef, m_commandPool, m_pipeline->GetMaterialSetLayout());
+    m_renderTextures = std::make_unique<RenderTextureTargets>(m_deviceRef, *m_textureRegistry, *m_uiImages);
 
     createDescriptorSets();
 }
@@ -267,6 +270,8 @@ VulkanRenderer::~VulkanRenderer() {
         SUPERSONIC_LOG_WARN("VulkanRenderer")
             << "waitIdle failed during shutdown (" << error.what() << "); tearing down anyway.";
     }
+    // The render textures' targets give their ImGui descriptors back through the flush below, while the backend is there to take them.
+    m_renderTextures.reset();
     m_deviceRef.FlushDeferredDestroys();
 
     // The device is idle, so no frame is still writing a timestamp pool.
@@ -287,6 +292,11 @@ VulkanRenderer::~VulkanRenderer() {
         device.destroyDescriptorPool(m_descriptorPool);
         m_descriptorPool = nullptr;
     }
+    if (m_overlayPool) {
+        device.destroyDescriptorPool(m_overlayPool);
+        m_overlayPool = nullptr;
+    }
+    m_overlayViews = {};
 
     m_textureRegistry.reset();
     m_uniformBuffers.clear();
@@ -623,10 +633,10 @@ void VulkanRenderer::writeSceneDepthBinding(uint32_t frame, vk::ImageView view, 
 }
 
 void VulkanRenderer::recordDepthPrepass(vk::CommandBuffer commandBuffer, entt::registry& registry, const Frustum& cameraFrustum,
-                                        const glm::mat4& viewProj) {
+                                        const glm::mat4& viewProj, uint32_t layerMask) {
     const uint32_t width = m_depthPrepass->Width();
     const uint32_t height = m_depthPrepass->Height();
-    RenderSystem::GatherDepthPrepassDraws(registry, *m_meshRegistry, m_prepassDraws);
+    RenderSystem::GatherDepthPrepassDraws(registry, *m_meshRegistry, m_prepassDraws, layerMask);
 
     vk::ClearValue farPlane{};
     farPlane.depthStencil = vk::ClearDepthStencilValue{1.0f, 0};
@@ -1986,10 +1996,299 @@ void VulkanRenderer::NewImGuiFrame() {
 // An unclaimed shadow slot draws nothing, and signs for nothing.
 static const std::vector<RenderSystem::ShadowCaster> kNoCasters;
 
+// Posts the frame's local lights (m_lightScratch past the directional ones) into the froxels of one view's lens, into that view's buffers (HP2).
+void VulkanRenderer::assignClusters(const glm::mat4& viewMatrix, const CameraComponent& camera, uint32_t directionalCount,
+                                    VulkanBuffer& ranges, VulkanBuffer& indices, uint32_t& overflowReportedFor) {
+    m_localLightScratch.clear();
+    for (size_t i = directionalCount; i < m_lightScratch.size(); ++i) {
+        const GpuLight& light = m_lightScratch[i];
+        ClusterGrid::LocalLight local;
+        // Into VIEW space, with z as positive distance in FRONT of the camera -
+        // which is the negated z of a right-handed view space, and the single
+        // easiest sign in this file to get backwards.
+        const glm::vec3 viewPosition =
+            glm::vec3(viewMatrix * glm::vec4(glm::vec3(light.positionOrDirection), 1.0f));
+        local.viewPosition = glm::vec3(viewPosition.x, viewPosition.y, -viewPosition.z);
+        // The range, which is already a hard cutoff in the shader - so a sphere
+        // of exactly that radius is not an approximation of the light's reach,
+        // it is its reach.
+        local.radius = light.attenuation.x;
+        m_localLightScratch.push_back(local);
+    }
+
+    // The volume the grid cuts up, taken from the camera's OWN projection.
+    //
+    // This was tan(fov/2) unconditionally, and `fov` is a field an orthographic
+    // camera never reads - so a 2D scene's froxels were a pyramid fitted to a
+    // number nothing had set for it, and its point and spot lights were
+    // gathered for the wrong screen tiles. See ClusterGrid::ViewVolume.
+    const float aspect = std::max(camera.aspect, 0.0001f);
+    const ClusterGrid::ViewVolume volume =
+        camera.isOrthographic()
+            ? ClusterGrid::ViewVolume::Orthographic(camera.orthoHeight, aspect)
+            : ClusterGrid::ViewVolume::Perspective(
+                  std::tan(glm::radians(camera.fov) * 0.5f), aspect);
+
+    const ClusterGrid::Assignment assignment = ClusterGrid::Assign(
+        m_localLightScratch, camera.nearPlane, camera.farPlane, volume);
+
+    if (assignment.dropped > 0 && overflowReportedFor != assignment.dropped) {
+        overflowReportedFor = assignment.dropped;
+        SUPERSONIC_LOG_WARN("VulkanRenderer")
+            << "The froxel index list is full: " << assignment.dropped
+            << " light-cluster pairs were dropped, so part of the frame is missing light. "
+            << "Raise ClusterGrid::kMaxLightIndices." << std::endl;
+    }
+
+    // Indices are made ABSOLUTE here rather than in the shader. The assignment
+    // numbered the local lights from zero, because it was handed only those;
+    // the fragment indexes one array holding the directionals first.
+    m_lightIndexScratch.clear();
+    m_lightIndexScratch.reserve(assignment.indices.size());
+    for (const uint32_t local : assignment.indices) {
+        m_lightIndexScratch.push_back(local + directionalCount);
+    }
+
+    ranges.UploadData(
+        assignment.clusters.data(),
+        sizeof(ClusterGrid::ClusterRange) * assignment.clusters.size());
+    if (!m_lightIndexScratch.empty()) {
+        indices.UploadData(
+            m_lightIndexScratch.data(), sizeof(uint32_t) * m_lightIndexScratch.size());
+    }
+}
+
+// HP2: an overlay view's own UBO, froxels and scene set for this frame. The frame's fence was waited on, so nothing still reads them. The set is the
+// main view's, copied, with the view's own UBO and froxels, and the scene depth's far-plane stand-in: an overlay has no depth of the scene to read.
+vk::DescriptorSet VulkanRenderer::prepareOverlayView(std::size_t view, const UniformBufferObject& scene, const CameraComponent& camera,
+                                                     uint32_t width, uint32_t height) {
+    const vk::Device device = m_deviceRef.GetDevice();
+    OverlayViewResources& own = m_overlayViews[m_currentFrame][view];
+    if (!own.set) {
+        if (!m_overlayPool) {
+            constexpr uint32_t kSets = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * static_cast<uint32_t>(kViewSlots);
+            const std::array<vk::DescriptorPoolSize, 4> sizes = {
+                vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, kSets},
+                vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, kSets * VulkanPipeline::kSamplersPerSceneSet},
+                vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, kSets * VulkanPipeline::kStorageBuffersPerSceneSet},
+                vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, kSets * VulkanPipeline::kSampledImagesPerSceneSet}};
+            vk::DescriptorPoolCreateInfo info{};
+            info.poolSizeCount = static_cast<uint32_t>(sizes.size());
+            info.pPoolSizes = sizes.data();
+            info.maxSets = kSets;
+            m_overlayPool = device.createDescriptorPool(info);
+        }
+        const auto make = [this](vk::DeviceSize bytes, vk::BufferUsageFlags usage) {
+            return std::make_unique<VulkanBuffer>(m_deviceRef.GetAllocator(), bytes, usage, VMA_MEMORY_USAGE_CPU_TO_GPU,
+                                                  VMA_ALLOCATION_CREATE_MAPPED_BIT);
+        };
+        own.uniform = make(sizeof(UniformBufferObject), vk::BufferUsageFlagBits::eUniformBuffer);
+        own.clusterRanges = make(sizeof(uint32_t) * 2 * ClusterGrid::kClusterCount, vk::BufferUsageFlagBits::eStorageBuffer);
+        own.lightIndices = make(sizeof(uint32_t) * ClusterGrid::kMaxLightIndices, vk::BufferUsageFlagBits::eStorageBuffer);
+        const vk::DescriptorSetLayout layout = m_pipeline->GetSceneSetLayout();
+        vk::DescriptorSetAllocateInfo allocate{};
+        allocate.descriptorPool = m_overlayPool;
+        allocate.descriptorSetCount = 1;
+        allocate.pSetLayouts = &layout;
+        own.set = device.allocateDescriptorSets(allocate).front();
+    }
+
+    UniformBufferObject ubo = scene;
+    ubo.view = camera.getViewMatrix();
+    ubo.proj = camera.getProjectionMatrix();
+    ubo.cameraPosition = glm::vec4(camera.position, 1.0f);
+    ubo.clusterParams = glm::vec4(static_cast<float>(width), static_cast<float>(height), camera.nearPlane, camera.farPlane);
+    own.uniform->UploadData(&ubo, sizeof(ubo));
+    assignClusters(ubo.view, camera, static_cast<uint32_t>(ubo.lightCount.y), *own.clusterRanges, *own.lightIndices,
+                   m_clusterOverflowReportedFor[1 + view]);
+
+    const bool compact = m_deviceRef.UsesCompactSceneSet();
+    std::vector<vk::CopyDescriptorSet> copies;
+    for (const vk::DescriptorSetLayoutBinding& binding : VulkanPipeline::SceneSetLayoutBindings(compact)) {
+        if (binding.binding == 0 || binding.binding == 6 || binding.binding == 7 || binding.binding == VulkanPipeline::kSceneDepthBinding) continue;
+        copies.push_back(vk::CopyDescriptorSet{m_descriptorSets[m_currentFrame], binding.binding, 0, own.set, binding.binding, 0,
+                                               binding.descriptorCount});
+    }
+    const vk::DescriptorBufferInfo uniformInfo{own.uniform->GetBuffer(), 0, sizeof(UniformBufferObject)};
+    const vk::DescriptorBufferInfo rangeInfo{own.clusterRanges->GetBuffer(), 0, sizeof(uint32_t) * 2 * ClusterGrid::kClusterCount};
+    const vk::DescriptorBufferInfo indexInfo{own.lightIndices->GetBuffer(), 0, sizeof(uint32_t) * ClusterGrid::kMaxLightIndices};
+    const vk::DescriptorImageInfo standIn{{}, m_depthPrepass->GetStandInView(), vk::ImageLayout::eDepthStencilReadOnlyOptimal};
+    std::vector<vk::WriteDescriptorSet> writes;
+    const auto write = [&](uint32_t binding, vk::DescriptorType type, const vk::DescriptorBufferInfo* buffer, const vk::DescriptorImageInfo* image) {
+        vk::WriteDescriptorSet entry{};
+        entry.dstSet = own.set;
+        entry.dstBinding = binding;
+        entry.descriptorCount = 1;
+        entry.descriptorType = type;
+        entry.pBufferInfo = buffer;
+        entry.pImageInfo = image;
+        writes.push_back(entry);
+    };
+    write(0, vk::DescriptorType::eUniformBuffer, &uniformInfo, nullptr);
+    if (!compact) {
+        write(6, vk::DescriptorType::eStorageBuffer, &rangeInfo, nullptr);
+        write(7, vk::DescriptorType::eStorageBuffer, &indexInfo, nullptr);
+    }
+    write(VulkanPipeline::kSceneDepthBinding, vk::DescriptorType::eSampledImage, nullptr, &standIn);
+    device.updateDescriptorSets(writes, copies);
+    return own.set;
+}
+
+namespace {
+// Whether a command of the UI's frame draws the texture `handle`: a HUD image, or the inspector's preview.
+bool DrawsTexture(const ImDrawData* data, ImTextureID handle) {
+    if (data == nullptr) return false;
+    for (int i = 0; i < data->CmdListsCount; ++i) {
+        for (const ImDrawCmd& command : data->CmdLists[i]->CmdBuffer) {
+            if (command.ElemCount > 0 && command.UserCallback == nullptr && command.TexRef._TexData == nullptr && command.TexRef._TexID == handle) return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+std::vector<VulkanRenderer::RenderTextureView> VulkanRenderer::planRenderTextures(entt::registry& registry, const VulkanOffscreen& offscreen,
+                                                                                  const CameraComponent& presented,
+                                                                                  std::span<const CameraComponent> overlays,
+                                                                                  const UniformBufferObject& scene, const ImDrawData* drawData) {
+    std::vector<RenderTextureView> views;
+    if (!m_renderTextures) return views;
+    std::vector<RenderTextures::Refused> refused;
+    const std::vector<RenderTextures::Target> wanted = RenderTextures::Select(registry, &refused);
+
+    std::string summary;
+    for (const RenderTextures::Refused& one : refused) {
+        summary += (summary.empty() ? "'" : ", '") + one.name + "' (" +
+                   (one.why == RenderTextures::Refusal::BadName ? "not a name" : one.why == RenderTextures::Refusal::TooMany ? "too many" : "over the pixel budget") + ")";
+    }
+    if (summary != m_renderTextureRefusals) {   // said once per change, as the other budgets are
+        m_renderTextureRefusals = summary;
+        if (!summary.empty()) {
+            SUPERSONIC_LOG_WARN("VulkanRenderer") << "Render textures without a picture (they stay black): " << summary << ". At most " << RenderTextures::kMaxTargets
+                                                  << " and " << RenderTextures::kMaxPixels << " pixels in all, names of letters, digits, '_', '.' and '-'." << std::endl;
+        }
+    }
+
+    m_renderTextures->Sync(wanted, offscreen.GetSampleCount(), GetPipelineCache());
+    if (wanted.empty()) return views;
+
+    // What shows them this frame: the views on screen, over their layers and inside their frustums.
+    std::vector<RenderTextures::SampleView> seen;
+    seen.push_back({Frustum::FromMatrix(presented.getProjectionMatrix() * presented.getViewMatrix()), presented.renderLayerMask});
+    for (const CameraComponent& overlay : overlays) {
+        seen.push_back({Frustum::FromMatrix(overlay.getProjectionMatrix() * overlay.getViewMatrix()), overlay.renderLayerMask});
+    }
+    std::vector<uint32_t> ids;
+    for (const RenderTextures::Target& target : wanted) ids.push_back(m_renderTextures->Find(target.name)->ids.scene);
+    const std::vector<bool> sampled = RenderTextures::Sampled(registry, seen, ids);
+    // ... and the screen overlay's quads and the UI's commands, which show the composited picture.
+    ScreenOverlay* overlay = nullptr;
+    if (auto** slot = registry.ctx().find<ScreenOverlay*>()) overlay = *slot;
+    const auto onScreen = [&](const RenderTextureTargets::Picture& picture) {
+        if (overlay != nullptr) {
+            for (const ScreenOverlay::Quad& quad : overlay->Quads()) {
+                if (RenderTextures::NameOf(quad.texture) == picture.name) return true;
+            }
+        }
+        return DrawsTexture(drawData, picture.target->GetTextureID());
+    };
+
+    for (std::size_t i = 0; i < wanted.size(); ++i) {
+        const RenderTextures::Target& target = wanted[i];
+        const RenderTextureTargets::Picture& picture = *m_renderTextures->Find(target.name);
+        if (target.camera == entt::null || (!sampled[i] && !onScreen(picture)) || !RenderTextures::Due(picture.everDrawn, m_absoluteFrame, picture.lastDrawn, target.interval)) {
+            ++m_renderStats.renderTextureSkipped;
+            continue;
+        }
+        RenderTextureView view{target.name, RenderTextures::View(registry.get<CameraComponent>(target.camera), target, presented), {}};
+        view.set = prepareOverlayView(CameraViews::kMaxOverlayViews + views.size(), scene, view.camera, picture.width, picture.height);
+        views.push_back(std::move(view));
+    }
+    return views;
+}
+
+namespace {
+
+void beginRenderTexture(vk::CommandBuffer cmd, const VulkanOffscreen& target, const std::array<float, 3>& color) {
+    std::array<vk::ClearValue, 2> clears{};
+    clears[0].color = vk::ClearColorValue{std::array<float, 4>{color[0], color[1], color[2], 1.0f}};
+    clears[1].depthStencil = vk::ClearDepthStencilValue{1.0f, 0};
+    vk::RenderPassBeginInfo pass{};
+    pass.renderPass = target.GetRenderPass();
+    pass.framebuffer = target.GetFramebuffer();
+    pass.renderArea.extent = vk::Extent2D{target.GetWidth(), target.GetHeight()};
+    pass.clearValueCount = static_cast<uint32_t>(clears.size());
+    pass.pClearValues = clears.data();
+    cmd.beginRenderPass(pass, vk::SubpassContents::eInline);
+}
+
+// The composite with the main view's look, so a picture on a surface and the view around it are graded alike.
+void compositeRenderTexture(vk::CommandBuffer cmd, VulkanOffscreen& main, VulkanOffscreen& target) {
+    BloomPass* own = target.GetBloom();
+    BloomPass* look = main.GetBloom();
+    if (own != nullptr && look != nullptr) own->SetSettings(look->GetSettings());
+    target.RecordPostProcess(cmd);
+}
+
+} // namespace
+
+void VulkanRenderer::clearFreshRenderTextures(vk::CommandBuffer cmd, VulkanOffscreen& main) {
+    if (!m_renderTextures) return;
+    for (RenderTextureTargets::Picture& picture : m_renderTextures->Pictures()) {
+        if (!picture.fresh) continue;
+        beginRenderTexture(cmd, *picture.target, {0.0f, 0.0f, 0.0f});
+        cmd.endRenderPass();
+        compositeRenderTexture(cmd, main, *picture.target);
+        picture.fresh = false;
+    }
+}
+
+void VulkanRenderer::recordRenderTextures(vk::CommandBuffer cmd, entt::registry& registry, VulkanOffscreen& main, const ScenePipelines& pipelines,
+                                          const std::vector<RenderTextureView>& views) {
+    if (!m_renderTextures || m_renderTextures->Pictures().empty()) return;
+
+    const RenderSettings* settings = registry.ctx().find<RenderSettings>();
+    const bool drawSky = settings == nullptr || settings->drawsSky();
+    const std::array<float, 3> sceneClear = RenderSettings::SceneClearColor(settings);
+
+    // While a picture is drawn every render texture reads black, so that none samples itself or another.
+    struct Hidden {
+        TextureRegistry& textures;
+        explicit Hidden(TextureRegistry& t) : textures(t) { textures.HideRenderTextures(true); }
+        ~Hidden() { textures.HideRenderTextures(false); }
+    } hidden(*m_textureRegistry);
+
+    bool first = true;
+    for (const RenderTextureView& view : views) {
+        RenderTextureTargets::Picture& picture = *m_renderTextures->Find(view.name);
+        DebugLabels::Scope label(m_labels, cmd, "Render texture");
+        beginRenderTexture(cmd, *picture.target, sceneClear);
+        const vk::Viewport viewport{0.0f, 0.0f, static_cast<float>(picture.width), static_cast<float>(picture.height), 0.0f, 1.0f};
+        const vk::Rect2D scissor{{0, 0}, {picture.width, picture.height}};
+        cmd.setViewport(0, 1, &viewport);
+        cmd.setScissor(0, 1, &scissor);
+        const uint32_t drawnBefore = m_renderStats.drawn;
+        // A quarter of the frame's instance records at most, between them.
+        RenderSystem::Render(registry, pipelines, drawSky ? m_skyPipeline.get() : nullptr, *m_meshRegistry, *m_textureRegistry, cmd, view.set,
+                             Frustum::FromMatrix(view.camera.getProjectionMatrix() * view.camera.getViewMatrix()), view.camera.position, m_renderStats,
+                             m_instanceScratch, kMaxInstances / 4, view.camera.renderLayerMask, first);
+        first = false;
+        cmd.endRenderPass();
+        compositeRenderTexture(cmd, main, *picture.target);
+        m_textureRegistry->MarkRenderTextureDrawn(view.name);
+        ++m_renderStats.renderTextureViews;
+        m_renderStats.renderTextureDrawn += m_renderStats.drawn - drawnBefore;
+        m_renderStats.renderTexturePixels += picture.width * picture.height;
+        picture.everDrawn = true;
+        picture.lastDrawn = m_absoluteFrame;
+    }
+}
+
 void VulkanRenderer::DrawFrame(entt::registry& registry,
                                VulkanOffscreen& offscreen,
                                ImDrawData* drawData,
-                               const CameraComponent& camera) {
+                               const CameraComponent& camera,
+                               std::span<const CameraComponent> overlays) {
     vk::Device device = m_deviceRef.GetDevice();
 
     // Taken here, before any early return: a request is for THIS frame, and a
@@ -2170,67 +2469,12 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     const auto directionalCount = static_cast<uint32_t>(ubo.lightCount.y);
 
-    m_localLightScratch.clear();
-    for (size_t i = directionalCount; i < m_lightScratch.size(); ++i) {
-        const GpuLight& light = m_lightScratch[i];
-        ClusterGrid::LocalLight local;
-        // Into VIEW space, with z as positive distance in FRONT of the camera -
-        // which is the negated z of a right-handed view space, and the single
-        // easiest sign in this file to get backwards.
-        const glm::vec3 viewPosition =
-            glm::vec3(viewMatrix * glm::vec4(glm::vec3(light.positionOrDirection), 1.0f));
-        local.viewPosition = glm::vec3(viewPosition.x, viewPosition.y, -viewPosition.z);
-        // The range, which is already a hard cutoff in the shader - so a sphere
-        // of exactly that radius is not an approximation of the light's reach,
-        // it is its reach.
-        local.radius = light.attenuation.x;
-        m_localLightScratch.push_back(local);
-    }
-
-    // The volume the grid cuts up, taken from the camera's OWN projection.
-    //
-    // This was tan(fov/2) unconditionally, and `fov` is a field an orthographic
-    // camera never reads - so a 2D scene's froxels were a pyramid fitted to a
-    // number nothing had set for it, and its point and spot lights were
-    // gathered for the wrong screen tiles. See ClusterGrid::ViewVolume.
-    const float aspect = std::max(camera.aspect, 0.0001f);
-    const ClusterGrid::ViewVolume volume =
-        camera.isOrthographic()
-            ? ClusterGrid::ViewVolume::Orthographic(camera.orthoHeight, aspect)
-            : ClusterGrid::ViewVolume::Perspective(
-                  std::tan(glm::radians(camera.fov) * 0.5f), aspect);
-
-    const ClusterGrid::Assignment assignment = ClusterGrid::Assign(
-        m_localLightScratch, camera.nearPlane, camera.farPlane, volume);
-
-    if (assignment.dropped > 0 && m_clusterOverflowReportedFor != assignment.dropped) {
-        m_clusterOverflowReportedFor = assignment.dropped;
-        SUPERSONIC_LOG_WARN("VulkanRenderer")
-            << "The froxel index list is full: " << assignment.dropped
-            << " light-cluster pairs were dropped, so part of the frame is missing light. "
-            << "Raise ClusterGrid::kMaxLightIndices." << std::endl;
-    }
-
-    // Indices are made ABSOLUTE here rather than in the shader. The assignment
-    // numbered the local lights from zero, because it was handed only those;
-    // the fragment indexes one array holding the directionals first.
-    m_lightIndexScratch.clear();
-    m_lightIndexScratch.reserve(assignment.indices.size());
-    for (const uint32_t local : assignment.indices) {
-        m_lightIndexScratch.push_back(local + directionalCount);
-    }
-
     if (!m_lightScratch.empty()) {
         m_lightBuffers[m_currentFrame]->UploadData(
             m_lightScratch.data(), sizeof(GpuLight) * m_lightScratch.size());
     }
-    m_clusterRangeBuffers[m_currentFrame]->UploadData(
-        assignment.clusters.data(),
-        sizeof(ClusterGrid::ClusterRange) * assignment.clusters.size());
-    if (!m_lightIndexScratch.empty()) {
-        m_lightIndexBuffers[m_currentFrame]->UploadData(
-            m_lightIndexScratch.data(), sizeof(uint32_t) * m_lightIndexScratch.size());
-    }
+    assignClusters(viewMatrix, camera, directionalCount, *m_clusterRangeBuffers[m_currentFrame],
+                   *m_lightIndexBuffers[m_currentFrame], m_clusterOverflowReportedFor[0]);
 
     // Cascades are fitted to the camera, so they need the same camera the scene
     // pass is about to use rather than a fixed box around the origin.
@@ -2424,6 +2668,17 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     m_uniformBuffers[m_currentFrame]->UploadData(&ubo, sizeof(ubo));
     m_lastSceneUniforms = ubo;
 
+    // HP3: the render textures this frame draws, made and bound before anything asks for a material set, each with view resources of its own as an overlay has.
+    const std::size_t overlayCountAsked = std::min(overlays.size(), CameraViews::kMaxOverlayViews);
+    const std::vector<RenderTextureView> renderViews = planRenderTextures(registry, offscreen, camera, overlays.first(overlayCountAsked), ubo, drawData);
+
+    // HP2: each view drawn over this one, its own UBO, froxels and set, made before anything binds them.
+    const std::size_t overlayCount = overlayCountAsked;
+    std::array<vk::DescriptorSet, CameraViews::kMaxOverlayViews> overlaySets{};
+    for (std::size_t i = 0; i < overlayCount; ++i) {
+        overlaySets[i] = prepareOverlayView(i, ubo, overlays[i], offscreen.GetWidth(), offscreen.GetHeight());
+    }
+
     vk::Result resetFenceRes = device.resetFences(1, &m_inFlightFences[m_currentFrame]);
     if (resetFenceRes != vk::Result::eSuccess) {
         throw std::runtime_error("Failed to reset Vulkan inFlightFence!");
@@ -2473,6 +2728,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         if (m_gpuTimer) m_gpuTimer->WriteStamp(cmd, m_currentFrame, which);
     };
     if (m_gpuTimer) m_gpuTimer->BeginFrame(cmd, m_currentFrame);
+    clearFreshRenderTextures(cmd, offscreen);
     // A region name for a capture tool, formatted only when labels are on: with them off (the default) a frame formats nothing,
     // and DebugLabels::Scope never reads the name.
     char labelName[64] = "";
@@ -2666,10 +2922,16 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     shadowZone.Stop();
     stamp(GpuTimer::ShadowDone);
 
+    const ScenePipelines pipelines(*m_pipeline, *m_transparentPipeline, *m_additivePipeline, *m_premultipliedPipeline,
+                                   *m_biasedPipelines, m_surfaceShaders.get());
+
+    // HP3: the render textures, before the main view's passes, which may sample them; their time counts in the Scene row.
+    recordRenderTextures(cmd, registry, offscreen, pipelines, renderViews);
+
     // The depth prepass, in a frame something asked for the scene's depth and in no other. Before the scene pass, in the same command buffer, so
     // that pass can read what it wrote; its time counts in the Scene row.
     if (wantsSceneDepth) {
-        recordDepthPrepass(cmd, registry, cameraFrustum, ubo.proj * ubo.view);
+        recordDepthPrepass(cmd, registry, cameraFrustum, ubo.proj * ubo.view, camera.renderLayerMask);
     }
 
     // The scene pass and everything after it: bloom, composite, the editor's
@@ -2733,29 +2995,13 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // The sky goes in with the scene rather than after it. It has to be drawn
     // between the opaque and transparent passes, and only RenderSystem knows
     // where the boundary is - see the note on Render.
-    const ScenePipelines pipelines(*m_pipeline, *m_transparentPipeline, *m_additivePipeline, *m_premultipliedPipeline,
-                                   *m_biasedPipelines, m_surfaceShaders.get());
+    // The instance records of a frame are one vector (HP2): the render textures started it when any was drawn.
     RenderSystem::Render(registry, pipelines,
                          drawSky ? m_skyPipeline.get() : nullptr,
                          *m_meshRegistry, *m_textureRegistry,
                          cmd, m_descriptorSets[m_currentFrame],
                          cameraFrustum, glm::vec3(ubo.cameraPosition), m_renderStats,
-                         m_instanceScratch, kMaxInstances);
-
-    // UPLOADED AFTER RECORDING, which is in time and not a race.
-    //
-    // Recording writes draw COMMANDS; the buffer those commands read is not
-    // touched until the GPU executes them, and that cannot happen before this
-    // command buffer is submitted - which is after this line. Uploading before
-    // Render would be the impossible order: the records do not exist yet.
-    //
-    // Guarded because a frame that drew nothing still has a valid empty vector,
-    // and UploadData with a zero size is not something to ask a driver.
-    if (!m_instanceScratch.empty()) {
-        m_instanceBuffers[m_currentFrame]->UploadData(
-            m_instanceScratch.data(),
-            sizeof(PushConstantData) * m_instanceScratch.size());
-    }
+                         m_instanceScratch, kMaxInstances, camera.renderLayerMask, renderViews.empty());
 
     // Ground grid last so it blends over the scene it is depth-tested against -
     // and only where there is an editor to want one. It is a construction
@@ -2831,6 +3077,45 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
                                VulkanPipeline::kSceneSet, 1, &m_descriptorSets[m_currentFrame],
                                0, nullptr);
         cmd.draw(6, 1, 0, 0);
+    }
+
+    // HP2: the views over the camera's own, after the world and what annotates it, which they are drawn over. DepthOnly clears the depth first, so
+    // what such a view holds is never cut off by what is in front of it in the world. No sky: the picture behind them is the one already there.
+    for (std::size_t i = 0; i < overlayCount; ++i) {
+        const CameraComponent& view = overlays[i];
+        DebugLabels::Scope viewLabel(m_labels, cmd, "Overlay view");
+        if (view.clearMode == CameraClearMode::DepthOnly) {
+            vk::ClearAttachment depth{};
+            depth.aspectMask = vk::ImageAspectFlagBits::eDepth;
+            depth.clearValue.depthStencil = vk::ClearDepthStencilValue{1.0f, 0};
+            vk::ClearRect everywhere{};
+            everywhere.rect = offscreenScissor;
+            everywhere.layerCount = 1;
+            cmd.clearAttachments(depth, everywhere);
+        }
+        cmd.setViewport(0, 1, &offscreenViewport);
+        cmd.setScissor(0, 1, &offscreenScissor);
+        const uint32_t drawnBefore = m_renderStats.drawn;
+        RenderSystem::Render(registry, pipelines, nullptr, *m_meshRegistry, *m_textureRegistry, cmd, overlaySets[i],
+                             Frustum::FromMatrix(view.getProjectionMatrix() * view.getViewMatrix()), view.position, m_renderStats,
+                             m_instanceScratch, kMaxInstances, view.renderLayerMask, false);
+        ++m_renderStats.overlayViews;
+        m_renderStats.overlayDrawn += m_renderStats.drawn - drawnBefore;
+    }
+
+    // UPLOADED AFTER RECORDING, which is in time and not a race.
+    //
+    // Recording writes draw COMMANDS; the buffer those commands read is not
+    // touched until the GPU executes them, and that cannot happen before this
+    // command buffer is submitted - which is after this line. Uploading before
+    // Render would be the impossible order: the records do not exist yet.
+    //
+    // Guarded because a frame that drew nothing still has a valid empty vector,
+    // and UploadData with a zero size is not something to ask a driver.
+    if (!m_instanceScratch.empty()) {
+        m_instanceBuffers[m_currentFrame]->UploadData(
+            m_instanceScratch.data(),
+            sizeof(PushConstantData) * m_instanceScratch.size());
     }
 
     cmd.endRenderPass();
@@ -3040,7 +3325,11 @@ void VulkanRenderer::resolveOverlaySets(const ScreenOverlay& overlay) {
     m_overlaySets.clear();
     m_overlaySets.reserve(overlay.Quads().size());
     for (const ScreenOverlay::Quad& quad : overlay.Quads()) {
-        const uint32_t image = quad.texture.empty() ? white : textures.Acquire(quad.texture, false, white);
+        // HP3: a quad shows a render texture's composited picture, in display values as every quad's texture is.
+        const std::string rendered(RenderTextures::NameOf(quad.texture));
+        const uint32_t image = RenderTextures::ValidName(rendered) ? textures.RenderTexture(rendered).display
+                               : quad.texture.empty()             ? white
+                                                                  : textures.Acquire(quad.texture, false, white);
         m_overlaySets.push_back(textures.AcquireMaterialSet(image, textures.GetFlatNormalTexture(),
                                                             textures.GetNeutralOrmTexture(),
                                                             textures.GetBlackTexture(),

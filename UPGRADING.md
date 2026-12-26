@@ -92,6 +92,156 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The Inspector edits a camera's picture, and `[Counts]` counts render textures (HP3, fourth part)    the commit that carries this entry, 26 December 2026
+Level:      API, Behaviour
+Changed:    The camera section of the Inspector has `Target Texture` (applied on Enter or on leaving the box), and with a name `Target Width`, `Target Height`, `Target Interval`, `Target Follows Main` and a preview, which keeps that picture drawn while the camera is inspected. A `--frames` run prints `Render textures`, `Render textures skipped` and `Render texture pixels` after the other `[Counts]` rows when a frame had one.
+Affects:    The editor, and a script that reads `[Counts]` rows by position (new rows are last, and absent with no render texture).
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     none; rows are absent with no render texture.
+Verified:   `test_rendertexture` (the five fields, the preview as a UI command naming the picture, none without a name) and `test_speed` (the rows, after the others, and absent with none).
+
+### A HUD image and a screen overlay quad can show a render texture (HP3, third part)    the commit that carries this entry, 26 December 2026
+Level:      API, Behaviour
+Changed:    A UI image path or a `ScreenOverlay` quad texture `rt:<name>` shows the picture composited as the main view is. A UI command drawing it, or a quad naming it, is enough to have it drawn. `UIImageStore` has `SetExternal` and `RemoveExternal` (the renderer's), and `Acquire` answers an `rt:` path from them without reading a file.
+Affects:    Only a HUD or overlay that names `rt:`.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     a camera with a target, `targetTexture` empty by default.
+Verified:   `test_gpupass` (an overlay quad and a UI command each show the composited picture and have it drawn; a picture with no camera is black on the overlay and nothing to the HUD).
+
+### Render textures are drawn (HP3, second part)    the commit that carries this entry, 26 December 2026
+Level:      API, Behaviour
+Changed:    A camera with a `targetTexture` is drawn into its own picture (one `VulkanOffscreen` a name, at the scene's sample count, composited with the main view's bloom settings), before the main view, when something on screen shows it and its interval has come. A material path `rt:<name>` samples that picture; while the pictures themselves are drawn every `rt:` path reads black, so none samples another. `TextureRegistry` has `RenderTexture`, `BindRenderTexture`, `UnbindRenderTexture` and `HideRenderTextures`; `VulkanOffscreen` takes a pipeline cache as an optional last constructor argument and offers its views and sampler; `RenderSystem::Stats` has four `renderTexture*` fields at the end. A new or resized picture is cleared to black before the shadow passes, which sample a cut-out surface that wears it, and a shadow pass that cuts against a picture is recorded again in a frame after it was drawn (`TextureRegistry::MarkRenderTextureDrawn` and `ContentStamp`, `RenderSystem::ShadowCaster::contentStamp`).
+Affects:    Only a scene with a camera that has a target or a material that names `rt:`. With neither, the frame records what it recorded before.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     `targetTexture` empty, the default, is off.
+Verified:   `test_gpupass` (the monitor shows the camera's view; nothing showing it, nothing drawn; the interval; no picture of a picture; resize and removal; the scope that follows the main view), with the synchronization layer forced on: no report.
+
+### A camera can name a picture of its own to draw into (HP3, first part)    the commit that carries this entry, 26 December 2026
+Level:      API, Data
+Changed:    `CameraComponent` has `targetTexture`, `targetWidth`, `targetHeight`, `targetInterval` and `targetFollowsMain` (scene keys `TargetTexture` and the rest, written only when not the default). `targetTexture` is a `RenderTextureName`, held in place (assign it a string; `.view()` reads it), so `CameraComponent` is still trivially copyable. A camera with a non-empty `targetTexture` is no longer the main camera and no longer an overlay, whatever its other fields; `CameraViews::Role` has a `Texture` value. There are at most four pictures and 2048 x 1024 pixels of them, and they go to the cameras that are drawn (enabled and active) before those only keeping a picture, each by priority. A material or HUD path that starts `rt:` names such a picture and is no longer treated as a file (`AssetRefs` does not visit it). The drawing is the next part.
+Affects:    Nothing that sets no target: the main view, the overlays, the codec's bytes and the asset table are what they were. A file literally named `rt:...` (no engine loader could ask for one: a colon is not a file name on Windows) would now read as a picture.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     `targetTexture` empty, the default, is off.
+Verified:   `test_rendertexture` (a `static_assert` that a camera is still trivially copyable), `test_cameraviews`, `test_camerarig`, `test_assetwatcher`.
+
+### The editor lists cameras and edits their views and the layers (HP2)    the commit that carries this entry, 26 December 2026
+Level:      Editor
+Changed:    View > Cameras lists every camera with its role (main, overlay, not drawn, disabled, inactive), priority, clear mode and layer mask; a click selects it. The Inspector's camera section has Enabled, Priority, Clear Mode and Layer Mask, and a renderable's has Render Layers.
+Affects:    The editor only.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     the window is closed unless opened.
+Verified:   `test_cameraviews` (the rows, a click, the inspector's boxes, headless); not looked at on a real window.
+
+### A second camera draws over the first: view-models (HP2)    the commit that carries this entry, 26 December 2026
+Level:      API, Behaviour
+Changed:    Every active, enabled camera whose `ClearMode` is `DepthOnly` or `None`, other than the main one, is now drawn over the main view, in order of priority, from the main camera's pose and aspect through its own lens and layer mask (`core/CameraViews.hpp`), at most four, without a sky; `DepthOnly` clears the depth first. `VulkanRenderer::DrawFrame` takes an optional list of such views. They are drawn after the world shapes and the editor grid, in the playing and packaged game only, never through the editor's camera. `tests/smoke/viewmodel.scene` is an example.
+Affects:    Nothing that has no camera with a clear mode: the main view, its draws and its bytes are what they were.
+To do:      To hold something in view, put it on a layer the main camera's mask leaves out and add a camera with that layer in its mask, `ClearMode: "DepthOnly"` and `IsPrimary: false`. Left primary (the default) it is still drawn over a primary camera that clears colour, whatever its priority; with no such camera it is the main one.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     no camera with a `ClearMode`.
+Verified:   `test_gpupass` (the view-model behind a wall, with its controls; a scene split between two views of one lens is pixel for pixel the one view's, with lights and shadows; an overlay's own froxels), under the validation layers and synchronization validation, `test_cameraviews`, the smoke scene through the engine; no game run, no real GPU.
+
+### A camera draws the layers of its mask (HP2)    the commit that carries this entry, 26 December 2026
+Level:      API, Behaviour
+Changed:    The scene pass and the depth prepass draw a renderable only when its `renderLayers` shares a bit with the main camera's `renderLayerMask`; a particle counts as layer 0. Shadows and lights are not filtered. `RenderSystem::GatherDraws` and `GatherDepthPrepassDraws` take a layer mask (default all), `RenderSystem::Render` a mask and a first-view flag, and `RenderSystem::Stats` gets `layerHidden`, `overlayViews` and `overlayDrawn`, printed by `[Counts]` only when not zero.
+Affects:    With the default mask and layers, the same draws in the same order: a renderable's default layer is bit 0 and a camera's default mask is all. A renderable with `RenderLayers: 0` is drawn by no camera.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     leave the masks at their defaults.
+Verified:   `test_gpupass` (the gather, the prepass gather and the picture under masks, with a control), `test_speed` (the rows).
+
+### Cameras have `enabled`, `priority`, a layer mask and a clear mode; renderables have layers (HP2)    the commit that carries this entry, 26 December 2026
+Level:      Data, Behaviour
+Changed:    `CameraComponent` gets `enabled` (true), `priority` (0), `renderLayerMask` (all) and `clearMode` (`Colour`, `DepthOnly`, `None`; `Colour`); `RenderableComponent` gets `renderLayers` (bit 0). A scene writes `Enabled`, `Priority`, `RenderLayerMask`, `ClearMode` and `RenderLayers` only when they are not the default. `FindPrimaryCamera` (now taking a const registry) skips disabled cameras, takes the primary of the highest priority (of equal ones the same as before) and, with no primary, prefers a camera whose clear mode is `Colour`. The 3D camera rig uses the same function. `core/CameraViews.hpp` names the cameras drawn over the main one; nothing draws them yet and nothing filters by layer yet (the next entries).
+Affects:    A scene that uses none of the new keys is read and written byte for byte as before, and picks the camera it picked. A game that compares a serialised scene it wrote with a new value sees the new keys.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     leave the fields at their defaults.
+Verified:   `test_cameraviews`, `test_activation`, `test_serialize`, `test_undo`, the camera suites; no game run.
+
+### The inspector has a Ragdoll section, and `Ragdoll::SaveGenerated` (HP8)    the commit that carries this entry, 25 December 2026
+Level:      Additive
+Changed:    The inspector lists a `RagdollComponent` (Add Component > Ragdoll): the definition path, a button that writes the generated definition beside the model (`<model>.ragdoll`, never over a file that is there) and the fields; an entity that is a ragdoll says so. `Ragdoll::SaveGenerated` is what the button calls.
+Affects:    Nothing without the component.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_ragdoll` (the written file reads back as the generated definition and is not overwritten; the section is drawn and a frame changes nothing); no window looked at.
+
+### Ragdolls are saved, hashed and kept across a switch (HP8)    the commit that carries this entry, 25 December 2026
+Level:      Additive
+Changed:    A scene file writes `"Ragdoll"` (a `RagdollComponent`, only what differs from the defaults) and `"RagdollBody": true` on each body a ragdoll made. A Runtime checkpoint carries the ragdolls' running state (`"Ragdolls"` and `"RagdollBones"` blocks, only when there are any), so it resumes bit for bit, frozen ones included. A Gameplay slot does not carry a ragdoll: its bodies are destroyed on the first tick after it is restored, and the character comes back as itself (with its animator as it was saved, which is stopped). `StateHash` folds the running state and each body's owner, only for the entities that have them, and the content of a definition file a `RagdollComponent` names. `LoadMode::Switch` keeps the bodies of a kept character. `AssetKind::Ragdoll` is new (the definition path is a watched asset), and `AssetReload::Targets::ReloadRagdoll` is a new virtual with a default of false.
+Affects:    No file, picture or hash without a ragdoll. A game with a `switch` over `AssetKind` that has no default gets a warning for the new value.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_ragdoll` (a checkpoint mid-fall and one of a frozen ragdoll resume with the same hash; the Gameplay control leaves no body; the hash term by term; a switch), `test_checkpoint`, `test_assetwatcher`, `test_savegame`; no game suite run.
+
+### Ragdolls: `core/RagdollSystem.hpp` (HP8)    the commit that carries this entry, 25 December 2026
+Level:      Additive (new components and a new step in the tick's `physics` block that does nothing without a ragdoll)
+Changed:    A new header, `core/RagdollSystem.hpp`: `RagdollSystem::Activate` gives a skinned character one body per bone of its definition (a capsule or a box jointed to the parent's by a cone-twist joint), `Deactivate`, `Freeze`, `ModelPose` and `Tick`; `RagdollComponent` (definition path, layer and mask, `selfCollide`, `freezeAfter`, `restDistance`, `limitFrequency`), `RagdollSettings::maxBodies` (96) and `RagdollLibrary`. The bodies are ordinary simulation bodies (hashed and replayed as any others), move after the solve (`integrateAfterSolve`), do not collide with each other or with the character (a `LoadMode::Switch`, which empties the exception list as every load does, puts these pairs back for a ragdoll it keeps; a pair a game set itself is still dropped, as for any load), and stop the character's animator. A ragdoll none of whose bodies has moved `restDistance` (0.05 m) in a second is put to sleep by the system, and one asleep for `freezeAfter` (2 s) is frozen: its pose is kept and its bodies destroyed; the oldest is frozen when a new one would pass the cap, and one whose character is switched off at the next tick. `SimulationDriver::Simulate` calls `RagdollSystem::Tick` inside the `physics` step. A ragdoll's skin, bounds, sockets and tick-side joint readers (hitboxes included) follow its bodies: `AnimationSystem::EvaluatePoses` poses it from them, with an animator or without one, and `SimAnimationSystem::JointModelMatrices` answers from them.
+Affects:    Nothing without a ragdoll: the tick's call returns before it reads anything, and no hash, file or picture moves.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     opt-in: call `RagdollSystem::Activate`.
+Verified:   `test_ragdoll` (one body per bone at the rest pose, a humanoid pushed six ways comes to rest within 30 s with nothing inside the floor, its limits, the cap, freezing, waking a resting one, a switched-off character, two runs one hash) and `test_simdriver`; no game suite run.
+
+### Ragdoll definitions: `core/Ragdoll.hpp` (HP8)    the commit that carries this entry, 25 December 2026
+Level:      Additive (new types and functions; nothing calls them yet)
+Changed:    A new header, `core/Ragdoll.hpp`: a `RagdollDefinition` (bones with a capsule or box, a mass and the joint's limits, parents first), `Ragdoll::Generate` from a skeleton's rest pose, and `Ragdoll::ToJson` and `Ragdoll::Parse` for its `.json` file (`"Version": 1`). A motion root (a parentless joint above a branching pelvis that is further from the root than from its own children) gets no bone. A bone names its joint by its name, or by `<name>#<joint index>` where the rig has two joints of that name or one of none (`Ragdoll::JointKeys`), so any rig can be generated, written and ragdolled. A character mirrored by its scale is ragdolled as the figure's mirror image: colliders where the mirrored mesh is, twist ranges the other way about.
+Affects:    Nothing.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_ragdoll`, with a control that stubs both functions and fails; no game suite run.
+
+### A cone-twist joint: `JointComponent::Type::ConeTwist` (HP8)    the commit that carries this entry, 25 December 2026
+Level:      Data (a new joint type value, appended), Compile (one new enumerator)
+Changed:    `JointComponent::Type` gains `ConeTwist` = 4 (`Joints::Type::ConeTwist`): a point joint whose bone `axis` must stay inside a cone of half angle `swingLimit` (a new field, radians, 45 degrees) round `connectedAxis`, and whose turn about the bone must stay within `minAngle` and `maxAngle`. `useLimit` turns both on and `useSpring` (with a `springFrequency` above 0) makes both soft. The twist is zero where the two bodies are turned alike (a world anchor's frame is the world's) once the swing is taken out, whatever directions `axis` and `connectedAxis` name, so a range round zero holds a limb built that way; a ragdoll's own joints measure their range against the zero their spawner computes. A scene file says it as joint `"Type": 4` and writes `"SwingLimit"` for that type alone; an engine that does not know the type reads it as a point joint.
+Affects:    Nothing without it: the other joint types solve bit for bit as before and every other joint writes the line it always wrote. A game's own `switch` over `JointComponent::Type` or `Joints::Type` that names every value without a `default` now warns.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     do not use the type.
+Verified:   `test_ragdoll` (the arithmetic against known rotations, a hung arm that stops at the cone's edge and one without limits that does not, a spun bone at its twist stop, soft against hard, the codec); no game suite run.
+
+### Compound colliders: several boxes, spheres and capsules on one body (HP12)    the commit that carries this entry, 25 December 2026
+Level:      Additive (opt-in; nothing changes without the component)
+Changed:    A new component, `CompoundCollider` in a scene file (`core/CompoundCollider.hpp`): a list of parts (`Box`, `Sphere` or `Capsule`, each with a centre, a turn, its own size, trigger flag, layer, mask and surface) on one `RigidBody`. An entity with any other collider (Box, Capsule, Sphere, Hull, Heightfield, Mesh or a tile map) ignores its compound. At most 32 parts are used. A Runtime checkpoint and a scene file carry it. The solver gives a dynamic compound one mass and one inertia (the body's mass shared over its solid parts by volume, with the parallel-axis terms), turns it about its centre of mass (not the origin, so the transform origin moves when it spins), takes contact arms, joint anchors and pushes about that point, never collides two of its parts with each other, wakes it whole, and stands it on the ground plane by its lowest solid part (a sensor holds nothing up; a compound of trigger parts alone by its lowest). A kinematic or static compound turns and moves about its origin, as any other body does. `PhysicsSystem::Contact` gains `partA` and `partB` at the end (the part's index, `kNoPart` for a collider that is one shape), and `ContactTracker::Event` gains `part` (of `other`) and `selfPart`. A contact's surface id is the part's where it has one. An entity pair still has one event a tick whatever its parts, and where one part is a trigger and another solid the event is the solid one. There is one `Enter` per pair: when the trigger part touches first, the solid part's later touch is a `Stay` whose `isTrigger` is false (read it on every phase, or put a sensor on its own entity for a separate pair). A Runtime checkpoint writes the two part numbers in a contact event only when one is set. Queries (rays, overlaps, points, shape casts) see each part, filter by the part's own layer, mask and trigger flag, and answer once for the entity: the nearest part for a ray or a cast, the deepest for `OverlapShapeHits` (the lower index on a tie). `RayHit` gains `part` at the end; `OverlapHit` and `ShapeCastHit` carry the part index in their existing `part`. `QueryFilter::ForMover` takes a compound's first solid part. A projectile that has passed a compound passes all of it. A `CharacterController` still needs a single collider. The editor lists the parts in the inspector and picks each by its own shape, `Placement::LocalBounds` takes the box round them, `NavSystem::StampColliders` stamps each part as the single collider of its shape (a capsule only with `NavStampOptions::capsules`), and `tests/smoke/compound.scene` is a scene of four such bodies.
+Affects:    Nothing without the component: no hash, file, picture or checkpoint moves. `ColliderGeometry::Kind` gains `Compound` after `Mesh`: a game's own `switch` over it that names every value without a `default` now warns.
+To do:      Nothing. To use it, add the component to the entity.
+Fallout:    none.
+Migrator:   none.
+Switch:     do not add the component.
+Verified:   `test_compound` and `test_checkpoint`, with each rule taken out to see it fail; the `exact`, `casts` and `tiles` lines of `physics_bench` as recorded; a single collider steps bit for bit as before (the `physics_bench` checksums and every pin unchanged) (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux); no game suite run.
+
+### Root motion yields a body to a path follower or a NavAgent (HP6)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only an entity with `RootMotion` whose body has a `PathFollowerComponent` with a path or a `NavAgentComponent`; no scene in the repository has one)
+Changed:    Such a body is now placed by one system: the precedence is `PathFollower`, then `NavAgent`, then root motion. Root motion does not move or turn a body whose follower has a path (a route or a spline, finished or still) or that has a `NavAgentComponent` (with an order or not, whether or not the game calls `NavAgentSystem::Update`), and a character body does not fall by it (`verticalSpeed` is held at 0). The clip is still posed in place, and `motion` and `turned` still answer what the clip did. A velocity root motion had given a kinematic body is taken back when an agent takes it; a follower writes its own. Before, two systems wrote one position: the clip's step was added on every tick on top of the follower's place or the agent's steering.
+Affects:    No game: neither has the components.
+To do:      Nothing. For root motion to move the body again, remove the follower or clear its route and spline, or remove the `NavAgentComponent`. To walk at the clip's pace, set the follower's `speed` (or the agent's `maxSpeed`) from `motion` or from the clip.
+Fallout:    none. No pinned value, golden or recording moves; a recording of a world with such an entity plays differently.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_rootmotion` (the new case fails 15 checks without the rule), `test_navagent`, `test_spline` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux); not run against either game.
+
 ### A crowd may share poses (HS14)    the commits that carry this entry, 26 December 2026
 Level:      Additive: opt-in
 Changed:    `core/AnimationBudget.hpp` adds `AnimationBudget`, a settings object a game puts in the registry's context (`AnimationBudget::Get(registry).sharePoses = true`). With `sharePoses`, animated units whose pose is the same function of (rig, clip, time) are sampled once and take ONE slice of the joint palette; `SkinnedMeshComponent` gained `poseGroup` (derived, not saved). A unit that is blending, on the tick, driven by a graph, turned by a joint override or solved by IK is never shared, and a unit whose matrices are written over after the pose pass keeps a slot of its own. A registry without the object is posed and gathered as before. With `phaseBuckets = B`, a playing unit is SAMPLED at the start of the bucket (of B in the clip's length) its phase is in, so units a few frames apart share too, and `spreadPhases` moves each looping unit by a whole number of buckets chosen by its stable id so a crowd does not march in step (the unit keeps the offset while it cross-fades, into or out of a clip played once included, is paused, or is turned by an override or IK, so it never pops to another point of its loop; a unit on the tick or driven by a graph is not moved); the clock (and so events, sounds and cross-fades) is not touched. `parallel` samples and composes the plain units on the job system (byte for byte the serial result; off while any entity has IK or foot IK, or with no job system). `AnimationSystem::BucketedTime` is the rule. A level of detail (`offscreenInterval`, `tiers`) poses a unit the last frame's camera did not see, or a far one, every Nth frame or not again; it keeps its matrices and posed bounds meanwhile, and its clock runs all the same; a change of rig, clip, graph or graph state, a cross-fade and the end of a clip or state played once are posed whatever its turn. The renderer publishes `AnimationView` in the registry's context while such a budget is there; without one (a headless run) every unit is posed. `SkinnedMeshComponent` also gained `posedBoundsMin/Max`, `posedBoundsValid` and `poseStamp`, derived and not saved.

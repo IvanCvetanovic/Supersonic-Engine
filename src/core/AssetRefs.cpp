@@ -1,6 +1,7 @@
 #include "core/AssetRefs.hpp"
 
 #include "core/AnimationGraphSystem.hpp"
+#include "core/RagdollSystem.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -18,6 +19,7 @@
 #include "core/Beam.hpp"
 #include "core/Components.hpp"
 #include "core/EnvironmentSettings.hpp"
+#include "core/RenderTextures.hpp"
 #include "core/SoundCue.hpp"
 
 namespace Supersonic {
@@ -59,7 +61,8 @@ namespace Supersonic {
     X(UISliderComponent, trackImage, UISliderComponent, trackImage, UIImage, Standard, None)                          \
     X(UISliderComponent, fillImage, UISliderComponent, fillImage, UIImage, Standard, None)                            \
     X(UISliderComponent, handleImage, UISliderComponent, handleImage, UIImage, Standard, None)                        \
-    X(AnimationGraphComponent, graphPath, AnimationGraphComponent, graphPath, AnimationGraph, Standard, None)
+    X(AnimationGraphComponent, graphPath, AnimationGraphComponent, graphPath, AnimationGraph, Standard, None)          \
+    X(RagdollComponent, definitionPath, RagdollComponent, definitionPath, Ragdoll, Standard, None)
 
 // The same for what lives in the registry's context instead of on an entity.
 #define SUPERSONIC_ASSET_CONTEXT_ROWS(X) \
@@ -92,6 +95,9 @@ constexpr AssetRefs::AssetRefExemption kExemptions[] = {
     {"WeaponFeedbackComponent", "muzzlePrefab", "a prefab, which has no asset kind: the Effects world reads it by its path, as Effects::Play's caller does (HP9)"},
 };
 
+// Whether a path names a file: not empty, and not a render texture ("rt:<name>", core/RenderTextures.hpp), which is nothing to watch, fetch, package or move.
+bool isFile(const std::string& path) { return !path.empty() && !RenderTextures::IsPath(path); }
+
 bool wants(const AssetRefRow& row, const AssetRefOptions& options) {
     if (row.derived && !options.derived) return false;
     if (row.tier == AssetTier::Bulk && !options.bulk) return false;
@@ -114,6 +120,7 @@ const char* AssetKindName(AssetKind kind) {
         case AssetKind::SurfaceShader: return "SurfaceShader";
         case AssetKind::CollisionMesh: return "CollisionMesh";
         case AssetKind::AnimationGraph: return "AnimationGraph";
+        case AssetKind::Ragdoll: return "Ragdoll";
     }
     return "?";
 }
@@ -131,7 +138,7 @@ void ForEach(entt::registry& registry, const std::function<void(const AssetRef&)
         const AssetRefRow& row = kRows[index++];                                                                      \
         if (wants(row, options)) {                                                                                    \
             for (auto [entity, component] : registry.view<Comp>().each()) {                                           \
-                if (!component.expr.empty()) fn(AssetRef{row, entity, component.expr});                              \
+                if (isFile(component.expr)) fn(AssetRef{row, entity, component.expr});                              \
             }                                                                                                         \
         }                                                                                                             \
     }
@@ -142,7 +149,7 @@ void ForEach(entt::registry& registry, const std::function<void(const AssetRef&)
         const AssetRefRow& row = kRows[index++];                                                                      \
         if (wants(row, options)) {                                                                                    \
             if (const Comp* component = registry.ctx().find<Comp>()) {                                                \
-                if (!component->expr.empty()) fn(AssetRef{row, entt::null, component->expr});                        \
+                if (isFile(component->expr)) fn(AssetRef{row, entt::null, component->expr});                        \
             }                                                                                                         \
         }                                                                                                             \
     }
@@ -179,7 +186,7 @@ void ForEachMutable(entt::registry& registry, const std::function<void(AssetRefE
     {                                                                                                                 \
         const AssetRefRow& row = kRows[index++];                                                                      \
         for (auto [entity, component] : registry.view<Comp>().each()) {                                               \
-            if (component.expr.empty()) continue;                                                                     \
+            if (!isFile(component.expr)) continue;                                                                    \
             AssetRefEdit edit{row, entity, component.expr};                                                           \
             fn(edit);                                                                                                 \
         }                                                                                                             \
@@ -190,7 +197,7 @@ void ForEachMutable(entt::registry& registry, const std::function<void(AssetRefE
     {                                                                                                                 \
         const AssetRefRow& row = kRows[index++];                                                                      \
         if (Comp* component = registry.ctx().find<Comp>()) {                                                          \
-            if (!component->expr.empty()) {                                                                           \
+            if (isFile(component->expr)) {                                                                            \
                 AssetRefEdit edit{row, entt::null, component->expr};                                                  \
                 fn(edit);                                                                                             \
             }                                                                                                         \

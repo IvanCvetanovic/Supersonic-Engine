@@ -2,6 +2,7 @@
 #include "core/PhysicsSystem.hpp"
 #include "core/FloatOrdering.hpp"
 #include "core/CollisionSAT.hpp"
+#include "core/CompoundCollider.hpp"
 #include "core/Heightfield.hpp"
 #include "core/CollisionHull.hpp"
 #include "core/ConvexHullCache.hpp"
@@ -12,6 +13,7 @@
 #include "core/Log.hpp"
 #include "core/OneWay.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/SimCounts.hpp"
 #include "core/TileGrid.hpp"
 
@@ -172,7 +174,36 @@ struct Body {
     // world-space push to it directly moves it by the wrong amount and in the
     // wrong direction the moment the parent is rotated or scaled.
     glm::mat3 worldToLocal{1.0f};
+
+    // ---- Where the body turns, and the parts of one entity (HP12) ----
+    //
+    // The point constraint arms and contact velocities are taken about: `centre` for every single collider (the same float, moved with it), the centre of
+    // mass of a dynamic compound, the transform origin of a kinematic one (what MoveKinematic moves).
+    glm::vec3 massCentre{0.0f};
+    // A compound's part (its index in the component), and the run of this entity's bodies in the list. partCount is 1 for a single collider.
+    uint32_t part{kNoPart};
+    size_t partFirst{0};
+    size_t partCount{1};
+    // A compound part's own surface id (reported in the contacts); 0 takes the entity's.
+    SurfaceId surface{kDefaultSurface};
+    // A compound's inverse inertia while awake, locks applied: what a wake puts back.
+    glm::mat3 awakeInverseInertia{0.0f};
 };
+
+// The inverse of a compound's inertia: zero when the body cannot turn, and when the parts have no extent to turn about.
+// How many bodies the compounds could add, for one reservation.
+size_t compoundParts(entt::registry& registry) {
+    size_t parts = 0;
+    for (auto entity : registry.view<CompoundColliderComponent>()) parts += CompoundCollider::Count(registry.get<CompoundColliderComponent>(entity));
+    return parts;
+}
+
+glm::mat3 compoundInverseInertia(const RigidBodyComponent* rigid, const glm::mat3& inertia) {
+    if (rigid == nullptr || rigid->isKinematic || rigid->freezeRotation || !(rigid->mass > 0.0f)) return glm::mat3(0.0f);
+    const float determinant = glm::determinant(inertia);
+    if (!(determinant > 1e-24f)) return glm::mat3(0.0f);
+    return glm::inverse(inertia);
+}
 
 // Parent's world matrix, or identity. Read from the cache TransformSystem fills
 // once per frame; within a frame's several fixed steps a moving parent's matrix
@@ -303,7 +334,7 @@ float closingSpeed(const Body& a, const Body& b, const glm::vec3& point, const g
     const auto velocityAt = [&point](const Body& body) {
         const bool surface = presentsVelocity(body.rigid, body);
         const glm::vec3 spin = surface ? body.rigid->angularVelocity : glm::vec3(0.0f);
-        return (surface ? body.rigid->velocity : glm::vec3(0.0f)) + glm::cross(spin, point - body.centre);
+        return (surface ? body.rigid->velocity : glm::vec3(0.0f)) + glm::cross(spin, point - body.massCentre);
     };
     return std::max(0.0f, -glm::dot(velocityAt(b) - velocityAt(a), normal));
 }
@@ -487,6 +518,9 @@ void PhysicsSystem::SweepAndPrune(std::vector<Proxy>& proxies,
             const Proxy& b = proxies[j];
             if (!(b.min.x <= a.max.x)) break;
 
+            // The parts of one body (HP12) never collide with each other. (A hand-made proxy with no entity is nobody's part.)
+            if (a.entity == b.entity && a.entity != entt::null) continue;
+
             // Two immovable things can overlap all they like - with ONE exception (S1): a TRIGGER, and a BODY that something moves. A kinematic body (and a body of
             // mass 0) has an inverse mass of 0 like level geometry, and used to be dropped here, so a platform, a lift or a player moved by code never entered a
             // static trigger and a kinematic sensor never saw a wall. A trigger is only ever REPORTED: the pair leaves the pair loop before anything is woken, corrected
@@ -598,6 +632,18 @@ bool PhysicsSystem::WorldInverseInertia(entt::registry& registry, entt::entity e
         hull = ConvexHullCache::For(registry).Get(registry, entity, *authored);
         if (hull == nullptr) return false;
         shape = Shape::Hull;
+    } else if (CompoundCollider::Active(registry, entity)) {
+        const auto& compound = registry.get<CompoundColliderComponent>(entity);
+        if (CompoundCollider::Count(compound) == 0) return false;
+        const glm::mat4 entityWorld = parentWorldMatrix(registry, entity) * transform->getModelMatrix();
+        const CompoundCollider::MassProps mass = CompoundCollider::Mass(compound, entityWorld, rigid->mass);
+        RigidBodyComponent awake = *rigid;
+        awake.isSleeping = false;
+        Body locks;
+        setLocks(locks, rigid);
+        outInverseInertia = withLocks(locks, compoundInverseInertia(&awake, mass.inertia));
+        outCentre = rigid->isKinematic ? glm::vec3(entityWorld[3]) : mass.centre;
+        return true;
     } else {
         return false;
     }
@@ -679,9 +725,16 @@ int PhysicsSystem::AddRadialImpulse(entt::registry& registry, const glm::vec3& c
     int pushed = 0;
     for (const entt::entity entity : found) {
         PhysicsShape shape;
-        const glm::vec3 where = PhysicsShape::OfEntity(registry, entity, shape)
-                                    ? shape.centre
-                                    : glm::vec3((parentWorldMatrix(registry, entity) * registry.get<TransformComponent>(entity).getModelMatrix())[3]);
+        glm::vec3 where;
+        if (PhysicsShape::OfEntity(registry, entity, shape)) {
+            where = shape.centre;
+        } else {
+            const glm::mat4 entityWorld = parentWorldMatrix(registry, entity) * registry.get<TransformComponent>(entity).getModelMatrix();
+            // A compound is pushed away from its centre of mass (HP12); anything else from its origin.
+            where = CompoundCollider::Active(registry, entity)
+                        ? CompoundCollider::Mass(registry.get<CompoundColliderComponent>(entity), entityWorld, 0.0f).centre
+                        : glm::vec3(entityWorld[3]);
+        }
         const glm::vec3 offset = where - centre;
         const float distance = glm::length(offset);
         const glm::vec3 direction = distance > 1.0e-6f ? offset / distance : glm::vec3(0.0f, 1.0f, 0.0f);
@@ -854,6 +907,21 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         glm::mat3 worldToLocal; // as the integrate loop saw its parent, which has not moved on since
     };
     std::vector<DeferredMove> deferredMoves;
+
+    // The turn of a body: a dynamic compound (HP12) turns about its centre of mass, so the origin is moved to keep that point where the linear motion has it
+    // (not along a locked axis). Everything else turns about its origin, exactly as it always did.
+    const auto turnBody = [&](entt::entity entity, TransformComponent& transform, RigidBodyComponent& body, const glm::mat4& parentWorld, const glm::mat3& worldToLocal) {
+        if (!CompoundCollider::Active(registry, entity)) {
+            advanceRotation(transform, body, deltaTime);
+            return;
+        }
+        const glm::vec3 local = CompoundCollider::Mass(registry.get<CompoundColliderComponent>(entity), parentWorld * transform.getModelMatrix(), 0.0f).localCentre;
+        const glm::vec3 before = glm::mat3(parentWorld * transform.getModelMatrix()) * local;
+        advanceRotation(transform, body, deltaTime);
+        const glm::vec3 after = glm::mat3(parentWorld * transform.getModelMatrix()) * local;
+        transform.position += worldToLocal * ((before - after) * linearFactorOf(&body));
+    };
+
     const auto applyDeferredMoves = [&]() {
         for (const DeferredMove& move : deferredMoves) {
             auto* transform = registry.try_get<TransformComponent>(move.entity);
@@ -861,7 +929,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             if (!transform || !rigidBody) continue;
             // The speed limits of a body moved after the solve act on the velocity the solve left it (Box2D's order); the integrate loop leaves them to here.
             if (rigidBody->maxLinearSpeed > 0.0f || rigidBody->maxFallSpeed > 0.0f) clampSpeeds(*rigidBody, settings.gravity);
-            if (!rigidBody->freezeRotation) advanceRotation(*transform, *rigidBody, deltaTime);
+            if (!rigidBody->freezeRotation) turnBody(move.entity, *transform, *rigidBody, parentWorldMatrix(registry, move.entity), move.worldToLocal);
             transform->position += move.worldToLocal * (rigidBody->velocity * deltaTime);
         }
     };
@@ -979,7 +1047,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             // Integrated as a rotation matrix, written back as Euler angles:
             // see advanceRotation for why. A body that moves after the solve is
             // turned there, by the spin the solve leaves it.
-            if (!moveAfterSolve) advanceRotation(transform, rigidBody, deltaTime);
+            if (!moveAfterSolve) turnBody(entity, transform, rigidBody, parentWorld, worldToLocal);
         }
 
         if (moveAfterSolve) {
@@ -1029,7 +1097,23 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             halfExtent = glm::vec3(localHalfExtent.x * scale);
         }
 
-        const float bottom = centre.y - halfExtent.y;
+        float bottom = centre.y - halfExtent.y;
+        // A compound stands on the lowest point of its SOLID parts (HP12): a sensor holds nothing up. A compound of triggers alone is held by them, as a body with one
+        // trigger collider is.
+        if (CompoundCollider::Active(registry, entity)) {
+            const auto& compound = registry.get<CompoundColliderComponent>(entity);
+            const std::size_t count = CompoundCollider::Count(compound);
+            bool anySolid = false;
+            for (std::size_t i = 0; i < count; ++i) anySolid = anySolid || !compound.parts[i].isTrigger;
+            bool found = false;
+            for (std::size_t i = 0; i < count; ++i) {
+                if (anySolid && compound.parts[i].isTrigger) continue;
+                const CompoundCollider::Placed placed = CompoundCollider::Place(compound.parts[i], world);
+                const float low = placed.centre.y - placed.halfExtent.y;
+                bottom = found ? std::min(bottom, low) : low;
+                found = true;
+            }
+        }
         if (bottom < settings.groundPlaneY) {
             transform.position +=
                 worldToLocal * glm::vec3(0.0f, settings.groundPlaneY - bottom, 0.0f);
@@ -1066,7 +1150,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                                  registry.storage<ConvexHullColliderComponent>().size() +
                                  registry.storage<HeightfieldColliderComponent>().size() +
                                  registry.storage<TilemapColliderComponent>().size() +
-                                 registry.storage<MeshColliderComponent>().size();
+                                 registry.storage<MeshColliderComponent>().size() + compoundParts(registry);
         bodies.reserve(colliders);
         proxies.reserve(colliders);
     }
@@ -1542,11 +1626,87 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         }
     }
 
+    // COMPOUNDS (HP12), LAST, so that no other body's place in the list moves: one body per part, all sharing the entity's rigid body, mass and inertia.
+    for (auto entity : registry.view<CompoundColliderComponent>()) {
+        if (!CompoundCollider::Active(registry, entity) || inactive(entity)) continue;
+        auto* transform = registry.try_get<TransformComponent>(entity);
+        if (!transform) continue;
+        const auto& compound = registry.get<CompoundColliderComponent>(entity);
+        const size_t count = CompoundCollider::Count(compound);
+        if (count == 0) continue;
+
+        auto* rigid = registry.try_get<RigidBodyComponent>(entity);
+        const glm::mat4 parentWorld = parentWorldMatrix(registry, entity);
+        const glm::mat4 world = parentWorld * transform->getModelMatrix();
+        const CompoundCollider::MassProps mass = CompoundCollider::Mass(compound, world, rigid ? rigid->mass : 0.0f);
+        const bool dynamic = rigid && !rigid->isKinematic;
+
+        // Awake, then asleep: a sleeper is immovable until something wakes it, which puts these back.
+        RigidBodyComponent awake;
+        if (rigid) awake = *rigid;
+        awake.isSleeping = false;
+        const glm::mat3 inertia = compoundInverseInertia(rigid ? &awake : nullptr, mass.inertia);
+        const bool sleeping = rigid && rigid->isSleeping;
+
+        const size_t first = bodies.size();
+        for (size_t i = 0; i < count; ++i) {
+            const ColliderPart& part = compound.parts[i];
+            const CompoundCollider::Placed placed = CompoundCollider::Place(part, world);
+
+            Body body;
+            body.entity = entity;
+            body.shape = part.shape == ColliderPart::Shape::Sphere ? Shape::Sphere : part.shape == ColliderPart::Shape::Capsule ? Shape::Capsule : Shape::Box;
+            body.transform = transform;
+            body.rigid = rigid;
+            body.isTrigger = part.isTrigger;
+            body.inverseMass = sleeping ? 0.0f : inverseMassOf(rigid);
+            setLocks(body, rigid);
+            body.worldToLocal = glm::inverse(glm::mat3(parentWorld));
+            body.centre = placed.centre;
+            body.halfExtent = placed.halfExtent;
+            body.axes = placed.axes;
+            body.localHalfExtent = placed.localHalfExtent;
+            body.radius = placed.radius;
+            body.halfSegment = placed.halfSegment;
+            body.min = body.centre - body.halfExtent;
+            body.max = body.centre + body.halfExtent;
+            body.awakeInverseInertia = withLocks(body, inertia);
+            body.inverseInertia = sleeping ? glm::mat3(0.0f) : body.awakeInverseInertia;
+            body.massCentre = dynamic ? mass.centre : glm::vec3(world[3]);
+            body.part = static_cast<uint32_t>(i);
+            body.surface = part.surface;
+            body.partFirst = first;
+            body.partCount = count;
+            const glm::vec3 sweep = presentsVelocity(rigid, body) ? glm::abs(rigid->velocity) * deltaTime : glm::vec3(0.0f);
+            body.sweep = sweep;
+
+            Proxy proxy;
+            proxy.entity = entity;
+            proxy.index = bodies.size();
+            proxy.min = body.min - sweep;
+            proxy.max = body.max + sweep;
+            proxy.inverseMass = inverseMassOf(rigid);
+            proxy.isTrigger = part.isTrigger;
+            proxy.layer = part.layer;
+            proxy.collidesWith = part.collidesWith;
+            proxy.hasBody = rigid != nullptr;
+
+            bodies.push_back(body);
+            proxies.push_back(proxy);
+        }
+    }
+
+    // Every single collider turns about its own centre (HP12): the same float as `centre`, moved with it.
+    for (Body& body : bodies) {
+        if (body.part == kNoPart) body.massCentre = body.centre;
+    }
+
     // The gather is complete: what the step has to work with, by kind. Gauges, assigned (SimCounts).
     if (sim) {
         sim->colliders = static_cast<uint32_t>(bodies.size());
         sim->staticBodies = sim->kinematicBodies = sim->awakeBodies = sim->sleepingBodies = 0;
         for (const Body& body : bodies) {
+            if (body.part != kNoPart && &body != &bodies[body.partFirst]) continue;   // a compound's other parts are the same body
             if (!body.rigid) ++sim->staticBodies;
             else if (body.rigid->isKinematic) ++sim->kinematicBodies;
             else if (body.rigid->isSleeping) ++sim->sleepingBodies;
@@ -1709,10 +1869,30 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // included. Passing the world AABB extent here instead would quietly
         // give a woken body a different inertia from an identical one that
         // never slept, and nothing would ever report it.
+        if (sleeper.part != kNoPart) {
+            for (size_t i = sleeper.partFirst; i < sleeper.partFirst + sleeper.partCount; ++i) {
+                bodies[i].inverseMass = inverseMassOf(rigid);
+                bodies[i].inverseInertia = bodies[i].awakeInverseInertia;
+            }
+            return;
+        }
         sleeper.inverseMass = inverseMassOf(rigid);
         sleeper.inverseInertia = withLocks(sleeper, worldInverseInertia(
             inverseInertiaLocal(rigid, sleeper.shape, sleeper.localHalfExtent, sleeper.radius),
             sleeper.axes));
+    };
+
+    // A push moves the whole entity: its one body, or every part of a compound.
+    const auto moveParts = [&](Body& body, const glm::vec3& shift) {
+        if (body.part == kNoPart) {
+            body.centre += shift;
+            body.massCentre += shift;
+            return;
+        }
+        for (size_t i = body.partFirst; i < body.partFirst + body.partCount; ++i) {
+            bodies[i].centre += shift;
+            bodies[i].massCentre += shift;
+        }
     };
 
     // Overlaps reported to a trigger, counted here and handed to SimCounts after the loop.
@@ -2301,7 +2481,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                 // the corner that is in the platform.
                 const auto velocityAt = [&point](const Body& body) {
                     if (!presentsVelocity(body.rigid, body)) return glm::vec3(0.0f);
-                    return body.rigid->velocity + glm::cross(body.rigid->angularVelocity, point - body.centre);
+                    return body.rigid->velocity + glm::cross(body.rigid->angularVelocity, point - body.massCentre);
                 };
                 return !OneWay::AcceptsContact(side / sideLength, towardMover, velocityAt(mover) - velocityAt(platform), penetration, deltaTime,
                                                std::max(solver.slop, OneWay::kEmbedLimit));
@@ -2322,8 +2502,10 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             contact.isTrigger = isTrigger;
             contact.point = point;
             contact.approachSpeed = closingSpeed(a, b, point, normal);
-            contact.surfaceA = SurfaceOf(registry, a.entity);
-            contact.surfaceB = SurfaceOf(registry, b.entity);
+            contact.partA = a.part;
+            contact.partB = b.part;
+            contact.surfaceA = a.surface != kDefaultSurface ? a.surface : SurfaceOf(registry, a.entity);
+            contact.surfaceB = b.surface != kDefaultSurface ? b.surface : SurfaceOf(registry, b.entity);
             reported = outContacts->size();
             outContacts->push_back(contact);
         }
@@ -2340,8 +2522,10 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             contact.isTrigger = isTrigger;
             contact.point = point;
             contact.approachSpeed = closingSpeed(a, b, point, normal);
-            contact.surfaceA = SurfaceOf(registry, a.entity);
-            contact.surfaceB = SurfaceOf(registry, b.entity);
+            contact.partA = a.part;
+            contact.partB = b.part;
+            contact.surfaceA = a.surface != kDefaultSurface ? a.surface : SurfaceOf(registry, a.entity);
+            contact.surfaceB = b.surface != kDefaultSurface ? b.surface : SurfaceOf(registry, b.entity);
             outApproaching->push_back(contact);
         }
 
@@ -2387,8 +2571,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             // as far as it should be.
             const glm::vec3 shiftA = -normal * (correctable * solver.correction / alongSum) * a.inverseMass * a.linearFactor;
             const glm::vec3 shiftB = normal * (correctable * solver.correction / alongSum) * b.inverseMass * b.linearFactor;
-            a.centre += shiftA;
-            b.centre += shiftB;
+            moveParts(a, shiftA);
+            moveParts(b, shiftB);
         }
 
         auto* rigidA = a.rigid;
@@ -2429,8 +2613,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             constraint.bodyB = proxies[pj].index;
             constraint.contactIndex = reported;
             constraint.normal = manifoldNormals[pointIndex];
-            constraint.armA = manifoldPoints[pointIndex] - a.centre;
-            constraint.armB = manifoldPoints[pointIndex] - b.centre;
+            constraint.armA = manifoldPoints[pointIndex] - a.massCentre;
+            constraint.armB = manifoldPoints[pointIndex] - b.massCentre;
             constraint.friction = grip;
 
             // Effective mass along the normal, including how hard each body is
@@ -2557,6 +2741,11 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
 
         Joints::Body state;
         bool usable{false};
+
+        // A dynamic compound (HP12) has its centre of mass away from the transform origin: the joint solver's position is the centre of mass, the anchors are still
+        // authored from the origin. Zero and unused for every other end.
+        glm::vec3 massOffset{0.0f};
+        bool offsetMass{false};
     };
 
     struct JointRuntime {
@@ -2609,6 +2798,12 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                 end.state.linearFactor = bodies[found->second].linearFactor;
                 end.state.hasLinearLock = bodies[found->second].hasLinearLock;
                 end.state.hasAngularLock = bodies[found->second].hasAngularLock;
+                const Body& placed = bodies[found->second];
+                if (placed.part != kNoPart && placed.rigid && !placed.rigid->isKinematic) {
+                    end.offsetMass = true;
+                    end.massOffset = placed.massCentre - end.state.position;
+                    end.state.position += end.massOffset;
+                }
             } else {
                 end.state.inverseMass = (end.rigid && end.rigid->isSleeping)
                                             ? 0.0f
@@ -2672,6 +2867,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             case JointComponent::Type::Hinge:    constraint.type = Joints::Type::Hinge; break;
             case JointComponent::Type::Weld:     constraint.type = Joints::Type::Weld; break;
             case JointComponent::Type::Point:    constraint.type = Joints::Type::Point; break;
+            case JointComponent::Type::ConeTwist: constraint.type = Joints::Type::ConeTwist; break;
             }
 
             // Through the full basis, scale included: an anchor is a point ON
@@ -2681,6 +2877,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             constraint.armB = (authored.connectedBody == entt::null)
                                   ? glm::vec3(0.0f)
                                   : runtime.b.basis * authored.connectedAnchor;
+            if (runtime.a.offsetMass) constraint.armA -= runtime.a.massOffset;
+            if (runtime.b.offsetMass) constraint.armB -= runtime.b.massOffset;
 
             constraint.distance = std::max(authored.distance, 0.0f);
             constraint.rope = authored.rope;
@@ -2710,7 +2908,11 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             // wander too.
             constraint.referenceA =
                 glm::normalize(runtime.a.basis * Joints::PerpendicularTo(authored.axis));
-            const glm::vec3 localReferenceB = Joints::PerpendicularTo(authored.connectedAxis);
+            // A cone twist written by hand has its twist zero where the two bodies are turned alike (Joints.hpp, ConeReferenceB). A ragdoll's own joint keeps the
+            // reference its spawner measured its twist range against (RagdollSystem.cpp, framesOf), which is the hinge's.
+            const glm::vec3 localReferenceB = authored.type == JointComponent::Type::ConeTwist && !registry.all_of<RagdollBoneComponent>(entity)
+                                                  ? Joints::ConeReferenceB(authored.axis, authored.connectedAxis)
+                                                  : Joints::PerpendicularTo(authored.connectedAxis);
             constraint.referenceB =
                 (authored.connectedBody == entt::null)
                     ? localReferenceB
@@ -2721,6 +2923,9 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             // door between two stops rather than a range that means nothing.
             constraint.minAngle = std::min(authored.minAngle, authored.maxAngle);
             constraint.maxAngle = std::max(authored.minAngle, authored.maxAngle);
+
+            // A half angle; NaN or less than nothing is a straight bone that cannot swing, more than a half turn is any direction at all.
+            constraint.swingLimit = authored.swingLimit >= 0.0f ? std::min(authored.swingLimit, 3.14159265f) : 0.0f;
 
             constraint.useMotor = authored.useMotor;
             constraint.motorSpeed = authored.motorSpeed;
@@ -2829,6 +3034,12 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         end.transform->rotation =
             TransformComponent::EulerFromRotation(spin * end.transform->getRotationMatrix());
         end.basis = spin * end.basis;
+        // A compound turns about its centre of mass here too.
+        if (end.offsetMass) {
+            const glm::vec3 turned = spin * end.massOffset;
+            end.transform->position += end.worldToLocal * (end.massOffset - turned);
+            end.massOffset = turned;
+        }
         return spin;
     };
 
@@ -2848,7 +3059,26 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         const glm::vec3& position = end.transform->position;
         const glm::vec4 column =
             p[0] * position.x + p[1] * position.y + p[2] * position.z + p[3] * 1.0f;
+        if (end.offsetMass) return glm::vec3(column) + end.massOffset;
         return glm::vec3(column);
+    };
+
+    // A cone twist past its cone or its twist range is turned back as a hinge past a stop is, about the axis that says how: the two
+    // ends share it by how hard each is to turn. The joint's own cached directions and arms go with them (a cone twist's anchors are at the
+    // ends of bones, where a turn moves them a long way). A soft limit is left to the velocity solver's spring.
+    const auto turnPair = [&turnBack](JointRuntime& joint, const glm::vec3& axis, float radians) {
+        const float aboutA = glm::dot(axis, joint.a.state.inverseInertia * axis);
+        const float aboutB = glm::dot(axis, joint.b.state.inverseInertia * axis);
+        const float total = aboutA + aboutB;
+        if (!(total > 1e-9f)) return;
+        const glm::mat3 spunA = turnBack(joint.a, axis, radians * (aboutA / total));
+        joint.constraint.referenceA = spunA * joint.constraint.referenceA;
+        joint.constraint.axisA = spunA * joint.constraint.axisA;
+        joint.constraint.armA = spunA * joint.constraint.armA;
+        const glm::mat3 spunB = turnBack(joint.b, axis, -radians * (aboutB / total));
+        joint.constraint.referenceB = spunB * joint.constraint.referenceB;
+        joint.constraint.axisB = spunB * joint.constraint.axisB;
+        joint.constraint.armB = spunB * joint.constraint.armB;
     };
 
     if (!joints.empty()) {
@@ -2875,7 +3105,16 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                 // Split by how hard each end is to turn ABOUT THE AXIS, so a
                 // door hinged to the world takes all of it and a hinge between
                 // two crates shares it the way their inertias say.
-                const float overshoot = Joints::LimitOvershoot(joint.constraint);
+                const bool cone = joint.constraint.type == Joints::Type::ConeTwist;
+                if (cone && !(joint.constraint.useSpring && joint.constraint.springBiasRate > 0.0f)) {
+                    const float swing = Joints::SwingOvershoot(joint.constraint);
+                    if (swing > 1.0e-5f) turnPair(joint, Joints::SwingAxis(joint.constraint), -swing * joint.stiffness);
+                    const float twist = Joints::TwistOvershoot(joint.constraint);
+                    if (std::fabs(twist) > 1.0e-5f) turnPair(joint, Joints::TwistAxis(joint.constraint), twist * joint.stiffness);
+                }
+
+                // A cone twist's limits are not a hinge angle, so the hinge's pass does not read them.
+                const float overshoot = cone ? 0.0f : Joints::LimitOvershoot(joint.constraint);
                 if (std::fabs(overshoot) > 1.0e-5f) {
                     const glm::vec3 axis = joint.constraint.axisA;
                     const float aboutA = glm::dot(axis, joint.a.state.inverseInertia * axis);

@@ -34,9 +34,9 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
     std::unordered_set<PairKey> currentTriggers;   // looked up only: which of this tick's pairs are triggers
 
     const auto record = [this](entt::entity self, entt::entity other, const glm::vec3& normal, bool isTrigger, Phase phase,
-                               const glm::vec3& point, float impulse, float approachSpeed, SurfaceId surface) {
+                               const glm::vec3& point, float impulse, float approachSpeed, SurfaceId surface, uint32_t part, uint32_t selfPart) {
         if (self == entt::null) return;
-        m_events[self].push_back(Event{other, normal, isTrigger, phase, point, impulse, approachSpeed, surface});
+        m_events[self].push_back(Event{other, normal, isTrigger, phase, point, impulse, approachSpeed, surface, part, selfPart});
     };
 
     // (a) How fast each pair that the solver saw coming was closing, by pair: the largest of this tick's records, then the larger of that and last tick's memory. Looked
@@ -69,6 +69,8 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
         float approachSpeed;
         SurfaceId surfaceA;
         SurfaceId surfaceB;
+        uint32_t partA;
+        uint32_t partB;
     };
     std::vector<Merged> merged;
     merged.reserve(contacts.size());
@@ -80,16 +82,30 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
 
         if (!m_current.insert(key).second) {
             Merged& first = merged[slot.at(key)];
+            // A solid touch of the pair (a compound's solid part, HP12) beats a trigger one seen earlier: the pair is solid, with the solid record's place and parts.
+            if (first.isTrigger && !contact.isTrigger) {
+                const bool swapped = contact.a != first.a;
+                first.normal = swapped ? -contact.normal : contact.normal;
+                first.point = contact.point;
+                first.isTrigger = false;
+                first.surfaceA = swapped ? contact.surfaceB : contact.surfaceA;
+                first.surfaceB = swapped ? contact.surfaceA : contact.surfaceB;
+                first.partA = swapped ? contact.partB : contact.partA;
+                first.partB = swapped ? contact.partA : contact.partB;
+            }
             first.impulse += contact.impulse;
             first.approachSpeed = std::max(first.approachSpeed, contact.approachSpeed);
             continue;
         }
 
         const Phase phase = m_previous.count(key) ? Phase::Stay : Phase::Enter;
-        if (contact.isTrigger) currentTriggers.insert(key);
         slot.emplace(key, merged.size());
         merged.push_back(Merged{contact.a, contact.b, key, contact.normal, contact.point, contact.isTrigger, phase,
-                                contact.impulse, contact.approachSpeed, contact.surfaceA, contact.surfaceB});
+                                contact.impulse, contact.approachSpeed, contact.surfaceA, contact.surfaceB, contact.partA, contact.partB});
+    }
+    // In the order the pairs were first seen, as they were added before (the set's walk, and so a checkpoint's order, follows from it).
+    for (const Merged& pair : merged) {
+        if (pair.isTrigger) currentTriggers.insert(pair.key);
     }
 
     // (c) The events, two per pair and in that order. The normal points from a toward b, so b is pushed along +normal; flipping it for b means a script always reads a
@@ -97,8 +113,8 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
     // closing at before it touched; a Stay reads its own tick alone.
     for (const Merged& pair : merged) {
         const float approachSpeed = pair.phase == Phase::Enter ? std::max(pair.approachSpeed, effectiveApproach(pair.key)) : pair.approachSpeed;
-        record(pair.a, pair.b, pair.normal, pair.isTrigger, pair.phase, pair.point, pair.impulse, approachSpeed, pair.surfaceB);
-        record(pair.b, pair.a, -pair.normal, pair.isTrigger, pair.phase, pair.point, pair.impulse, approachSpeed, pair.surfaceA);
+        record(pair.a, pair.b, pair.normal, pair.isTrigger, pair.phase, pair.point, pair.impulse, approachSpeed, pair.surfaceB, pair.partB, pair.partA);
+        record(pair.b, pair.a, -pair.normal, pair.isTrigger, pair.phase, pair.point, pair.impulse, approachSpeed, pair.surfaceA, pair.partA, pair.partB);
     }
 
     // (d) Anything that was touching last frame and is not now has stopped.
@@ -113,8 +129,8 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
         // What the pair WAS is not invented, and is remembered: it was a trigger if the last tick it touched in said so. (It used to be reported as a solid
         // whatever it was, so a script could not tell a volume's Exit from a wall's.)
         const bool wasTrigger = m_previousTriggers.count(key) != 0;
-        record(a, b, glm::vec3(0.0f), wasTrigger, Phase::Exit, glm::vec3(0.0f), 0.0f, 0.0f, kDefaultSurface);
-        record(b, a, glm::vec3(0.0f), wasTrigger, Phase::Exit, glm::vec3(0.0f), 0.0f, 0.0f, kDefaultSurface);
+        record(a, b, glm::vec3(0.0f), wasTrigger, Phase::Exit, glm::vec3(0.0f), 0.0f, 0.0f, kDefaultSurface, kNoPart, kNoPart);
+        record(b, a, glm::vec3(0.0f), wasTrigger, Phase::Exit, glm::vec3(0.0f), 0.0f, 0.0f, kDefaultSurface, kNoPart, kNoPart);
     };
 
     if (m_sortedExits) {

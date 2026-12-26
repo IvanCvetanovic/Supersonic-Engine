@@ -151,14 +151,17 @@ public:
     // every renderable its GPU mesh and texture, and DrawFrame. More than one frame is
     // for a scene that needs it (a texture's first use is uploaded in the frame that
     // asks), never for averaging: the picture of a still scene is the same every frame.
-    void Render(const CameraComponent& camera, int frames = 1) {
+    void Render(const CameraComponent& camera, int frames = 1) { Render(camera, {}, frames); }
+
+    // The same with views drawn over the camera's own (HP2), each a camera as CameraViews::ComposeOverlays makes them.
+    void Render(const CameraComponent& camera, const std::vector<CameraComponent>& overlays, int frames) {
         for (int i = 0; i < frames; ++i) {
             m_offscreen->ApplyPendingResize();
             applyRenderSettings();
             TransformSystem::UpdateWorldTransforms(m_registry);
             RenderSystem::SyncResources(m_registry, m_renderer->GetMeshRegistry(), m_renderer->GetTextureRegistry(), nullptr,
                                         m_renderer->GetSurfaceShaders());
-            m_renderer->DrawFrame(m_registry, *m_offscreen, nullptr, camera);
+            m_renderer->DrawFrame(m_registry, *m_offscreen, nullptr, camera, overlays);
         }
         // The readers below wait; this is for a caller that reads through another path.
         m_fixture.device->GetDevice().waitIdle();

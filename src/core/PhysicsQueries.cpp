@@ -32,6 +32,7 @@
 #include "core/Activation.hpp"
 #include "core/CollisionHull.hpp"
 #include "core/CollisionSAT.hpp"
+#include "core/CompoundCollider.hpp"
 #include "core/Components.hpp"
 #include "core/ConvexDecomposition.hpp"
 #include "core/ConvexHullCache.hpp"
@@ -216,6 +217,10 @@ struct QueryShape {
 
     // A triangle mesh (HP11), placed by the walk for the length of this visit. It is a surface: nothing is inside it.
     const MeshCollision::Placed* mesh{nullptr};
+
+    // A part of a compound collider (HP12): its index, and its own surface id (0 takes the entity's). kNoPart for every other collider.
+    uint32_t part{kNoPart};
+    SurfaceId surface{kDefaultSurface};
 };
 
 // Everything the placement of a Box, Sphere, Capsule or Hull produces: what a memo slot holds.
@@ -233,6 +238,11 @@ struct Placed {
     bool hullUsable{false};
     bool placeable{false};
 };
+
+// The surface a result reports: a compound part's own where it has one, else the entity's.
+SurfaceId surfaceOfShape(const entt::registry& registry, const QueryShape& shape) {
+    return shape.surface != kDefaultSurface ? shape.surface : PhysicsSystem::SurfaceOf(registry, shape.entity);
+}
 
 // The placement, every output at once, so a slot first filled by an old-shape query is complete for an
 // exact one. `localHalfExtent` and `localCenter` are what the collector hands over, as the legacy walk
@@ -634,10 +644,9 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
 
     // Triangle meshes last (HP11), as the solver gathers them.
     auto meshes = registry.view<MeshColliderComponent>();
-    if (meshes.empty()) return;
-    MeshColliderCache& cache = MeshColliderCache::For(registry);
-    cache.Trim();
+    if (!meshes.empty()) MeshColliderCache::For(registry).Trim();
     for (auto entity : meshes) {
+        MeshColliderCache& cache = MeshColliderCache::For(registry);
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
                             HeightfieldColliderComponent, TilemapColliderComponent>(entity)) continue;
         if (inactive(entity)) continue;
@@ -669,6 +678,47 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
         shape.placeable = finite(shape.centre) && finite(shape.halfExtent);
 
         visit(shape);
+    }
+
+    // Compound colliders last (HP12), as the solver gathers them: one shape per part, in the order of the parts. No memo: its slot is one per entity.
+    for (auto entity : registry.view<CompoundColliderComponent>()) {
+        if (!CompoundCollider::Active(registry, entity) || inactive(entity)) continue;
+        const auto* transform = registry.try_get<TransformComponent>(entity);
+        if (!transform) continue;
+
+        const auto& compound = registry.get<CompoundColliderComponent>(entity);
+        const glm::mat4 world = parentWorldMatrix(registry, entity) * transform->getModelMatrix();
+        for (std::size_t i = 0; i < CompoundCollider::Count(compound); ++i) {
+            const ColliderPart& part = compound.parts[i];
+            if (!wanted(entity, part.isTrigger, part.layer, part.collidesWith)) continue;
+
+            QueryShape::Kind kind = QueryShape::Kind::Box;
+            glm::vec3 localHalfExtent = part.size * 0.5f;
+            if (part.shape == ColliderPart::Shape::Sphere) {
+                kind = QueryShape::Kind::Sphere;
+                localHalfExtent = glm::vec3(part.radius);
+            } else if (part.shape == ColliderPart::Shape::Capsule) {
+                kind = QueryShape::Kind::Capsule;
+                localHalfExtent = glm::vec3(part.radius, part.height * 0.5f, part.radius);
+            }
+            const Placed placed = place(kind, localHalfExtent, glm::vec3(0.0f), CompoundCollider::Place(part, world).world);
+
+            QueryShape shape;
+            shape.entity = entity;
+            shape.kind = kind;
+            shape.isTrigger = part.isTrigger;
+            shape.part = static_cast<uint32_t>(i);
+            shape.surface = part.surface;
+            shape.centre = placed.centre;
+            shape.halfExtent = placed.halfExtent;
+            shape.bounds = placed.bounds;
+            shape.radius = placed.radius;
+            shape.axes = placed.axes;
+            shape.localHalfExtent = placed.localHalfExtent;
+            shape.halfSegment = placed.halfSegment;
+            shape.placeable = placed.placeable;
+            visit(shape);
+        }
     }
 }
 
@@ -1260,6 +1310,8 @@ PhysicsSystem::RayHit legacyRaycast(entt::registry& registry, const glm::vec3& o
     forEachShape(registry, Wanted{filter}, [&](const QueryShape& shape) {
         const ShapeRay test = legacyShapeRay(shape, origin, ray, nearest);
         if (!test.hit || test.distance > nearest) return;
+        // Parts of one compound at exactly the same distance: the first of them keeps the hit.
+        if (shape.part != kNoPart && result.hit && test.distance == nearest && result.entity == shape.entity) return;
 
         nearest = test.distance;
         result.hit = true;
@@ -1268,7 +1320,8 @@ PhysicsSystem::RayHit legacyRaycast(entt::registry& registry, const glm::vec3& o
         result.point = origin + ray * test.distance;
         result.normal = test.normal;
         result.isTrigger = shape.isTrigger;
-        result.surface = PhysicsSystem::SurfaceOf(registry, shape.entity);
+        result.surface = surfaceOfShape(registry, shape);
+        result.part = shape.part;
     });
     return result;
 }
@@ -1277,7 +1330,7 @@ void legacyOverlapSphere(entt::registry& registry, const glm::vec3& centre, floa
                          std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
     if (radius <= 0.0f) return;
 
-    forEachShape(registry, Wanted{filter}, [&](const QueryShape& shape) {
+    const auto reaches = [&](const QueryShape& shape) {
         if (shape.kind == QueryShape::Kind::Sphere) {
             const float reach = radius + shape.radius;
             if (glm::dot(shape.centre - centre, shape.centre - centre) <= reach * reach) {
@@ -1315,6 +1368,14 @@ void legacyOverlapSphere(entt::registry& registry, const glm::vec3& centre, floa
         if (glm::dot(delta, delta) <= radius * radius) {
             outEntities.push_back(shape.entity);
         }
+    };
+
+    entt::entity last{entt::null};   // a compound's parts come one after another: it is listed once
+    forEachShape(registry, Wanted{filter}, [&](const QueryShape& shape) {
+        if (shape.part != kNoPart && shape.entity == last) return;
+        const std::size_t before = outEntities.size();
+        reaches(shape);
+        if (shape.part != kNoPart && outEntities.size() != before) last = shape.entity;
     });
 }
 
@@ -1338,6 +1399,18 @@ QueryFilter QueryFilter::ForMover(const entt::registry& registry, entt::entity m
     else if (const auto* hull = registry.try_get<ConvexHullColliderComponent>(mover)) { layer = hull->layer; collidesWith = hull->collidesWith; }
     else if (const auto* grid = registry.try_get<TilemapColliderComponent>(mover)) { layer = grid->layer; collidesWith = grid->collidesWith; }
     else if (const auto* mesh = registry.try_get<MeshColliderComponent>(mover)) { layer = mesh->layer; collidesWith = mesh->collidesWith; }
+    else if (const auto* compound = registry.try_get<CompoundColliderComponent>(mover); compound != nullptr && CompoundCollider::Count(*compound) > 0) {
+        // A compound moves as its first solid part (its first part if all are triggers).
+        const ColliderPart* first = &compound->parts.front();
+        for (std::size_t i = 0; i < CompoundCollider::Count(*compound); ++i) {
+            if (!compound->parts[i].isTrigger) {
+                first = &compound->parts[i];
+                break;
+            }
+        }
+        layer = first->layer;
+        collidesWith = first->collidesWith;
+    }
     else found = false;
 
     if (found) {
@@ -1471,7 +1544,8 @@ PhysicsSystem::RayHit PhysicsSystem::Raycast(entt::registry& registry, const glm
         result.normal = test.normal;
         result.startsInside = test.startsInside;
         result.isTrigger = shape.isTrigger;
-        result.surface = SurfaceOf(registry, shape.entity);
+        result.surface = surfaceOfShape(registry, shape);
+        result.part = shape.part;
     });
     return result;
 }
@@ -1485,6 +1559,7 @@ void PhysicsSystem::RaycastAll(entt::registry& registry, const glm::vec3& origin
     struct Candidate {
         RayHit hit;
         size_t order{0};   // the position in the walk: the tie-break
+        bool compound{false};
     };
     std::vector<Candidate> candidates;
 
@@ -1506,7 +1581,9 @@ void PhysicsSystem::RaycastAll(entt::registry& registry, const glm::vec3& origin
         candidate.hit.normal = test.normal;
         candidate.hit.startsInside = test.startsInside;
         candidate.hit.isTrigger = shape.isTrigger;
-        candidate.hit.surface = SurfaceOf(registry, shape.entity);
+        candidate.hit.surface = surfaceOfShape(registry, shape);
+        candidate.hit.part = shape.part;
+        candidate.compound = shape.part != kNoPart;
         candidates.push_back(candidate);
     });
 
@@ -1520,7 +1597,15 @@ void PhysicsSystem::RaycastAll(entt::registry& registry, const glm::vec3& origin
 
     const size_t keep = maxHits != 0 ? std::min(maxHits, candidates.size()) : candidates.size();
     out.reserve(out.size() + keep);
-    for (size_t i = 0; i < keep; ++i) out.push_back(candidates[i].hit);
+    const size_t first = out.size();
+    size_t kept = 0;
+    for (const Candidate& candidate : candidates) {
+        if (kept >= keep) break;
+        // One hit per entity: a compound's nearest part speaks for it.
+        if (candidate.compound && std::any_of(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(), [&](const RayHit& hit) { return hit.entity == candidate.hit.entity; })) continue;
+        out.push_back(candidate.hit);
+        ++kept;
+    }
 }
 
 // ---- The overlaps -------------------------------------------------------------------------------------------
@@ -1559,10 +1644,15 @@ void PhysicsSystem::OverlapShape(entt::registry& registry, const PhysicsShape& s
     Probe probe;
     if (!makeProbe(shape, probe)) return;
 
+    entt::entity last{entt::null};
     forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
         if (!target.placeable) return;
+        if (target.part != kNoPart && target.entity == last) return;
         OverlapHit hit;
-        if (overlapAgainstPlaced(target, probe, hit)) outEntities.push_back(target.entity);
+        if (overlapAgainstPlaced(target, probe, hit)) {
+            outEntities.push_back(target.entity);
+            if (target.part != kNoPart) last = target.entity;
+        }
     });
 }
 
@@ -1571,13 +1661,23 @@ void PhysicsSystem::OverlapShapeHits(entt::registry& registry, const PhysicsShap
     Probe probe;
     if (!makeProbe(shape, probe)) return;
 
+    entt::entity last{entt::null};
     forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
         if (!target.placeable) return;
         OverlapHit hit;
         if (!overlapAgainstPlaced(target, probe, hit)) return;
         hit.entity = target.entity;
         hit.isTrigger = target.isTrigger;
-        hit.surface = SurfaceOf(registry, target.entity);
+        hit.surface = surfaceOfShape(registry, target);
+        if (target.part != kNoPart) {
+            hit.part = target.part;
+            // One hit per entity, the deepest part (the earlier one when two are as deep).
+            if (target.entity == last) {
+                if (hit.depth > out.back().depth) out.back() = hit;
+                return;
+            }
+            last = target.entity;
+        }
         out.push_back(hit);
     });
 }
@@ -1586,8 +1686,10 @@ void PhysicsSystem::OverlapPoint(entt::registry& registry, const glm::vec3& poin
                                  std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
     if (!finite(point)) return;
 
+    entt::entity last{entt::null};
     forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
         if (!target.placeable) return;
+        if (target.part != kNoPart && target.entity == last) return;
         // The same pre-reject as the shape overlaps, for the same reason, and the same NaN-safe spelling.
         const glm::vec3 min = target.centre - target.bounds;
         const glm::vec3 max = target.centre + target.bounds;
@@ -1596,7 +1698,10 @@ void PhysicsSystem::OverlapPoint(entt::registry& registry, const glm::vec3& poin
               point.z >= min.z && point.z <= max.z)) {
             return;
         }
-        if (pointInPlaced(target, point)) outEntities.push_back(target.entity);
+        if (pointInPlaced(target, point)) {
+            outEntities.push_back(target.entity);
+            if (target.part != kNoPart) last = target.entity;
+        }
     });
 }
 
@@ -1809,10 +1914,11 @@ bool castAgainstOnce(const QueryShape& target, const Probe& probe, const ShapeSw
 bool castAgainst(const entt::registry& registry, const QueryShape& target, const Probe& probe, const ShapeSweep::Caster& caster, const glm::vec3& motion, float length,
                  const ShapeCastOptions& options, ShapeCastHit& out) {
     // The surface is read only for a target that was hit, and before either hook is asked (HP14).
-    const uint32_t surface = PhysicsSystem::SurfaceOf(registry, target.entity);
+    const uint32_t surface = surfaceOfShape(registry, target);
     if (target.kind != QueryShape::Kind::TileGrid || options.acceptPart == nullptr) {
         if (!castAgainstOnce(target, probe, caster, motion, length, options, out, nullptr, 0, surface)) return false;
         out.surface = surface;
+        if (target.part != kNoPart) out.part = target.part;
         return true;
     }
     uint32_t refused[ShapeCastOptions::kMaxRefusedParts];
@@ -1850,6 +1956,7 @@ void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& s
     struct Candidate {
         ShapeCastHit hit;
         size_t order{0};   // the position in the walk: the tie-break
+        bool compound{false};
     };
     std::vector<Candidate> candidates;
 
@@ -1859,6 +1966,7 @@ void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& s
         if (!target.placeable) return;
         Candidate candidate;
         candidate.order = index;
+        candidate.compound = target.part != kNoPart;
         if (!castAgainst(registry, target, probe, caster, motion, length, effective, candidate.hit)) return;
         candidates.push_back(candidate);
     });
@@ -1870,10 +1978,13 @@ void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& s
         return a.order < b.order;
     });
 
-    // The accept hook is asked nearest first; a rejected candidate is skipped, and each target is one candidate, so it is not swept again.
+    // The accept hook is asked nearest first; a rejected candidate is skipped, and each target is one candidate, so it is not swept again. A compound is one hit: its
+    // nearest part that is accepted.
     size_t kept = 0;
+    const size_t firstOut = out.size();
     for (const Candidate& candidate : candidates) {
         if (maxHits != 0 && kept >= maxHits) break;
+        if (candidate.compound && std::any_of(out.begin() + static_cast<std::ptrdiff_t>(firstOut), out.end(), [&](const ShapeCastHit& hit) { return hit.entity == candidate.hit.entity; })) continue;
         if (options.accept != nullptr && !options.accept(options.acceptUser, candidate.hit)) continue;
         out.push_back(candidate.hit);
         ++kept;

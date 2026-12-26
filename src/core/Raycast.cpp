@@ -1,5 +1,6 @@
 #include "core/Activation.hpp"
 #include "core/ColliderGeometry.hpp"
+#include "core/CompoundCollider.hpp"
 #include "core/Raycast.hpp"
 #include "core/TransformSystem.hpp"
 
@@ -269,6 +270,8 @@ entt::entity Raycast::PickEntity(entt::registry& registry, const Ray& ray, const
         } else if (const auto* sphere = registry.try_get<SphereColliderComponent>(entity)) {
             boundsMin = sphere->center - glm::vec3(sphere->radius);
             boundsMax = sphere->center + glm::vec3(sphere->radius);
+        } else if (CompoundCollider::Active(registry, entity)) {
+            CompoundCollider::LocalBounds(registry.get<CompoundColliderComponent>(entity), boundsMin, boundsMax);
         }
 
         float tNear = 0.0f;
@@ -283,10 +286,32 @@ entt::entity Raycast::PickEntity(entt::registry& registry, const Ray& ray, const
         auto volumes = registry.view<WorldTransformComponent>(entt::exclude<RenderableComponent>);
         for (auto entity : volumes) {
             const ColliderGeometry::Kind kind = ColliderGeometry::KindOf(registry, entity);
-            if (kind != ColliderGeometry::Kind::Box && kind != ColliderGeometry::Kind::Capsule && kind != ColliderGeometry::Kind::Sphere) continue;
+            const bool compound = kind == ColliderGeometry::Kind::Compound;
+            if (kind != ColliderGeometry::Kind::Box && kind != ColliderGeometry::Kind::Capsule && kind != ColliderGeometry::Kind::Sphere && !compound) continue;
             if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
             const glm::mat4& model = volumes.get<WorldTransformComponent>(entity).matrix;
+            if (compound) {
+                // Each part by its own exact shape: the gap between two parts is not the entity.
+                const auto& parts = registry.get<CompoundColliderComponent>(entity);
+                for (std::size_t i = 0; i < CompoundCollider::Count(parts); ++i) {
+                    const ColliderPart& part = parts.parts[i];
+                    const CompoundCollider::Placed placed = CompoundCollider::Place(part, model);
+                    float near = 0.0f;
+                    float far = 0.0f;
+                    bool hit = false;
+                    if (part.shape == ColliderPart::Shape::Sphere) {
+                        hit = IntersectRaySphere(ray.origin, ray.direction, placed.centre, placed.radius, near, far);
+                    } else if (part.shape == ColliderPart::Shape::Capsule) {
+                        const glm::vec3 along = placed.axes[1] * placed.halfSegment;
+                        hit = IntersectRayCapsule(ray.origin, ray.direction, placed.centre - along, placed.centre + along, placed.radius, near, far);
+                    } else {
+                        hit = hitLocalBox(placed.world, ray, part.size * -0.5f, part.size * 0.5f, near, far);
+                    }
+                    if (hit) consider(entity, near, far);
+                }
+                continue;
+            }
             float tNear = 0.0f;
             float tFar = 0.0f;
             if (kind == ColliderGeometry::Kind::Box) {

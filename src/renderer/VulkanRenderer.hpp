@@ -9,6 +9,7 @@
 #include <optional>
 #include <utility>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -25,10 +26,12 @@
 #include "renderer/DepthPrepass.hpp"
 #include "renderer/VulkanImage.hpp"
 #include "renderer/VulkanOffscreen.hpp"
+#include "renderer/RenderTextureTargets.hpp"
 #include "core/EnvironmentBake.hpp"
 #include "core/JobSystem.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/ShadowSettings.hpp"
+#include "core/CameraViews.hpp"
 #include "core/ClusterGrid.hpp"
 #include "core/Light2D.hpp"
 #include "core/ScreenOverlay.hpp"
@@ -167,10 +170,15 @@ public:
     // needs the field of view, the aspect ratio and the near/far planes, and
     // recovering those from a projection matrix is a worse idea than passing
     // the thing they came from.
+    //
+    // HP2: `overlays` are the views drawn over the camera's own, in order, each with its own pose, lens, layer mask and clear mode, as
+    // CameraViews::ComposeOverlays makes them (the main camera's pose, the overlay's lens). At most CameraViews::kMaxOverlayViews are drawn.
+    // None, which is what every caller without a second camera passes, is the frame there always was.
     void DrawFrame(entt::registry& registry,
                    VulkanOffscreen& offscreen,
                    ImDrawData* drawData,
-                   const CameraComponent& camera);
+                   const CameraComponent& camera,
+                   std::span<const CameraComponent> overlays = {});
 
     void RecreateSwapchain();
 
@@ -346,6 +354,9 @@ public:
     const EnvironmentSlots<VulkanPipeline::kMaxEnvironmentProbes>& GetEnvironmentSlots() const { return m_environmentSlots; }
 
 private:
+    // The views with resources of their own beside the main one: HP2's overlays first, then HP3's render textures.
+    static constexpr std::size_t kViewSlots = CameraViews::kMaxOverlayViews + RenderTextures::kMaxTargets;
+
     void createRenderPass();
     void createFramebuffers();
     void createCommandPool();
@@ -357,8 +368,14 @@ private:
     bool takeSceneDepthRequest(entt::registry& registry);
     void prepareSceneDepth(bool wanted, uint32_t width, uint32_t height);   // binding 14 of this frame's set
     void writeSceneDepthBinding(uint32_t frame, vk::ImageView view, uint64_t generation);   // 0: the stand-in
+    // HP2 (see the definitions): the froxels of one view's lens, and an overlay view's resources made ready for this frame.
+    void assignClusters(const glm::mat4& viewMatrix, const CameraComponent& camera, uint32_t directionalCount, VulkanBuffer& ranges,
+                        VulkanBuffer& indices, uint32_t& overflowReportedFor);
+    vk::DescriptorSet prepareOverlayView(std::size_t view, const UniformBufferObject& scene, const CameraComponent& camera, uint32_t width,
+                                         uint32_t height);
     void recordDepthPrepass(vk::CommandBuffer commandBuffer, entt::registry& registry, const Frustum& cameraFrustum,
-                            const glm::mat4& viewProj);
+                            const glm::mat4& viewProj,
+                            uint32_t layerMask);
 
     void createUniformBuffers();
     void createDescriptorPool();
@@ -650,7 +667,8 @@ private:
     std::vector<uint32_t> m_lightIndexScratch;
 
     // Said once per change rather than once per frame, like the light cap.
-    uint32_t m_clusterOverflowReportedFor{0};
+    // One per view of a frame: the camera's own first, then each overlay's (HP2).
+    std::array<uint32_t, 1 + kViewSlots> m_clusterOverflowReportedFor{};
 
     // The same, for the texture coordinate transform buffer. Separate counter
     // because the two run out for unrelated reasons and either one silencing
@@ -740,6 +758,36 @@ private:
     // Per-frame scene descriptor sets (UBO + shadow map).
     vk::DescriptorPool m_descriptorPool{nullptr};
     std::vector<vk::DescriptorSet> m_descriptorSets;
+
+    // HP2: what one overlay view of a frame in flight owns beside what it shares with the main view: its UBO, its froxel ranges and light indices (its lens cuts its
+    // own grid) and its scene set. Made the first frame an overlay of that index is drawn, in a pool of their own.
+    struct OverlayViewResources {
+        std::unique_ptr<VulkanBuffer> uniform;
+        std::unique_ptr<VulkanBuffer> clusterRanges;
+        std::unique_ptr<VulkanBuffer> lightIndices;
+        vk::DescriptorSet set{};
+    };
+    vk::DescriptorPool m_overlayPool{nullptr};
+    std::array<std::array<OverlayViewResources, kViewSlots>, MAX_FRAMES_IN_FLIGHT> m_overlayViews{};
+
+    // HP3: the render textures (core/RenderTextures.hpp), made with the texture registry. A view is one of them drawn this frame.
+    struct RenderTextureView {
+        std::string name;
+        CameraComponent camera;
+        vk::DescriptorSet set{};
+    };
+    std::unique_ptr<RenderTextureTargets> m_renderTextures;
+    std::string m_renderTextureRefusals;
+    // Makes and sizes the pictures, and picks the ones this frame draws: those something shows whose interval has come.
+    std::vector<RenderTextureView> planRenderTextures(entt::registry& registry, const VulkanOffscreen& offscreen, const CameraComponent& presented,
+                                                      std::span<const CameraComponent> overlays, const UniformBufferObject& scene,
+                                                      const ImDrawData* drawData);
+    // Clears every picture made since the last recorded frame to black, so that no sampler ever meets an undefined image. Recorded before the shadow passes, which
+    // sample a cut-out surface's albedo, and before the pictures are drawn.
+    void clearFreshRenderTextures(vk::CommandBuffer cmd, VulkanOffscreen& main);
+    // Draws them, each in its own passes.
+    void recordRenderTextures(vk::CommandBuffer cmd, entt::registry& registry, VulkanOffscreen& main, const ScenePipelines& pipelines,
+                              const std::vector<RenderTextureView>& views);
 
     // ImGui Dedicated Descriptor Pool
     vk::DescriptorPool m_imguiPool{nullptr};

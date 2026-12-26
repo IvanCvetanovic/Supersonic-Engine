@@ -1,5 +1,6 @@
 #include "core/Activation.hpp"
 #include "core/NavSystem.hpp"
+#include "core/CompoundCollider.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -376,6 +377,33 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
             const glm::vec3 localHalf = (shape->boundsMax() - shape->boundsMin()) * 0.5f;
             glm::vec3 center, half;
             WorldAabb(world.matrix, localCenter, localHalf, center, half);
+            stamp(center, half);
+        }
+    }
+
+    // COMPOUNDS (HP12): each part by the rules of the single collider of its shape, above, on its own layer and trigger flag; only where the solver uses the compound.
+    for (auto [entity, world, compound] :
+         registry.view<const WorldTransformComponent, const CompoundColliderComponent>().each()) {
+        if (!CompoundCollider::Active(registry, entity)) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        for (std::size_t i = 0; i < CompoundCollider::Count(compound); ++i) {
+            const ColliderPart& part = compound.parts[i];
+            if (part.isTrigger || !onLayer(part.layer)) continue;
+            if (part.shape == ColliderPart::Shape::Capsule && !options.capsules) continue;
+            const CompoundCollider::Placed placed = CompoundCollider::Place(part, world.matrix);
+            if (part.shape == ColliderPart::Shape::Sphere) {
+                // The box round the sphere, its rotation dropped and its radius scaled by the longest column, as a sphere collider's.
+                const float scale = std::max({ glm::length(glm::vec3(world.matrix[0])),
+                                               glm::length(glm::vec3(world.matrix[1])),
+                                               glm::length(glm::vec3(world.matrix[2])) });
+                stamp(placed.centre, glm::vec3(part.radius * scale));
+                continue;
+            }
+            glm::vec3 center, half;
+            const glm::vec3 localHalf = part.shape == ColliderPart::Shape::Capsule
+                                            ? glm::vec3(part.radius, std::max(part.height * 0.5f, part.radius), part.radius)
+                                            : part.size * 0.5f;
+            WorldAabb(placed.world, glm::vec3(0.0f), localHalf, center, half);
             stamp(center, half);
         }
     }

@@ -153,8 +153,21 @@ public:
         // it is what [Counts] prints beside what the frame drew). Zero with no HUD, so the row is left out.
         uint32_t uiElementVisits{0};
 
-        // HP4: decal quads drawn in the blended pass (core/Decals.hpp). Zero with none, so a scene without decals prints no row. LAST, as above.
+        // HP4: decal quads drawn in the blended pass (core/Decals.hpp). Zero with none, so a scene without decals prints no row. After the HUD's, for the same order.
         uint32_t decalsDrawn{0};
+
+        // HP2: renderables the views' layer masks left out (summed over the views of the frame), the overlay views drawn over the main one, and what they drew
+        // (`drawn` counts theirs too). LAST, for the row order of [Counts], where each is printed only when a frame had one.
+        uint32_t layerHidden{0};
+        uint32_t overlayViews{0};
+        uint32_t overlayDrawn{0};
+
+        // HP3: render textures (core/RenderTextures.hpp): the pictures drawn this frame, the ones with a camera that were not (nothing shows it, not due, switched off), the
+        // renderables drawn into them (`drawn` counts theirs too) and the pixels drawn. LAST, as above; printed only when a frame had one.
+        uint32_t renderTextureViews{0};
+        uint32_t renderTextureSkipped{0};
+        uint32_t renderTextureDrawn{0};
+        uint32_t renderTexturePixels{0};
     };
 
     // How many of a frame's gathered particles the instance buffer has room for
@@ -217,7 +230,11 @@ public:
         // A vector rather than a mapped pointer, so the count is the vector's
         // own size and cannot disagree with what was written.
         std::vector<PushConstantData>& instances,
-        uint32_t maxInstances
+        uint32_t maxInstances,
+
+        // HP2: the camera's render layer mask, and whether this is the frame's first view (a later one appends to `instances` and keeps what is there).
+        uint32_t layerMask = kAllRenderLayers,
+        bool firstView = true
     );
 
     // One entity, resolved down to what a depth pass actually needs.
@@ -553,7 +570,8 @@ public:
     // tested as pure functions and the codec as a codec, and a gather that passed 0 for the layer, or the no-rank sentinel for the rank, passed every suite. It needs a
     // MeshRegistry (a draw record holds the mesh's buffers), so the suite that runs it is test_device, on whatever device the machine has.
     static void GatherDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, const glm::vec3& viewPosition,
-                            Stats& stats, std::vector<OpaqueDraw>& opaque, std::vector<TransparentDraw>& transparent);
+                            Stats& stats, std::vector<OpaqueDraw>& opaque, std::vector<TransparentDraw>& transparent,
+                            uint32_t layerMask = kAllRenderLayers);
 
     // THE DECALS (HP4, core/Decals.hpp). `DecalRecord` is one decal's push record, with no device. `AppendDecalDraws` adds a blended, depth-biased
     // draw to `transparent` for every live decal whose quad meets the frustum (its record at `records[decal]`, which is cleared first), counts them
@@ -784,6 +802,10 @@ public:
         //
         // Null on an opaque caster, which is what alphaCutoff == 0 means.
         vk::DescriptorSet materialSet{};
+
+        // What the albedo held when the pass was gathered, when it is a picture the renderer draws (TextureRegistry::ContentStamp): the holes move with what it
+        // shows while the set and every handle stay the same. 0 for every other texture, and then it is not part of the signature.
+        uint64_t contentStamp{0};
     };
 
     // What a material asks of the depth pass, reduced to the two numbers the
@@ -895,7 +917,8 @@ public:
     // with a mesh, not blended (which writes no depth in the scene pass either) and not cut out: an alpha-tested surface would need the cut-out fragment
     // shader seen from the camera, which is a later step. A multi-surface mesh with a cut-out surface contributes its other surfaces one by one.
     // Casting a shadow is not asked. Records are ShadowCasters with no cutoff; culled at record time, against the camera's frustum. Clears `out`.
-    static void GatherDepthPrepassDraws(entt::registry& registry, MeshRegistry& meshes, std::vector<ShadowCaster>& out);
+    static void GatherDepthPrepassDraws(entt::registry& registry, MeshRegistry& meshes, std::vector<ShadowCaster>& out,
+                                        uint32_t layerMask = kAllRenderLayers);
 
     // Records them with the depth-only pipeline, the view-projection multiplied into each draw's push constant; counts stats.depthPrepassDraws.
     static void RenderDepthPrepass(const std::vector<ShadowCaster>& draws, VulkanPipeline& pipeline, vk::CommandBuffer commandBuffer,

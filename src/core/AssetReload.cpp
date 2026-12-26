@@ -33,6 +33,7 @@ Outcome Dispatch(const std::string& path, Targets& targets) {
     outcome.reloaded |= targets.InvalidateHeightmap(path);
     outcome.reloaded |= targets.InvalidateMeshCollider(path);
     outcome.reloaded |= targets.ReloadAnimationGraph(path);
+    outcome.reloaded |= targets.ReloadRagdoll(path);
     targets.ClearPrefabCache();
     return outcome;
 }

@@ -28,9 +28,11 @@
 #include "core/InterpolationSystem.hpp"
 #include "core/Components.hpp"
 #include "core/CameraSystem.hpp"
+#include "core/CameraViews.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/AudioReadout.hpp"
 #include "core/AnimationGraph.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/AudioSystem.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ParticleSystem.hpp"
@@ -729,6 +731,11 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         bool ReloadAnimationGraph(const std::string& path) override {
             if (AnimationGraphLibrary::Find(m_app.m_registry) == nullptr) return false;
             return AnimationGraphLibrary::For(m_app.m_registry).ReloadIfAsked(path);
+        }
+        // A ragdoll definition the run has read (HP8) is read again.
+        bool ReloadRagdoll(const std::string& path) override {
+            if (m_app.m_registry.ctx().find<RagdollLibrary>() == nullptr) return false;
+            return RagdollLibrary::For(m_app.m_registry).ReloadIfAsked(path);
         }
         // Prefabs are parsed once and kept, so a prefab edited on disk would
         // otherwise keep spawning the version the editor first read. Cheap
@@ -2372,6 +2379,18 @@ void SupersonicApp::Run() {
             renderCamera = &presentedCamera;
         }
 
+        // HP2: the other cameras that draw over it (core/CameraViews.hpp), from this view's pose through their own lenses. The editor's camera has none.
+        std::vector<CameraComponent> overlays;
+        if (renderCameraEntity != entt::null) {
+            std::size_t dropped = 0;
+            overlays = CameraViews::ComposeOverlays(m_registry, renderCameraEntity, *renderCamera, &dropped);
+            if (dropped > 0 && !m_overlayCapReported) {
+                m_overlayCapReported = true;
+                SUPERSONIC_LOG_WARN("SupersonicApp") << dropped << " camera(s) over the main one are not drawn: at most "
+                                                     << CameraViews::kMaxOverlayViews << " are, the highest priorities (logged once)." << std::endl;
+            }
+        }
+
         // --screenshot-ui reads the swapchain image, which is only readable
         // until it is presented, so the copy is asked of this frame before it
         // is drawn; the top of the next iteration writes it.
@@ -2397,7 +2416,8 @@ void SupersonicApp::Run() {
         m_renderer->DrawFrame(m_registry,
                               m_editorLayer->GetOffscreen(),
                               ImGui::GetDrawData(),
-                              *renderCamera);
+                              *renderCamera,
+                              overlays);
         CameraPresentation::RestoreParallax(m_registry, parallaxSaved);
         if (!loggedFirstFrame) {
             loggedFirstFrame = true;

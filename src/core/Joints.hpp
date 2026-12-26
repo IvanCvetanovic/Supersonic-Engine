@@ -69,6 +69,13 @@ enum class Type {
     // on top of its own, so it is carried rather than held - it does not push
     // back, and the pair has no shared response to being hit.
     Weld,
+
+    // Point, plus a cone the other body's bone axis must stay inside and a range the twist about that axis must stay inside: a ragdoll's
+    // shoulder, hip, knee or neck (HP8). axisA is the bone (A), axisB the centre of the cone (B); minAngle and maxAngle are the TWIST
+    // range, measured as the hinge angle is after the swing has been taken out (TwistAngle); swingLimit is the half angle of the cone.
+    // useLimit turns both on. With useSpring both are SOFT: the overshoot is pushed back by the spring instead of the bodies being
+    // turned back.
+    ConeTwist,
 };
 
 // One joint, fully resolved into world space.
@@ -123,6 +130,9 @@ struct Constraint {
     bool useLimit{false};
     float minAngle{0.0f};
     float maxAngle{0.0f};
+
+    // Cone twist only: the half angle of the cone, radians, 0 to pi.
+    float swingLimit{3.14159265358979f};
 
     // Hinge only: drive the joint at a speed rather than let it swing.
     //
@@ -185,6 +195,8 @@ struct Constraint {
     float springMassScale{1.0f};
     float springImpulseScale{0.0f};
     float limitImpulse{0.0f};
+    float swingImpulse{0.0f};
+    float twistImpulse{0.0f};
 
     // Everything the joint actually applied this step, kept apart because a
     // force and a torque are not the same quantity and a joint that breaks
@@ -201,6 +213,12 @@ struct Constraint {
 // would move.
 glm::vec3 PerpendicularTo(const glm::vec3& axis);
 
+// Cone twist only: the reference B's end measures its twist from, in B's frame (in the world for a world anchor): A's own reference, carried along the shortest arc
+// that takes the bone's direction (`axis`, in A's frame) onto the cone's middle (`connectedAxis`, in B's). So two bodies turned alike read a twist of zero whatever
+// the two directions are; a reference picked from each direction on its own would read a turn there, and a twist range round zero would push a resting limb. A
+// hinge keeps PerpendicularTo(connectedAxis), whose zero is wherever it falls (the hinge angle comment above).
+glm::vec3 ConeReferenceB(const glm::vec3& axis, const glm::vec3& connectedAxis);
+
 // The hinge angle in radians: A relative to B, about axisA, zero where the two
 // reference directions coincide.
 float HingeAngle(const Constraint& joint);
@@ -214,6 +232,21 @@ float HingeAngle(const Constraint& joint);
 // own frame. This is the same split the linear half of every joint uses, and it
 // is what makes a stop absorb rather than rebound.
 float LimitOvershoot(const Constraint& joint);
+
+// ---- Cone twist (HP8). Pure, atan2 and quaternions from DetMath, no acos. ----------------------------------------------------------
+
+// The angle between the bone (axisA) and the cone's centre (axisB), radians, 0 to pi.
+float SwingAngle(const Constraint& joint);
+// The unit axis that turns axisB onto axisA (any axis across axisB when they are straight or folded right back).
+glm::vec3 SwingAxis(const Constraint& joint);
+// The turn of A about the bone once the swing is taken out, radians: the hinge angle of referenceA against referenceB carried by the swing.
+float TwistAngle(const Constraint& joint);
+// The unit axis a twist rate is measured about (between the two bone axes).
+glm::vec3 TwistAxis(const Constraint& joint);
+// How far past the cone's edge the bone is, 0 inside it or with no limit.
+float SwingOvershoot(const Constraint& joint);
+// As LimitOvershoot, for the twist: how much A has to turn (about TwistAxis) to get back inside [minAngle, maxAngle], 0 inside or with no limit.
+float TwistOvershoot(const Constraint& joint);
 
 // The vector from A's anchor to B's, which is the error a Point joint drives to
 // zero and the line a Distance joint measures along.

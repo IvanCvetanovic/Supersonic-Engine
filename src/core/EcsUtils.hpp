@@ -29,20 +29,31 @@ entt::entity FirstActiveEntityOf(const entt::registry& registry, View&& view) {
     return entt::null;
 }
 
-// The scene's active camera: the first one flagged primary, falling back to the
-// first camera at all so a scene authored before the flag existed still renders.
+// The scene's MAIN camera: the primary one that clears colour of the highest CameraComponent::priority (of equal priorities, the first the view walks, as it always was),
+// else a primary one that does not (so a view-model camera left primary, the default, is drawn over the world camera and not instead of it), falling back to the first camera
+// whose clear mode is Colour and then to the first camera at all, so a scene authored before the flags existed still renders. The other cameras that draw over it are
+// core/CameraViews.hpp's.
 //
-// ACTIVE cameras only: a camera that is switched off, or hangs under an entity that is, is not the scene's camera, and a
+// ENABLED and ACTIVE cameras only: a camera that is switched off, or hangs under an entity that is, is not the scene's camera, and a
 // scene whose only camera is off renders as a scene with no camera does (the callers fall back to the editor camera).
-inline entt::entity FindPrimaryCamera(entt::registry& registry) {
-    entt::entity fallback = entt::null;
+inline entt::entity FindPrimaryCamera(const entt::registry& registry) {
+    entt::entity best = entt::null;    // the primary camera clearing colour of the highest priority; of equal ones, the first the view walks
+    entt::entity over = entt::null;    // else the primary camera of the highest priority that draws over (DepthOnly or None)
+    entt::entity plain = entt::null;   // else the first camera whose clear mode is Colour, so an overlay is not looked through while another can be
+    entt::entity any = entt::null;     // else the first camera at all
     const bool anyInactive = Activation::Any(registry);
-    for (auto entity : registry.view<CameraComponent>()) {
+    for (auto entity : registry.view<const CameraComponent>()) {
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
-        if (registry.get<CameraComponent>(entity).isPrimary) return entity;
-        if (fallback == entt::null) fallback = entity;
+        const CameraComponent& camera = registry.get<CameraComponent>(entity);
+        if (!camera.enabled || !camera.targetTexture.empty()) continue;   // HP3: a camera with a target draws into a picture, never the screen
+        entt::entity& primary = camera.clearMode == CameraClearMode::Colour ? best : over;
+        if (camera.isPrimary && (primary == entt::null || camera.priority > registry.get<CameraComponent>(primary).priority)) primary = entity;
+        if (plain == entt::null && camera.clearMode == CameraClearMode::Colour) plain = entity;
+        if (any == entt::null) any = entity;
     }
-    return fallback;
+    if (best != entt::null) return best;
+    if (over != entt::null) return over;
+    return plain != entt::null ? plain : any;
 }
 
 // The light whose ambient colours light the scene.

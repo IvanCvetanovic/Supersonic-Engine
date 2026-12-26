@@ -138,6 +138,14 @@ std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames) {
         {"UI element visits", &Stats::uiElementVisits},
         // HP4: decal quads drawn, left out with none. Last, for the same reason.
         {"Decals", &Stats::decalsDrawn},
+        // HP2: second views (core/CameraViews.hpp) and what the camera masks left out, zero and so left out with one camera that draws every layer. Last again.
+        {"Overlay views", &Stats::overlayViews},
+        {"Overlay drawn", &Stats::overlayDrawn},
+        {"Layer hidden", &Stats::layerHidden},
+        // HP3: render textures (core/RenderTextures.hpp), left out with none. What was drawn inside them is in "Drawn". Last again.
+        {"Render textures", &Stats::renderTextureViews},
+        {"Render textures skipped", &Stats::renderTextureSkipped},
+        {"Render texture pixels", &Stats::renderTexturePixels},
     };
 
     std::ostringstream out = makeStream();

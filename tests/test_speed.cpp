@@ -454,6 +454,33 @@ void testTheCountsBlockIsTheOldTextAndNamesDroppedDraws() {
     CHECK_MSG(decals.find("  Decals: 7 (worst 7)\n") != std::string::npos, decals);
     CHECK_MSG(decals.rfind("  Decals") > decals.rfind("  UI element visits"), "the newest row is the last");
 
+    // HP2: the second views. Left out when zero all run (one camera, every renderable on the layers it draws), and after the UI's row when there are any.
+    CHECK_MSG(text.find("Overlay") == std::string::npos && text.find("Layer hidden") == std::string::npos, "no view rows without a second camera or a mask");
+    std::vector<RenderSystem::Stats> viewed = withHud;
+    for (auto& frame : viewed) {
+        frame.overlayViews = 1;
+        frame.overlayDrawn = 3;
+        frame.layerHidden = 2;
+    }
+    const std::string views = RunReport::FormatCountsBlock(viewed);
+    CHECK_MSG(views.find("  Overlay views: 1 (worst 1)\n") != std::string::npos, views);
+    CHECK_MSG(views.find("  Overlay drawn: 3 (worst 3)\n") != std::string::npos, views);
+    CHECK_MSG(views.find("  Layer hidden: 2 (worst 2)\n") != std::string::npos, views);
+    CHECK_MSG(views.rfind("  Overlay views") > views.rfind("  UI element visits"), "after the rows a parser already reads");
+
+    // HP3: render textures. No row with none; drawn, skipped and pixels, last, when a frame had one (entities drawn in them are in "Drawn").
+    CHECK_MSG(views.find("Render texture") == std::string::npos, "no render texture row without one");
+    std::vector<RenderSystem::Stats> rendered = viewed;
+    for (auto& frame : rendered) {
+        frame.renderTextureViews = 1;
+        frame.renderTextureSkipped = 2;
+        frame.renderTextureDrawn = 5;
+        frame.renderTexturePixels = 4096;
+    }
+    const std::string pictures = RunReport::FormatCountsBlock(rendered);
+    CHECK_MSG(pictures.find("  Render textures: 1 (worst 1)\n  Render textures skipped: 2 (worst 2)\n  Render texture pixels: 4096 (worst 4096)\n") != std::string::npos, pictures);
+    CHECK_MSG(pictures.rfind("  Render textures:") > pictures.rfind("  Layer hidden"), "after the rows a parser already reads");
+
     CHECK_MSG(RunReport::FormatCountsBlock({}).empty(), "no samples, no block (the old code printed none either)");
 
     // HK13: the HUD image copies. None, no rows (the four speed scenes draw no UI image, so their counts do not move); some, three rows after "Dropped draws".

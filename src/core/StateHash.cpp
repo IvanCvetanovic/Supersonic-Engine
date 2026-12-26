@@ -15,6 +15,7 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/ProjectileSystem.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/NavAgentSystem.hpp"
 #include "core/OrderSystem.hpp"
 #include "core/RandomService.hpp"
@@ -136,6 +137,9 @@ constexpr uint64_t kRootMotionDomain = 0x524f4f544d4f544eull;     // "ROOTMOTN":
 constexpr uint64_t kOwnerDomain = 0x4f574e4552212121ull;         // "OWNER!!!": whose unit it is (HS10)
 constexpr uint64_t kOrderQueueDomain = 0x4f52444552515545ull;    // "ORDERQUE": a unit's queue of orders (HS10)
 constexpr uint64_t kVisionDomain = 0x564953494f4e2121ull;       // "VISION!!": who sees what (HS12, core/VisionSystem.hpp)
+constexpr uint64_t kRagdollDomain = 0x524147444f4c4c21ull;        // "RAGDOLL!": a ragdoll's running state (HP8)
+constexpr uint64_t kRagdollBoneDomain = 0x524147424f4e4521ull;    // "RAGBONE!": whose a ragdoll body is (HP8)
+constexpr uint64_t kRagdollFileDomain = 0x5241474445462121ull;    // "RAGDEF!!": the definition file a ragdoll is made from (HP8)
 
 // "id:12" or "slot:5": how an entity is named in the breakdown, by the same choice the seed makes.
 std::string entityText(const entt::registry& registry, entt::entity entity) {
@@ -517,6 +521,9 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     const Column<RootMotionComponent> rootMotions{registry};
     const Column<OwnerComponent> owners{registry};
     const Column<OrderQueueComponent> orderQueues{registry};
+    const Column<RagdollComponent> ragdollSpecs{registry};
+    const Column<RagdollStateComponent> ragdolls{registry};
+    const Column<RagdollBoneComponent> ragdollBones{registry};
     const Column<MeshComponent> meshes{registry};
     const Column<PathFollowerComponent> followers{registry};
     const Column<CameraRig3DComponent> cameraRigs{registry};
@@ -1066,6 +1073,58 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
             chain.i32("OrderQueue.patrolFrom.z", queue->patrolFrom.z);
             chain.u8("OrderQueue.issued", queue->issued ? 1 : 0);
             chain.vec3("OrderQueue.issuedTarget", queue->issuedTarget);
+        }
+
+        // A RAGDOLL (HP8, core/RagdollSystem.hpp), only for the entities that have one of its components: the character's running state, whose each body is, and the
+        // content of a definition file a character names (other content is another run, as a graph file's is). The bodies are ordinary bodies, folded above.
+        const auto identityOf = [&registry](entt::entity other) -> uint64_t {
+            if (other == entt::null || !registry.valid(other)) return ~0ull;
+            const uint64_t stable = stableIdOf(registry, other);
+            return stable != 0 ? (kIdSeedDomain ^ stable) : static_cast<uint64_t>(entt::to_entity(other));
+        };
+        const auto matrix = [&chain](const auto& name, const glm::mat4& value) {
+            for (int column = 0; column < 4; ++column) {
+                for (int row = 0; row < 4; ++row) {
+                    chain.f32([&] { return name() + "[" + std::to_string(column * 4 + row) + "]"; }, value[column][row]);
+                }
+            }
+        };
+        if (const auto* spec = ragdollSpecs.of(entity); spec != nullptr && !spec->definitionPath.empty()) {
+            chain.marker("Ragdoll", kRagdollFileDomain);
+            chain.u64("Ragdoll.definition", RagdollLibrary::ContentDigest(registry, spec->definitionPath));
+        }
+        if (const auto* bone = ragdollBones.of(entity)) {
+            chain.marker("RagdollBone", kRagdollBoneDomain);
+            chain.u64("RagdollBone.owner", identityOf(bone->owner));
+            chain.u32("RagdollBone.joint", bone->joint);
+        }
+        if (const auto* state = ragdolls.of(entity)) {
+            chain.marker("RagdollState", kRagdollDomain);
+            chain.u64("RagdollState.serial", state->serial);
+            chain.u8("RagdollState.flags", static_cast<uint8_t>((state->frozen ? 1u : 0u) | (state->resting ? 2u : 0u) | (state->wasPlaying ? 4u : 0u)));
+            chain.f32("RagdollState.asleepFor", state->asleepFor);
+            chain.f32("RagdollState.stillFor", state->stillFor);
+            chain.u64("RagdollState.stillAt.count", state->stillAt.size());
+            for (size_t i = 0; i < state->stillAt.size(); ++i) {
+                for (int axis = 0; axis < 3; ++axis) {
+                    chain.f32([&] { return "RagdollState.stillAt[" + std::to_string(i) + "]." + std::to_string(axis); }, state->stillAt[i][axis]);
+                }
+            }
+            chain.u64("RagdollState.links.count", state->links.size());
+            for (size_t i = 0; i < state->links.size(); ++i) {
+                const RagdollLink& link = state->links[i];
+                chain.u32([&] { return "RagdollState.links[" + std::to_string(i) + "].joint"; }, link.joint);
+                chain.u64([&] { return "RagdollState.links[" + std::to_string(i) + "].body"; }, identityOf(link.body));
+                matrix([&] { return "RagdollState.links[" + std::to_string(i) + "].bind"; }, link.bind);
+            }
+            chain.u64("RagdollState.rest.count", state->rest.size());
+            for (size_t i = 0; i < state->rest.size(); ++i) {
+                matrix([&] { return "RagdollState.rest[" + std::to_string(i) + "]"; }, state->rest[i]);
+            }
+            chain.u64("RagdollState.frozenPose.count", state->frozenPose.size());
+            for (size_t i = 0; i < state->frozenPose.size(); ++i) {
+                matrix([&] { return "RagdollState.frozenPose[" + std::to_string(i) + "]"; }, state->frozenPose[i]);
+            }
         }
 
         // Addition, so the order entities are visited in cannot change the
