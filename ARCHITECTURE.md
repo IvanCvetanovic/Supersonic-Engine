@@ -4445,7 +4445,7 @@ ticks. Two switches in `PhysicsSettings`, both off, both written to a scene's `"
 
 - **`canonicalOrder`**: the solver's gather (one walk a collider kind, the kinds in the order they always were), the joint list (so joints of one `solveOrder` solve by id) and the joint waking pass; the eight walks of
   the queries and `TerrainPick`'s (so a tie goes to the lowest id and a list comes out by id); the contact **Exits**, which come in the order the pairs were seen the tick before (the solver's, so by id), whatever
-  `sortedContactExits` says (it sorts by handle, which is history too), destroyed partners included; and what a full sprite event list drops (the highest ids).
+  `sortedContactExits` says (it sorts by handle, which is history too), destroyed partners included; what a full sprite event list drops (the highest ids); and a tie between cameras in `FindPrimaryCamera` (of one priority, or with none primary), which the camera rigs and a script's camera calls act on in the tick (the lowest id).
 - **`canonicalScriptOrder`**: the order scripts run in, so which script draws first from a shared stream, reserves the next spawn's id or writes a velocity does not depend on the pool.
 
 Ordered by id whatever the switches say: projectiles, ragdolls, root motion, hit boxes, camera rigs, the character controller's ties, orders, nav agents, formations, AI agents, vision, the spatial grid, lookups by name

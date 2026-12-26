@@ -12,11 +12,14 @@
 #include "core/AiWorld.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/Application.hpp"
+#include "core/CameraRig3D.hpp"
+#include "core/CameraRig3DSystem.hpp"
 #include "core/CharacterController.hpp"
 #include "core/Commands.hpp"
 #include "core/Components.hpp"
 #include "core/ContactTracker.hpp"
 #include "core/CrowdAvoidance.hpp"
+#include "core/EcsUtils.hpp"
 #include "core/EngineLayer.hpp"
 #include "core/EntityIds.hpp"
 #include "core/FlowFieldCache.hpp"
@@ -1491,6 +1494,59 @@ void testAFullSpriteEventListDropsByStableId() {
     CHECK(eventsKept(History::Natural, {}) != expected);   // the control: the newest flipbooks are kept
 }
 
+// Two cameras of one priority are a tie of the walk, which the camera rig's and a script's "the primary camera" go through (FindPrimaryCamera). The camera of id 9 is made
+// first or second; `made` is what each camera is given. The id of the camera found, and of the camera a rig with no camera of its own drives.
+std::pair<uint64_t, uint64_t> primaryOf(bool canonical, bool nineFirst, const CameraComponent& made, const CameraComponent* onNine = nullptr) {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    settingsOf(registry).canonicalOrder = canonical;
+    const entt::entity five = registry.create();
+    const entt::entity nine = registry.create();
+    CHECK(EntityIds::AssignExact(registry, five, 5));
+    CHECK(EntityIds::AssignExact(registry, nine, 9));
+    const CameraComponent& other = onNine != nullptr ? *onNine : made;
+    if (nineFirst) {
+        registry.emplace<CameraComponent>(nine, other);
+        registry.emplace<CameraComponent>(five, made);
+    } else {
+        registry.emplace<CameraComponent>(five, made);
+        registry.emplace<CameraComponent>(nine, other);
+    }
+    const entt::entity rig = registry.create();
+    registry.emplace<CameraRig3DComponent>(rig);
+    return {EntityIds::Of(registry, FindPrimaryCamera(registry)), EntityIds::Of(registry, CameraRig3DSystem::CameraOf(registry, rig))};
+}
+
+void testThePrimaryCameraTieIsTheLowestId() {
+    const auto camera = [](bool primary, CameraClearMode mode, int priority) {
+        CameraComponent made;
+        made.isPrimary = primary;
+        made.clearMode = mode;
+        made.priority = priority;
+        return made;
+    };
+    // The four ties FindPrimaryCamera has: two primary cameras that clear, two primary ones that draw over, and with no primary one the first that clears, or the first at all.
+    const std::pair<const char*, CameraComponent> ties[] = {
+        {"primary", camera(true, CameraClearMode::Colour, 0)},
+        {"primary overlays", camera(true, CameraClearMode::DepthOnly, 0)},
+        {"clearing", camera(false, CameraClearMode::Colour, 0)},
+        {"any", camera(false, CameraClearMode::DepthOnly, 0)},
+    };
+    for (const auto& [name, made] : ties) {
+        for (const bool nineFirst : {false, true}) {
+            const auto [found, rigged] = primaryOf(true, nineFirst, made);
+            CHECK_MSG(found == 5u, std::string(name) + ": the tie went to " + std::to_string(found));
+            CHECK_MSG(rigged == 5u, std::string(name) + ": the rig drives " + std::to_string(rigged));
+        }
+        // The control: with the switch off the walk is the view's, so the answer follows the order the two were made in.
+        CHECK_MSG(primaryOf(false, false, made).first != primaryOf(false, true, made).first, std::string(name) + ": the control sees no order");
+    }
+    // Priority still decides before the id does.
+    const CameraComponent first = camera(true, CameraClearMode::Colour, 0);
+    const CameraComponent higher = camera(true, CameraClearMode::Colour, 3);
+    for (const bool nineFirst : {false, true}) CHECK_EQ(primaryOf(true, nineFirst, first, &higher).first, 9u);
+}
+
 } // namespace
 
 static void runTests() {
@@ -1508,6 +1564,7 @@ static void runTests() {
     testARestoredTrackerReportsItsExitsById();
     testScriptsRunByStableId();
     testAFullSpriteEventListDropsByStableId();
+    testThePrimaryCameraTieIsTheLowestId();
 }
 
 TEST_MAIN("test_orderindependence", 690)
