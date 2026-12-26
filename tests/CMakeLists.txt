@@ -961,3 +961,5 @@ add_engine_test(test_cameraviews)
 
 # HP3: render-to-texture: names, which cameras get a picture, when one is drawn, the codec and the asset table. What the pictures are is test_gpupass.
 add_engine_test(test_rendertexture)
+
+add_engine_test(test_orderindependence)
