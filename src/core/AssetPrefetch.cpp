@@ -356,7 +356,10 @@ void AssetPrefetch::SetTakenHook(TakenHook hook) {
 void WatchTakenDecodes(AssetPrefetch& cache, AssetWatcher& watcher, bool meta, bool overlays) {
     cache.SetTakenHook([&watcher, meta, overlays](const TakenDecode& taken) {
         if (taken.overlayOnly && !overlays) return;   // the sweep does not watch it either
-        watcher.WatchFrom(taken.path, taken.read, taken.stamped);
+        // A mounted decode's stamp is the mount's (HU12) and the watcher looks at the disk, where a loose file of the same name is not what was read: start from the
+        // disk as it is, as the sweep does.
+        if (AssetIO::Mounted(taken.path)) watcher.Watch(taken.path);
+        else watcher.WatchFrom(taken.path, taken.read, taken.stamped);
         // The sidecar is read by the registry just after this, so its state now is what the upload is made from.
         if (meta && taken.kind == PrefetchKind::Texture) watcher.Watch(AssetDatabase::MetaPathFor(taken.path));
     });
