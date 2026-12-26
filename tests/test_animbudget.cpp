@@ -510,10 +510,12 @@ static void testASpreadUnitKeepsItsPlaceInEveryState() {
     budget.phaseBuckets = 8;
     budget.spreadPhases = true;
 
-    // Every unit playing `clip` at 0.5 with nothing else on it, and the poses it then has.
+    // Every unit playing `clip` at 0.5 with nothing else on it, and the poses it then has. All but the last loop, unless `loops` is off.
+    bool loops = true;
     const auto marching = [&](const std::string& clip) {
         for (const entt::entity unit : crowd.units) {
             auto& animator = crowd.registry.get<AnimatorComponent>(unit);
+            animator.loop = loops && unit != crowd.units.back();
             animator.clipName = animator.activeClip = clip;
             animator.time = 0.5f;
             animator.playing = true;
@@ -571,12 +573,49 @@ static void testASpreadUnitKeepsItsPlaceInEveryState() {
     in("the start of a cross-fade", starting, wave, 1.0e-4f);
     in("the end of a cross-fade", ending, twist, 1.0e-4f);
 
+    // From a loop into a clip played once (a walk into a death) and back, the loop flag changing with the clip: the side faded from stays where it was drawn, on
+    // the first frame of the fade and on those after it.
+    const auto switched = [&](const std::string& state, bool fromALoop) {
+        loops = fromALoop;
+        const auto drawn = marching("Wave");
+        for (const entt::entity unit : crowd.units) {
+            fading(unit, 0.0f, 0.5f, 0.5f);
+            animator(unit).loop = !fromALoop && unit != crowd.units.back();
+        }
+        for (int frame = 0; frame < 2; ++frame) {
+            crowd.pose();
+            for (size_t i = 0; i < crowd.units.size(); ++i) {
+                CHECK_MSG(furthest(crowd.matrices(i), drawn[i]) <= 1.0e-4f,
+                          state + " moves unit " + std::to_string(i + 1) + " by " + std::to_string(furthest(crowd.matrices(i), drawn[i])) + " on frame " + std::to_string(frame));
+            }
+        }
+        loops = true;
+    };
+    switched("a cross-fade into a clip played once", true);
+    switched("a cross-fade out of a clip played once", false);
+    // With the phases switched off in the middle of a run, a fade takes nothing from what was drawn before: every unit fades from the clip where it is.
+    for (const uint32_t buckets : {0u, 8u}) {
+        marching("Wave");
+        budget.phaseBuckets = buckets;
+        budget.spreadPhases = false;
+        for (const entt::entity unit : crowd.units) fading(unit, 0.0f, 0.5f, 0.5f);
+        crowd.pose();
+        for (size_t i = 0; i < crowd.units.size(); ++i) {
+            CHECK_MSG(furthest(crowd.matrices(i), wave.back()) <= 1.0e-4f,
+                      "unit " + std::to_string(i + 1) + " is not where the clip is with " + std::to_string(buckets) + " buckets and no spread");
+        }
+        budget.phaseBuckets = 8;
+        budget.spreadPhases = true;
+    }
+
     // The units posed by jobs are moved the same.
     JobSystem::Initialize(3);
     budget.parallel = true;
     in("the start of a cross-fade on the jobs", starting, wave, 1.0e-4f);
     in("the end of a cross-fade on the jobs", ending, twist, 1.0e-4f);
     CHECK(budget.stats.parallel > 0u);
+    switched("a cross-fade into a clip played once, on the jobs", true);
+    switched("a cross-fade out of a clip played once, on the jobs", false);
     in("a pause on the jobs", [&](entt::entity unit) { animator(unit).playing = false; }, wave, 0.0f);
     budget.parallel = false;
     JobSystem::Shutdown();

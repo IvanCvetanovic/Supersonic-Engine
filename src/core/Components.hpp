@@ -2274,6 +2274,8 @@ struct SkinnedMeshComponent {
         bool shareable{false};            // another unit of the same clip and time has this very pose
         bool settled{false};              // not in the middle of a cross-fade
         uint64_t graph{0};                // a graph's pose: which graph, states and fades it was of
+        uint32_t offset{0};               // the buckets the clip was moved by (AnimationBudget::spreadPhases)
+        uint32_t fromOffset{0};           // and, in a cross-fade, the side it comes from
     } poseStamp;
 
     bool valid() const { return skeletonID != 0xFFFFFFFFu && !jointMatrices.empty(); }

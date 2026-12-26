@@ -1072,11 +1072,16 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         } else if (offset != 0) {
             at.time = spreadTime(at.time, clip->duration, budget->phaseBuckets, offset);
         }
-        if (offset != 0 && blending) {
-            const AnimationClip* previous = library.FindClip(skin.skeletonID, animator.blendFromClip);
-            if (previous != nullptr) at.fromTime = spreadTime(at.fromTime, previous->duration, budget->phaseBuckets, offset);
-        }
         const int32_t clipIndex = budget != nullptr ? static_cast<int32_t>(clip - library.GetClips(skin.skeletonID)->data()) : -1;
+        // The side a cross-fade comes from keeps the offset it was last DRAWN with, which is another than this clip's when the fade changes `loop` (a walk into a
+        // death, and back): the stamp's clip is the old one on the fade's first frame, and after it the stamp remembers.
+        uint32_t fromOffset = 0;
+        if (blending && share && !onTick && budget->phaseBuckets > 0 && budget->spreadPhases) {
+            const SkinnedMeshComponent::PoseStamp& last = skin.poseStamp;
+            fromOffset = last.skeleton != skin.skeletonID ? offset : (last.clip == clipIndex ? last.fromOffset : last.offset);
+            const AnimationClip* previous = fromOffset != 0 ? library.FindClip(skin.skeletonID, animator.blendFromClip) : nullptr;
+            if (previous != nullptr) at.fromTime = spreadTime(at.fromTime, previous->duration, budget->phaseBuckets, fromOffset);
+        }
 
         // Not its turn (level of detail): it keeps the pose it has, and stands in its group by the time that pose is of.
         if (detail && holds(entity, animator, skin, skeleton->joints.size(), clipIndex, at.time, blending, 0u)) {
@@ -1086,7 +1091,7 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         }
         const auto stampPose = [&] {
             if (budget == nullptr) return;
-            skin.poseStamp = {skin.skeletonID, library.GenerationOf(skin.skeletonID), clipIndex, std::bit_cast<uint32_t>(at.time), shareable, !blending};
+            skin.poseStamp = {skin.skeletonID, library.GenerationOf(skin.skeletonID), clipIndex, std::bit_cast<uint32_t>(at.time), shareable, !blending, 0u, offset, fromOffset};
         };
 
         // Another unit that samples this clip at this very time has the same pose: copy it and stop.
