@@ -74,7 +74,8 @@ struct RagdollSettings {
     std::uint32_t maxBodies{96};
     // Keep a limb that is past its swing cone from being pulled back into the floor by its own joint, where the spring can otherwise leave it lying inside
     // (PhysicsSystem.cpp). Off: a ragdoll simulates as it always has. A game sets it before its first tick, as it sets maxBodies; a recording made with it
-    // on replays with it on. It acts on static colliders and kinematic bodies, not on the world ground plane.
+    // on replays with it on. It acts on a floor of static colliders or kinematic bodies (a surface facing up against gravity), not on walls or on the world
+    // ground plane.
     bool keepLimbsOutOfLevel{false};
 };
 

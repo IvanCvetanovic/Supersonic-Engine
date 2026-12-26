@@ -87,7 +87,7 @@ Blend-to-ragdoll, a script ABI call (no minor taken), partial ragdolls, motors, 
 
 **Review fixes** (each with its test first). A Switch keeps a kept ragdoll's collision exclusions. A hand-made cone-twist joint has its twist zero where the bodies are aligned (ragdoll joints are bit for bit what they were). A rig with shared or missing joint names gets a key per joint. A character mirrored by its scale is ragdolled as its mirror image.
 
-**The limb in the floor** (a weakness of the first version; a switch fixes most of it). The soft swing-limit spring turns a limb that is past its cone into the floor. A contact pushes it out by translation, and the joint position pass, which runs after, pulls it straight back, so it can lie inside the floor for good. `RagdollSettings::keepLimbsOutOfLevel` (off) changes one thing: a bone in a static or kinematic collider by more than the solver's slop, on a joint more than about a degree past its cone, is not pulled back into that collider by that joint, and the other end takes the share.
+**The limb in the floor** (a weakness of the first version; a switch fixes most of it). The soft swing-limit spring turns a limb that is past its cone into the floor. A contact pushes it out by translation, and the joint position pass, which runs after, pulls it straight back, so it can lie inside the floor for good. `RagdollSettings::keepLimbsOutOfLevel` (off) changes one thing: a bone in a static or kinematic collider by more than the solver's slop, on a surface that faces up against gravity (within about 45 degrees), on a joint more than about a degree past its cone, is not pulled back into that collider by that joint, and the other end takes the share.
 
 It is off because on it moves a pinned value: the yard of HS18's harness (`test_orderindependence`) has a ragdoll on a floor, and on by default its digest changed. A recording of a game with ragdolls would change the same way. Queue Section 5 asks whether it should be on.
 
@@ -104,7 +104,19 @@ In set A the furthest a joint rests past its cone went from 26 to 13 degrees; in
 
 Tried and not kept: turning contacts' position correction into a rotation; a push-out velocity for ragdoll contacts; a split impulse; extra contact iterations (they made it worse, as solving the cone joints first had); applying the rule whether or not the joint is past its cone (piles froze far less often: 122 of 240 did not); blocking any deep body against any pull.
 
-What it does not do: it does not act on a dynamic body, or on the world ground plane. **On the ground plane capsules rest about 47 cm high** (a probe: the plane takes every collider but a box and a sphere for a unit box), which predates HP8's switch and is not fixed here.
+**The trade in a narrow place.** The share a kept bone does not take goes to the other joint end, and where that end has nowhere to go the joint closes less well. A review measured it against walls with the first form of the rule, which acted on any level surface: with two walls 0.6 m apart, 24 pushes, the worst anchor gap of the run went from 0.15 to 0.27 m. The rule is now floor only, so a wall's pull is never handed on (`testAWallIsNoFloorForTheRule`). Measured with the alley (two static walls along the arms, 30 s a push, GCC 13.3):
+
+| gap, pushes | worst joint gap of the run | runs ending over 5 cm / 10 cm | runs with a part over 2 cm in the floor |
+|---|---|---|---|
+| 0.45 m, 24, off and on | 19 and 18 cm | 16/7 and 13/6 | 2 and 0 |
+| 0.6 m, 72, off and on | 15 and 20 cm | 14/3 and 21/4 | 15 and 0 |
+| 0.8 m, 24, off and on | 9 and 14 cm | 0/0 and 1/0 | 7 and 1 |
+| 1.0 m, 72, off and on | 14 and 15 cm | 10/1 and 5/2 | 25 and 1 |
+| open floor, 72, off and on | 8 and 13 cm | 1/0 and 0/0 | 14 and 3 |
+
+So in a narrow place a joint can still open a few centimetres wider than without the switch, and the floor gain is large. The same holds on a kinematic lift, where a review measured the worst transient gap going from 24 to 32 cm with no difference at the end. Handing the share on only while the joint is nearly closed was tried and changed little.
+
+What it does not do: it does not act on a wall, a dynamic body, or the world ground plane. **On the ground plane capsules rest about 47 cm high** (a probe: the plane takes every collider but a box and a sphere for a unit box), which predates HP8's switch and is not fixed here.
 
 **Seen to fail first**: `testAHardPushDoesNotLeaveALimbInTheFloor` gave 14 pushes over 2 cm, 9.3 cm and 26 degrees before the rule, and `testABoneInTheLevelIsNotPulledBackIntoIt` failed on the static and the kinematic floor. Both keep the switched-off run as a control.
 

@@ -466,13 +466,17 @@ void advanceRotation(TransformComponent& transform, const RigidBodyComponent& ri
 // Contacts push a penetrating body out by translation, and the joint position pass, which runs after them, pulls it back by translation. A ragdoll's soft
 // swing limit (RagdollSystem.cpp) goes on turning a limb that is past its cone, and a limb it has turned into the floor cannot turn back out: the contact
 // lifts it and the joint returns it, every step, so it lies inside the floor for good. With RagdollSettings::keepLimbsOutOfLevel the joint pass does not
-// pull such a bone back into the level.
+// pull such a bone back into the level. The level is the floor only: a surface that faces up against gravity (kFloorCos). A wall is left alone, because handing
+// its pull to the other end of the joint pushes a figure in a narrow place across into the other wall, and its joints come apart.
 
 // Level geometry: nothing the solver can move, a static collider or a kinematic body. A sleeping dynamic body is not level.
 bool isLevelGeometry(const Body& body) { return body.rigid == nullptr || body.rigid->isKinematic; }
 
 // How far past its swing cone a joint must be for the rule to apply, radians: about a degree, so a limb that only sags against its spring is left as it was.
 constexpr float kRestingConeSlop = 0.02f;
+
+// How nearly a surface must face up for the rule to take it for a floor: the cosine between its way out and up, about 45 degrees.
+constexpr float kFloorCos = 0.7f;
 
 } // namespace
 
@@ -1922,6 +1926,9 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     const RagdollSettings* ragdollSettings = registry.ctx().find<RagdollSettings>();
     const bool keepLimbsOut = ragdollSettings != nullptr && ragdollSettings->keepLimbsOutOfLevel;
     std::vector<std::pair<std::size_t, glm::vec3>> rests;
+    const float pullLength = glm::length(settings.gravity);
+    const glm::vec3 up = pullLength > 0.0f ? settings.gravity * (-1.0f / pullLength) : glm::vec3(0.0f, 1.0f, 0.0f);
+    const auto floorLike = [&up](const glm::vec3& out) { return glm::dot(out, up) > kFloorCos; };
 
     for (const auto& [pi, pj] : pairs) {
         Body& a = bodies[proxies[pi].index];
@@ -2598,8 +2605,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         }
 
         if (keepLimbsOut && !speculative && penetration > solver.slop) {
-            if (isLevelGeometry(b) && registry.all_of<RagdollBoneComponent>(a.entity)) rests.emplace_back(proxies[pi].index, -normal);
-            if (isLevelGeometry(a) && registry.all_of<RagdollBoneComponent>(b.entity)) rests.emplace_back(proxies[pj].index, normal);
+            if (isLevelGeometry(b) && floorLike(-normal) && registry.all_of<RagdollBoneComponent>(a.entity)) rests.emplace_back(proxies[pi].index, -normal);
+            if (isLevelGeometry(a) && floorLike(normal) && registry.all_of<RagdollBoneComponent>(b.entity)) rests.emplace_back(proxies[pj].index, normal);
         }
 
         auto* rigidA = a.rigid;

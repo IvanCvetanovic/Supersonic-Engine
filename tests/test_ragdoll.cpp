@@ -1049,6 +1049,57 @@ void testABoneInTheLevelIsNotPulledBackIntoIt() {
     CHECK_MSG(!RagdollSettings{}.keepLimbsOutOfLevel, "and it is off unless a game asks");
 }
 
+// The same step against a wall instead: its face at x = 0 and the level at x < 0, the bone upright 3 cm in it, the body above it (here: beside it) out at x = 0.5.
+// The bone's x after the step. Which way a surface faces is judged against the registry's gravity, so turning gravity turns this wall into a floor.
+float boneOutOfAWallAfterAStep(const glm::vec3& gravity) {
+    entt::registry registry;
+    registry.ctx().emplace<PhysicsSettings>().gravity = gravity;
+    registry.ctx().emplace<RagdollSettings>().keepLimbsOutOfLevel = true;
+    const entt::entity wall = registry.create();
+    registry.emplace<TransformComponent>(wall, glm::vec3(-0.5f, 0.0f, 0.0f));
+    registry.emplace<BoxColliderComponent>(wall).size = glm::vec3(1.0f, 10.0f, 10.0f);
+
+    const auto body = [&](const glm::vec3& at) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity, at);
+        auto& rigid = registry.emplace<RigidBodyComponent>(entity);
+        rigid.useGravity = false;
+        rigid.integrateAfterSolve = true;
+        return entity;
+    };
+    const entt::entity bone = body(glm::vec3(0.07f, 0.0f, 0.0f));  // upright: its axis (local +Y) points along +Y
+    auto& capsule = registry.emplace<CapsuleColliderComponent>(bone);
+    capsule.radius = 0.1f;
+    capsule.height = 0.4f;
+    registry.emplace<RagdollBoneComponent>(bone);
+    const entt::entity parent = body(glm::vec3(0.5f, 0.0f, 0.0f));
+    registry.emplace<SphereColliderComponent>(parent).radius = 0.05f;
+
+    auto& joint = registry.emplace<JointComponent>(bone);
+    joint.type = JointComponent::Type::ConeTwist;
+    joint.connectedBody = parent;
+    joint.connectedAnchor = glm::vec3(0.02f - 0.5f, 0.0f, 0.0f);
+    joint.axis = glm::vec3(0.0f, 1.0f, 0.0f);
+    const float swing = radians(60.0f);
+    joint.connectedAxis = glm::vec3(0.0f, std::cos(swing), std::sin(swing));  // swung in the wall's plane
+    joint.useLimit = true;
+    joint.swingLimit = radians(30.0f);
+    joint.useSpring = true;
+    joint.springFrequency = 12.0f;
+    joint.springDamping = 1.0f;
+
+    PhysicsSystem::Update(registry, kStep);
+    return registry.get<TransformComponent>(bone).position.x;
+}
+
+// A limb lies in the floor, which gravity holds it on. In a narrow place the rule must not hand the pull of a wall to the other end of the joint: that
+// pushes the figure across into the other wall and the joint comes apart, so a surface that does not face up is not one the rule acts on.
+void testAWallIsNoFloorForTheRule() {
+    CHECK_MSG(boneOutOfAWallAfterAStep(glm::vec3(0.0f, -9.81f, 0.0f)) < 0.07f, "a wall: the joint pulls the bone in as it always has");
+    CHECK_MSG(boneOutOfAWallAfterAStep(glm::vec3(0.0f)) < 0.07f, "and with no gravity, up is +Y");
+    CHECK_MSG(boneOutOfAWallAfterAStep(glm::vec3(-9.81f, 0.0f, 0.0f)) > 0.085f, "CONTROL: gravity into the wall makes it the floor");
+}
+
 // Activation leaves the character's own collider on: the standing capsule of a dead character stays in the way until the game switches it off. This holds what
 // the card tells a game to do about it (docs/planning/2026-11-27-plan/cards/HP8.md, "A dead character's own collider").
 void testADeadCharactersColliderStaysUntilTheGameSwitchesItOff() {
@@ -2168,6 +2219,7 @@ static void runTests() {
     testPushedAnyWayItComesToRest();
     testAHardPushDoesNotLeaveALimbInTheFloor();
     testABoneInTheLevelIsNotPulledBackIntoIt();
+    testAWallIsNoFloorForTheRule();
     testARestingRagdollWakesWhenItIsHit();
     testThePictureFollowsTheBodies();
     testTheSimulationReadsTheBodiesPose();
