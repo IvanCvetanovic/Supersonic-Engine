@@ -2184,6 +2184,42 @@ std::vector<VulkanRenderer::RenderTextureView> VulkanRenderer::planRenderTexture
     return views;
 }
 
+namespace {
+
+void beginRenderTexture(vk::CommandBuffer cmd, const VulkanOffscreen& target, const std::array<float, 3>& color) {
+    std::array<vk::ClearValue, 2> clears{};
+    clears[0].color = vk::ClearColorValue{std::array<float, 4>{color[0], color[1], color[2], 1.0f}};
+    clears[1].depthStencil = vk::ClearDepthStencilValue{1.0f, 0};
+    vk::RenderPassBeginInfo pass{};
+    pass.renderPass = target.GetRenderPass();
+    pass.framebuffer = target.GetFramebuffer();
+    pass.renderArea.extent = vk::Extent2D{target.GetWidth(), target.GetHeight()};
+    pass.clearValueCount = static_cast<uint32_t>(clears.size());
+    pass.pClearValues = clears.data();
+    cmd.beginRenderPass(pass, vk::SubpassContents::eInline);
+}
+
+// The composite with the main view's look, so a picture on a surface and the view around it are graded alike.
+void compositeRenderTexture(vk::CommandBuffer cmd, VulkanOffscreen& main, VulkanOffscreen& target) {
+    BloomPass* own = target.GetBloom();
+    BloomPass* look = main.GetBloom();
+    if (own != nullptr && look != nullptr) own->SetSettings(look->GetSettings());
+    target.RecordPostProcess(cmd);
+}
+
+} // namespace
+
+void VulkanRenderer::clearFreshRenderTextures(vk::CommandBuffer cmd, VulkanOffscreen& main) {
+    if (!m_renderTextures) return;
+    for (RenderTextureTargets::Picture& picture : m_renderTextures->Pictures()) {
+        if (!picture.fresh) continue;
+        beginRenderTexture(cmd, *picture.target, {0.0f, 0.0f, 0.0f});
+        cmd.endRenderPass();
+        compositeRenderTexture(cmd, main, *picture.target);
+        picture.fresh = false;
+    }
+}
+
 void VulkanRenderer::recordRenderTextures(vk::CommandBuffer cmd, entt::registry& registry, VulkanOffscreen& main, const ScenePipelines& pipelines,
                                           const std::vector<RenderTextureView>& views) {
     if (!m_renderTextures || m_renderTextures->Pictures().empty()) return;
@@ -2191,37 +2227,6 @@ void VulkanRenderer::recordRenderTextures(vk::CommandBuffer cmd, entt::registry&
     const RenderSettings* settings = registry.ctx().find<RenderSettings>();
     const bool drawSky = settings == nullptr || settings->drawsSky();
     const std::array<float, 3> sceneClear = RenderSettings::SceneClearColor(settings);
-
-    const auto begin = [&cmd](const VulkanOffscreen& target, const std::array<float, 3>& color) {
-        std::array<vk::ClearValue, 2> clears{};
-        clears[0].color = vk::ClearColorValue{std::array<float, 4>{color[0], color[1], color[2], 1.0f}};
-        clears[1].depthStencil = vk::ClearDepthStencilValue{1.0f, 0};
-        vk::RenderPassBeginInfo pass{};
-        pass.renderPass = target.GetRenderPass();
-        pass.framebuffer = target.GetFramebuffer();
-        pass.renderArea.extent = vk::Extent2D{target.GetWidth(), target.GetHeight()};
-        pass.clearValueCount = static_cast<uint32_t>(clears.size());
-        pass.pClearValues = clears.data();
-        cmd.beginRenderPass(pass, vk::SubpassContents::eInline);
-    };
-    // The composite with the main view's look, so a picture on a surface and the view around it are graded alike.
-    const auto composite = [&cmd, &main](VulkanOffscreen& target) {
-        BloomPass* own = target.GetBloom();
-        BloomPass* look = main.GetBloom();
-        if (own != nullptr && look != nullptr) own->SetSettings(look->GetSettings());
-        target.RecordPostProcess(cmd);
-    };
-
-    // A picture made since the last frame and not drawn now is cleared to black, so that no sampler ever meets an undefined image.
-    for (RenderTextureTargets::Picture& picture : m_renderTextures->Pictures()) {
-        const bool drawn = std::any_of(views.begin(), views.end(), [&picture](const RenderTextureView& view) { return view.name == picture.name; });
-        if (picture.fresh && !drawn) {
-            begin(*picture.target, {0.0f, 0.0f, 0.0f});
-            cmd.endRenderPass();
-            composite(*picture.target);
-        }
-        picture.fresh = false;
-    }
 
     // While a picture is drawn every render texture reads black, so that none samples itself or another.
     struct Hidden {
@@ -2234,7 +2239,7 @@ void VulkanRenderer::recordRenderTextures(vk::CommandBuffer cmd, entt::registry&
     for (const RenderTextureView& view : views) {
         RenderTextureTargets::Picture& picture = *m_renderTextures->Find(view.name);
         DebugLabels::Scope label(m_labels, cmd, "Render texture");
-        begin(*picture.target, sceneClear);
+        beginRenderTexture(cmd, *picture.target, sceneClear);
         const vk::Viewport viewport{0.0f, 0.0f, static_cast<float>(picture.width), static_cast<float>(picture.height), 0.0f, 1.0f};
         const vk::Rect2D scissor{{0, 0}, {picture.width, picture.height}};
         cmd.setViewport(0, 1, &viewport);
@@ -2246,7 +2251,8 @@ void VulkanRenderer::recordRenderTextures(vk::CommandBuffer cmd, entt::registry&
                              m_instanceScratch, kMaxInstances / 4, view.camera.renderLayerMask, first);
         first = false;
         cmd.endRenderPass();
-        composite(*picture.target);
+        compositeRenderTexture(cmd, main, *picture.target);
+        m_textureRegistry->MarkRenderTextureDrawn(view.name);
         ++m_renderStats.renderTextureViews;
         m_renderStats.renderTextureDrawn += m_renderStats.drawn - drawnBefore;
         m_renderStats.renderTexturePixels += picture.width * picture.height;
@@ -2690,6 +2696,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         if (m_gpuTimer) m_gpuTimer->WriteStamp(cmd, m_currentFrame, which);
     };
     if (m_gpuTimer) m_gpuTimer->BeginFrame(cmd, m_currentFrame);
+    clearFreshRenderTextures(cmd, offscreen);
     // A region name for a capture tool, formatted only when labels are on: with them off (the default) a frame formats nothing,
     // and DebugLabels::Scope never reads the name.
     char labelName[64] = "";

@@ -205,6 +205,11 @@ public:
     void BindRenderTexture(const std::string& name, vk::ImageView scene, vk::ImageView display, vk::Sampler sampler, uint32_t width, uint32_t height);
     void UnbindRenderTexture(const std::string& name);
 
+    // The renderer calls this after drawing a picture. A set naming the picture stays good, but what it samples is new, and a shadow pass that cuts against it has to be
+    // recorded again (RenderSystem::ShadowPassSignature). ContentStamp is 0 for every id but a picture's and for a picture never drawn.
+    void MarkRenderTextureDrawn(const std::string& name);
+    uint64_t ContentStamp(uint32_t id) const { return id < m_textures.size() ? m_textures[id].contentStamp : 0; }
+
     // While the targets themselves are drawn: no view of one may sample one, so nothing samples its own image.
     void HideRenderTextures(bool hidden) { m_renderTexturesHidden = hidden; }
 
@@ -268,6 +273,7 @@ private:
         uint32_t height{0};
         // HP3: a render texture has no image of its own; its view and sampler are a target's (BindRenderTexture), null until one is bound.
         bool renderTexture{false};
+        uint64_t contentStamp{0};
         vk::ImageView view{};
         vk::Sampler sampler{};
     };

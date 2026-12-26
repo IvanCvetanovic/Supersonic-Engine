@@ -782,7 +782,10 @@ private:
     std::vector<RenderTextureView> planRenderTextures(entt::registry& registry, const VulkanOffscreen& offscreen, const CameraComponent& presented,
                                                       std::span<const CameraComponent> overlays, const UniformBufferObject& scene,
                                                       const ImDrawData* drawData);
-    // Draws them, each in its own passes, and clears a new one that nothing draws.
+    // Clears every picture made since the last recorded frame to black, so that no sampler ever meets an undefined image. Recorded before the shadow passes, which
+    // sample a cut-out surface's albedo, and before the pictures are drawn.
+    void clearFreshRenderTextures(vk::CommandBuffer cmd, VulkanOffscreen& main);
+    // Draws them, each in its own passes.
     void recordRenderTextures(vk::CommandBuffer cmd, entt::registry& registry, VulkanOffscreen& main, const ScenePipelines& pipelines,
                               const std::vector<RenderTextureView>& views);
 

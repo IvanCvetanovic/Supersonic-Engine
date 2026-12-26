@@ -773,6 +773,10 @@ public:
         //
         // Null on an opaque caster, which is what alphaCutoff == 0 means.
         vk::DescriptorSet materialSet{};
+
+        // What the albedo held when the pass was gathered, when it is a picture the renderer draws (TextureRegistry::ContentStamp): the holes move with what it
+        // shows while the set and every handle stay the same. 0 for every other texture, and then it is not part of the signature.
+        uint64_t contentStamp{0};
     };
 
     // What a material asks of the depth pass, reduced to the two numbers the

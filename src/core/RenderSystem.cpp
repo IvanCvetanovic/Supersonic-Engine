@@ -1109,6 +1109,7 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
                 caster.alphaCutoff = alpha.cutoff;
                 caster.baseAlpha = alpha.baseAlpha;
                 caster.materialSet = set;
+                caster.contentStamp = textures.ContentStamp(renderable.albedoTextureID);
 
                 // Only on this branch. An opaque caster never samples its
                 // albedo, so gathering a transform for one would be work that
@@ -1174,6 +1175,7 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
                     surfaceCaster.alphaCutoff = resolved.alphaCutoff;
                     surfaceCaster.baseAlpha = alpha.baseAlpha * resolved.baseColor.a;
                     surfaceCaster.materialSet = set;
+                    surfaceCaster.contentStamp = textures.ContentStamp(section.albedoTextureID);
                 }
             } else {
                 // An opaque surface of a model that has a cut-out one somewhere
@@ -1183,6 +1185,7 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
                 surfaceCaster.alphaCutoff = 0.0f;
                 surfaceCaster.baseAlpha = 1.0f;
                 surfaceCaster.materialSet = vk::DescriptorSet{};
+                surfaceCaster.contentStamp = 0;
                 surfaceCaster.uvTransform = UvTransform{};
             }
 
@@ -1300,6 +1303,7 @@ uint64_t RenderSystem::ShadowPassSignature(const std::vector<ShadowCaster>& cast
         signature = MixSignature(signature, &caster.uvTransform, sizeof(caster.uvTransform));
         const VkDescriptorSet materialSet = static_cast<VkDescriptorSet>(caster.materialSet);
         signature = MixSignature(signature, &materialSet, sizeof(materialSet));
+        if (caster.contentStamp != 0) signature = MixSignature(signature, &caster.contentStamp, sizeof(caster.contentStamp));
     }
 
     if (visible == 0) return MixSignature(seed, &visible, sizeof(visible));

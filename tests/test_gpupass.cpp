@@ -4462,6 +4462,50 @@ void testAScopeFollowsTheMainView(DeviceFixture& f) {
     checkHdr(h.SceneHdr(), 46, 26, kNone, "CONTROL: not following, it looks from where the camera component is, at nothing");
 }
 
+// A cut-out surface wearing a picture and casting a shadow is sampled by the shadow passes, which are recorded BEFORE the pictures. A new picture, and one a resize has
+// just made, has to be in a layout a sampler may read by then (the validation tree's layers say so, and the closing check counts them); and the picture's holes can
+// change with what it shows, so a shadow pass that cuts against it is not served from the cache in a frame after it was drawn.
+void testACutOutSurfaceWearingAPictureCastsAShadow(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize);
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    addSubject(registry, kRed);
+    MaterialComponent cut = wearing("rt:t");
+    cut.alphaCutoff = 0.5f;
+    const entt::entity monitor = addQuad(registry, glm::vec2(0.0f), glm::vec2(2.0f), cut);
+    registry.get<RenderableComponent>(monitor).castsShadow = true;
+    const entt::entity sun = registry.create();
+    registry.emplace<TransformComponent>(sun);
+    LightComponent& light = registry.emplace<LightComponent>(sun);
+    light.direction = glm::vec3(0.3f, 0.3f, 1.0f);
+    light.castsShadow = true;
+    const entt::entity camera = addTargetCamera(registry, kWatcher, "t");
+
+    const uint32_t before = VulkanContext::ValidationErrorCount();
+    h.Render(sceneCamera(), 3);
+    registry.get<CameraComponent>(camera).targetWidth = 128;
+    registry.get<CameraComponent>(camera).targetHeight = 128;
+    h.Render(sceneCamera(), 3);
+    CHECK_EQ(VulkanContext::ValidationErrorCount(), before);
+    CHECK_EQ(h.Renderer().GetRenderStats().renderTextureViews, 1u);
+    const uint32_t passes = h.Renderer().GetRenderStats().shadowPasses;
+    const uint32_t redrawn = h.Renderer().GetRenderStats().shadowPassesSkipped;
+    CHECK_MSG(redrawn < passes, "a pass that cuts against a redrawn picture is recorded again: " + std::to_string(redrawn) + " of " + std::to_string(passes) + " skipped");
+
+    // The picture not drawn (its camera off) is the picture as it was, and the passes are served from the cache again.
+    registry.get<CameraComponent>(camera).enabled = false;
+    h.Render(sceneCamera(), 3);
+    CHECK_EQ(h.Renderer().GetRenderStats().renderTextureViews, 0u);
+    CHECK_EQ(h.Renderer().GetRenderStats().shadowPassesSkipped, passes);
+
+    // CONTROL: a surface that cuts nothing reads no picture, so a redrawn one changes no pass.
+    registry.get<CameraComponent>(camera).enabled = true;
+    registry.get<MaterialComponent>(monitor).alphaCutoff = 0.0f;
+    h.Render(sceneCamera(), 3);
+    CHECK_EQ(h.Renderer().GetRenderStats().renderTextureViews, 1u);
+    CHECK_EQ(h.Renderer().GetRenderStats().shadowPassesSkipped, passes);
+}
+
 void testANearestTextureShowsItsTexelsWholeOnASurface(FrameHarness& h) {
     // Red and green on the top row, blue and white below: 0 and 255 only, so the sRGB round trip changes none of them.
     const std::vector<uint8_t> checker = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
@@ -4591,6 +4635,7 @@ int main() {
         guarded("render texture interval", [&] { testTheIntervalKeepsTheOldPicture(f); });
         guarded("render texture feedback and resize", [&] { testATargetSeesNoTargetAndSurvivesAResize(f); });
         guarded("render texture scope", [&] { testAScopeFollowsTheMainView(f); });
+        guarded("render texture cut-out shadow", [&] { testACutOutSurfaceWearingAPictureCastsAShadow(f); });
         guarded("render texture upright", [&] { testAPictureIsUpright(f); });
         guarded("render texture overlay and HUD", [&] { testAPictureReachesTheOverlayAndTheHud(f); });
     });

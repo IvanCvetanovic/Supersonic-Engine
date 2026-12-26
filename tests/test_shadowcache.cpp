@@ -497,6 +497,17 @@ static void testTwoSurfacesOfOneMeshDoNotShareASignature() {
     again.firstIndex = 36;
     CHECK_MSG(RenderSystem::ShadowPassSignature({ again }, lightViewProj, frustum, 0) == second,
               "the same run hashes the same, or nothing is ever cached");
+
+    // A cut against a picture the renderer draws (HP3): the picture's holes move while every handle stays, so a redraw is a different pass. A texture that is not a
+    // picture has a stamp of 0, which is left out: its signature is what it was.
+    RenderSystem::ShadowCaster picture = again;
+    picture.contentStamp = 1;
+    const uint64_t drawnOnce = RenderSystem::ShadowPassSignature({ picture }, lightViewProj, frustum, 0);
+    picture.contentStamp = 2;
+    CHECK_MSG(RenderSystem::ShadowPassSignature({ picture }, lightViewProj, frustum, 0) != drawnOnce, "a redrawn picture is another pass");
+    CHECK_MSG(drawnOnce != second, "and so is the first draw");
+    picture.contentStamp = 0;
+    CHECK_EQ(RenderSystem::ShadowPassSignature({ picture }, lightViewProj, frustum, 0), second);
 }
 
 // HK1: the palette goes into the passes' seed word by word. A stale shadow is what a missed byte costs, so every byte is turned over once.

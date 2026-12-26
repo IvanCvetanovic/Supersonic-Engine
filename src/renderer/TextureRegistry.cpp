@@ -642,6 +642,13 @@ void TextureRegistry::BindRenderTexture(const std::string& name, vk::ImageView s
     rebind(ids.display, display, sampler, width, height);
 }
 
+void TextureRegistry::MarkRenderTextureDrawn(const std::string& name) {
+    const auto it = m_renderTextures.find(name);
+    if (it == m_renderTextures.end()) return;
+    ++m_textures[it->second.scene].contentStamp;
+    ++m_textures[it->second.display].contentStamp;
+}
+
 void TextureRegistry::UnbindRenderTexture(const std::string& name) {
     const auto it = m_renderTextures.find(name);
     if (it == m_renderTextures.end()) return;
