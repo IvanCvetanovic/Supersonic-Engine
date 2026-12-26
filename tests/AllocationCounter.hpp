@@ -2,7 +2,7 @@
 
 // HOW MANY TIMES A CALL ASKED THE ALLOCATOR, for the speed suite's ceilings.
 //
-// Included by exactly two executables (test_speed and tools/bench/speed_bench), each of which defines
+// Included only by the executables that count (test_speed, test_aidebug, tools/bench/speed_bench and spawn_bench), each of which defines
 // SUPERSONIC_DEFINE_ALLOCATION_COUNTER once before including it: that is what replaces the global operator new, and it replaces
 // it in no other program.
 //

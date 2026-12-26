@@ -3,6 +3,9 @@
 
 #include "TestHarness.hpp"
 
+#define SUPERSONIC_DEFINE_ALLOCATION_COUNTER
+#include "AllocationCounter.hpp"
+
 #include "core/AiDebug.hpp"
 #include "core/CrowdAvoidance.hpp"
 #include "core/DebugDraw.hpp"
@@ -15,7 +18,17 @@
 #include "core/AiWorld.hpp"
 #include "core/Commands.hpp"
 #include "core/Components.hpp"
+#include "core/Application.hpp"
+#include "core/EngineLayer.hpp"
 #include "core/EntityIds.hpp"
+#include "core/HeadlessRun.hpp"
+#include "core/Input.hpp"
+#include "core/LaunchOptions.hpp"
+#include "core/OrderSystem.hpp"
+#include "core/RandomService.hpp"
+#include "core/RuntimeState.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/SimulationHost.hpp"
 #include "core/Log.hpp"
 #include "core/SimulationClock.hpp"
 
@@ -25,11 +38,15 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cstdio>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -972,6 +989,271 @@ void testTheLabelsOverThePicture() {
     CHECK(drawn == 0);   // behind the camera
 }
 
+
+// ---- the simulation does not see any of it ---------------------------------------------------------------------------------------------------------
+
+// A leaf that draws a random number and orders a walk there: what a trace must not disturb (the stream, the commands, the units).
+AiStatus stroll(AiContext& c) {
+    const float x = c.Random().Range(2.0f, 30.0f);
+    const float z = c.Random().Range(2.0f, 30.0f);
+    c.SetVec3(c.Key("goal"), glm::vec3(x, 0.0f, z));
+    c.Issue(CommandType::Move, glm::vec3(x, 0.0f, z));
+    return AiStatus::Success;
+}
+
+std::string walkerBrain(int rest) {
+    return std::string("{\"Version\": 1, \"Period\": 3, \"Blackboard\": [{\"Key\": \"goal\", \"Type\": \"Vec3\"}, {\"Key\": \"perception.range\", \"Type\": \"Float\", \"Default\": 4}], ") +
+           "\"Tree\": {\"Type\": \"Sequence\", \"Children\": [{\"Type\": \"Action\", \"Leaf\": \"stroll\"}, {\"Type\": \"Wait\", \"Ticks\": " + std::to_string(rest) + "}]}}";
+}
+
+constexpr float kTick = 1.0f / 60.0f;
+
+struct Game {
+    AiLeafRegistry leaves;
+    std::unique_ptr<AiWorld> world;
+    OrderWorld orders;
+    CrowdStore crowd;
+    std::vector<Command> commands;
+    bool watchAll{false};   // and look at everything, every tick
+    size_t looked{0};       // characters and lines looked at, so that the looking is not nothing
+
+    explicit Game(int rest = 20) {
+        CHECK(leaves.RegisterAction("stroll", stroll));
+        world = std::make_unique<AiWorld>(leaves, AiSettings{5});
+        CHECK(loads(*world, "walker", walkerBrain(rest)));
+        orders.nav.crowd = &crowd;
+    }
+
+    void add(entt::registry& registry) {
+        std::vector<entt::entity> units;
+        for (const entt::entity e : registry.view<const NavAgentComponent>()) units.push_back(e);
+        std::sort(units.begin(), units.end(), [&registry](entt::entity a, entt::entity b) { return EntityIds::Before(registry, a, b); });
+        for (const entt::entity e : units) CHECK(world->Add(registry, e, "walker"));
+    }
+
+    void look(entt::registry& registry) {
+        for (const uint64_t id : world->Agents()) {
+            if (!world->Trace().Watching(id)) CHECK(world->Trace().Watch(id, 8));
+        }
+        AiDebug::Settings settings;
+        settings.crowd = &crowd;
+        registry.ctx().insert_or_assign<AiDebug::Settings>(std::move(settings));
+        DebugDrawSettings draw;
+        draw.ai = true;
+        draw.colliders = true;
+        WorldShapes shapes;
+        looked += DebugDraw::Emit(registry, shapes, draw, nullptr).aiLines;
+        looked += AiDebug::CollectLabels(registry).size();
+        for (const uint64_t id : world->Agents()) looked += AiDebug::Describe(*world, id).size() + AiDebug::History(*world, id, 4).size();
+        looked += AiDebug::Dump(registry).size();
+    }
+
+    void step(entt::registry& registry) {
+        commands.clear();
+        AiInputs inputs;
+        inputs.commands = &commands;
+        world->Update(registry, inputs);
+        OrderSystem::Update(registry, commands, orders);
+        NavAgentSystem::Update(registry, orders.nav, kTick);
+        if (watchAll) look(registry);
+    }
+};
+
+void makeWalkers(entt::registry& registry, bool assign) {
+    for (int i = 0; i < 12; ++i) {
+        const entt::entity e = makeUnit(registry, 4.0f + static_cast<float>(i % 4) * 2.0f, 4.0f + static_cast<float>(i / 4) * 2.0f);
+        registry.emplace<NavAgentComponent>(e).maxSpeed = 3.0f;
+        registry.emplace<OwnerComponent>(e, OwnerComponent{PlayerId{1}, TeamId{1}});
+        if (assign) EntityIds::Assign(registry, e);
+    }
+}
+
+struct Run {
+    std::vector<uint64_t> hashes;
+    std::string bytes;
+    std::string places;
+    size_t looked{0};
+};
+
+// `disturb` at tick 40: 1 one blackboard value, 2 a text label made as an entity (what labels would be if they were entities).
+Run play(bool looking, int disturb = 0) {
+    Run run;
+    Game game;
+    game.watchAll = false;
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    makeWalkers(registry, true);
+    game.add(registry);
+    AiWorld::Publish(registry, "game.ai", game.world.get());
+    SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
+    for (int tick = 1; tick <= 120; ++tick) {
+        clock.tick = static_cast<uint64_t>(tick);
+        clock.runTick = static_cast<uint64_t>(tick);
+        if (tick == 10) game.watchAll = looking;   // watching starts in the middle of a run
+        game.step(registry);
+        if (tick == 40 && disturb == 1) CHECK(game.world->SetVec3(game.world->Agents()[5], game.world->Key("goal"), glm::vec3(1.0f, 0.0f, 1.0f)));
+        if (tick == 40 && disturb == 2) registry.emplace<UITextComponent>(registry.create()).text = "walker";
+        run.hashes.push_back(StateHash::Compute(registry));
+    }
+    run.bytes = game.world->Encode();
+    for (const entt::entity e : registry.view<const NavAgentComponent, const TransformComponent>()) {
+        const glm::vec3 p = registry.get<TransformComponent>(e).position;
+        run.places += std::to_string(std::bit_cast<uint32_t>(p.x)) + "," + std::to_string(std::bit_cast<uint32_t>(p.z)) + " ";
+    }
+    run.looked = game.looked;
+    AiWorld::Publish(registry, "game.ai", nullptr);
+    return run;
+}
+
+void testLookingDoesNotMoveTheSimulation() {
+    StateHash::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+    RuntimeState::ClearContributors();
+    CHECK(AiWorld::RegisterContributor("game.ai"));
+    const Run plain = play(false);
+    const Run watched = play(true);
+    CHECK(plain.looked == 0 && watched.looked > 100000);
+    CHECK_MSG(plain.hashes == watched.hashes, "watching, drawing, labelling and dumping every tick moved the state hash");
+    CHECK(plain.bytes == watched.bytes && plain.places == watched.places);
+    CHECK(plain.hashes.front() != plain.hashes.back());   // the units move
+    // Controls: the comparison sees one changed value, and labels that were entities.
+    const Run nudged = play(false, 1);
+    CHECK(nudged.hashes[38] == plain.hashes[38] && nudged.hashes[39] != plain.hashes[39]);
+    const Run labelled = play(false, 2);
+    CHECK_MSG(labelled.hashes[38] == plain.hashes[38] && labelled.hashes[39] != plain.hashes[39], "an entity for a label would be in the state hash");
+    StateHash::ClearContributors();
+    RuntimeState::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+}
+
+struct GameLayer final : EngineLayer {
+    Game* game;
+    explicit GameLayer(Game& g) : game(&g) {}
+    const char* Name() const override { return "AiDebugGame"; }
+    void OnAttach(entt::registry& registry) override { AiWorld::Publish(registry, "game.ai", game->world.get()); }
+    void OnDetach(entt::registry& registry) override { AiWorld::Publish(registry, "game.ai", nullptr); }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const auto* clock = registry.ctx().find<const SimulationClock>();
+        if (clock != nullptr && clock->tick == 1) game->add(registry);
+        game->step(registry);
+    }
+};
+
+void restProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+// Recorded with nothing looked at, replayed with everything looked at.
+void testARecordingReplaysWhileWatched() {
+    StateHash::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+    RuntimeState::ClearContributors();
+    CHECK(AiWorld::RegisterContributor("game.ai"));
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "ss_hs9_replay";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+    const std::filesystem::path scene = root / "walkers.scene";
+    {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        makeWalkers(registry, true);
+        CHECK(SceneSerializer::Serialize(registry, scene.string()).ok);
+    }
+    const auto run = [&](const LaunchOptions& options, int rest, bool looking, std::string& said, size_t& looked) {
+        restProcess();
+        Game game(rest);
+        game.watchAll = looking;
+        std::ostringstream outText;
+        std::ostringstream errText;
+        const int code = RunHeadless(options, nullptr, [&](SimulationHost& host) { host.PushLayer(std::make_unique<GameLayer>(game)); }, {&outText, &errText});
+        said = outText.str() + errText.str();
+        looked = game.looked;
+        restProcess();
+        return code;
+    };
+    LaunchOptions record;
+    record.headless = true;
+    record.scenePath = scene.string();
+    record.maxFrames = 200;
+    record.fixedDelta = kTick;
+    record.recordPath = (root / "run.replay").string();
+    std::string said;
+    size_t looked = 0;
+    CHECK_MSG(run(record, 20, false, said, looked) == 0, said);
+    CHECK(looked == 0);
+    LaunchOptions replay = record;
+    replay.maxFrames = 0;
+    replay.recordPath.clear();
+    replay.replayPath = record.recordPath;
+    CHECK_MSG(run(replay, 20, true, said, looked) == 0, said);
+    CHECK_MSG(said.find("Replay reproduced 200 of 200") != std::string::npos, said);
+    CHECK(looked > 100000);
+    // Control: a brain that rests one tick longer does not reproduce it.
+    CHECK_MSG(run(replay, 21, true, said, looked) == 1, said);
+    CHECK_MSG(said.find("Replay diverged at tick") != std::string::npos, said);
+    std::filesystem::remove_all(root);
+    StateHash::ClearContributors();
+    RuntimeState::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+}
+
+// ---- off, it allocates nothing ---------------------------------------------------------------------------------------------------------------------
+
+void testNothingWatchedAllocatesNothing() {
+    AiLeafRegistry leaves;
+    registerLeaves(leaves);
+    AiWorld world(leaves);
+    loads(world, "t", kTree);
+    loads(world, "s", kStates);
+    entt::registry registry;
+    for (int i = 0; i < 40; ++i) {
+        const entt::entity unit = makeUnit(registry);
+        CHECK(world.Add(registry, unit, i % 2 == 0 ? "t" : "s"));
+    }
+    const uint64_t first = world.Agents().front();
+    for (int i = 0; i < 10; ++i) world.Update(registry);
+    // Set and update, with no check in the loop: a check builds a message, which allocates, and a build that cannot count checks the same number of things.
+    bool written = true;
+    const auto run = [&](int ticks) {
+        for (int i = 0; i < ticks; ++i) {
+            written = world.SetInt(first, world.Key("go"), i % 2) && written;
+            world.Update(registry);
+        }
+    };
+    if (!Allocations::Countable()) {
+        std::printf("  not counted: %s\n", Allocations::WhyNotCounted());
+        return;
+    }
+    uint64_t before = Allocations::Count();
+    run(100);
+    uint64_t made = Allocations::Count() - before;   // read before the message below is made, which allocates
+    CHECK_MSG(made == 0, std::to_string(made) + " allocations with nothing watched");
+    // Control: watched, the first thinks allocate; a full ring then allocates nothing more.
+    CHECK(world.Trace().Watch(first, 4));
+    before = Allocations::Count();
+    world.Update(registry);
+    CHECK(Allocations::Count() > before);
+    run(100);
+    before = Allocations::Count();
+    run(100);
+    made = Allocations::Count() - before;
+    CHECK_MSG(made == 0, std::to_string(made) + " allocations with a full ring");
+    world.Trace().UnwatchAll();
+    before = Allocations::Count();
+    for (int i = 0; i < 100; ++i) world.Update(registry);
+    CHECK(Allocations::Count() == before);
+    CHECK(written);
+}
+
 } // namespace
 
 static void runTests() {
@@ -997,6 +1279,9 @@ static void runTests() {
     testTheLabels();
     testThePanelReadsAndWatches();
     testTheLabelsOverThePicture();
+    testLookingDoesNotMoveTheSimulation();
+    testARecordingReplaysWhileWatched();
+    testNothingWatchedAllocatesNothing();
 }
 
-TEST_MAIN("test_aidebug", 1)
+TEST_MAIN("test_aidebug", 570)
