@@ -776,6 +776,28 @@ void testDifferentialCanFail() {
     }
 }
 
+// A cast's tolerance grows with the largest coordinate of the pair, so a very large collider whose centre is far away is touched from further off. The box the index
+// asks the grid with must grow by as much, or it leaves out a collider the walk hits.
+void testCastToleranceOfAFarTarget() {
+    entt::registry registry;
+    const entt::entity wall = registry.create();
+    auto& t = registry.emplace<TransformComponent>(wall);
+    t.position = glm::vec3(500010.5f, 0.0f, 0.0f);   // its near face at x = 10.5
+    registry.emplace<BoxColliderComponent>(wall).size = glm::vec3(1.0e6f, 4.0f, 4.0f);
+    PhysicsQueryIndex index;
+    index.Build(registry);
+
+    const QueryFilter filter;
+    const PhysicsShape sphere = PhysicsShape::MakeSphere(glm::vec3(0.0f), 0.5f);
+    const glm::vec3 motion(9.5f, 0.0f, 0.0f);   // the sweep ends half a unit short of the face
+    const ShapeCastHit walk = PhysicsSystem::ShapeCast(registry, sphere, motion, filter);
+    CHECK(walk.hit);   // the premise: the walk's tolerance reaches it
+    Bytes a, b;
+    write(a, walk);
+    write(b, index.ShapeCast(sphere, motion, filter));
+    CHECK(a.text == b.text);
+}
+
 // The index does prune: a short ray and a small overlap in a wide world are asked about a few of its colliders.
 void testIndexPrunes() {
     entt::registry registry;
@@ -853,6 +875,7 @@ void testStale() {
 void runTests() {
     testDifferential();
     testDifferentialCanFail();
+    testCastToleranceOfAFarTarget();
     testIndexPrunes();
     testStale();
     testGridAgainstBruteForce();
@@ -864,4 +887,4 @@ void runTests() {
 } // namespace
 
 // Nothing here depends on the machine, the layers or a device.
-TEST_MAIN("test_queryindex", 82)
+TEST_MAIN("test_queryindex", 84)
