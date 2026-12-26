@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A broken sample no longer stays in a muffled voice (HK18)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only a muffled voice whose 32-bit float clip holds a NaN or an infinity)
+Changed:    The low-pass kept the NaN in its state for as long as the voice was filtered, and the final stage, which makes a NaN silence, then silenced every other voice at those frames too: one bad sample in a far looping sound (`LowPassAtMaxHz`) could silence the whole output. The filter now starts from nothing after a bad sample, so only that voice's sample is lost, and it is not counted in `AudioStats::nanSamples` (it never reaches the sum).
+Affects:    A game with a float WAV that holds such a sample and a muffled voice on it. No shipped asset is known to.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_mixer` (a muffled looped clip holding a NaN, an infinity and a negative infinity beside a clean voice, which is heard at every frame); no game suite run.
+
 ### A switch that keeps a ragdoll's limb out of the floor, off (HP8)    the commit that carries this entry, 26 December 2026
 Level:      Compile (only additions)
 Changed:    New `RagdollSettings::keepLimbsOutOfLevel` (registry context), false. A ragdoll's soft swing limit can turn a limb into the floor, where its joint pulls it back after every contact correction, so it can rest several centimetres inside the floor. With the switch on, a bone that is in a static or kinematic collider by more than the solver's slop, on a surface that faces up against gravity (within about 45 degrees: a floor, not a wall), on a joint past its swing cone by more than about a degree, is not pulled back into it by that joint: the other end takes the share. It does not act on walls, the world ground plane, other dynamic bodies, or joints inside their cone.

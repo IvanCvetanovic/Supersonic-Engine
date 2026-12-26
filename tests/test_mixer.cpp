@@ -448,6 +448,51 @@ static void testANonNumberSampleDoesNotReachTheOutput() {
     CHECK_MSG(pcm[0] == 0, "a NaN sample is silent in the integer output too");
 }
 
+static void testANonNumberSampleDoesNotStayInAMuffledVoice() {
+    // A low-pass carries its last output into the next frame, so one NaN or infinity would stay in it for as long as the voice is
+    // muffled, and the final stage, which makes a NaN silence, would then silence every OTHER voice at those frames too.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    constexpr size_t kLoop = 256, kFrames = 4 * kLoop;
+    const auto floats = [](const std::vector<float>& samples) {
+        AudioClip clip;
+        clip.channels = 1;
+        clip.sampleRate = 48000;
+        clip.bitsPerSample = 32;
+        clip.pcm.resize(samples.size() * sizeof(float));
+        std::memcpy(clip.pcm.data(), samples.data(), clip.pcm.size());
+        return clip;
+    };
+    const AudioClip clean = floats(std::vector<float>(kLoop, 0.25f));
+    for (const float bad : {nan, inf, -inf}) {
+        std::vector<float> samples(kLoop, 0.25f);
+        samples[10] = bad;
+        const AudioClip broken = floats(samples);
+        AudioMixer mixer(48000, 2);
+        AudioPlayParams muffledLoop;
+        muffledLoop.loop = true;
+        muffledLoop.lowPassHz = 800.0f;
+        CHECK(mixer.Add(broken, muffledLoop) != AudioMixer::kInvalidVoice);
+        CHECK(mixer.Add(clean, true, 1.0f, 1.0f) != AudioMixer::kInvalidVoice);
+        const std::vector<float> out = render(mixer, kFrames, {128, 7}, 2);
+        const std::string what = "a sample of " + std::to_string(bad);
+        const float centred = 0.25f * std::sqrt(0.5f);   // the clean voice alone, on either side
+        size_t silent = 0;
+        bool realNumbers = true;
+        for (const float v : out) {
+            realNumbers = realNumbers && std::isfinite(v);
+            if (v < centred - 1e-3f) ++silent;   // the muffled voice is never below 0
+        }
+        CHECK_MSG(realNumbers, what + ": every output sample is a number");
+        CHECK_MSG(silent == 0, what + ": the clean voice is heard at every frame; it was missing at " + std::to_string(silent) +
+                                   " of " + std::to_string(out.size()));
+        // Frame 250 of the second loop, long after the bad sample at frame 10 of it: both voices at their clip's level.
+        const size_t late = 2 * (kLoop + 250);
+        CHECK_MSG(test::nearly(out[late], 2.0f * centred, 1e-3f) && test::nearly(out[late + 1], 2.0f * centred, 1e-3f),
+                  what + ": and the muffled one is back to the level of its clip, in both channels: " + std::to_string(out[late]));
+    }
+}
+
 static void testANonNumberParameterDoesNotPoisonTheVoice() {
     // A game computes a voice's volume from a distance and its pitch from a
     // speed, and either is NaN on the frame something upstream divided by zero.
@@ -3361,6 +3406,7 @@ static void runTests() {
     testEightBitClipsAreUnsigned();
     testEmptyClipIsRejected();
     testANonNumberSampleDoesNotReachTheOutput();
+    testANonNumberSampleDoesNotStayInAMuffledVoice();
     testANonNumberParameterDoesNotPoisonTheVoice();
     testNumberOrReplacesOnlyANaN();
     testANonLoopingVoiceIsFinishedInTheBlockThatRendersItsLastFrame();

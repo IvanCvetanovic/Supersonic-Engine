@@ -980,7 +980,9 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
                     float& state = voice.lowState[channel];
                     if (!voice.lowPrimed) state = sample;
                     state += a * (sample - state);
-                    if (std::fabs(state) < kInaudibleState) state = 0.0f;
+                    // A state that is not a number (a float clip can hold a NaN or an infinity) would stay one for good and be added into
+                    // every other voice's sum, so it is forgotten like a tail too quiet to hear.
+                    if (!std::isfinite(state) || std::fabs(state) < kInaudibleState) state = 0.0f;
                     sample = state;
                 }
                 const float sided = (channels >= 2)
