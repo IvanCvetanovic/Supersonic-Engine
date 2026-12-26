@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A game that mounts its own assets gets a folder to write to (HU12)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only with a source mounted) and Compile (a new enumerator, `AssetRootSource::MountedSources`, and a defaulted parameter of `ChooseAssetRoot`).
+Changed:    When no folder holds `assets/shaders` and a mounted source does (a game that mounts its own assets in its `SupersonicMain`, not through the manifest's `Pack`), `AnchorAssetRoot` now moves the working directory to the program's folder, on Android to the app's private storage, instead of leaving it and warning that the first shader will not open. `AssetIO::FolderSource` keeps its root as an absolute path, so one made with a relative path is still that folder after the move.
+Affects:    Only a game that mounts its own assets and ships none loose. A switch over `AssetRootSource` without a `default` warns about the new value.
+To do:      Nothing. A game that chdir'ed itself for this may stop.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_packedassets`, `test_assetio`, `test_gameruntime`; the Android branch with `-fsyntax-only` and `-D__ANDROID__`. No game suite run.
+
 ### A weapon's surface table follows renames and is read again    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (editor and watched runs only), Compile (additive).
 Changed:    `WeaponFeedbackComponent::surfaceTable` is a row of `AssetRefs` (the new `AssetKind::SurfaceTable`): the watcher of a watched run watches it, and a changed table is read again by the next hit (`AssetReload::Targets::ReloadSurfaceTable`, `EffectsWorld::ReloadTable`). `AssetDatabase::IsAssetPath` lists `.surfaces`, so **Import Assets** writes a `.meta` beside a surface table and a rename made outside the engine is recovered by the next import, which moves the path of the open scene with it (as for a texture). Before, a rename left the old path and a change on disk was never read. The strict export checks no component's asset paths, this one included. The game's default table (`SurfaceLibrary`) is unchanged and not watched.

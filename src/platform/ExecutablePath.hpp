@@ -32,6 +32,9 @@ enum class AssetRootSource {
     // assets/shaders under the root the build named: a game built in its own
     // repository with the engine as a subproject, launched from anywhere.
     ConfiguredRoot,
+    // None of them, and mounted sources (core/AssetIO.hpp) hold assets/shaders:
+    // a game that mounted its own assets. The root is where its writes go.
+    MountedSources,
     // None of them. The working directory is kept and the first .spv will not
     // open - the failure a run with no engine files has always had.
     Unresolved,
@@ -50,7 +53,9 @@ struct AssetRootChoice {
 //      root, and every run made before a game could live outside it;
 //   3. `configuredRoot`, when it holds them - the engine checkout a game's own
 //      repository builds against, named by the build (ConfiguredAssetRoot);
-//   4. otherwise the working directory, unchanged.
+//   4. `mountedRoot`, when it is not empty: no directory holds them and mounted
+//      sources do (HU12), so this is only where the game's writes go;
+//   5. otherwise the working directory, unchanged.
 //
 // ONE ANSWER FOR EVERY PATH. The engine opens its files by relative path from
 // many places - eighteen .spv in two renderers, the pipeline cache, the scene
@@ -73,7 +78,8 @@ AssetRootChoice ChooseAssetRoot(
     const std::filesystem::path& executableDirectory,
     const std::filesystem::path& workingDirectory,
     const std::filesystem::path& configuredRoot,
-    const std::function<bool(const std::filesystem::path&)>& holdsEngineAssets);
+    const std::function<bool(const std::filesystem::path&)>& holdsEngineAssets,
+    const std::filesystem::path& mountedRoot = {});
 
 // The root the BUILD named for rule 3: SUPERSONIC_ASSET_ROOT. CMake sets it to
 // the engine's own checkout when the engine is built as part of another
@@ -102,12 +108,13 @@ std::filesystem::path ConfiguredAssetRoot();
 // project root on purpose, and the build tree is not laid out like a packaged
 // folder.
 //
-// The directory moves for rules 1 and 3 only. Every RELATIVE path resolves
+// The directory moves for rules 1, 3 and 4 only. Every RELATIVE path resolves
 // from the new one afterwards, including a relative --screenshot, --record or
 // --replay - as it always has for a packaged game.
 //
 // `packedAssetsBesideExecutable` (HU12): the game's pack, mounted from the executable's folder, holds its assets/shaders, so that folder is the game's own although
-// nothing of it is a loose file there.
+// nothing of it is a loose file there. A game that mounted its assets itself (no manifest pack) is found by asking the mounts for assets/shaders: its root is then the
+// executable's folder, or on Android the app's private storage (an app may not write where its program is).
 AssetRootChoice AnchorAssetRoot(bool packedAssetsBesideExecutable = false);
 
 // Whether `directory` holds the engine's runtime files. The question

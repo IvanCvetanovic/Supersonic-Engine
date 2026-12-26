@@ -152,6 +152,25 @@ void folderSource() {
     CHECK(source.Describe().find(scratch.root.filename().string()) != std::string::npos);
 }
 
+// A folder named by a relative path is that folder, wherever the process stands later: a game that mounts its own assets before the app is made has its working directory
+// moved by the app (AnchorAssetRoot), as a pack's file is held by its absolute path.
+void folderSourceRelativeRoot() {
+    const Scratch scratch;
+    scratch.write("game/mods/a.txt", "alpha");
+    fs::create_directories(scratch.root / "elsewhere");
+    std::shared_ptr<const AssetIO::FolderSource> source;
+    {
+        const InFolder in(scratch.root / "game");
+        source = std::make_shared<AssetIO::FolderSource>("mods");
+    }
+    const InFolder in(scratch.root / "elsewhere");
+    CHECK(source->Stat("a.txt").kind == AssetIO::Kind::File);
+    std::vector<std::uint8_t> bytes;
+    std::string error;
+    CHECK_MSG(source->Read("a.txt", bytes, error), error);
+    CHECK_TEXT(textOf(bytes), std::string("alpha"));
+}
+
 // A name, and a mount root, with a letter outside ASCII. A narrow string on Linux is UTF-8 as the mounts' names are, so only a Windows build, where a narrow string is the
 // ANSI code page, can fail here (queue BK.HU12.06): what a folder source lists it must also read and stamp.
 void folderSourceNonAscii() {
@@ -932,6 +951,7 @@ void runTests() {
     logicalPaths();
     folderSource();
     folderSourceNonAscii();
+    folderSourceRelativeRoot();
     nothingMounted();
     overlayOrder();
     listings();

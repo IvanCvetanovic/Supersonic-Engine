@@ -1,5 +1,7 @@
 #include "platform/ExecutablePath.hpp"
 
+#include "core/AssetIO.hpp"
+
 #include <algorithm>
 #include <cstdlib>
 #include <mutex>
@@ -103,7 +105,8 @@ AssetRootChoice ChooseAssetRoot(
     const std::filesystem::path& executableDirectory,
     const std::filesystem::path& workingDirectory,
     const std::filesystem::path& configuredRoot,
-    const std::function<bool(const std::filesystem::path&)>& holdsEngineAssets) {
+    const std::function<bool(const std::filesystem::path&)>& holdsEngineAssets,
+    const std::filesystem::path& mountedRoot) {
     // An empty path is never asked about. An unknown executable directory or
     // an unset root must not turn into a question about the filesystem root.
     const auto holds = [&](const std::filesystem::path& candidate) {
@@ -118,6 +121,9 @@ AssetRootChoice ChooseAssetRoot(
     }
     if (holds(configuredRoot)) {
         return {AssetRootSource::ConfiguredRoot, configuredRoot};
+    }
+    if (!mountedRoot.empty()) {
+        return {AssetRootSource::MountedSources, mountedRoot};
     }
     return {AssetRootSource::Unresolved, workingDirectory};
 }
@@ -138,12 +144,23 @@ AssetRootChoice AnchorAssetRoot(bool packedAssetsBesideExecutable) {
     if (ec) working.clear();
 
     const std::filesystem::path executable = ExecutableDirectory();
+    // Where a game that mounted its own assets writes, when no directory holds them.
+    std::filesystem::path mountedRoot;
+    if (AssetIO::MountedFolder("assets/shaders")) {
+#if defined(__ANDROID__)
+        mountedRoot = std::filesystem::path(Android::InternalDataPath());
+#else
+        mountedRoot = executable;
+#endif
+    }
+
     AssetRootChoice choice = ChooseAssetRoot(executable, working, ConfiguredAssetRoot(), [&](const std::filesystem::path& candidate) {
         return (packedAssetsBesideExecutable && candidate == executable) || HoldsEngineAssets(candidate);
-    });
+    }, mountedRoot);
 
     const bool moves = choice.source == AssetRootSource::PackagedFolder ||
-                       choice.source == AssetRootSource::ConfiguredRoot;
+                       choice.source == AssetRootSource::ConfiguredRoot ||
+                       choice.source == AssetRootSource::MountedSources;
     if (moves) {
         std::filesystem::current_path(choice.root, ec);
         // A directory that could not be entered is not where anything

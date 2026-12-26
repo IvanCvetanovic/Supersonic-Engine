@@ -9,6 +9,7 @@
 #include "AudioFixtures.hpp"
 #include "Mp3Fixtures.hpp"
 
+#include "platform/ExecutablePath.hpp"
 #include "core/AnimationGraph.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/AssetDatabase.hpp"
@@ -465,6 +466,23 @@ void looseModelWithSomethingElseMounted() {
     CHECK_MSG(mounted == alone, "with an unrelated mount it answers the same: " + mounted);
 }
 
+// A game that mounted its own assets (an APK's, or a pack opened in its own main) has no folder holding them. It is not told its first shader will not open, and what it writes
+// by a relative path goes beside the program (on Android, to the app's own storage) and not wherever it was started.
+void mountedAssetsAnchorTheAssetRoot() {
+    const Scratch temp("supersonic_packed_anchor");
+    const fs::path elsewhere = temp.path / "elsewhere";
+    const fs::path mod = temp.path / "mod";
+    fs::create_directories(elsewhere);
+    write(mod / "assets/shaders/some.spv", "not a shader");
+    const CurrentDir in(elsewhere);
+    // THE CONTROL: with nothing mounted and no folder that holds them, nothing is resolved and the directory is kept.
+    CHECK(AnchorAssetRoot().source == AssetRootSource::Unresolved);
+    CHECK(fs::equivalent(fs::current_path(), elsewhere));
+    const AssetIO::ScopedMount mount(std::make_shared<AssetIO::FolderSource>(mod));
+    CHECK(AnchorAssetRoot().source != AssetRootSource::Unresolved);
+    CHECK_MSG(fs::equivalent(fs::current_path(), ExecutableDirectory()), "relative paths resolve beside the program: " + fs::current_path().string());
+}
+
 void runTests() {
     g_repo = fs::current_path();
     CHECK(RegisterDataType<PackedUnit>("packedunit", ComponentFields::Field("health", &PackedUnit::health)));
@@ -472,6 +490,7 @@ void runTests() {
     everyLoader();
     prefetchFromAPack();
     looseModelWithSomethingElseMounted();
+    mountedAssetsAnchorTheAssetRoot();
 }
 
 } // namespace

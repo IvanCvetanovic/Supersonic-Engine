@@ -106,6 +106,9 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
                 << "No assets beside the executable or in the working directory; they resolve from the engine the build named (SUPERSONIC_ASSET_ROOT), "
                 << AssetRoot().string() << ".";
             break;
+        case AssetRootSource::MountedSources:
+            SUPERSONIC_LOG_INFO("SimulationHost") << "The mounted sources hold the assets; relative paths resolve from " << AssetRoot().string() << ".";
+            break;
         case AssetRootSource::Unresolved:
             SUPERSONIC_LOG_WARN("SimulationHost")
                 << "No assets/shaders beside the executable, in the working directory or at the build's SUPERSONIC_ASSET_ROOT; they resolve from "

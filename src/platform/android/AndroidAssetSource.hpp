@@ -2,7 +2,9 @@
 
 // THE APK'S ASSETS AS A SOURCE (HU12, ARCHITECTURE.md 8ac), over the NDK's AAssetManager.
 //
-// The engine mounts nothing by itself: a game mounts in its SupersonicMain, before it makes the app. With the activity's asset manager
+// The engine mounts nothing by itself: a game mounts in its SupersonicMain, before it makes the app. When what it mounts holds assets/shaders and no folder does, the app
+// (for a game, per its manifest) moves the working directory to the app's private storage (Android::InternalDataPath()), so that relative writes such as
+// cache/pipeline_cache.bin and a model's extracted textures have somewhere to go. With the activity's asset manager
 // (Android::App()->activity->assetManager):
 //
 //     std::string error;

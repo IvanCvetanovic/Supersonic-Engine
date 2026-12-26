@@ -219,6 +219,10 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
                    "resolve from the engine the build named (SUPERSONIC_ASSET_ROOT), "
                 << AssetRoot().string() << ".";
             break;
+        case AssetRootSource::MountedSources:
+            SUPERSONIC_LOG_INFO("SupersonicApp")
+                << "The mounted sources hold the assets; relative paths resolve from " << AssetRoot().string() << ".";
+            break;
         case AssetRootSource::Unresolved:
             SUPERSONIC_LOG_WARN("SupersonicApp")
                 << "No assets/shaders beside the executable, in the working directory or "

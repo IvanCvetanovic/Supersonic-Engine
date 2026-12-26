@@ -167,7 +167,12 @@ bool AssetSource::Stamp(const std::string& logical, AssetStat& out) const {
 
 // ---- A folder -----------------------------------------------------------------------------------------------------------------
 
-FolderSource::FolderSource(std::filesystem::path root) : m_root(std::move(root)) {}
+FolderSource::FolderSource(std::filesystem::path root) : m_root(std::move(root)) {
+    // Absolute, so that a folder mounted before the working directory moved (AnchorAssetRoot) is still the same folder; an empty root is the directory it is made in.
+    std::error_code ec;
+    const std::filesystem::path held = std::filesystem::absolute(m_root.empty() ? std::filesystem::path(".") : m_root, ec);
+    if (!ec) m_root = held;
+}
 
 std::filesystem::path FolderSource::full(const std::string& logical) const { return logical.empty() ? m_root : m_root / utf8Path(logical); }
 
