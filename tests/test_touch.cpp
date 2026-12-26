@@ -6,6 +6,8 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Application.hpp"
+#include "core/EngineLayer.hpp"
 #include "core/Input.hpp"
 #include "core/InputMap.hpp"
 #include "core/InputRecording.hpp"
@@ -15,6 +17,7 @@
 #include "core/Json.hpp"
 #include "core/PlayerSettings.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/SimulationHost.hpp"
 #include "core/TouchControls.hpp"
 #include "editor/InspectorPanel.hpp"
 #include "core/UIInput.hpp"
@@ -27,8 +30,10 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <filesystem>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 
 #include <cmath>
@@ -1484,6 +1489,188 @@ void testALayoutRoundTripsThroughTheSettings() {
     CHECK(kept6 && kept6->size() == 1 && kept6->front().name == "ok");
 }
 
+// ---- A source that speaks at any point of the frame ------------------------------------------------------------------------------------------------------
+
+// A layer's only hooks are OnFixedUpdate (inside a tick) and OnUpdate (after the ticks), so a word said there must not give a tick an edge it already had.
+void testAWordSaidAfterTheTicksAddsNoSecondEdge() {
+    quietInput();
+    Input::BindActionKey("Jump", Key::Space);
+    Input::Update(RawInputState{});
+    RawInputState space;
+    space.keys[Key::Space] = true;
+    int presses = 0, releases = 0, fired = 0, unfired = 0;
+    // One frame with one tick, the way the driver runs it: the devices, the tick's input, the end of the tick, then a layer's OnUpdate.
+    const auto frame = [&](const RawInputState& devices, const VirtualInput& said) {
+        Input::Update(devices);
+        Input::BeginTickInput();
+        presses += Input::TickWasPressed("Jump") ? 1 : 0;
+        releases += Input::TickWasReleased("Jump") ? 1 : 0;
+        fired += Input::TickWasPressed("Fire") ? 1 : 0;
+        unfired += Input::TickWasReleased("Fire") ? 1 : 0;
+        Input::EndReplayedTick();
+        Input::SetVirtualInput(said);
+    };
+    frame(space, {});                 // the key goes down
+    frame(space, {});
+    frame(RawInputState{}, {});       // and up
+    frame(RawInputState{}, {});
+    frame(RawInputState{}, {});
+    CHECK_EQ(presses, 1);
+    CHECK_EQ(releases, 1);
+
+    // What the call itself changes is one edge too: a source that takes hold, keeps hold and lets go.
+    frame(space, holding({"Fire"}));
+    frame(space, holding({"Fire"}));
+    frame(RawInputState{}, holding({}));
+    frame(RawInputState{}, holding({}));
+    frame(RawInputState{}, holding({}));
+    CHECK_EQ(presses, 2);
+    CHECK_EQ(releases, 2);
+    CHECK_EQ(fired, 1);
+    CHECK_EQ(unfired, 1);
+
+    // The frame's own queries follow the word at once, and last frame's level is still what they compare against.
+    Input::Update(space);
+    Input::BeginTickInput();
+    Input::EndReplayedTick();
+    Input::SetVirtualInput(holding({"Fire"}));
+    CHECK(Input::IsDown("Fire") && Input::WasPressed("Fire") && Input::WasPressed("Jump"));
+    Input::BeginTickInput();
+    CHECK_MSG(!Input::TickWasPressed("Jump") && Input::TickWasPressed("Fire"), "the second tick of the frame: only what the word added");
+    Input::EndReplayedTick();
+
+    // Said before any tick, with a claim: the same as it was.
+    Input::Update(RawInputState{});
+    Input::SetVirtualInput(holding({}));
+    Input::BeginTickInput();
+    CHECK(Input::TickWasReleased("Fire") && Input::TickWasReleased("Jump") && !Input::TickWasPressed("Fire"));
+    Input::EndReplayedTick();
+}
+
+// A tick reads one input from its first line to its last: what it is told while it runs is the next tick's.
+void testAWordSaidInsideATickIsHeardByTheNext() {
+    quietInput();
+    Input::Update(phone({RawContact{4, {10, 10}}}));
+    Input::BeginTickInput();
+    const Input::TickInput before = Input::CaptureTickInput();
+    VirtualInput said = holding({"Fire"}, {{"MoveX", 0.5f}});
+    said.claimedContacts = {4};
+    Input::SetVirtualInput(said);
+    CHECK_MSG(!Input::IsDown("Fire") && !Input::WasPressed("Fire") && Input::GetAxis("MoveX") == 0.0f && Input::ContactCount() == 1,
+              "the tick in progress is not changed under its feet");
+    CHECK(Input::CaptureTickInput().down == before.down && Input::CaptureTickInput().axes == before.axes);
+    Input::EndReplayedTick();
+
+    Input::BeginTickInput();   // the next tick of the same frame
+    CHECK(Input::IsDown("Fire") && Input::TickWasPressed("Fire"));
+    CHECK_NEAR(Input::GetAxis("MoveX"), 0.5f);
+    CHECK(Input::ContactCount() == 0 && Input::ContactClaimed(4));
+    Input::SetVirtualInput(said);   // said again, every tick
+    Input::EndReplayedTick();
+    Input::BeginTickInput();
+    CHECK(Input::IsDown("Fire") && !Input::TickWasPressed("Fire") && !Input::TickWasReleased("Fire"));
+    Input::SetVirtualInput(holding({}));   // let go, by the last tick of the frame
+    Input::EndReplayedTick();
+
+    Input::Update(phone({RawContact{4, {10, 10}}}));   // the next frame hears it
+    Input::BeginTickInput();
+    CHECK(!Input::IsDown("Fire") && Input::TickWasReleased("Fire") && !Input::TickWasPressed("Fire"));
+    CHECK_NEAR(Input::GetAxis("MoveX"), 0.0f);
+    Input::SetVirtualInput(holding({"Stale"}));
+    Input::EndReplayedTick();
+
+    // The newest word is the one that counts: after the ticks, it replaces what the tick said.
+    Input::SetVirtualInput(holding({"Fresh"}));
+    CHECK(Input::IsDown("Fresh") && !Input::IsDown("Stale"));
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    CHECK(Input::TickWasPressed("Fresh") && !Input::TickWasPressed("Stale") && !Input::IsDown("Stale"));
+    Input::EndReplayedTick();
+}
+
+// A frame whose input is discarded (a pause menu, the editor) delivers nothing to a later tick, whenever the source speaks on it.
+void testADiscardedFrameHearsNothingLate() {
+    quietInput();
+    Input::BindActionKey("Jump", Key::Space);
+    Input::Update(RawInputState{});
+    RawInputState space;
+    space.keys[Key::Space] = true;
+    const auto paused = [](const RawInputState& devices, const VirtualInput& said) {
+        Input::Update(devices);
+        Input::DiscardPendingTickInput();
+        Input::SetVirtualInput(said);
+    };
+    const auto resumed = [](const RawInputState& devices = RawInputState{}) {
+        Input::Update(devices);
+        Input::BeginTickInput();
+    };
+    paused(space, {});
+    paused(RawInputState{}, {});
+    resumed();
+    CHECK_MSG(!Input::TickWasPressed("Jump") && !Input::TickWasReleased("Jump"), "a key pressed and let go in a pause menu");
+    Input::EndReplayedTick();
+
+    paused(RawInputState{}, holding({"Fire"}));   // the source takes hold while paused: held afterwards, and no press
+    CHECK(Input::IsDown("Fire"));
+    resumed();
+    CHECK(Input::IsDown("Fire") && !Input::TickWasPressed("Fire"));
+    Input::EndReplayedTick();
+
+    paused(RawInputState{}, holding({}));   // and lets go while paused: up, and no release
+    resumed();
+    CHECK(!Input::IsDown("Fire") && !Input::TickWasReleased("Fire"));
+    Input::EndReplayedTick();
+
+    resumed(space);   // CONTROL: the next frame's press is heard
+    CHECK(Input::TickWasPressed("Jump"));
+    Input::EndReplayedTick();
+}
+
+// The driver says where a tick ends: a word from OnFixedUpdate waits for the next tick, one from OnUpdate (after the ticks) is heard at once.
+class SpeakingLayer final : public EngineLayer {
+public:
+    const char* Name() const override { return "speaking"; }
+    void OnFixedUpdate(entt::registry&, float) override {
+        downInTick.push_back(Input::IsDown("Say"));
+        pressedInTick.push_back(Input::TickWasPressed("Say"));
+        Input::SetVirtualInput(holding({"Say"}));
+        stillInTick.push_back(Input::IsDown("Say"));
+    }
+    void OnUpdate(entt::registry&, float) override {
+        Input::SetVirtualInput(holding({"Say", "Told"}));
+        heardInUpdate.push_back(Input::IsDown("Told"));
+    }
+    std::vector<bool> downInTick, pressedInTick, stillInTick, heardInUpdate;
+};
+
+void testTheDriverEndsTheTickItBegan() {
+    quietInput();
+    Application::ClearQuitRequest();
+    {
+        entt::registry scene;
+        CHECK(SceneSerializer::Serialize(scene, (std::filesystem::temp_directory_path() / "supersonic_test_touch_speaking.scene").generic_string()).ok);
+    }
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = (std::filesystem::temp_directory_path() / "supersonic_test_touch_speaking.scene").generic_string();
+    options.maxFrames = 3;
+    options.fixedDelta = 1.0f / 60.0f;
+    GameManifest manifest;
+    SimulationHost host(options, &manifest);
+    auto owned = std::make_unique<SpeakingLayer>();
+    SpeakingLayer& layer = *owned;
+    host.PushLayer(std::move(owned));
+    host.RunFrames(3);
+    CHECK_EQ(layer.downInTick.size(), std::size_t{3});
+    CHECK_EQ(layer.heardInUpdate.size(), std::size_t{3});
+    if (layer.downInTick.size() != 3 || layer.heardInUpdate.size() != 3) return;
+    CHECK_MSG(!layer.downInTick[0] && !layer.stillInTick[0], "the first tick has heard nothing and hears nothing from itself");
+    CHECK(layer.heardInUpdate[0]);                                       // the tick is over: said after it, heard at once
+    CHECK(layer.downInTick[1] && layer.pressedInTick[1]);
+    CHECK(layer.downInTick[2] && !layer.pressedInTick[2]);               // and pressed once
+    quietInput();
+}
+
 void runTests() {
     testSwipes();
     testPinchAndTurn();
@@ -1523,6 +1710,10 @@ void runTests() {
     testAnEditedWidgetFollowsItsFinger();
     testChangingTheModeLetsGo();
     testALayoutRoundTripsThroughTheSettings();
+    testAWordSaidAfterTheTicksAddsNoSecondEdge();
+    testAWordSaidInsideATickIsHeardByTheNext();
+    testADiscardedFrameHearsNothingLate();
+    testTheDriverEndsTheTickItBegan();
 }
 
 }   // namespace

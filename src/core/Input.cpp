@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <unordered_set>
 
 namespace Supersonic {
@@ -56,6 +57,16 @@ std::vector<std::string> g_virtualAxisNames;
 std::set<std::string> g_toggleActions;
 std::unordered_map<std::string, bool> g_rawCurrent;
 std::unordered_map<std::string, bool> g_rawPrevious;
+
+// What this frame's edges and switches are measured from: last frame's levels, or what a tick has taken since (HU14). So a level a source changes later in the frame is
+// one edge, and an edge a tick already has is not latched again.
+std::unordered_map<std::string, bool> g_edgeFrom;
+std::unordered_map<std::string, bool> g_rawFrom;
+// A word said while a tick runs (from BeginTickInput to EndReplayedTick) waits here for the next one, so that a tick reads one input from its first line to its last.
+bool g_inTick = false;
+std::optional<VirtualInput> g_saidInTick[2];   // by VirtualSource
+// This frame's input was dropped (DiscardPendingTickInput), so a word said on it later is dropped too.
+bool g_frameDiscarded = false;
 
 // The contacts the source has claimed, and which of them is the pointer (-1: none).
 std::vector<int> g_claims;
@@ -412,17 +423,17 @@ void joinAndLatch() {
         if (joined == g_actionCurrent.end()) continue;
         const bool raw = joined->second;
         g_rawCurrent[name] = raw;
-        const auto before = g_rawPrevious.find(name);
-        const bool pressed = raw && !(before != g_rawPrevious.end() && before->second);
-        const auto was = g_actionPrevious.find(name);
-        joined->second = (was != g_actionPrevious.end() && was->second) != pressed;
+        const auto before = g_rawFrom.find(name);
+        const bool pressed = raw && !(before != g_rawFrom.end() && before->second);
+        const auto was = g_edgeFrom.find(name);
+        joined->second = (was != g_edgeFrom.end() && was->second) != pressed;
     }
 
     g_framePress.clear();
     g_frameRelease.clear();
     for (const auto& [name, down] : g_actionCurrent) {
-        const auto previous = g_actionPrevious.find(name);
-        const bool wasDown = previous != g_actionPrevious.end() && previous->second;
+        const auto from = g_edgeFrom.find(name);
+        const bool wasDown = from != g_edgeFrom.end() && from->second;
         if (down && !wasDown && g_pendingPress.insert(name).second) g_framePress.push_back(name);
         if (!down && wasDown && g_pendingRelease.insert(name).second) g_frameRelease.push_back(name);
     }
@@ -434,6 +445,53 @@ void undoFrameLatches() {
     for (const std::string& name : g_frameRelease) g_pendingRelease.erase(name);
     g_framePress.clear();
     g_frameRelease.clear();
+}
+
+// Takes a source's word: what it holds now, and the fingers it claims. Newer than anything it said inside a tick.
+void takeWord(const VirtualInput& input, VirtualSource source) {
+    g_saidInTick[static_cast<int>(source)].reset();
+    VirtualState& state = g_virtual[static_cast<int>(source)];
+    state = VirtualState{};
+    for (const std::string& name : input.actions) {
+        if (!validVirtualName(name)) continue;
+        state.actions.insert(name);
+        noteName(g_virtualActionNames, name);
+    }
+    for (const auto& [name, value] : input.axes) {
+        if (!validVirtualName(name)) continue;
+        const float held = std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) : 0.0f;
+        const auto [it, added] = state.axes.try_emplace(name, held);
+        if (!added && std::fabs(held) > std::fabs(it->second)) it->second = held;
+        noteName(g_virtualAxisNames, name);
+    }
+
+    for (const int id : input.claimedContacts) {
+        const Contact* contact = findContact(id);
+        if (id < 0 || contact == nullptr || claimedContact(id)) continue;
+        g_claims.push_back(id);
+        if (g_pointerClaim < 0 && g_current.mouseButtons[MouseButton::Left] && contact->position == g_current.mousePosition) g_pointerClaim = id;
+    }
+}
+
+// Takes what was said inside a tick. True when there was anything.
+bool takeSaidInTick() {
+    bool taken = false;
+    for (int i = 0; i < 2; ++i) {
+        if (!g_saidInTick[i]) continue;
+        const VirtualInput said = std::move(*g_saidInTick[i]);
+        takeWord(said, static_cast<VirtualSource>(i));
+        taken = true;
+    }
+    return taken;
+}
+
+// The frame's levels and latches worked out again, after the sources' words have changed them.
+void settleWords() {
+    rebuildVisibleContacts();
+    // A claim made now takes this frame's click and movement back.
+    if (g_pointerClaim >= 0) g_pendingMouseDelta = g_pendingMouseDeltaBeforeFrame;
+    if (maskClaimedPointer()) evaluateDevices();
+    joinAndLatch();
 }
 
 } // namespace
@@ -453,6 +511,11 @@ void Input::ClearBindings() {
     g_deviceCurrent.clear();
     g_rawCurrent.clear();   // the switches' positions go with the levels; which actions are switches is the player's and stays
     g_rawPrevious.clear();
+    g_edgeFrom.clear();
+    g_rawFrom.clear();
+    g_saidInTick[0].reset();
+    g_saidInTick[1].reset();
+    g_frameDiscarded = false;
     g_virtual[0] = g_virtual[1] = VirtualState{};
     g_virtualActionNames.clear();
     g_virtualAxisNames.clear();
@@ -546,37 +609,15 @@ bool Input::HasVirtualInput(VirtualSource source) {
 }
 
 void Input::SetVirtualInput(const VirtualInput& input, VirtualSource source) {
+    // Never under a tick's feet: the next one is handed it.
+    if (g_inTick) {
+        g_saidInTick[static_cast<int>(source)] = input;
+        return;
+    }
     undoFrameLatches();
-
-    VirtualState& state = g_virtual[static_cast<int>(source)];
-    state = VirtualState{};
-    for (const std::string& name : input.actions) {
-        if (!validVirtualName(name)) continue;
-        state.actions.insert(name);
-        noteName(g_virtualActionNames, name);
-    }
-    for (const auto& [name, value] : input.axes) {
-        if (!validVirtualName(name)) continue;
-        const float held = std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) : 0.0f;
-        const auto [it, added] = state.axes.try_emplace(name, held);
-        if (!added && std::fabs(held) > std::fabs(it->second)) it->second = held;
-        noteName(g_virtualAxisNames, name);
-    }
-
-    for (const int id : input.claimedContacts) {
-        const Contact* contact = findContact(id);
-        if (id < 0 || contact == nullptr || claimedContact(id)) continue;
-        g_claims.push_back(id);
-        if (g_pointerClaim < 0 && g_current.mouseButtons[MouseButton::Left] && contact->position == g_current.mousePosition) g_pointerClaim = id;
-    }
-    rebuildVisibleContacts();
-
-    // A claim made now takes this frame's click and movement back.
-    const bool claimedNow = g_pointerClaim >= 0;
-    if (claimedNow) g_pendingMouseDelta = g_pendingMouseDeltaBeforeFrame;
-    if (maskClaimedPointer()) evaluateDevices();
-
-    joinAndLatch();
+    takeWord(input, source);
+    settleWords();
+    if (g_frameDiscarded) DiscardPendingTickInput();
 }
 
 const unsigned int* Input::TypedCharacters() { return g_current.textCharacters; }
@@ -618,11 +659,13 @@ void Input::SetToggleActions(const std::vector<std::string>& actions) {
         if (g_toggleActions.count(name) != 0) continue;
         if (const auto level = g_actionCurrent.find(name); level != g_actionCurrent.end()) g_rawCurrent[name] = level->second;
         if (const auto level = g_actionPrevious.find(name); level != g_actionPrevious.end()) g_rawPrevious[name] = level->second;
+        if (const auto level = g_edgeFrom.find(name); level != g_edgeFrom.end()) g_rawFrom[name] = level->second;
     }
     for (const std::string& name : g_toggleActions) {
         if (next.count(name) != 0) continue;
         g_rawCurrent.erase(name);
         g_rawPrevious.erase(name);
+        g_rawFrom.erase(name);
     }
     g_toggleActions = std::move(next);
 }
@@ -633,7 +676,8 @@ void Input::ResetToggles() {
     for (const std::string& name : g_toggleActions) {
         if (const auto level = g_actionCurrent.find(name); level != g_actionCurrent.end()) level->second = false;
         if (const auto level = g_actionPrevious.find(name); level != g_actionPrevious.end()) level->second = false;
-        if (const auto raw = g_rawCurrent.find(name); raw != g_rawCurrent.end()) g_rawPrevious[name] = raw->second;
+        if (const auto level = g_edgeFrom.find(name); level != g_edgeFrom.end()) level->second = false;
+        if (const auto raw = g_rawCurrent.find(name); raw != g_rawCurrent.end()) g_rawPrevious[name] = g_rawFrom[name] = raw->second;
         g_pendingPress.erase(name);
         g_pendingRelease.erase(name);
     }
@@ -967,6 +1011,8 @@ bool Input::ApplyMap(const InputMap& map) {
     std::erase_if(g_actionPrevious, gone);
     std::erase_if(g_rawCurrent, gone);
     std::erase_if(g_rawPrevious, gone);
+    std::erase_if(g_edgeFrom, gone);
+    std::erase_if(g_rawFrom, gone);
     std::erase_if(g_deviceCurrent, [](const auto& entry) { return g_actions.find(entry.first) == g_actions.end(); });
     const auto goneName = [&](const std::string& name) { return g_actions.find(name) == g_actions.end() && !held(name); };
     std::erase_if(g_pendingPress, goneName);
@@ -1109,6 +1155,7 @@ void Input::Update(const RawInputState& devices) {
 
     rebuildContacts();
     pruneClaims();
+    takeSaidInTick();
     rebuildVisibleContacts();
     maskClaimedPointer();
 
@@ -1125,6 +1172,12 @@ void Input::Update(const RawInputState& devices) {
         g_actionPrevious.try_emplace(name, !isSwitch && down);
         if (isSwitch) g_rawPrevious.try_emplace(name, down);
     }
+
+    // A new frame: its edges and switches are measured from the last one's, and no tick has run on it.
+    g_edgeFrom = g_actionPrevious;
+    g_rawFrom = g_rawPrevious;
+    g_inTick = false;
+    g_frameDiscarded = false;
 
     // Latch this frame's edges for whichever tick asks next, with what the source that is not a device still holds.
     joinAndLatch();
@@ -1161,6 +1214,9 @@ bool Input::IsDown(const std::string& action) {
 }
 
 void Input::BeginTickInput() {
+    // What the tick before this one said is heard by this one.
+    if (takeSaidInTick()) settleWords();
+
     // Hand the pending edges to this tick and take them off the queue. The
     // next tick in the same frame therefore sees an empty set, which is what
     // stops one keystroke firing three times when the frame is running late.
@@ -1175,6 +1231,10 @@ void Input::BeginTickInput() {
     g_pendingMouseDeltaBeforeFrame = glm::vec2(0.0f);
     g_framePress.clear();
     g_frameRelease.clear();
+    // The tick has these levels now: a later change in this frame is measured from them.
+    g_edgeFrom = g_actionCurrent;
+    g_rawFrom = g_rawCurrent;
+    g_inTick = true;
 }
 
 void Input::DiscardPendingTickInput() {
@@ -1184,9 +1244,10 @@ void Input::DiscardPendingTickInput() {
     // A switch turned in a frame nothing will consume is turned back: a press in a pause menu or the editor changes nothing (HU10).
     for (const std::string& name : g_toggleActions) {
         const auto level = g_actionCurrent.find(name);
-        const auto before = g_actionPrevious.find(name);
-        if (level != g_actionCurrent.end()) level->second = before != g_actionPrevious.end() && before->second;
+        const auto from = g_edgeFrom.find(name);
+        if (level != g_actionCurrent.end()) level->second = from != g_edgeFrom.end() && from->second;
     }
+    g_frameDiscarded = true;
     g_pendingPress.clear();
     g_pendingRelease.clear();
     g_pendingScroll = 0.0f;
@@ -1446,6 +1507,7 @@ void Input::BeginReplayedTick(const TickInput& input) {
 void Input::EndReplayedTick() {
     // Lowered first, for the mirror of the reason it is raised last.
     g_replayingTick = false;
+    g_inTick = false;   // the tick is over, replayed or not: what a source says now takes effect at once
 
     // Cleared rather than left standing. A tick that ends and leaves its input
     // in place costs nothing while the flag is down, and costs an entire

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A source's word is delivered once from any point of the frame (HU14, HU10)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (only a game that calls `Input::SetVirtualInput`).
+Changed:    `SetVirtualInput` called after a tick (a layer's `OnUpdate`) no longer hands the next tick a press or release that a tick already had. Called inside a tick (`OnFixedUpdate`) it no longer changes that tick: the next one hears it. On a discarded frame (a pause, the editor) it delivers no edge and turns no switch. `EndReplayedTick` also ends the tick for this purpose; the driver calls it after every tick.
+Affects:    A game that calls `SetVirtualInput` from a layer hook. The on-screen widgets, which call before the ticks, do as before.
+To do:      Nothing. A host that drives `Input` by hand calls `EndReplayedTick` at the end of each tick, or a word said after `BeginTickInput` waits for the next `Update`.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_touch`, `test_accessibility`. No game suite run.
+
 ### The player's settings file holds the accessibility options (HU10)    the commit that carries this entry, 26 December 2026
 Level:      Compile (additive). Data (a new settings section). Behaviour only when a game states a field.
 Changed:    `PlayerSettings` has new optional fields `textScale`, `reduceMotion`, `flashLimit`, `highContrast`, `colourVision`, `captions`, `captionSize`, `captionBacking` and `holdToToggle`, written in a new `"Accessibility"` section and read per field like `Video`'s. `Apply` sets only what is stated (the context's `AccessibilitySettings` is made only then), and with `applyControls` the switches go to `Input::SetToggleActions`. `PlayMode`'s Stop puts the context's `AccessibilitySettings` back as it was. `Accessibility::ColourFilterMatrix(mode, daltonise)` (new) gives the 3x3 linear-RGB matrix a later composite shader will use; nothing draws with it yet. `"Accessibility"` is now a reserved name.

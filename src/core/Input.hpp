@@ -695,6 +695,7 @@ public:
     // End, which is exactly the span the tick occupies, so nothing that runs
     // per frame can see a replayed value even by accident.
     static void BeginReplayedTick(const TickInput& input);
+    // Also says that the tick BeginTickInput began is over, replayed or not, so it is called at the end of every tick (SetVirtualInput waits for it).
     static void EndReplayedTick();
     static bool ReplayingTick();
 
@@ -921,7 +922,10 @@ public:
     static void SynthesiseMouseContact(RawInputState& state);
 
     // ---- A source that is not a device ----
-    // Call on the frame, after Update and before the ticks: replaces what this source held and adds its claims. ApplyMap keeps it; ClearBindings drops it.
+    // Replaces what this source held and adds its claims; call it from any point of the frame, and each press and release it makes reaches one tick, once. After
+    // Update and before the ticks, or after them (a layer's OnUpdate), it takes effect at once. Inside a tick (BeginTickInput to EndReplayedTick, so a layer's
+    // OnFixedUpdate) the tick in progress keeps its input and the next one is handed the word. On a frame whose input was discarded the levels follow it, no edge is
+    // delivered and no switch turns. ApplyMap keeps it; ClearBindings drops it.
     static void SetVirtualInput(const VirtualInput& input, VirtualSource source = VirtualSource::Game);
     // Does this source hold any action or axis?
     static bool HasVirtualInput(VirtualSource source);

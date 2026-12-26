@@ -571,6 +571,50 @@ void testAnActionTakenOutOfTheMapLosesWhereItsSwitchStood() {
     restInput();
 }
 
+// A source that speaks on a discarded frame (a layer's OnUpdate on a paused one) turns no switch.
+void testAWordOnADiscardedFrameTurnsNoSwitch() {
+    restInput();
+    bindSprint();
+    Input::SetToggleActions({"Sprint"});
+    Input::Update(held(true));   // the key goes down on a paused frame, and up on the next
+    Input::DiscardPendingTickInput();
+    Input::SetVirtualInput(VirtualInput{});
+    Input::Update(held(false));
+    Input::DiscardPendingTickInput();
+    Input::SetVirtualInput(VirtualInput{});
+    CHECK((tickOf(false) == Level{false, false, false}));
+
+    VirtualInput touch;
+    touch.actions = {"Sprint"};
+    Input::Update(held(false));   // and a source that takes hold while paused is not a press of the switch either
+    Input::DiscardPendingTickInput();
+    Input::SetVirtualInput(touch);
+    CHECK((tickOf(false) == Level{false, false, false}));
+    Input::SetVirtualInput(VirtualInput{});
+    restInput();
+}
+
+// A source that speaks after the tick has taken a press does not press the switch again, and one that speaks after a reset does not turn it back on.
+void testAWordSaidAfterATickTurnsNoSwitchTwice() {
+    restInput();
+    bindSprint();
+    Input::SetToggleActions({"Sprint"});
+    Input::Update(held(true));
+    Input::BeginTickInput();
+    CHECK(Input::IsDown("Sprint") && Input::TickWasPressed("Sprint"));
+    Input::EndReplayedTick();
+    Input::SetVirtualInput(VirtualInput{});
+    CHECK(Input::IsDown("Sprint"));
+    CHECK((tickOf(true) == Level{true, false, false}));
+    CHECK((tickOf(false) == Level{true, false, false}));
+    Input::Update(held(true));   // pressed again: off ...
+    Input::ResetToggles();       // ... and reset, as Play and Stop do
+    Input::SetVirtualInput(VirtualInput{});
+    CHECK(!Input::IsDown("Sprint"));
+    CHECK((tickOf(true) == Level{false, false, false}));
+    restInput();
+}
+
 std::string lineStarting(const std::string& text, const std::string& start) {
     std::istringstream in(text);
     for (std::string line; std::getline(in, line);) {
@@ -1126,6 +1170,8 @@ void runTests() {
     testApplyingThePlayersChoices();
     testStopPutsTheAccessibilityBack();
     testTheColourMatrices();
+    testAWordOnADiscardedFrameTurnsNoSwitch();
+    testAWordSaidAfterATickTurnsNoSwitchTwice();
 }
 
 } // namespace
