@@ -10,6 +10,7 @@
 #include "core/AnimationSystem.hpp"
 #include "core/Components.hpp"
 #include "core/InverseKinematics.hpp"
+#include "core/JobSystem.hpp"
 #include "renderer/Frustum.hpp"
 
 #include <cstdint>
@@ -740,6 +741,95 @@ static void testHeldUnitsKeepBoundsAndGiveNothing() {
     CHECK_EQ(gather(pair.registry, palette), kJoints);
 }
 
+// Three hundred units of every kind: plain ones of two clips at many times, some blending, some turned by an override, some on the tick.
+std::vector<UnitSpec> mixedCrowd() {
+    std::vector<UnitSpec> specs;
+    for (int i = 0; i < 300; ++i) {
+        UnitSpec spec;
+        spec.clip = i % 3 == 0 ? "Twist" : "Wave";
+        spec.time = 0.013f * static_cast<float>(i % 97);
+        spec.x = static_cast<float>(i % 11);
+        spec.id = static_cast<uint64_t>(i) + 1;
+        if (i % 13 == 5) {
+            spec.extra = [](entt::registry& registry, entt::entity unit) {
+                auto& animator = registry.get<AnimatorComponent>(unit);
+                animator.blendFromClip = "Twist";
+                animator.blendFromTime = 0.7f;
+                animator.blendTotal = 0.4f;
+                animator.blendRemaining = 0.1f;
+            };
+        }
+        if (i % 29 == 7) {
+            spec.extra = [](entt::registry& registry, entt::entity unit) {
+                auto& override = registry.emplace<JointOverrideComponent>(unit);
+                override.count = 1;
+                override.overrides[0].joint = "joint2";
+                override.overrides[0].rotation = glm::angleAxis(0.4f, glm::vec3(0.0f, 0.0f, 1.0f));
+            };
+        }
+        if (i % 41 == 9) spec.extra = [](entt::registry& registry, entt::entity unit) { registry.get<AnimatorComponent>(unit).simulated = true; };
+        specs.push_back(spec);
+    }
+    return specs;
+}
+
+static void testPosingOnTheJobSystem() {
+    Crowd serial(mixedCrowd());
+    AnimationBudget& plain = AnimationBudget::Get(serial.registry);
+    plain.sharePoses = true;
+    plain.phaseBuckets = 16;
+    serial.pose();
+    CHECK_EQ(plain.stats.parallel, 0u);
+
+    JobSystem::Initialize(3);
+    Crowd jobs(mixedCrowd());
+    AnimationBudget& budget = AnimationBudget::Get(jobs.registry);
+    budget = plain;
+    budget.parallel = true;
+    jobs.pose();
+    CHECK_MSG(budget.stats.parallel > 0u && budget.stats.parallel < budget.stats.evaluated, "plain units by jobs, the others here");
+    CHECK_EQ(budget.stats.evaluated, plain.stats.evaluated);
+    CHECK_EQ(budget.stats.shared, plain.stats.shared);
+    for (size_t i = 0; i < serial.units.size(); ++i) {
+        CHECK_MSG(sameBytes(jobs.matrices(i), serial.matrices(i)), "unit " + std::to_string(i));
+        const auto& a = serial.registry.get<RenderableComponent>(serial.units[i]);
+        const auto& b = jobs.registry.get<RenderableComponent>(jobs.units[i]);
+        CHECK_MSG(a.localBoundsMin == b.localBoundsMin && a.localBoundsMax == b.localBoundsMax, "bounds of unit " + std::to_string(i));
+    }
+    std::vector<glm::mat4> ours, theirs;
+    CHECK_EQ(gather(jobs.registry, ours, 100000), gather(serial.registry, theirs, 100000));
+    CHECK(sameBytes(ours, theirs));
+
+    // Frame after frame, with the clocks moving.
+    for (int frame = 0; frame < 5; ++frame) {
+        AnimationSystem::Advance(serial.registry, serial.library, 0.07f);
+        AnimationSystem::Advance(jobs.registry, jobs.library, 0.07f);
+        serial.pose();
+        jobs.pose();
+        bool same = true;
+        for (size_t i = 0; i < serial.units.size(); ++i) same = same && sameBytes(jobs.matrices(i), serial.matrices(i));
+        CHECK_MSG(same, "frame " + std::to_string(frame));
+    }
+
+    // Any IK anywhere keeps the whole pass on this thread.
+    jobs.registry.emplace<IKComponent>(jobs.units[0]);
+    jobs.pose();
+    CHECK_EQ(budget.stats.parallel, 0u);
+    CHECK(budget.stats.evaluated > 0u);
+    jobs.registry.remove<IKComponent>(jobs.units[0]);
+    jobs.registry.emplace<FootIKComponent>(jobs.units[0]);
+    jobs.pose();
+    CHECK_EQ(budget.stats.parallel, 0u);
+    jobs.registry.remove<FootIKComponent>(jobs.units[0]);
+    jobs.pose();
+    CHECK(budget.stats.parallel > 0u);
+    JobSystem::Shutdown();
+
+    // And without a job system it is the serial pass.
+    jobs.pose();
+    CHECK_EQ(budget.stats.parallel, 0u);
+}
+
 void runTests() {
     testAClipSlotAnswersAsTheSearchDoes();
     testAResolvedSlotIsNotSearchedAgain();
@@ -756,6 +846,7 @@ void runTests() {
     testWhatForcesAPose();
     testARigChangePosesAgain();
     testHeldUnitsKeepBoundsAndGiveNothing();
+    testPosingOnTheJobSystem();
 }
 
 TEST_MAIN("test_animbudget", 1)

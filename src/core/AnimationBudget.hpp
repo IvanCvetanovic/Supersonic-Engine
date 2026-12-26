@@ -26,6 +26,7 @@ struct AnimationBudgetStats {
     uint32_t evaluated{0};   // poses sampled and composed
     uint32_t shared{0};      // units that took another's pose
     uint32_t held{0};        // units not due, which kept their pose
+    uint32_t parallel{0};    // of the evaluated, the ones posed by jobs
 };
 
 // How much a skinned crowd is allowed to cost (HS14), in the registry's context. A registry without one, and a default one, is posed and gathered exactly as it
@@ -54,6 +55,10 @@ struct AnimationBudget {
 
     uint32_t frame{0};   // counted by the pose pass while a level of detail is set: whose turn it is
 
+    // Sample and compose on the job system, one writer a unit (presentation only: thread timing cannot reach the simulation). Plain clip units only, the rest on the
+    // calling thread; off while any entity has IK or foot IK, since a solver may read another unit's drawn joints through a socket, and without a job system.
+    bool parallel{false};
+
     AnimationBudgetStats stats;
 
     bool LevelsOfDetail() const {
@@ -64,7 +69,7 @@ struct AnimationBudget {
         return false;
     }
 
-    bool Active() const { return sharePoses || LevelsOfDetail(); }
+    bool Active() const { return sharePoses || parallel || LevelsOfDetail(); }
 
     // The budget of the registry, made default if there is none.
     static AnimationBudget& Get(entt::registry& registry) {

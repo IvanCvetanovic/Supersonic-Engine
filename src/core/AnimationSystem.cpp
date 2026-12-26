@@ -5,6 +5,7 @@
 #include "core/AnimationSystem.hpp"
 #include "core/ClipEvents.hpp"
 #include "core/InverseKinematics.hpp"
+#include "core/JobSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
@@ -576,8 +577,8 @@ void applyPosedBounds(RenderableComponent& renderable, const SkinnedMeshComponen
 // that box makes the whole character disappear the moment the bind-pose
 // AABB leaves the frustum, which is the exact failure the frustum tests
 // exist to prevent, arriving through a different door.
-void widenPosedBounds(entt::registry& registry, entt::entity entity, SkinnedMeshComponent& skin) {
-    if (auto* renderable = registry.try_get<RenderableComponent>(entity)) {
+void widenPosedBounds(RenderableComponent* renderable, SkinnedMeshComponent& skin) {
+    if (renderable != nullptr) {
         // Captured once, and every union goes against the captured value
         // rather than the widened one - so calling this twice in a frame, or
         // in any order relative to SyncResources, gives the same answer
@@ -685,6 +686,32 @@ bool posedByItself(entt::registry& registry, entt::entity entity) {
     return registry.any_of<IKComponent, FootIKComponent>(entity);
 }
 
+// One unit for a job (HS14): everything it reads resolved beforehand, so that a job touches no registry, and writes only its own unit.
+struct PoseJob {
+    const Skeleton* skeleton{nullptr};
+    const AnimationClip* clip{nullptr};
+    const AnimationClip* previous{nullptr};   // the clip being faded out of, or null
+    float time{0.0f};
+    float fromTime{0.0f};
+    float weight{0.0f};
+    SkinnedMeshComponent* skin{nullptr};
+    RenderableComponent* renderable{nullptr};
+};
+
+void poseByJob(const PoseJob& job) {
+    thread_local std::vector<JointPose> pose, previousPose, blended;
+    thread_local std::vector<glm::mat4> locals;
+    AnimationSystem::SamplePose(*job.skeleton, *job.clip, job.time, pose);
+    if (job.previous != nullptr) {
+        AnimationSystem::SamplePose(*job.skeleton, *job.previous, job.fromTime, previousPose);
+        AnimationSystem::BlendPoses(previousPose, pose, job.weight, blended);
+        pose.swap(blended);
+    }
+    AnimationSystem::PoseToLocals(pose, locals);
+    AnimationSystem::ComposePose(*job.skeleton, locals, job.skin->jointMatrices);
+    widenPosedBounds(job.renderable, *job.skin);
+}
+
 // What follows sampling, for a clip's pose and a graph's: the overrides, the palette and the bounds that hold the posed mesh.
 void finishPose(entt::registry& registry, const AnimationLibrary& library, entt::entity entity, const Skeleton& skeleton, SkinnedMeshComponent& skin,
                 std::vector<JointPose>& pose, std::vector<glm::mat4>& locals, SimCounts* sim) {
@@ -701,7 +728,7 @@ void finishPose(entt::registry& registry, const AnimationLibrary& library, entt:
     AnimationSystem::ComposePose(skeleton, locals, skin.jointMatrices);
     if (sim) ++sim->posesEvaluated;
 
-    widenPosedBounds(registry, entity, skin);
+    widenPosedBounds(registry.try_get<RenderableComponent>(entity), skin);
 }
 
 } // namespace
@@ -891,6 +918,13 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
     const bool share = budget != nullptr && budget->sharePoses;
     std::unordered_map<PoseKey, SharedPose, PoseKeyHash> groups;
 
+    // Posing on the job system: the plain units are gathered and posed together after the loop, and a follower copies after that. Not with IK anywhere, since a solver
+    // may read another unit's drawn joints through a socket, and which it would read would depend on which thread got there first.
+    const bool threaded = budget != nullptr && budget->parallel && JobSystem::IsInitialized() && registry.view<IKComponent>().empty() &&
+                          registry.view<FootIKComponent>().empty();
+    std::vector<PoseJob> jobs;
+    std::vector<std::pair<entt::entity, entt::entity>> followers;   // (the unit, the one it copies)
+
     // Level of detail: whose turn it is, and the camera the last frame was drawn with (none without a renderer, and then everyone is posed).
     const bool detail = budget != nullptr && budget->LevelsOfDetail();
     const uint32_t frame = detail ? budget->frame++ : 0u;
@@ -1017,12 +1051,30 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         if (shareable) {
             const entt::entity source = joinGroup(entity, skin, PoseKey{clip, std::bit_cast<uint32_t>(at.time)}, true);
             if (source != entt::null) {
-                skin.jointMatrices = registry.get<SkinnedMeshComponent>(source).jointMatrices;
-                widenPosedBounds(registry, entity, skin);
+                if (threaded) {
+                    followers.emplace_back(entity, source);
+                } else {
+                    skin.jointMatrices = registry.get<SkinnedMeshComponent>(source).jointMatrices;
+                    widenPosedBounds(registry.try_get<RenderableComponent>(entity), skin);
+                }
                 stampPose();
                 ++budget->stats.shared;
                 continue;
             }
+        }
+
+        if (threaded && !onTick && !posedByItself(registry, entity)) {
+            PoseJob job{skeleton, clip, nullptr, at.time, at.fromTime, 0.0f, &skin, registry.try_get<RenderableComponent>(entity)};
+            if (blending) {
+                job.previous = library.FindClip(skin.skeletonID, animator.blendFromClip);
+                job.weight = 1.0f - (at.remaining / animator.blendTotal);
+            }
+            jobs.push_back(job);
+            ++budget->stats.evaluated;
+            ++budget->stats.parallel;
+            if (sim) ++sim->posesEvaluated;
+            stampPose();
+            continue;
         }
 
         if (onTick) SamplePoseDet(*skeleton, *clip, at.time, pose);
@@ -1052,6 +1104,15 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
             ++budget->stats.evaluated;
             stampPose();
         }
+    }
+
+    if (!jobs.empty()) {
+        JobSystem::Dispatch(static_cast<uint32_t>(jobs.size()), 16, [&jobs](JobSystem::JobArgs args) { poseByJob(jobs[args.jobIndex]); }).Wait();
+    }
+    for (const auto& [entity, source] : followers) {
+        auto& skin = registry.get<SkinnedMeshComponent>(entity);
+        skin.jointMatrices = registry.get<SkinnedMeshComponent>(source).jointMatrices;
+        widenPosedBounds(registry.try_get<RenderableComponent>(entity), skin);
     }
 }
 
