@@ -347,6 +347,12 @@ PushConstantData RenderSystem::BuildRecord(const entt::registry& registry, entt:
         }
     }
 
+    // A highlight (HS20) over everything above, so that whatever the material, the surface or the sprite said stays what it was underneath. A surface shader's record
+    // is the game's twelve numbers, which a highlight does not claim. Nothing authored is written; an entity with none writes the bytes it always wrote.
+    if (surfaceShader == 0) {
+        if (const auto* highlight = registry.try_get<HighlightComponent>(entity)) RenderSystem::ApplyHighlight(*highlight, push);
+    }
+
     // Both passes go through this one function, so the shadow pass skins with
     // no further change. The -1 default stands for everything else.
     if (const auto* skin = registry.try_get<SkinnedMeshComponent>(entity)) {
@@ -362,6 +368,21 @@ bool RenderSystem::UsesEmissiveMap(const MaterialComponent& material, uint32_t s
 
 bool RenderSystem::UsesSoilBlend(const MaterialComponent& material, uint32_t surfaceShader, bool skinned) {
     return material.soilBlend.enabled && !material.soilBlend.weightMapPath.empty() && !material.unlit && surfaceShader == 0 && !skinned;
+}
+
+void RenderSystem::ApplyHighlight(const HighlightComponent& highlight, PushConstantData& push) {
+    const glm::vec3 colour = glm::vec3(push.albedoColor) * highlight.tint;
+    const float alpha = push.albedoColor.a;
+    if ((push.flags & PushConstantData::kSprite2D) != 0) {
+        // The base is albedoColor and the lights' tint is emissive.rgb (ApplySprite2D); emissive.w is the lighting height.
+        push.albedoColor = glm::vec4(colour + highlight.glow, alpha);
+        push.emissive = glm::vec4(glm::vec3(push.emissive) * highlight.tint, push.emissive.w);
+    } else if ((push.flags & PushConstantData::kUnlit) != 0) {
+        push.albedoColor = glm::vec4(colour + highlight.glow, alpha);   // the unlit exit of shader.frag reads no emission
+    } else {
+        push.albedoColor = glm::vec4(colour, alpha);
+        push.emissive += glm::vec4(highlight.glow, 0.0f);               // w is the occlusion strength
+    }
 }
 
 void RenderSystem::ApplySprite2D(const MaterialComponent& material, PushConstantData& push) {

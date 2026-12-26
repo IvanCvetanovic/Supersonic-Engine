@@ -1,6 +1,8 @@
 #include "core/SelectionDraw.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "core/Activation.hpp"
 #include "core/Raycast.hpp"
@@ -61,6 +63,36 @@ void Marquee(WorldShapes& shapes, const CameraComponent& camera, const UIRect& v
         world[i] = ray.origin + ray.direction * t;
     }
     for (std::size_t i = 0; i < world.size(); ++i) shapes.AddLine(world[i], world[(i + 1) % world.size()], color, WorldShapePass::Overlay);
+}
+
+bool HealthBar(ScreenOverlay& overlay, const entt::registry& registry, const CameraComponent& camera, const UIRect& view, const glm::vec3& worldPoint,
+               float fraction, const HealthBarStyle& style) {
+    const glm::vec2 size = view.size();
+    if (!(size.x > 0.0f && size.y > 0.0f) || !UICanvas::HudVisible(registry)) return false;
+    glm::vec3 seen{0.0f};
+    if (!UICanvas::ProjectToScreen(camera.getProjectionMatrix() * camera.getViewMatrix(), worldPoint, view, seen)) return false;
+    if (!(std::isfinite(seen.x) && std::isfinite(seen.y))) return false;   // a point that is not finite passes the projection's tests
+
+    const float scale = UICanvas::ScaleOf(registry, view);
+    const glm::vec2 half = style.size * scale * 0.5f;
+    const glm::vec2 centre = glm::vec2(seen) + style.offset * scale;
+    const auto quad = [&](const glm::vec2& min, const glm::vec2& max, const glm::vec4& color) {
+        ScreenOverlay::Quad out;
+        out.min = (min - view.min) / size;   // the overlay is laid out in fractions of the image, which is the view
+        out.max = (max - view.min) / size;
+        out.color = color;
+        overlay.Add(std::move(out));
+    };
+    quad(centre - half, centre + half, style.trackColor);
+
+    const float filled = fraction > 0.0f ? std::min(fraction, 1.0f) : 0.0f;   // a NaN is empty
+    const float border = style.border * scale;
+    const glm::vec2 inner = half * 2.0f - glm::vec2(border * 2.0f);
+    if (filled > 0.0f && inner.x > 0.0f && inner.y > 0.0f) {
+        const glm::vec2 min = centre - half + glm::vec2(border);
+        quad(min, glm::vec2(min.x + inner.x * filled, min.y + inner.y), style.fillColor);
+    }
+    return true;
 }
 
 std::array<UIShapeComponent, 4> MarqueeShapes(const entt::registry& registry, const UIRect& view, const glm::vec2& cornerA,

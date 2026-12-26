@@ -625,6 +625,11 @@ public:
     // packing; BuildRecord calls it last of the material's say.
     static void ApplySprite2D(const MaterialComponent& material, PushConstantData& push);
 
+    // Lays a highlight (HS20, HighlightComponent) over a finished record: the tint multiplies the colour (a lit or unlit albedo, a 2D sprite's base and its light
+    // tint), the glow is added to what a lit surface emits and, where nothing reads emission (unlit, 2D sprite), to the colour. Alpha, material and flags are never
+    // touched, so cut-outs, blending and shadows are as before. BuildRecord calls it for stock draws only, never for a surface shader's.
+    static void ApplyHighlight(const HighlightComponent& highlight, PushConstantData& push);
+
     // Whether a draw of `material`, made with the surface shader `surfaceShader` (0 for the stock one), takes the emissive map into its overlay slot
     // (HK12): a lit material that names one and is drawn by the stock shader. The gather's one rule, and pure so that a suite can hold it.
     static bool UsesEmissiveMap(const MaterialComponent& material, uint32_t surfaceShader);
