@@ -3973,7 +3973,7 @@ Card: [HS19.md](2026-11-27-plan/cards/HS19.md). An RTS camera a game's layer dri
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HS19.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_strategycamera`, `test_camerarig3d`, `test_heightmap` and `test_physics` | No warning, 0 failures; `test_strategycamera` 258 checks. A check that differs from GCC's is a finding to report: the pick compares floats within a tolerance, never a recorded value |
+| [ ] | PC | agent | BK.HS19.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_strategycamera`, `test_camerarig3d`, `test_heightmap` and `test_physics` | No warning, 0 failures; `test_strategycamera` 284 checks. A check that differs from GCC's is a finding to report: the pick compares floats within a tolerance, never a recorded value |
 | [ ] | one laptop | person | BK.HS19.02: in a game layer that calls `StrategyCameraSystem::Drive` on a camera with its fly controls off (the first that does), over a terrain: WASD, the screen edges, the wheel, the arrows, a right-button turn and a middle-button drag, windowed and fullscreen | The ground under the pointer stays under it while dragged; the edge pans only while the window is focused and the pointer is over the game view; the wheel over a HUD panel does nothing; the zoom and the pan feel smooth at 60 and at 144 Hz |
 | [ ] | one laptop | person | BK.HS19.03: the same with `CursorMode::Confined` and the pointer held on each edge and corner | The view pans while the pointer rests on the edge, and stops when it leaves |
 
@@ -3983,7 +3983,7 @@ Card: [HS11.md](2026-11-27-plan/cards/HS11.md). A selection set and control grou
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HS11.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_selection` and `test_spatialgrid` | No warning, 0 failures; `test_selection` 467 checks. A check that differs from GCC's is a finding to report: nothing here is compared with a recorded value |
+| [ ] | PC | agent | BK.HS11.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_selection` and `test_spatialgrid` | No warning, 0 failures; `test_selection` 500 checks. A check that differs from GCC's is a finding to report: nothing here is compared with a recorded value |
 | [ ] | one laptop | person | BK.HS11.02: in a game layer that uses them (the first that does): `UpdateFromInput`, a quick drag to pan and a drag after a hold as a marquee, `BoxPick`, `Rings` under the selection, an `OrderLine`, and the marquee drawn once by `Marquee` and once by `MarqueeShapes`, windowed and fullscreen, at 1080p and at a high-DPI scale, with the HUD right to left as well | The rings lie on the ground under the units and move with them; both marquees are under the pointer from where the button went down; a click takes the unit that is seen; no gesture starts from a click on a HUD panel |
 | [ ] | a touch device | person | BK.HS11.03: the same on a phone or tablet: tap, double tap, hold, drag, hold then drag, two-finger drag | Each gesture is what the finger did with the default thresholds, or the values that are is written down: a finger that rests does not turn a tap into a drag, and a slow two-finger drag pans without selecting |
 
