@@ -111,7 +111,7 @@ static void testEveryKeyRoundTripsAndASecondWriteIsTheSameBytes() {
         "InputMap": "assets/input/default.inputmap", "Fonts": "assets/fonts/fonts.json",
         "Trees": ["shaders", "scenes", "textures"], "Exclude": ["assets/shaders/**/*.frag", "assets/scenes/Test?.scene"],
         "Executable": "build/Release/MyGame", "Libraries": "build/Release",
-        "CopyLibraries": false, "WriteManifest": false, "RequireTrees": true, "Notices": false },
+        "CopyLibraries": false, "WriteManifest": false, "RequireTrees": true, "Notices": false, "Pack": "game.sspk" },
       { "Name": "release", "Output": "dist/Ünicode folder é" } ] })";
 
     std::vector<ExportPreset> first;
@@ -129,6 +129,7 @@ static void testEveryKeyRoundTripsAndASecondWriteIsTheSameBytes() {
     CHECK((p.exclude == std::vector<std::string>{"assets/shaders/**/*.frag", "assets/scenes/Test?.scene"}));
     CHECK(p.executable == "build/Release/MyGame" && p.libraries == "build/Release");
     CHECK(!p.copyLibraries && !p.writeManifest && p.requireTrees && !p.notices && first[1].notices);
+    CHECK(p.pack == "game.sspk" && first[1].pack.empty());
     // Names are compared case-sensitively, so these two are two presets, and a name that is not ASCII is kept as written.
     CHECK(first[1].name == "release" && first[1].output == "dist/\xC3\x9Cnicode folder \xC3\xA9");
 
@@ -142,7 +143,7 @@ static void testEveryKeyRoundTripsAndASecondWriteIsTheSameBytes() {
     const std::string minimal = SerializeExportPresets({first[1]});
     CHECK_MSG(minimal.find("Fullscreen") == std::string::npos && minimal.find("Trees") == std::string::npos &&
                   minimal.find("Width") == std::string::npos && minimal.find("CopyLibraries") == std::string::npos &&
-                  minimal.find("Platform") == std::string::npos && minimal.find("Notices") == std::string::npos,
+                  minimal.find("Platform") == std::string::npos && minimal.find("Notices") == std::string::npos && minimal.find("Pack") == std::string::npos,
               "a default is not written: " + minimal);
 }
 
@@ -168,6 +169,7 @@ static void testEveryKeyRefusesTheWrongType() {
         {"Trees", "\"shaders\""},   {"Trees", "[1]"},           {"Exclude", "{}"},        {"Exclude", "[\"a\", 2]"},
         {"Executable", "false"},    {"Libraries", "0"},         {"CopyLibraries", "0"},   {"WriteManifest", "\"no\""},
         {"RequireTrees", "1"},      {"Fullscreen", "null"},   {"Notices", "\"yes\""},
+        {"Pack", "true"},
     };
     for (const Row& row : rows) {
         std::string members = std::string("\"") + row.key + "\": " + row.value;
@@ -278,6 +280,18 @@ static void testTheNamedFilesAreUnderAssetsAndThePathsAreRelative() {
 }
 
 // ---- Paths and patterns -----------------------------------------------------------------------------------------------
+
+static void testAPackIsAPlainFileName() {
+    for (const char* good : {"game.sspk", "data", "Level 2.pak", "\\u00e9t\\u00e9.sspk"}) {
+        std::vector<ExportPreset> presets;
+        std::string error;
+        CHECK_MSG(ParseExportPresets(onePreset(std::string("\"Pack\": \"") + good + "\""), presets, error), std::string(good) + ": " + error);
+    }
+    for (const char* bad : {"", "a/b", "a\\\\b", "..", ".", ".hidden", "c:x", "a\\u0001b", "game.manifest", "GAME.Manifest", "package.manifest.json", "licenses", "Assets", "cache"}) {
+        refused(onePreset(std::string("\"Pack\": \"") + bad + "\""), {"preset 0", "Pack"}, (std::string("a pack named '") + bad + "'").c_str());
+    }
+    refused(onePreset("\"Pack\": \"" + std::string(129, 'p') + "\""), {"Pack"}, "a pack name of 129 bytes");
+}
 
 static void testTheRelativePathRules() {
     for (const char* good : {"a", "a/b", "dist/Release", ".hidden", "a/.meta", "...", "a b/c", "\xC3\x9C/x"}) {
@@ -437,6 +451,7 @@ static void testEveryKeyOfAPresetReachesItsOption() {
     p.writeManifest = false;
     p.requireTrees = true;
     p.notices = false;
+    p.pack = "game.sspk";
 
     PackageOptions o;
     std::string error;
@@ -452,6 +467,7 @@ static void testEveryKeyOfAPresetReachesItsOption() {
     CHECK((o.trees == std::vector<std::string>{"shaders", "levels"}) && (o.excludes == std::vector<std::string>{"**/*.frag"}));
     CHECK(o.executable == fs::path("build/game") && o.libraryFolder == fs::path("build/lib"));
     CHECK(!o.copyLibraries && !o.writeManifest && o.requireTrees && !o.notices && o.noticesRoot.empty());
+    CHECK_MSG(o.packName == "game.sspk", "the preset's pack reaches the packager: " + o.packName);
     CHECK_MSG(!UIFonts::Has("body") && UIFonts::TablePath().empty(), "reading a preset's table defines no face");
 
     // A preset that names no scene takes the open one, given from the project root even when it was opened by its whole path.
@@ -464,6 +480,7 @@ static void testEveryKeyOfAPresetReachesItsOption() {
     CHECK_MSG(relativeName(o.startupScene) == "assets/scenes/Open.scene", o.startupScene);
     CHECK(o.executable.empty() && o.libraryFolder.empty() && o.trees.empty() && o.copyLibraries && o.writeManifest && !o.requireTrees && o.notices);
     CHECK_MSG(o.fontTable.empty() && o.fontFiles.empty(), "no table anywhere is no table");
+    CHECK(o.packName.empty());
 
     // With none named: the table at the conventional path, then the loaded one, which wins over it.
     writeAll(root / "assets" / "fonts" / "fonts.json", "{\"Fonts\": {\"body\": [\"A.ttf\"]}}");
@@ -982,6 +999,7 @@ static void runTests() {
     testSizesAreBothOrNeitherAndInRange();
     testThePlatformsAndTheTrees();
     testTheNamedFilesAreUnderAssetsAndThePathsAreRelative();
+    testAPackIsAPlainFileName();
     testTheRelativePathRules();
     testTheExcludePatterns();
     testTheFileIsMissingBrokenOrLoaded();
@@ -998,4 +1016,4 @@ static void runTests() {
     testTheCommandPackages();
 }
 
-TEST_MAIN("test_exportpreset", 550)
+TEST_MAIN("test_exportpreset", 660)

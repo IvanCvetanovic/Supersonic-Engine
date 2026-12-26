@@ -86,6 +86,7 @@ bool PackageOptionsFor(const ExportPreset& preset, const std::filesystem::path& 
         out.writeManifest = preset.writeManifest;
         out.requireTrees = preset.requireTrees;
         out.notices = preset.notices;
+        out.packName = preset.pack;
         for (const std::string& tree : preset.trees) out.trees.push_back(nativeName(tree));
         out.excludes = preset.exclude;
 

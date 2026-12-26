@@ -3,7 +3,9 @@
 #include "core/StringTable.hpp"
 #include "core/AtomicFile.hpp"
 #include "core/ExportPreset.hpp"
+#include "core/AssetIO.hpp"
 #include "core/GameRuntime.hpp"
+#include "core/PackFile.hpp"
 #include "core/Json.hpp"
 #include "core/JsonWriter.hpp"
 #include "core/UIFonts.hpp"
@@ -317,6 +319,14 @@ std::string packageManifestText(const std::vector<PackagedFile>& files, bool com
     return writer.Take();
 }
 
+// ASCII lower case, for names a file system may match without case.
+std::string lowered(std::string text) {
+    for (char& c : text) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return text;
+}
+
 // Why the output folder of a strict export may not be written, or "" when it may.
 std::string outputRefusal(const PackageOptions& options, const fs::path& out, const fs::path& executable, const fs::path& libraries,
                           std::vector<std::string>& previous) {
@@ -592,6 +602,40 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
         for (const Item& item : groups.back().files) planned.insert(item.to);
     }
 
+    // HU12: with a pack, what would be a loose file under assets/ or cache/ goes into the one pack instead. The program, its libraries, the licence texts and the two
+    // manifests stay loose.
+    std::vector<PackInput> packed;
+    if (!options.packName.empty()) {
+        std::string why;
+        if (!GameRuntime::IsPackName(options.packName, &why)) return refuse(report, "the pack name '" + options.packName + "' is not a plain file name: " + why, {});
+        const std::string wanted = lowered(options.packName);
+        std::vector<fs::path> beside = libraries;
+        beside.push_back(exe);
+        for (const fs::path& file : beside) {
+            if (lowered(ExportPathToUtf8(file.filename())) == wanted) {
+                return refuse(report, "the pack name '" + options.packName + "' is the name of the program or one of its libraries", {});
+            }
+        }
+        const auto inPack = [](const std::string& path) { return path == "assets" || path == "cache" || path.rfind("assets/", 0) == 0 || path.rfind("cache/", 0) == 0; };
+        for (Group& group : groups) {
+            std::erase_if(group.files, [&](const Item& item) {
+                if (!inPack(item.to)) return false;
+                packed.push_back({item.to, item.source});
+                planned.erase(item.to);
+                return true;
+            });
+            std::erase_if(group.directories, inPack);
+        }
+        for (const PackInput& input : packed) {
+            std::string logical;
+            if (!AssetIO::LogicalPath(input.path, logical) || logical != input.path) {
+                return refuse(report, "a pack cannot hold the file '" + input.path + "'", {});
+            }
+        }
+        planned.insert(options.packName);
+        if (!options.writeManifest) report.notes.push_back("no game.manifest names the pack " + options.packName + ": the program's own manifest must");
+    }
+
     // The marker that stops the copied binary from starting the editor. Without it the packaged folder was an editor that happened to have a game's
     // assets next to it.
     std::string manifestText;
@@ -611,6 +655,7 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
         manifest.inputMap = manifestInputMap;
         manifest.fontTable = manifestFontTable;
         manifest.strings = manifestStrings;
+        manifest.pack = options.packName;
         manifest.skinPaletteMatrices = projectPaletteMatrices(root);
         manifest.uiDirection = projectUiDirection(root);
         // A packaged game loads the script plugin only when its manifest asks (S30), so the packager asks when it ships one.
@@ -710,6 +755,18 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
             if (copyError) failed(" (failed copying " + item.to + ": " + copyError.message() + ")");
             else written.push_back(item.to);
         }
+    }
+
+    if (!options.packName.empty()) {
+        std::string problem;
+        bool wrote = false;
+        try {
+            wrote = WritePack(packed, out / ExportPathFromUtf8(options.packName), problem);
+        } catch (const std::exception& error) {
+            problem = error.what();
+        }
+        if (wrote) written.push_back(options.packName);
+        else failed(" (could not write the pack " + options.packName + ": " + problem + ")");
     }
 
     if (options.writeManifest) {

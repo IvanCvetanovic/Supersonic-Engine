@@ -3,6 +3,7 @@
 #include "core/Log.hpp"
 
 #include "core/Json.hpp"
+#include "core/PackFile.hpp"
 #include "core/UICanvas.hpp"
 #include "platform/ExecutablePath.hpp"
 
@@ -78,6 +79,8 @@ GameManifest Parse(const std::string& text) {
         else SUPERSONIC_LOG_ERROR("GameRuntime") << "game.manifest asks for a UIDirection of '" << way << "', which is not ltr, rtl or language; it is not set." << std::endl;
     }
     manifest.scriptPlugin = root["ScriptPlugin"].AsBool(false);
+    // Kept as written: a name that is not a plain file name stops the game at startup, saying so (MountPack).
+    manifest.pack = root["Pack"].AsString("");
     // Absent, zero or nonsense is the default; the device clamps a number too large or too small when the renderer is built.
     const double palette = root["SkinPaletteMatrices"].AsNumber(0.0);
     if (palette >= 1.0) manifest.skinPaletteMatrices = palette >= 4294967295.0 ? 0xFFFFFFFFu : static_cast<uint32_t>(palette);
@@ -94,6 +97,45 @@ void WarnOfAPluginNotLoaded(const std::filesystem::path& plugin) {
     SUPERSONIC_LOG_WARN("GameRuntime") << std::string(utf8.begin(), utf8.end())
                                        << " is there and this game does not load it: a game loads the script plugin only when game.manifest has \"ScriptPlugin\": true."
                                        << std::endl;
+}
+
+bool IsPackName(const std::string& name, std::string* why) {
+    const auto no = [why](const char* reason) {
+        if (why != nullptr) *why = reason;
+        return false;
+    };
+    if (name.empty() || name.size() > 128) return no("it is 1 to 128 bytes");
+    for (const char c : name) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte < 0x20 || byte == 0x7F) return no("it holds a control character");
+        if (c == '/' || c == '\\' || c == ':') return no("it is a plain file name, with no '/', '\\' or ':'");
+    }
+    if (name.front() == '.') return no("it does not begin with '.'");
+    std::string lower = name;
+    for (char& c : lower) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    for (const char* taken : {"game.manifest", "package.manifest.json", "licenses", "assets", "cache"}) {
+        if (lower == taken) return no("a package has something of that name already");
+    }
+    return true;
+}
+
+bool MountPack(const std::string& name, const std::filesystem::path& folder, AssetIO::ScopedMount& mount, bool& holdsShaders, std::string& error) {
+    holdsShaders = false;
+    std::string why;
+    if (!IsPackName(name, &why)) {
+        error = "the pack '" + name + "' is not a plain file name: " + why;
+        return false;
+    }
+    const std::shared_ptr<const PackSource> pack = PackSource::OpenFile(folder / std::filesystem::path(std::u8string(name.begin(), name.end())), error);
+    if (!pack) {
+        error = "the game's pack cannot be opened: " + error;
+        return false;
+    }
+    holdsShaders = pack->Stat("assets/shaders").kind == AssetIO::Kind::Folder;
+    mount = AssetIO::ScopedMount(pack);
+    return true;
 }
 
 std::string Serialize(const GameManifest& manifest) {
@@ -131,6 +173,10 @@ std::string Serialize(const GameManifest& manifest) {
     // The same: only a game that says which way its HUD reads (HU5).
     if (!manifest.uiDirection.empty()) {
         out << ",\n  \"UIDirection\": \"" << Json::Escape(manifest.uiDirection) << "\"";
+    }
+    // The same: only a game whose assets are in a pack says so.
+    if (!manifest.pack.empty()) {
+        out << ",\n  \"Pack\": \"" << Json::Escape(manifest.pack) << "\"";
     }
     // The same: only a game that loads the script plugin says so.
     if (manifest.scriptPlugin) {

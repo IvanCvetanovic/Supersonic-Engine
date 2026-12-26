@@ -6959,7 +6959,8 @@ void testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow() {
     static const Phase startup[] = {
         {"for (const std::string& warning : m_options.warnings) { SUPERSONIC_LOG_WARN(\"LaunchOptions\") << warning; }", "the options' warnings, said first"},
         {"m_manifest = manifest ? *manifest : GameRuntime::Load();", "the manifest: a declared one wins and skips the lookup"},
-        {"if (m_manifest.isGame) { const AssetRootChoice anchored = AnchorAssetRoot();", "a game anchors its asset root"},
+        {"if (!GameRuntime::MountPack(m_manifest.pack, ExecutableDirectory(), m_pack, packHoldsAssets, why)) throw HeadlessRefusal(why);", "a game's pack is mounted before anything reads, and one that cannot be is a refusal (HU12)"},
+        {"if (m_manifest.isGame) { const AssetRootChoice anchored = AnchorAssetRoot(packHoldsAssets);", "a game anchors its asset root, its pack counting as its assets"},
         {"GameRuntime::ResolveWindowSize(m_manifest, m_options.windowWidth, m_options.windowHeight, viewWidth, viewHeight); m_driver.SetVirtualView(", "the virtual view's size"},
         {"Input::LoadDefaultBindings();", "the default bindings, before any layer binds its own"},
         {"ScriptEngine::RegisterBuiltInScripts(); const std::filesystem::path plugin = ScriptPluginPath(); if (!GameRuntime::WantsScriptPlugin(m_manifest)) GameRuntime::WarnOfAPluginNotLoaded(plugin); "

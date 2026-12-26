@@ -17,6 +17,8 @@
 
 #include "editor/GamePackager.hpp"
 #include "core/AssetDatabase.hpp"
+#include "core/AssetIO.hpp"
+#include "core/PackFile.hpp"
 #include "core/ExportPreset.hpp"
 #include "core/GameRuntime.hpp"
 #include "core/Json.hpp"
@@ -1532,6 +1534,137 @@ static void testDataAssetsShipFromAnyFolderUnderAssets() {
     cleanup();
 }
 
+// ---- HU12: a package whose assets are in one pack ----------------------------------------------------------------------------------
+
+// The files under `folder`/assets and `folder`/cache, by their path in the package.
+static std::map<std::string, std::string> looseAssets(const fs::path& folder) {
+    std::map<std::string, std::string> all;
+    for (const char* top : {"assets", "cache"}) {
+        std::error_code ec;
+        if (!fs::is_directory(folder / top, ec)) continue;
+        for (auto it = fs::recursive_directory_iterator(folder / top, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            std::error_code entry;
+            if (it->is_regular_file(entry)) all[it->path().lexically_relative(folder).generic_string()] = readFile(it->path());
+        }
+    }
+    return all;
+}
+
+// Every file of the pack at `pack`, by its path; empty when it cannot be opened or a file does not read.
+static std::map<std::string, std::string> packedAssets(const fs::path& pack) {
+    std::string error;
+    const std::shared_ptr<const PackSource> source = PackSource::OpenFile(pack, error);
+    std::map<std::string, std::string> all;
+    if (!source) return all;
+    for (const PackEntry& entry : source->Entries()) {
+        std::vector<std::uint8_t> bytes;
+        if (!source->Read(entry.path, bytes, error)) return {};
+        all[entry.path] = std::string(bytes.begin(), bytes.end());
+    }
+    return all;
+}
+
+static void testAPackedExportPutsTheAssetsInOnePack() {
+    cleanup();
+    const fs::path root = makeProject("packed");
+    putNotices(root);
+    PackageOptions loose = optionsFor(root);
+    loose.outputFolder = "loose";
+    loose.notices = true;
+    loose.title = "Packed";
+    CHECK_MSG(GamePackager::Package(loose).status == PackageReport::Status::Packaged, "the loose export, which the packed one is compared with");
+
+    PackageOptions options = loose;
+    options.outputFolder = "out";
+    options.packName = "game.sspk";
+    const PackageReport report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    const fs::path out = root / "out";
+
+    const std::map<std::string, std::string> wanted = looseAssets(root / "loose");
+    CHECK_MSG(wanted.size() >= 8 && wanted.count("cache/gltf/emb.png") == 1, "the loose export holds what is to be packed: " + std::to_string(wanted.size()));
+    CHECK_MSG(packedAssets(out / "game.sspk") == wanted, "the pack holds exactly what the loose export holds under assets/ and cache/, byte for byte");
+    std::error_code ec;
+    CHECK_MSG(!fs::exists(out / "assets", ec) && !fs::exists(out / "cache", ec), "and nothing of it is loose");
+    CHECK_MSG(readFile(out / "game") == "program" && readFile(out / "libplug.so") == "library", "the program and its libraries stay beside the pack");
+    CHECK_MSG(fs::exists(out / "licenses" / "LICENSE", ec) && fs::exists(out / "licenses" / "A.txt", ec), "so do the licence texts");
+
+    const GameManifest manifest = GameRuntime::Parse(readFile(out / GameRuntime::kManifestFilename));
+    CHECK_MSG(manifest.isGame && manifest.pack == "game.sspk" && manifest.startupScene == "assets/scenes/Main.scene", "the manifest names the pack: " + manifest.pack);
+    CHECK_MSG(GameRuntime::Parse(readFile(root / "loose" / GameRuntime::kManifestFilename)).pack.empty() &&
+                  readFile(root / "loose" / GameRuntime::kManifestFilename).find("Pack\"") == std::string::npos,
+              "a loose export's manifest says nothing of a pack");
+
+    const std::set<std::string> listed = manifestPaths(out);
+    CHECK_MSG(listed.count("game.sspk") == 1 && std::none_of(listed.begin(), listed.end(), [](const std::string& path) { return path.rfind("assets/", 0) == 0; }),
+              "the package manifest lists the pack and no file in it");
+    CHECK_EQ(listed.size(), report.files.size());
+
+    // Twice is byte for byte once.
+    PackageOptions again = options;
+    again.outputFolder = "out2";
+    CHECK(GamePackager::Package(again).status == PackageReport::Status::Packaged);
+    CHECK_MSG(!readFile(out / "game.sspk").empty() && readFile(out / "game.sspk") == readFile(root / "out2" / "game.sspk"), "two packs of one project are identical");
+
+    // Back to loose in the same folder, and packed again: each export takes away what the other wrote.
+    PackageOptions back = options;
+    back.packName.clear();
+    CHECK_MSG(GamePackager::Package(back).status == PackageReport::Status::Packaged, "loose again");
+    CHECK_MSG(!fs::exists(out / "game.sspk", ec) && looseAssets(out) == wanted, "the pack is gone and the files are loose");
+    CHECK_MSG(GamePackager::Package(options).status == PackageReport::Status::Packaged, "packed again");
+    CHECK_MSG(fs::exists(out / "game.sspk", ec) && looseAssets(out).empty(), "the loose files the last export wrote are gone");
+
+    // A name that is not a plain file name, or that the program or a library has, writes nothing.
+    for (const char* name : {"assets", "../x.sspk", "sub/x.sspk", "game.manifest", "game", "libplug.so"}) {
+        PackageOptions refused = options;
+        refused.outputFolder = "refused";
+        refused.packName = name;
+        refusedPackage(refused, {"pack"}, name);
+    }
+    cleanup();
+}
+
+static void testAPackedGameMountsItsPack() {
+    cleanup();
+    const fs::path root = makeProject("mounted");
+    PackageOptions options = optionsFor(root);
+    options.packName = "game.sspk";
+    CHECK(GamePackager::Package(options).status == PackageReport::Status::Packaged);
+    const fs::path out = root / "out";
+
+    std::string error;
+    {
+        AssetIO::ScopedMount mount;
+        bool shaders = false;
+        CHECK_MSG(GameRuntime::MountPack("game.sspk", out, mount, shaders, error), error);
+        CHECK_MSG(shaders && mount.id() != 0, "it holds assets/shaders and is mounted");
+        CHECK_MSG(AssetIO::Mounted("assets/scenes/Main.scene") && AssetIO::Mounted("cache/gltf/emb.png"), "its files are read through the mounts");
+    }
+    CHECK_MSG(!AssetIO::HasMounts(), "the mount ends with the object that holds it");
+
+    const auto fails = [&](const std::string& name, const std::string& word, const char* what) {
+        AssetIO::ScopedMount mount;
+        bool shaders = false;
+        std::string why;
+        CHECK_MSG(!GameRuntime::MountPack(name, out, mount, shaders, why), std::string(what) + " does not mount");
+        CHECK_MSG(why.find(word) != std::string::npos, std::string(what) + ": the reason says '" + word + "': " + why);
+        CHECK_MSG(!AssetIO::HasMounts(), std::string(what) + " leaves nothing mounted");
+    };
+    fails("missing.sspk", "missing.sspk", "a pack that is not there");
+    fails("../game.sspk", "plain file name", "a name that climbs out");
+    put(out / "broken.sspk", "SSPKnot a pack at all, and longer than a header of forty bytes");
+    fails("broken.sspk", "broken.sspk", "a file that is no pack");
+
+    // A pack without the shaders is mounted, and does not make its folder the game's own.
+    std::string why;
+    CHECK_MSG(WritePack({{"assets/scenes/Only.scene", root / "assets" / "scenes" / "Main.scene"}}, out / "small.sspk", why), why);
+    AssetIO::ScopedMount mount;
+    bool shaders = true;
+    CHECK_MSG(GameRuntime::MountPack("small.sspk", out, mount, shaders, why), why);
+    CHECK_MSG(!shaders, "no assets/shaders in it");
+    cleanup();
+}
+
 static void runTests() {
     testAPackagedGameCarriesItsFonts();
     testAPackagedGameCarriesItsStrings();
@@ -1567,7 +1700,9 @@ static void runTests() {
     testANamedFileATreeHoldsIsPackagedOnce();
     testTheCleanUpStaysInsideItsOwnFolder();
     testDataAssetsShipFromAnyFolderUnderAssets();
+    testAPackedExportPutsTheAssetsInOnePack();
+    testAPackedGameMountsItsPack();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_packaging", 358)
+TEST_MAIN("test_packaging", 500)

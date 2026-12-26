@@ -181,6 +181,13 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // different program from "run the packaged copy".
     m_manifest = manifest ? *manifest : GameRuntime::Load();
 
+    // HU12: a game whose assets are in a pack mounts it before anything reads one of them, and stops here, saying why, when it cannot.
+    bool packHoldsAssets = false;
+    if (!m_manifest.pack.empty()) {
+        std::string why;
+        if (!GameRuntime::MountPack(m_manifest.pack, ExecutableDirectory(), m_pack, packHoldsAssets, why)) throw std::runtime_error(why);
+    }
+
     // A game settles where its assets resolve from before anything opens a
     // file by relative path. This has to happen BEFORE the renderer is built:
     // the first thing to break otherwise is shader loading, which throws during
@@ -192,7 +199,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // The editor is deliberately left alone. It is launched from the project
     // root on purpose, and a build tree is not laid out like a packaged folder.
     if (m_manifest.isGame) {
-        const AssetRootChoice anchored = AnchorAssetRoot();
+        const AssetRootChoice anchored = AnchorAssetRoot(packHoldsAssets);
         switch (anchored.source) {
         case AssetRootSource::PackagedFolder:
             SUPERSONIC_LOG_INFO("SupersonicApp")

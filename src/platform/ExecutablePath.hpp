@@ -105,7 +105,10 @@ std::filesystem::path ConfiguredAssetRoot();
 // The directory moves for rules 1 and 3 only. Every RELATIVE path resolves
 // from the new one afterwards, including a relative --screenshot, --record or
 // --replay - as it always has for a packaged game.
-AssetRootChoice AnchorAssetRoot();
+//
+// `packedAssetsBesideExecutable` (HU12): the game's pack, mounted from the executable's folder, holds its assets/shaders, so that folder is the game's own although
+// nothing of it is a loose file there.
+AssetRootChoice AnchorAssetRoot(bool packedAssetsBesideExecutable = false);
 
 // Whether `directory` holds the engine's runtime files. The question
 // ChooseAssetRoot asks of each candidate: assets/shaders, and why that and not

@@ -132,13 +132,15 @@ std::filesystem::path ConfiguredAssetRoot() {
 #endif
 }
 
-AssetRootChoice AnchorAssetRoot() {
+AssetRootChoice AnchorAssetRoot(bool packedAssetsBesideExecutable) {
     std::error_code ec;
     std::filesystem::path working = std::filesystem::current_path(ec);
     if (ec) working.clear();
 
-    AssetRootChoice choice =
-        ChooseAssetRoot(ExecutableDirectory(), working, ConfiguredAssetRoot(), HoldsEngineAssets);
+    const std::filesystem::path executable = ExecutableDirectory();
+    AssetRootChoice choice = ChooseAssetRoot(executable, working, ConfiguredAssetRoot(), [&](const std::filesystem::path& candidate) {
+        return (packedAssetsBesideExecutable && candidate == executable) || HoldsEngineAssets(candidate);
+    });
 
     const bool moves = choice.source == AssetRootSource::PackagedFolder ||
                        choice.source == AssetRootSource::ConfiguredRoot;

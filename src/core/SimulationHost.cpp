@@ -83,10 +83,17 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
     // here with the first still whole (core/SimulationHost.hpp, "A SECOND HOST").
     const bool setsUpBindings = m_live.ClaimBindings(BindingsKey(m_manifest));
 
+    // HU12, as the app does: a game's pack is mounted before anything reads, and a run that cannot open it is refused.
+    bool packHoldsAssets = false;
+    if (!m_manifest.pack.empty()) {
+        std::string why;
+        if (!GameRuntime::MountPack(m_manifest.pack, ExecutableDirectory(), m_pack, packHoldsAssets, why)) throw HeadlessRefusal(why);
+    }
+
     // A game settles where its assets resolve from before anything opens a file by relative path, and the editor is left alone: the app's reasons
     // (SupersonicApp.cpp) hold here unchanged, and so do its words.
     if (m_manifest.isGame) {
-        const AssetRootChoice anchored = AnchorAssetRoot();
+        const AssetRootChoice anchored = AnchorAssetRoot(packHoldsAssets);
         switch (anchored.source) {
         case AssetRootSource::PackagedFolder:
             SUPERSONIC_LOG_INFO("SimulationHost") << "Packaged game: assets resolve from " << AssetRoot().string();

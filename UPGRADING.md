@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A package can put its assets in one pack (HU12)    the commit that carries this entry, 26 December 2026
+Level:      Additive (a new preset key and manifest key).
+Changed:    An export preset may say `"Pack": "<file name>"` (`PackageOptions::packName`): what would be loose under `assets/` and `cache/` goes into that pack beside the program, `game.manifest` says `"Pack"` (`GameManifest::pack`, written only when set), and the app and the headless host mount it before anything reads. A game whose pack cannot be opened stops at startup saying why (exit 1; headless 2). `AnchorAssetRoot` takes a flag saying the pack holds the engine assets.
+Affects:    Nothing without the key: a loose export writes the same bytes. A preset or manifest that already had a key named `Pack` was refused (preset) or ignored (manifest) before.
+To do:      Nothing. A game that declares its manifest in code and packs with `"WriteManifest": false` sets `manifest.pack` itself.
+Fallout:    none.
+Migrator:   none.
+Switch:     leave `"Pack"` out.
+Verified:   `test_packaging`, `test_exportpreset`, `tools/verify-package.sh` (the packed game reaches the loose game's state hash and draws its picture). No game suite run.
+
 ### A pack tool, `SupersonicPack` (HU12)    the commit that carries this entry, 26 December 2026
 Level:      Build (a new target and option).
 Changed:    `SUPERSONIC_BUILD_PACK_TOOL` (ON only when the engine is the top-level project) builds `SupersonicPack`: `create <pack> <root> [<subtree>...]`, `list`, `verify` and `index` (writes `supersonic.assetindex`, the file list an APK's listing needs). Its logic is `core/PackTool.hpp`.
