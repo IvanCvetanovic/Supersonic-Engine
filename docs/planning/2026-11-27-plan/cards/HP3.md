@@ -27,7 +27,7 @@ A camera can draw into a picture instead of the screen, and a material, a HUD im
 8. **Interval**: a sampled target is drawn when it has never been drawn, or when `targetInterval` frames have passed since it was; `0` is read as `1`. Frames of the renderer, not ticks.
 9. **The pass**: after the shadow passes and before the main view's depth prepass, in priority order. Each has its own uniform, froxel lists and scene set (the overlay view code, generalised), shares the main view's cascades, lamps, probes, LOD choice and palettes, draws geometry, particles and the sky (no world shapes, editor grid or debug lines), and its composite runs with the main target's bloom settings. Its instance records come from the frame's one vector, of which the render textures together may take a quarter.
 10. **Counters**: `Stats` gains `renderTextureViews` (targets drawn this frame), `renderTextureSkipped`, `renderTextureDrawn` (entities drawn in them) and `renderTexturePixels` (drawn this frame); `--frames` prints the first two and the last as `[Counts]` rows when not zero.
-11. **Assets**: `AssetRefs` does not visit an `rt:` value (nothing to watch, prefetch, package or repoint); `CameraComponent::targetTexture` is exempted from the drift lint, being a name and not a file.
+11. **Assets**: `AssetRefs` does not visit an `rt:` value (nothing to watch, prefetch, package or repoint).
 12. **Editor**: the Inspector's camera section gets the five fields and a preview (the UI picture, so the inspector itself keeps the target drawn), and the Cameras panel lists the role.
 
 **Steps**
@@ -57,3 +57,31 @@ A camera can draw into a picture instead of the screen, and a material, a HUD im
 - The interval is in frames.
 
 **Not built**: portals and mirrors (oblique near plane, a mirrored frustum), a script ABI for targets, per-target resolution scale of the main target, mipmaps of a target, shadows fitted to a target camera (it shares the main view's cascades), a target's own LOD, world shapes and debug lines in a target.
+
+## As built
+
+| Commit | What |
+|---|---|
+| 7dad474 | This card |
+| fcd3462 | The camera fields and codec keys, `core/RenderTextures` (names, selection, budget, interval, view, what would show a picture), main and overlay selection, `AssetRefs`, `tests/test_rendertexture.cpp` |
+| db1e5af | `TextureRegistry` `rt:` ids, `renderer/RenderTextureTargets`, the pass, skip, interval, resize, removal, no feedback, `Stats` counters, five picture cases in `tests/test_gpupass.cpp` |
+| 421ea6e | The display image for overlay quads and the HUD, detection from quads and ImGui commands |
+| c1bf579 | The Inspector fields and preview, the `[Counts]` rows |
+| e39cb70 | The camera's name held in place (`RenderTextureName`), found by the whole-suite run |
+| 5b1efc3 | A picture case for which way up, on a surface and on the overlay |
+| e37c264 | A check that a game's upload keys do not collide with a picture's (the row's key-collision test) |
+| closing | `tests/smoke/monitor.scene`, ARCHITECTURE.md 5g, queue rows BK.HP3.01 to .06 and the owner decisions, tracker, this section |
+
+**Differences from the design.** The Cameras panel needed no change (its role text comes from `CameraViews::RoleName`, which got `Texture`). A target is also rebuilt when the scene's sample count changes. `renderTextureSkipped` counts every target not drawn in a frame, whatever the reason (disabled, unseen or not due). `targetTexture` is not a `std::string` but a `RenderTextureName` held in place: with a string, `test_camerarig`, which compares two cameras byte for byte, failed at the whole-suite run, and a camera that stays a plain value is the better property to keep. So it needs no exemption from the drift lint (which reads strings) and `tests/test_assetwatcher.cpp` is as it was.
+
+**Seen to fail before their code.** `test_rendertexture` against stubs: 59 of 99 checks. The five picture cases of `test_gpupass`: 49 failed checks. The overlay and HUD case: 6. The `[Counts]` rows: 1. The Inspector case: 8.
+
+**Controls (each mutated in the renderer and restored).** No hiding of `rt:` ids inside a picture: 3 failures. No skip when unseen: 6. No interval: 4. No detection of UI commands: 1. No detection of overlay quads: 2. An upload no longer winning over a picture's path: 1.
+
+**Also controlled.** A name buffer four characters shorter: 4 failures of `test_rendertexture`. The target camera rolled half a turn: 7 failures of `test_gpupass`, the upright case among them. (A flipped viewport is no control for that case: it reverses the winding and culls everything.)
+
+**Seen on the way.** `test_camerarig` failed at fcd3462 to c1bf579 (the string member), and passes from e39cb70. The first smoke scene used a cube for the screen and showed the picture tinted and upside down, which is the cube primitive's own vertex colours and `v`, not the picture; the scene uses a quad.
+
+**Checks run** (GCC 13.3, Release with `SUPERSONIC_WERROR=ON`, lavapipe under Xvfb). Every target built with no warning. `ctest` with `SUPERSONIC_REQUIRE_DEVICE=1`: 133 entries, 0 failed, 4 Skipped (`test_json`, `test_inputmap` and `test_savegame` for want of a comma locale, `test_hotreload` as root). `test_rendertexture` 128 checks; `test_gpupass` 1126, again with the validation and synchronization layers forced (0 messages), in the compact scene set and on a 1.0 instance (both before the last three added checks); `test_device` 438 under the layers. `tools/check.sh docs` passes. `tools/fixtures.py check`: all 14 pictures match the recorded baseline for this device, so a scene with no target draws as before. `monitor.scene` through the engine as a packaged game, under the layers: no message, and the screen and the HUD picture agree.
+
+**Not run.** Nothing on MSVC, on a real GPU or on a laptop (queue rows BK.HP3.01 to .06); no `tools/check.sh validation` (it needs a second build tree and the disk is shared; the validation and synchronization layers were forced on the Release suites with `VK_INSTANCE_LAYERS`, and `test_device`'s hazard control showed them active); no sanitizer build.

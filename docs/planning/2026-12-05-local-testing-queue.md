@@ -1419,6 +1419,12 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP2: layers | As built: 32 bits with no names; particles are layer 0; lights and shadows are not filtered by them; cascades, LOD and palette priority are the main camera's. Other way: named layers in a project file, and shadow or light masks. | [HP2.md](2026-11-27-plan/cards/HP2.md) |
 | HP2: two primaries of equal priority | As built: the first the view walks, as before, so no existing scene changes camera. Other way: the lower stable id, as the row suggested. | [HP2.md](2026-11-27-plan/cards/HP2.md) |
 | HP2: a fixtures picture for the view split | As built: none, since it would be recorded into the committed baseline; `tests/smoke/viewmodel.scene` and `test_gpupass` hold the behaviour. Other way: add the scene to `fixtures.json` and record it on the baseline machine. | [HP2.md](2026-11-27-plan/cards/HP2.md) |
+| HP3: a render texture's format and samples | As built: the scene's sample count, HDR format and composite for every picture; no per-target MSAA, scale or post settings (the backlog row asked whether the sample count should differ: no). Other way: samples and a composite per camera. | [HP3.md](2026-11-27-plan/cards/HP3.md) |
+| HP3: the budget of pictures | As built: at most 4, sides 16 to 2048, one 2048 x 1024 frame of pixels in all; a camera over it gets no picture (black), not a smaller one, and the log says why. Other way: shrink to fit, or make the numbers project settings. | [HP3.md](2026-11-27-plan/cards/HP3.md) |
+| HP3: what a target camera clears and stacks | As built: it clears to the scene's colour and draws the sky; `Clear Mode` is not read and no camera is drawn over a picture. Other way: Depth Only cameras layered into the same picture (a view-model inside a scope). | [HP3.md](2026-11-27-plan/cards/HP3.md) |
+| HP3: a picture inside a picture | As built: a render texture sees every other one as black. Other way: draw them in dependency order, or show last frame's picture (a monitor seeing itself). | [HP3.md](2026-11-27-plan/cards/HP3.md) |
+| HP3: a switched-off target camera, and the interval | As built: its picture freezes; the interval counts renderer frames. Other way: black when off; an interval in Hz. | [HP3.md](2026-11-27-plan/cards/HP3.md) |
+| HP3: portals and mirrors | As built: not built (they need an oblique near plane and a mirrored frustum); the backlog row asks whether they are wanted. | [HP3.md](2026-11-27-plan/cards/HP3.md) |
 
 ## 6. What the cloud already ran
 
@@ -3954,3 +3960,16 @@ Card: [HP2.md](2026-11-27-plan/cards/HP2.md). `tests/smoke/viewmodel.scene` has 
 | [ ] | one laptop | person | BK.HP2.04: the editor on `tests/smoke/viewmodel.scene`, Play | The green item is drawn over the red wall; with the second camera's Clear Mode set to None the wall hides it |
 | [ ] | one laptop | person | BK.HP2.05: View > Cameras; click each row; in the Inspector turn the second camera off and on, change its priority and layers, then undo | The roles read Main, Overlay, Disabled as expected, a click selects, the changes show in the viewport in Play and undo restores them |
 | [ ] | one laptop | person | BK.HP2.06: a game's own view-model: a weapon mesh on layer 1, a second camera with Depth Only, the world camera's mask without layer 1; look around, walk into a wall, stand beside a lamp | The weapon never clips into the wall, is lit and shadowed like the world, and keeps its field of view when the world's kicks |
+
+#### HP3, render-to-texture on a camera (branch `cloud/bk-physics`)
+
+Card: [HP3.md](2026-11-27-plan/cards/HP3.md). `tests/smoke/monitor.scene` has a world camera, a second camera with the target `monitor` beside two boxes, a screen slab wearing `rt:monitor` and a HUD image of the same picture. Everything here ran in the cloud on lavapipe only.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HP3.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_rendertexture`, `test_cameraviews`, `test_camerarig`, `test_speed`, `test_assetwatcher`, `test_gpupass` (with `SUPERSONIC_REQUIRE_DEVICE=1`) | No warning, 0 failures; `test_rendertexture` 128 checks (floor 100) |
+| [ ] | each laptop, each GPU | agent | BK.HP3.02: a validation tree: `test_device` and `test_gpupass` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1`, then again with `VK_LAYER_VALIDATE_SYNC=1`, then `tools/check.sh validation` | 0 failures and 0 validation errors: a picture's write before the main pass's and the UI's read, the first frame's clear, a resize that retires the old picture, on a real driver |
+| [ ] | each laptop, each GPU | agent | BK.HP3.03: `tools/fixtures.py diff --base <engine at 1cc0e4a> --new <engine at the tip>` | Every entry identical: with no camera target no picture moves |
+| [ ] | one laptop | person | BK.HP3.04: the editor on `tests/smoke/monitor.scene`, Play; then in the Inspector turn the monitor camera, disable it, enable it, and delete it | The screen shows the two boxes from the side, right way up and not tone mapped twice, and the HUD picture matches it; turning the camera moves both; disabled they freeze, deleted both are black |
+| [ ] | one laptop | person | BK.HP3.05: a scope: a camera with a target, `Target Follows Main`, a narrow field of view, shown by a HUD image in a round frame; look around | The picture follows the view, magnified and steady, with no lag to the eye and no flicker (the backlog row's scope look) |
+| [ ] | each laptop, each GPU | agent | BK.HP3.06: `--gpu-timers --frames 300 --fixed-step` on `monitor.scene`, then the same with the monitor camera's target removed; then targets 2048 x 1024 | Record the Scene row's ms (the pictures are drawn inside it) and video memory for each, never gated |
