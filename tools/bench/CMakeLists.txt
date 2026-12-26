@@ -59,3 +59,7 @@ supersonic_add_benchmark(flowfield_bench)
 # The crowd (card HS6): a tick of local avoidance for 2,000 and 5,000 units, microseconds a unit alone and on the job system, and a checksum of
 # where they ended up, which must be the same both ways. No device.
 supersonic_add_benchmark(crowd_bench)
+
+# The broadphase and the queries in a world of many colliders (card HS2): 2,000 static and 300 dynamic (most asleep), the sweep's share of a step
+# and the cost of 200 raycasts and 50 overlaps over them.
+supersonic_add_benchmark(broadphase_bench)
