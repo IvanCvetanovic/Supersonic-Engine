@@ -1053,17 +1053,6 @@ One merged list, deduplicated, with the handoff codes that say it. "Not stated" 
 - S2's mutants README records two survivors dismissed by narrowing the sweep's range and not answered (`ComponentCodec`'s `AllowSleep` and a box's `Center`), and its 105-defect run was made before the last edits of seven suites; the review pass re-ran 44 mutants of what it changed (S2). S35's sweep leaves 62 statements, each with a reason, and the Inspector's sections and the Import popup were not swept (ImGui) (S35).
 - Round 2's `physics_bench` comparisons are same-machine ones (each tree against its parent); whether an MSVC value other than the cloud's is a finding stays Section 5's question, and `tiles` joins the lines that are recorded and not judged (S2, S35).
 
-#### HP8, ragdolls (branch `cloud/bk-physics`)
-
-Card: [HP8.md](2026-11-27-plan/cards/HP8.md). No scene ragdolls a character by itself: activation is a C++ call (`RagdollSystem::Activate`), and the repository holds no humanoid model, so the person rows use a game's own character.
-
-| Done | Where | Who | Row | Expect |
-|---|---|---|---|---|
-| [ ] | PC | agent | BK.HP8.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_ragdoll`, `test_physics`, `test_checkpoint`, `test_assetwatcher`, `test_simdriver`, `test_determinism`, `test_statebreakdown`, `test_hitboxes`, `test_simanimation`, `test_animgraph`, `test_savegame` | No warning, 0 failures; `test_ragdoll` 617 checks (floor 595). A check that differs from GCC's is a finding about floating point to report, not a value to move |
-| [ ] | one laptop | person | BK.HP8.02: a humanoid glTF with a skeleton and a `Simulated` animator: Add Component > Ragdoll, and in a layer's `OnFixedUpdate` call `RagdollSystem::Activate` with an impulse on a key press | It falls like a body: no joint pulls apart to the eye, no limb stays through the floor, it settles within a few seconds and stays still, and after it freezes the pose holds |
-| [ ] | one laptop | person | BK.HP8.03: the same character: "Write Generated Definition", change a swing limit and a mass in the file, ragdoll again | The file is beside the model and the change shows without restarting |
-| [ ] | one laptop | person | BK.HP8.04: ten ragdolls within a few seconds (past the cap of 96 bodies), then twenty; watch the frame and physics times | The oldest freeze as new ones spawn; record the physics ms per frame at six live ragdolls |
-
 ## 5. Decisions waiting for the owner
 
 Merged and deduplicated. Every one has a default in force that the code or the plan took, so silence blocks nothing unless the row says otherwise. Marked raised here means this queue raises it and no handoff does.
@@ -1425,6 +1414,8 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP3: a picture inside a picture | As built: a render texture sees every other one as black. Other way: draw them in dependency order, or show last frame's picture (a monitor seeing itself). | [HP3.md](2026-11-27-plan/cards/HP3.md) |
 | HP3: a switched-off target camera, and the interval | As built: its picture freezes; the interval counts renderer frames. Other way: black when off; an interval in Hz. | [HP3.md](2026-11-27-plan/cards/HP3.md) |
 | HP3: portals and mirrors | As built: not built (they need an oblique near plane and a mirrored frustum); the backlog row asks whether they are wanted. | [HP3.md](2026-11-27-plan/cards/HP3.md) |
+| HP12: a solid part touching after a trigger one of the same entity | As built: a `Stay` with `isTrigger` false, not a new `Enter` (one event per pair, so no `Exit` would match a second `Enter`). Other way: report a new `Enter`, or one event per pair and trigger flag. | [HP12](2026-11-27-plan/cards/HP12.md) |
+| HP2: a primary camera that does not clear colour | As built: it gives way to a primary camera that does, whatever their priorities, and is the main one only when there is none. Other way: priority alone, with the view-model author told to clear `IsPrimary`. | [HP2.md](2026-11-27-plan/cards/HP2.md) |
 
 ## 6. What the cloud already ran
 
@@ -3943,7 +3934,7 @@ Card: [HP12.md](2026-11-27-plan/cards/HP12.md). `tests/smoke/compound.scene` has
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HP12.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_compound`, `test_physics`, `test_checkpoint`, `test_contacts`, `test_projectiles`, `test_nav`, `test_undo`, `test_determinism` | No warning, 0 failures; `test_compound` 159 checks (floor 150). A check that differs from GCC's is a finding about floating point to report, not a value to move |
+| [ ] | PC | agent | BK.HP12.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_compound`, `test_physics`, `test_checkpoint`, `test_contacts`, `test_projectiles`, `test_nav`, `test_undo`, `test_determinism` | No warning, 0 failures; `test_compound` 255 checks (floor 150). A check that differs from GCC's is a finding about floating point to report, not a value to move |
 | [ ] | PC and a laptop | agent | BK.HP12.02: from the repository root, `SupersonicHeadless --scene tests/smoke/compound.scene --frames 600 --record cp.replay` on one, `--replay cp.replay` on the other | `Replay reproduced 600 of 600 recorded tick(s) across 11 checkpoint(s)`. The cloud's result line (GCC 13.3, x64) has `hash=e03b2e6be397ee66` |
 | [ ] | one laptop | person | BK.HP12.03: the editor on `tests/smoke/compound.scene`, Debug Draw > Colliders on, Play | The hammer tips onto its side, the dumbbells roll, the capsule cross settles; each part's outline turns with its body, nothing jitters or sinks, and a body at rest sleeps |
 | [ ] | one laptop | person | BK.HP12.04: in the editor, on a new entity: Add Component > Compound Collider, add a sphere and a capsule part, move and turn them, click each in the viewport with Debug Draw > Colliders on, undo and redo, then add a Rigid Body and Play | The inspector lists the parts and every edit is one undo step; a click on a part's own shape selects the entity and a click in a gap does not; in Play the body falls and tumbles as one |
@@ -3954,7 +3945,7 @@ Card: [HP2.md](2026-11-27-plan/cards/HP2.md). `tests/smoke/viewmodel.scene` has 
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HP2.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_cameraviews`, `test_gpupass` (with `SUPERSONIC_REQUIRE_DEVICE=1`), `test_speed`, `test_activation`, `test_assetwatcher` | No warning, 0 failures; `test_cameraviews` 142 checks (floor 140) |
+| [ ] | PC | agent | BK.HP2.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_cameraviews`, `test_gpupass` (with `SUPERSONIC_REQUIRE_DEVICE=1`), `test_speed`, `test_activation`, `test_assetwatcher` | No warning, 0 failures; `test_cameraviews` 146 checks (floor 140) |
 | [ ] | each laptop, each GPU | agent | BK.HP2.02: a validation tree: `test_device` and `test_gpupass` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1`, then again with `VK_LAYER_VALIDATE_SYNC=1` | 0 failures and 0 validation errors: the overlay's depth clear, its own uniform, cluster and light buffers, and its set on a real driver |
 | [ ] | each laptop, each GPU | agent | BK.HP2.03: `tools/fixtures.py diff --base <engine at 0ff77a8> --new <engine at the tip>` | Every entry identical: with no second camera and default masks no picture moves |
 | [ ] | one laptop | person | BK.HP2.04: the editor on `tests/smoke/viewmodel.scene`, Play | The green item is drawn over the red wall; with the second camera's Clear Mode set to None the wall hides it |
@@ -3967,9 +3958,20 @@ Card: [HP3.md](2026-11-27-plan/cards/HP3.md). `tests/smoke/monitor.scene` has a 
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HP3.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_rendertexture`, `test_cameraviews`, `test_camerarig`, `test_speed`, `test_assetwatcher`, `test_gpupass` (with `SUPERSONIC_REQUIRE_DEVICE=1`) | No warning, 0 failures; `test_rendertexture` 128 checks (floor 100) |
+| [ ] | PC | agent | BK.HP3.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_rendertexture`, `test_cameraviews`, `test_camerarig`, `test_speed`, `test_assetwatcher`, `test_gpupass` (with `SUPERSONIC_REQUIRE_DEVICE=1`) | No warning, 0 failures; `test_rendertexture` 133 checks (floor 100) |
 | [ ] | each laptop, each GPU | agent | BK.HP3.02: a validation tree: `test_device` and `test_gpupass` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1`, then again with `VK_LAYER_VALIDATE_SYNC=1`, then `tools/check.sh validation` | 0 failures and 0 validation errors: a picture's write before the main pass's and the UI's read, the first frame's clear, a resize that retires the old picture, on a real driver |
 | [ ] | each laptop, each GPU | agent | BK.HP3.03: `tools/fixtures.py diff --base <engine at 1cc0e4a> --new <engine at the tip>` | Every entry identical: with no camera target no picture moves |
 | [ ] | one laptop | person | BK.HP3.04: the editor on `tests/smoke/monitor.scene`, Play; then in the Inspector turn the monitor camera, disable it, enable it, and delete it | The screen shows the two boxes from the side, right way up and not tone mapped twice, and the HUD picture matches it; turning the camera moves both; disabled they freeze, deleted both are black |
 | [ ] | one laptop | person | BK.HP3.05: a scope: a camera with a target, `Target Follows Main`, a narrow field of view, shown by a HUD image in a round frame; look around | The picture follows the view, magnified and steady, with no lag to the eye and no flicker (the backlog row's scope look) |
 | [ ] | each laptop, each GPU | agent | BK.HP3.06: `--gpu-timers --frames 300 --fixed-step` on `monitor.scene`, then the same with the monitor camera's target removed; then targets 2048 x 1024 | Record the Scene row's ms (the pictures are drawn inside it) and video memory for each, never gated |
+
+#### HP8, ragdolls (branch `cloud/bk-physics`)
+
+Card: [HP8.md](2026-11-27-plan/cards/HP8.md). No scene ragdolls a character by itself: activation is a C++ call (`RagdollSystem::Activate`), and the repository holds no humanoid model, so the person rows use a game's own character.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HP8.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_ragdoll`, `test_physics`, `test_checkpoint`, `test_assetwatcher`, `test_simdriver`, `test_determinism`, `test_statebreakdown`, `test_hitboxes`, `test_simanimation`, `test_animgraph`, `test_savegame` | No warning, 0 failures; `test_ragdoll` 802 checks (floor 595). A check that differs from GCC's is a finding about floating point to report, not a value to move |
+| [ ] | one laptop | person | BK.HP8.02: a humanoid glTF with a skeleton and a `Simulated` animator: Add Component > Ragdoll, and in a layer's `OnFixedUpdate` call `RagdollSystem::Activate` with an impulse on a key press | It falls like a body: no joint pulls apart to the eye, no limb stays through the floor, it settles within a few seconds and stays still, and after it freezes the pose holds. Known: a hard push can leave one limb a few centimetres inside the floor, where the soft swing-limit spring holds it against the contact (in a sweep of 72 pushes of the test figure, 9 left a limb more than 2 cm in, about 8 cm at most; none with the swing limit off). Note how often and how deep a real figure does it |
+| [ ] | one laptop | person | BK.HP8.03: the same character: "Write Generated Definition", change a swing limit and a mass in the file, ragdoll again | The file is beside the model and the change shows without restarting |
+| [ ] | one laptop | person | BK.HP8.04: ten ragdolls within a few seconds (past the cap of 96 bodies), then twenty; watch the frame and physics times | The oldest freeze as new ones spawn; record the physics ms per frame at six live ragdolls |

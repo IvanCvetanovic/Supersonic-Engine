@@ -87,3 +87,5 @@ On `cloud/bk-physics`, 26 December 2026. What the design says stands, with the d
 - `tests/smoke/viewmodel.scene` through the real engine as a packaged game: the held item over the wall with Depth Only, hidden with None, no validation error.
 
 **Not run**: the full `ctest`, Clang, the sanitizers, MSVC, a real GPU, and `tools/check.sh` `frames`, `speed`, `bench` and `corpus` (the integration gate's and the queue's).
+
+**Review fixes** (after the branch's review, each with its test first). A primary camera that only clears depth or nothing, the default for a view-model made in code, gives way to a primary camera that clears colour (design 2), so it is drawn over the world and not instead of it.

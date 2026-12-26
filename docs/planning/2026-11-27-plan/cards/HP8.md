@@ -85,3 +85,6 @@ Each step's tests were run before their code (the persistence tests gave 29 fail
 
 Blend-to-ragdoll, a script ABI call (no minor taken), partial ragdolls, motors, per-limb self collision, editing bones in the editor, an elliptical cone.
 
+**Review fixes** (each with its test first). A Switch keeps a kept ragdoll's collision exclusions. A hand-made cone-twist joint has its twist zero where the bodies are aligned (ragdoll joints are bit for bit what they were). A rig with shared or missing joint names gets a key per joint. A character mirrored by its scale is ragdolled as its mirror image.
+
+**Known weakness** (not from the fixes; in the branch before them). The soft swing-limit spring can hold a limb against the floor's contact: in a sweep of 72 pushes of the test figure, 9 left a limb more than 2 cm inside the floor (about 8 cm at most), the same count before and after the fixes, and none with the swing limit off. The six pushes of the suite happen not to hit it. Solving the cone joints before the contacts did not help. Queue row BK.HP8.02 asks how often a real figure does it.
