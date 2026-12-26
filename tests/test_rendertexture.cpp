@@ -246,6 +246,28 @@ void testTheBudget() {
     CHECK_MSG(namesOf(targets) == (std::vector<std::string>{"small", "high"}), "the 2 Mpix camera is refused, both 512 x 512 fit");
     CHECK(refused.size() == 1 && refused[0].name == "low");
 
+    // A switched-off camera only keeps a picture it had, so it gets what the drawn ones leave: four of higher priority that are off do not take the pictures from the
+    // one that is on.
+    registry.clear();
+    for (int i = 0; i < 4; ++i) cameraOf(registry, camera(registry, ("off" + std::to_string(i)).c_str(), 10 + i)).enabled = false;
+    camera(registry, "scope", 0);
+    refused.clear();
+    targets = RenderTextures::Select(registry, &refused);
+    CHECK_MSG(namesOf(targets) == (std::vector<std::string>{"scope", "off1", "off2", "off3"}), "the one that is drawn first, then as before");
+    CHECK(targets.size() == 4 && targets[0].drawn && !targets[1].drawn);
+    CHECK(refused.size() == 1 && refused[0].name == "off0" && refused[0].why == RenderTextures::Refusal::TooMany);
+
+    registry.clear();
+    const entt::entity frozen = camera(registry, "frozen", 9);
+    cameraOf(registry, frozen).enabled = false;
+    cameraOf(registry, frozen).targetWidth = 2048;
+    cameraOf(registry, frozen).targetHeight = 1024;
+    camera(registry, "live", 0);
+    refused.clear();
+    targets = RenderTextures::Select(registry, &refused);
+    CHECK_MSG(namesOf(targets) == (std::vector<std::string>{"live"}), "nor its pixels");
+    CHECK(refused.size() == 1 && refused[0].name == "frozen" && refused[0].why == RenderTextures::Refusal::OverBudget);
+
     registry.clear();
     camera(registry, "no good");
     refused.clear();

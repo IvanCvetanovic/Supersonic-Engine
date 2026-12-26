@@ -76,8 +76,9 @@ std::vector<Target> Select(const entt::registry& registry, std::vector<Refused>*
         targets.push_back(std::move(target));
     }
 
-    // The budget goes to the highest priority first; a smaller picture further down may still fit.
+    // The budget goes to the pictures that are drawn, then to those only keeping one, each by priority; a smaller picture further down may still fit.
     std::sort(targets.begin(), targets.end(), [](const Target& a, const Target& b) {
+        if (a.drawn != b.drawn) return a.drawn;
         return a.priority != b.priority ? a.priority > b.priority : a.name < b.name;
     });
     std::vector<Target> accepted;

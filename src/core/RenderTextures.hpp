@@ -56,8 +56,8 @@ struct Refused {
     Refusal why{Refusal::BadName};
 };
 
-// The targets of a registry, in draw order (priority, then name). Cameras that share a name share one target. A name that does not fit the budget is left out, and every refusal
-// is reported into `refused` when given.
+// The targets of a registry, in draw order (priority, then name). Cameras that share a name share one target. The budget goes to the targets that are drawn (an enabled, active
+// camera) first, then to those only keeping a picture, each by priority; a name that does not fit is left out, and every refusal is reported into `refused` when given.
 std::vector<Target> Select(const entt::registry& registry, std::vector<Refused>* refused = nullptr);
 
 // Whether a target that something shows is drawn in frame `frame`: it never was, or `interval` frames (at least 1) have passed since `lastDrawn`.
