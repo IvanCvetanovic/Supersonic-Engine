@@ -3959,6 +3959,7 @@ The patches and their handoff are in `docs/handoffs/shaders/wave-6-2/`, applied 
 | [ ] | PC | agent | W6.S21.08 Magic Portals' picture gates and a packaged start of both games with the new blobs, before a pin moves | Byte for byte |
 | [ ] | both laptops | agent | W6.S21.09 Everything off against the pre-batch pictures; each finishing feature on under validation and synchronization validation | Identical; 0 messages; the new pictures recorded per GPU |
 | [ ] | both laptops | person | W6.S21.10 The operators, vignette, grain, aberration and dithering on an HDR scene | A judgement; say what to drop |
+| [ ] | both laptops | agent | W6.S21.11 With one sample (a temporary edit that is never committed: `static_cast<vk::SampleCountFlagBits>(1)` in place of `ResolveSceneSamples` where `SupersonicApp` starts the editor layer), `--gpu-timers` at 1920x1080 on MainScene: `"Fxaa": true` against off, and against the four-sample build without it | The `Post` row's rise and the total for both, written down; say how soft the picture is beside multisampling and whether grain survives |
 | [ ] | one laptop | person | W6.L07c HK6 stage A: in the editor, Rendering > Grade on MainScene and on a `DisplayEncoded` scene (a 2D one): lift, gamma, gain, saturation, Reset Grade, then save and reload | The picture follows each control at once, the HUD does not; reload keeps it; Reset gives back the ungraded picture |
 
 ### Backlog

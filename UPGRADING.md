@@ -831,6 +831,18 @@ Fallout:    none.
 Migrator:   none.
 Switch:     do not use it.
 Verified:   not run against a game (no game sources here); `test_highlight`; `test_gpupass` (`testAHighlightOnASpriteStopsAtWhite`, lavapipe); `tests/highlight_host.cpp` under Xvfb on lavapipe (the pictures with and without it differ only at the highlighted units, their rings and their bars). Not seen on a real GPU.
+### FXAA on a single-sampled scene target (S21 B2)    the commit that carries this entry, 26 December 2026
+
+Level: Additive, Build.
+
+Changed:    A scene may ask for FXAA (`"Fxaa": true` in `"Rendering"`, `RenderSettings::fxaa`, a checkbox in the inspector). It anti-aliases the composite's picture before the screen overlay, on a target with one sample; on a multisampled one (the default is four) it is ignored with one log line. With `Rgb565` it does the quantise the composite did. A render texture's picture is not anti-aliased by FXAA; a surface wearing it is anti-aliased with the view. Build: a new job, `fxaa.spv`, that a game's packager must copy with the others, and that `BloomPass` loads when it is built for a single-sampled target. C++: `RenderSettings::fxaa`, `BloomPass::Settings::fxaa`, `PostStage::Fxaa`, a defaulted `singleSampled` argument of `BloomPass`'s constructor and of `PlanFor`, a defaulted `fxaaAllowed` argument of `VulkanOffscreen`'s constructor, `BloomPass::HasFxaaImage`.
+Affects:    Every single-sampled view, whether or not a scene asks: it loads `fxaa.spv`, does not start without it, and holds one more image of the view's size (about 33 MB at 3840x2160). The picture changes only for a scene that asks. A game that walks `PostStage` values or builds a `BloomPass` of its own. Magic Portals' wiring test needs every shader the renderer names to exist as a blob.
+To do:      Copy the new `.spv` with the others. To use it, set `GameManifest::sceneSamples` to 1 in the game's own `main` and `"Fxaa": true` in the scene.
+Fallout:    None for a scene without the key.
+Migrator:   None.
+Switch:     Leave `fxaa` off, the default.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (the plan and the shader's text), `test_serialize`, `test_undo`, `test_gpupass` (an edge smoothed with every flat pixel kept to the byte, a radius two blur as the control, an edge under the contrast thresholds left alone, the key ignored at four samples, the screen overlay untouched, on/off in one command buffer, a resize, only 5/6/5 readings under `Rgb565`), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set. The fixture pictures are unchanged. What it costs and how soft it looks are the local testing queue's (W6.S21.11); the pinned compiler's blob has not been made. No game suite run.
+
 ### The colour-vision setting daltonises the 3D picture (HU10)    the commit that carries this entry, 26 December 2026
 
 Level: Behaviour (only a game that sets a colour-vision mode), Compile.

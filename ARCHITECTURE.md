@@ -1324,6 +1324,20 @@ same grain every run and it holds still where the clock does. A render texture i
 composited without the vignette, the grain and the aberration
 (`BloomPass::ForRenderTexture`): those belong to the screen it is shown on.
 
+**FXAA** (card S21 B2, `RenderSettings::fxaa`) is one more row, `fxaa.frag`, and only on a
+single-sampled target: `VulkanOffscreen` tells the pass how many samples it has, and only
+then is the second full-resolution image made. When it runs, the composite (plain or
+finishing) writes that image and FXAA writes the output image, so ImGui's texture,
+`--screenshot` and the screen overlay see nothing new, the key can change between two frames,
+and the HUD is not smeared. It is the published FXAA (contrast test, edge direction, a walk to
+both ends of the edge, a blend for a pixel that stands alone), a pixel with no edge around it
+copied texel for texel, and it does the `Rgb565` quantise in the composite's place. On a
+multisampled target the key is ignored with one log line. The sample count is fixed when the
+app starts (`GameManifest::sceneSamples`, four by default), so a game must ask for one sample
+to draw it. A render texture is never anti-aliased by FXAA and its target makes no second
+image: a surface wearing it is anti-aliased with the view around it, a HUD image or a
+screen-overlay quad of it is not.
+
 **Transparency, and where its alpha stops mattering.** A material marked
 transparent is diverted out of the opaque walk and drawn afterwards, sorted back
 to front, through a pipeline with blending on and depth writes off. Particles
@@ -6504,7 +6518,7 @@ folder outranks the baked root because the root is an absolute path on the
 machine that built the game; a packaged copy has to ignore it.
 
 It moves the directory rather than resolving each path against a root because
-the engine opens its files by relative path from many places — twenty-two `.spv`
+the engine opens its files by relative path from many places — twenty-three `.spv`
 in two renderers, the pipeline cache, the scene and prefab folders, the asset
 database's scan, every path inside a scene — and a game passes relative paths of
 its own. One move keeps all of them agreeing; a root applied per call site is a
@@ -7640,7 +7654,7 @@ layout built from two draws in one list differed between them; `test_speed` pins
 
 ### The shader build path: one compiler, a lock, and what a cloud session may do
 
-The renderer reads twenty-two `.spv` files from `assets/shaders`, and they are COMMITTED: a game ships them as they are, and the games
+The renderer reads twenty-three `.spv` files from `assets/shaders`, and they are COMMITTED: a game ships them as they are, and the games
 never build the engine's `Shaders` target. So a blob that is stale, or made by a compiler that is not the one the others
 were made by, reaches players unseen. Three things hold that line (`AGENTS.md`, "Shaders", has the commands).
 

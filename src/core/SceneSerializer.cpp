@@ -310,6 +310,9 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
         if (rendering.dither) {
             file << ", \"Dither\": true";
         }
+        if (rendering.fxaa) {
+            file << ", \"Fxaa\": true";
+        }
         // The grade (HK6 stage A), all ten numbers or none: an identity grade is not written.
         if (!(rendering.grade == kRenderDefaults.grade)) {
             const auto three = [&file](const char* key, const std::array<float, 3>& value) {
@@ -647,6 +650,7 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         rendering.grain = node["Grain"].AsFloat(rendering.grain);
         rendering.chromaticAberration = node["ChromaticAberration"].AsFloat(rendering.chromaticAberration);
         rendering.dither = node["Dither"].AsBool(rendering.dither);
+        rendering.fxaa = node["Fxaa"].AsBool(rendering.fxaa);
         if (node["Grade"].IsObject()) {
             // Each key alone: an absent one, or a list that is not three numbers long, is the identity's.
             const auto& grade = node["Grade"];

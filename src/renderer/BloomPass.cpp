@@ -147,10 +147,11 @@ vk::Sampler makeClampedSampler(vk::Device device) {
 
 BloomPass::BloomPass(VulkanDevice& device, uint32_t width, uint32_t height,
                      vk::ImageView sceneView, vk::Sampler sceneSampler,
-                     vk::PipelineCache cache)
+                     vk::PipelineCache cache, bool singleSampled)
     : m_deviceRef(device),
       m_width(width == 0 ? 1 : width),
-      m_height(height == 0 ? 1 : height) {
+      m_height(height == 0 ? 1 : height),
+      m_singleSampled(singleSampled) {
 
     m_halfWidth = m_width / 2 > 0 ? m_width / 2 : 1;
     m_halfHeight = m_height / 2 > 0 ? m_height / 2 : 1;
@@ -186,13 +187,14 @@ void BloomPass::destroy() {
     if (m_descriptorPool) device.destroyDescriptorPool(m_descriptorPool);
 
     for (vk::Framebuffer framebuffer :
-         {m_brightFramebuffer, m_blurFramebuffer, m_outputFramebuffer, m_overlayFramebuffer}) {
+         {m_brightFramebuffer, m_blurFramebuffer, m_outputFramebuffer, m_overlayFramebuffer, m_preFxaaFramebuffer}) {
         if (framebuffer) device.destroyFramebuffer(framebuffer);
     }
 
     m_brightImage.reset();
     m_blurImage.reset();
     m_outputImage.reset();
+    m_preFxaaImage.reset();
 
     if (m_sampler) device.destroySampler(m_sampler);
     if (m_outputSampler) device.destroySampler(m_outputSampler);
@@ -231,6 +233,11 @@ void BloomPass::createImages() {
     m_deviceRef.Name(m_brightImage->GetImage(), "Bloom bright");
     m_deviceRef.Name(m_blurImage->GetImage(), "Bloom blur");
     m_deviceRef.Name(m_outputImage->GetImage(), "Composite output");
+    if (m_singleSampled) {
+        m_preFxaaImage = std::make_unique<VulkanImage>(m_deviceRef, m_width, m_height,
+                                                       kOutputFormat, kUsage, vk::ImageAspectFlagBits::eColor);
+        m_deviceRef.Name(m_preFxaaImage->GetImage(), "Composite before FXAA");
+    }
 
     m_sampler = makeClampedSampler(m_deviceRef.GetDevice());
     m_outputSampler = makeClampedSampler(m_deviceRef.GetDevice());
@@ -254,6 +261,9 @@ void BloomPass::createFramebuffers() {
     m_blurFramebuffer = make(m_hdrPass, m_blurImage->GetImageView(), m_halfWidth, m_halfHeight);
     m_outputFramebuffer = make(m_outputPass, m_outputImage->GetImageView(), m_width, m_height);
     m_overlayFramebuffer = make(m_overlayPass, m_outputImage->GetImageView(), m_width, m_height);
+    if (m_preFxaaImage) {
+        m_preFxaaFramebuffer = make(m_outputPass, m_preFxaaImage->GetImageView(), m_width, m_height);
+    }
 }
 
 // The table Record walks. One row a PostStage (renderer/PostPlan.hpp), at its value: the descriptor pool, the sets, the pipeline layouts and the pipelines are
@@ -300,9 +310,16 @@ void BloomPass::describeStages(vk::ImageView sceneView, vk::Sampler sceneSampler
                                                m_outputFramebuffer, full, {scene, bright}, 2, kFinishingPush};
     row(PostStage::FinishingSceneOnly) = Stage{"finishing composite, no bloom", "assets/shaders/bloom_composite_fx.spv", m_outputPass,
                                                m_outputFramebuffer, full, {scene, scene}, 2, kFinishingPush};
+    // FXAA reads what the composite wrote and writes the output image. Only a single-sampled pass has the row; on any other it stays empty, and
+    // nothing that walks the table makes anything of an empty row.
+    if (m_preFxaaImage) {
+        row(PostStage::Fxaa) = Stage{"fxaa", "assets/shaders/fxaa.spv", m_outputPass, m_outputFramebuffer, full,
+                                     {sampled(m_preFxaaImage->GetImageView(), m_sampler)}, 1, kPush};
+    }
 
     for (std::size_t i = 0; i < m_stages.size(); ++i) {
-        if (!m_stages[i].name) {
+        const bool absent = static_cast<PostStage>(i) == PostStage::Fxaa && !m_preFxaaImage;
+        if (!m_stages[i].name && !absent) {
             throw std::logic_error("BloomPass: the stage table has no row for stage " + std::to_string(i));
         }
     }
@@ -330,19 +347,24 @@ void BloomPass::createDescriptors() {
 
     // One set a row, and as many images as the rows sample between them.
     uint32_t images = 0;
-    for (const Stage& stage : m_stages) images += stage.inputCount;
+    uint32_t rows = 0;
+    for (const Stage& stage : m_stages) {
+        images += stage.inputCount;
+        rows += stage.name ? 1u : 0u;
+    }
 
     vk::DescriptorPoolSize poolSize{};
     poolSize.type = vk::DescriptorType::eCombinedImageSampler;
     poolSize.descriptorCount = images;
 
     vk::DescriptorPoolCreateInfo poolInfo{};
-    poolInfo.maxSets = static_cast<uint32_t>(m_stages.size());
+    poolInfo.maxSets = rows;
     poolInfo.poolSizeCount = 1;
     poolInfo.pPoolSizes = &poolSize;
     m_descriptorPool = device.createDescriptorPool(poolInfo);
 
     for (Stage& stage : m_stages) {
+        if (!stage.name) continue;
         const vk::DescriptorSetLayout layout = stage.inputCount == 1 ? m_singleLayout : m_doubleLayout;
         vk::DescriptorSetAllocateInfo info{};
         info.descriptorPool = m_descriptorPool;
@@ -459,6 +481,7 @@ void BloomPass::createPipelines() {
 
     for (std::size_t i = 0; i < m_stages.size(); ++i) {
         Stage& stage = m_stages[i];
+        if (!stage.name) continue;
         for (std::size_t j = 0; j < i; ++j) {
             const Stage& made = m_stages[j];
             if (made.inputCount != stage.inputCount || made.pushSize != stage.pushSize) continue;
@@ -518,19 +541,24 @@ BloomPass::Params BloomPass::paramsFor(PostStage step) const {
         params.gain = grade.gain;
         break;
     }
+    case PostStage::Fxaa:
+        // One texel of the picture, and whether to quantise it: the composite before it did not (Record).
+        params.value = glm::vec4(1.0f / static_cast<float>(m_width), 1.0f / static_cast<float>(m_height),
+                                 CompositeValue(m_settings).w, 0.0f);
+        break;
     case PostStage::Count:
         break;   // not a pass: PlanFor names none
     }
     return params;
 }
 
-void BloomPass::recordStage(vk::CommandBuffer cmd, const Stage& stage, const Params& params) const {
+void BloomPass::recordStage(vk::CommandBuffer cmd, const Stage& stage, vk::Framebuffer framebuffer, const Params& params) const {
     // The stage's row is its PostStage.
     if (m_passObserver) m_passObserver(static_cast<PostStage>(&stage - m_stages.data()));
 
     vk::RenderPassBeginInfo begin{};
     begin.renderPass = stage.renderPass;
-    begin.framebuffer = stage.framebuffer;
+    begin.framebuffer = framebuffer;
     begin.renderArea.offset = vk::Offset2D{0, 0};
     begin.renderArea.extent = stage.extent;
     // loadOp is DontCare on every attachment here, so there is nothing to clear.
@@ -577,8 +605,26 @@ void BloomPass::RecordOverlay(vk::CommandBuffer cmd,
 }
 
 void BloomPass::Record(vk::CommandBuffer cmd) const {
-    for (const PostStage step : PlanFor(m_settings)) {
-        recordStage(cmd, m_stages[static_cast<std::size_t>(step)], paramsFor(step));
+    const bool fxaa = RunsFxaa(m_settings, m_singleSampled);
+    if (m_settings.fxaa && !m_singleSampled) {
+        static bool said = false;   // once a run: a resize makes a new pass, and the answer is the same
+        if (!said) {
+            said = true;
+            SUPERSONIC_LOG_INFO("BloomPass") << "FXAA is ignored on a multisampled scene target." << std::endl;
+        }
+    }
+    for (const PostStage step : PlanFor(m_settings, m_singleSampled)) {
+        const Stage& stage = m_stages[static_cast<std::size_t>(step)];
+        Params params = paramsFor(step);
+        vk::Framebuffer framebuffer = stage.framebuffer;
+        const bool composite = step == PostStage::CompositeWithBloom || step == PostStage::CompositeSceneOnly ||
+                               step == PostStage::FinishingWithBloom || step == PostStage::FinishingSceneOnly;
+        if (fxaa && composite) {
+            // The composite writes the image FXAA reads, and leaves the quantise to FXAA, which is the last pass before the store.
+            framebuffer = m_preFxaaFramebuffer;
+            params.value.w = 0.0f;
+        }
+        recordStage(cmd, stage, framebuffer, params);
     }
 }
 

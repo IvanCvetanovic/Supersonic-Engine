@@ -464,6 +464,8 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
     ImGui::Checkbox("Dither", &rendering.dither);
     ImGui::TextDisabled("The tone map is for Linear HDR only and the transfer for both linear encodings. "
                         "Grain moves with the frame clock; dithering is never done with RGB565.");
+    ImGui::Checkbox("FXAA", &rendering.fxaa);
+    ImGui::TextDisabled("Only on a single-sampled scene target (the editor's is four samples, where it does nothing). It softens grain.");
 
     ImGui::Spacing();
     ImGui::SeparatorText("Grade");

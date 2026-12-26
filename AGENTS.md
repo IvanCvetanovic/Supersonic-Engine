@@ -1442,7 +1442,7 @@ built-in scripts only.
 
 ## Shaders
 
-CMake compiles the jobs of `cmake/ShaderJobs.cmake` - one `source|output|arguments` row each, twenty-two today, the one table
+CMake compiles the jobs of `cmake/ShaderJobs.cmake` - one `source|output|arguments` row each, twenty-three today, the one table
 `CMakeLists.txt`, `tools/check.sh`, the pre-push hook and CI all read - to SPIR-V when a compiler is available. To do it by hand:
 
 ```bash

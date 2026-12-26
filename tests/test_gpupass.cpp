@@ -2089,25 +2089,35 @@ struct KnownPicture {
     }
 };
 
-// The picture BloomPass writes over `scene` with `settings`: the scene image uploaded, the chain recorded once, the output image read back.
-Image8 postChainOf(DeviceFixture& f, const KnownPicture& scene, const BloomPass::Settings& settings) {
-    VulkanImage image(*f.device, scene.width, scene.height, vk::Format::eR16G16B16A16Sfloat,
-                      vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst, vk::ImageAspectFlagBits::eColor);
-    image.CreateSampler(vk::Filter::eLinear, vk::SamplerAddressMode::eClampToEdge);
+// `scene` uploaded as the RGBA16F image a BloomPass reads, with the clamped linear sampler it is read through.
+std::unique_ptr<VulkanImage> uploadedScene(DeviceFixture& f, const KnownPicture& scene) {
+    auto image = std::make_unique<VulkanImage>(*f.device, scene.width, scene.height, vk::Format::eR16G16B16A16Sfloat,
+                                               vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
+                                               vk::ImageAspectFlagBits::eColor);
+    image->CreateSampler(vk::Filter::eLinear, vk::SamplerAddressMode::eClampToEdge);
     const vk::DeviceSize bytes = scene.halves.size() * sizeof(uint16_t);
     VulkanBuffer staging(f.device->GetAllocator(), bytes, vk::BufferUsageFlagBits::eTransferSrc, VMA_MEMORY_USAGE_CPU_ONLY);
     staging.UploadData(scene.halves.data(), bytes);
     vk::BufferImageCopy region{};
     region.imageSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
     region.imageExtent = vk::Extent3D{scene.width, scene.height, 1};
-    VulkanImage::UploadLayeredImage(*f.device, f.pool, staging.GetBuffer(), image.GetImage(), 1, 1, {region});
+    VulkanImage::UploadLayeredImage(*f.device, f.pool, staging.GetBuffer(), image->GetImage(), 1, 1, {region});
+    return image;
+}
 
-    BloomPass bloom(*f.device, scene.width, scene.height, image.GetImageView(), image.GetSampler());
+Image8 readPost(DeviceFixture& f, const BloomPass& bloom, uint32_t width, uint32_t height) {
+    return ToRgba8(ReadImage(f, bloom.GetOutputImage(), BloomPass::kOutputFormat, width, height, vk::ImageLayout::eShaderReadOnlyOptimal),
+                   width, height);
+}
+
+// The picture BloomPass writes over `scene` with `settings`: the scene image uploaded, the chain recorded once, the output image read back.
+// `singleSampled` is what the pass is built for (FXAA's image and row exist only then).
+Image8 postChainOf(DeviceFixture& f, const KnownPicture& scene, const BloomPass::Settings& settings, bool singleSampled = false) {
+    const std::unique_ptr<VulkanImage> image = uploadedScene(f, scene);
+    BloomPass bloom(*f.device, scene.width, scene.height, image->GetImageView(), image->GetSampler(), nullptr, singleSampled);
     bloom.SetSettings(settings);
     OneShot(f, [&](vk::CommandBuffer cmd) { bloom.Record(cmd); });
-    return ToRgba8(ReadImage(f, bloom.GetOutputImage(), BloomPass::kOutputFormat, scene.width, scene.height,
-                             vk::ImageLayout::eShaderReadOnlyOptimal),
-                   scene.width, scene.height);
+    return readPost(f, bloom, scene.width, scene.height);
 }
 
 // What the twin writes over `scene`, with the same bloom under every pixel: Composite(scene, bloom, value), alpha 255.
@@ -2293,6 +2303,18 @@ void testTheChainRecordsThePassesOfItsPlan(DeviceFixture& f) {
     CHECK_MSG(passesOf(settings) == chain, "and an identity grade the plain one");
     // And back, on the same pass: the plan is read at every record and not once.
     CHECK_MSG(passesOf(BloomPass::Settings{}) == chain, "turning the bloom on again records the chain again");
+    // FXAA follows the composite only on a pass built for a single-sampled target.
+    settings = {};
+    settings.fxaa = true;
+    CHECK_MSG(passesOf(settings) == chain, "a multisampled target records no FXAA");
+    BloomPass single(*f.device, flat.width, flat.height, image.GetImageView(), image.GetSampler(), nullptr, true);
+    single.SetPassObserver([&recorded](PostStage step) { recorded.push_back(step); });
+    single.SetSettings(settings);
+    recorded.clear();
+    OneShot(f, [&](vk::CommandBuffer cmd) { single.Record(cmd); });
+    CHECK_MSG((recorded == std::vector<PostStage>{PostStage::Bright, PostStage::BlurAcross, PostStage::BlurDown, PostStage::CompositeWithBloom,
+                                                  PostStage::Fxaa}),
+              "a single-sampled one records it after the composite");
 }
 
 // The picture sampled at `uv` as the composite's sampler does it: bilinear between texel centres, clamped to the edge.
@@ -2652,6 +2674,220 @@ void testDitheringSpreadsAShallowSlope(DeviceFixture& f) {
     CHECK_MSG(diff.Identical(), "and the dithered slope is the twin's: " + diff.Describe());
     std::printf("  finishing dither: %zu block means against %zu without it, at most %g levels from the slope against %g; %g from the twin\n", after.size(),
                 before.size(), worstAfter, worstBefore, diff.maxDelta);
+}
+
+// Whether the 3x3 neighbourhood of (x, y), clamped at the edges, is one colour: there FXAA finds no contrast, and must copy the pixel.
+bool neighbourhoodIsOneColour(const Image8& picture, uint32_t x, uint32_t y) {
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            const auto nx = static_cast<uint32_t>(std::clamp(static_cast<int>(x) + dx, 0, static_cast<int>(picture.width) - 1));
+            const auto ny = static_cast<uint32_t>(std::clamp(static_cast<int>(y) + dy, 0, static_cast<int>(picture.height) - 1));
+            for (uint32_t c = 0; c < 3; ++c) {
+                if (picture.At(nx, ny, c) != picture.At(x, y, c)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+// The mean of the 5x5 neighbourhood: a filter that anti-aliases an edge and also blurs what is near it, the control for the flat-pixel check.
+Image8 boxBlurred(const Image8& picture) {
+    Image8 out = picture;
+    for (uint32_t y = 0; y < picture.height; ++y) {
+        for (uint32_t x = 0; x < picture.width; ++x) {
+            for (uint32_t c = 0; c < 3; ++c) {
+                int sum = 0;
+                for (int dy = -2; dy <= 2; ++dy) {
+                    for (int dx = -2; dx <= 2; ++dx) {
+                        sum += picture.At(static_cast<uint32_t>(std::clamp(static_cast<int>(x) + dx, 0, static_cast<int>(picture.width) - 1)),
+                                          static_cast<uint32_t>(std::clamp(static_cast<int>(y) + dy, 0, static_cast<int>(picture.height) - 1)), c);
+                    }
+                }
+                out.data[(static_cast<size_t>(y) * picture.width + x) * 4 + c] = static_cast<uint8_t>((sum + 12) / 25);
+            }
+        }
+    }
+    return out;
+}
+
+struct EdgeCounts {
+    int flat{0};        // pixels of `before` whose neighbourhood is one colour
+    int flatMoved{0};   // of those, the ones `after` does not give back exactly
+    int between{0};     // pixels of `after` that are neither of the two colours (red channel more than 8 from either end of `low` to `high`)
+};
+
+EdgeCounts countEdges(const Image8& before, const Image8& after, int low, int high) {
+    EdgeCounts counts;
+    for (uint32_t y = 0; y < before.height; ++y) {
+        for (uint32_t x = 0; x < before.width; ++x) {
+            const int red = after.At(x, y, 0);
+            if (red > low + 8 && red < high - 8) ++counts.between;
+            if (!neighbourhoodIsOneColour(before, x, y)) continue;
+            ++counts.flat;
+            for (uint32_t c = 0; c < 3; ++c) {
+                if (after.At(x, y, c) != before.At(x, y, c)) {
+                    ++counts.flatMoved;
+                    break;
+                }
+            }
+        }
+    }
+    return counts;
+}
+
+// FXAA (S21 B2) on a known picture: a hard edge of slope a quarter in a DisplayEncoded scene, where the composite writes the levels exactly.
+void testFxaaSmoothsAnEdgeAndLeavesFlatPixels(DeviceFixture& f) {
+    constexpr uint32_t kSide = 64;
+    const auto edgeOf = [](float below, float above) {
+        KnownPicture picture(kSide, kSide);
+        for (uint32_t y = 0; y < kSide; ++y) {
+            for (uint32_t x = 0; x < kSide; ++x) {
+                const uint16_t level = halfNearest(4 * y > x + 80 ? above : below);
+                picture.Set(x, y, level, level, level);
+            }
+        }
+        return picture;
+    };
+    const KnownPicture edge = edgeOf(0.0f, 1.0f);
+    const BloomPass::Settings off = compositeOnly(RenderSettings::SceneEncoding::DisplayEncoded);
+    BloomPass::Settings on = off;
+    on.fxaa = true;
+    const Image8 before = postChainOf(f, edge, off, true);
+    const Image8 after = postChainOf(f, edge, on, true);
+    const EdgeCounts counts = countEdges(before, after, 0, 255);
+    CHECK_MSG(counts.flat > static_cast<int>(kSide * kSide * 3 / 4), "most of the picture is flat: " + std::to_string(counts.flat));
+    CHECK_MSG(counts.flatMoved == 0, "and FXAA gives every flat pixel back to the byte: " + std::to_string(counts.flatMoved) + " moved");
+    CHECK_MSG(counts.between >= 32, "while the edge gets values between its two sides: " + std::to_string(counts.between) + " pixels");
+    CHECK_MSG(countEdges(before, before, 0, 255).between == 0, "control: without it there are none");
+    const EdgeCounts blurred = countEdges(before, boxBlurred(before), 0, 255);
+    CHECK_MSG(blurred.flatMoved > 0, "control: a blur of radius two moves flat pixels, so the flat check can fail");
+    // An edge too faint to be one is left as it is, by both thresholds: a step of 5 levels in the dark (under the floor of 0.0312), and one of 20
+    // levels in the light (under an eighth of the brighter side).
+    for (const auto& [below, above] : {std::pair<float, float>{40.0f, 45.0f}, std::pair<float, float>{200.0f, 220.0f}}) {
+        const KnownPicture faint = edgeOf(below / 255.0f, above / 255.0f);
+        const ImageDiff diff = DiffImages(postChainOf(f, faint, off, true), postChainOf(f, faint, on, true), 0.0);
+        CHECK_MSG(diff.Identical(), "a faint edge, " + std::to_string(below) + " against " + std::to_string(above) + ", is left alone: " + diff.Describe());
+    }
+    const ImageDiff ignored = DiffImages(before, postChainOf(f, edge, on, false), 0.0);
+    CHECK_MSG(ignored.Identical(), "a pass for a multisampled target ignores the key: " + ignored.Describe());
+    std::printf("  fxaa: %d pixels between the two sides, %d of %d flat pixels moved (a radius two blur moves %d)\n", counts.between, counts.flatMoved,
+                counts.flat, blurred.flatMoved);
+
+    // One pass, the key flipped from one record to the next inside a single command buffer: each record gives what its setting gives, and
+    // synchronization validation sees the two images change hands.
+    const std::unique_ptr<VulkanImage> image = uploadedScene(f, edge);
+    BloomPass bloom(*f.device, kSide, kSide, image->GetImageView(), image->GetSampler(), nullptr, true);
+    const auto record = [&](const std::vector<const BloomPass::Settings*>& order) {
+        OneShot(f, [&](vk::CommandBuffer cmd) {
+            for (const BloomPass::Settings* settings : order) {
+                bloom.SetSettings(*settings);
+                bloom.Record(cmd);
+            }
+        });
+        return readPost(f, bloom, kSide, kSide);
+    };
+    CHECK_MSG(DiffImages(after, record({&on, &off, &on}), 0.0).Identical(), "on, off, on in one command buffer ends on the anti-aliased picture");
+    CHECK_MSG(DiffImages(before, record({&off, &on, &off}), 0.0).Identical(), "and off, on, off on the plain one");
+
+    // Under Rgb565 FXAA does the quantise the composite would have done, so the picture it writes holds only 5/6/5 readings, and it is the
+    // quantise of the picture FXAA writes without it: the composite in front of it did not quantise first.
+    const KnownPicture levels = edgeOf(101.0f / 255.0f, 181.0f / 255.0f);
+    BloomPass::Settings onQuantised = on;
+    onQuantised.quantize = RenderSettings::OutputQuantize::Rgb565;
+    const Image8 plain = postChainOf(f, levels, on, true);
+    const Image8 quantised = postChainOf(f, levels, onQuantised, true);
+    const auto to565 = [](int value, int steps) {
+        const float level = std::floor(static_cast<float>(value) / 255.0f * static_cast<float>(steps) + 0.5f);
+        return static_cast<int>(std::floor(level * 255.0f / static_cast<float>(steps) + 0.5f));
+    };
+    int notQuantised = 0, notOfThePlain = 0, plainOffGrid = 0;
+    for (uint32_t y = 0; y < kSide; ++y) {
+        for (uint32_t x = 0; x < kSide; ++x) {
+            for (uint32_t c = 0; c < 3; ++c) {
+                const int steps = c == 1 ? 63 : 31;
+                const int value = quantised.At(x, y, c);
+                if (to565(value, steps) != value) ++notQuantised;
+                if (to565(plain.At(x, y, c), steps) != value) ++notOfThePlain;
+                if (to565(plain.At(x, y, c), steps) != plain.At(x, y, c)) ++plainOffGrid;
+            }
+        }
+    }
+    CHECK_MSG(notQuantised == 0, "every value is a 5/6/5 reading: " + std::to_string(notQuantised) + " are not");
+    CHECK_MSG(notOfThePlain == 0, "and the quantise of what FXAA writes without it: " + std::to_string(notOfThePlain) + " differ");
+    CHECK_MSG(plainOffGrid > 0, "control: without Rgb565 the levels are not 5/6/5 readings");
+}
+
+// The same through the renderer: a turned quad on one sample is smoothed where its edges are and nowhere else, on four samples the key changes
+// nothing, the screen overlay is drawn after it, and a resize with it on goes through.
+// A render texture never runs FXAA (BloomPass::ForRenderTexture), so its post chain makes no image for it; a view on one sample does.
+void testARenderTexturesChainMakesNoFxaaImage(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1);
+    CHECK_MSG(h.Offscreen().GetBloom()->HasFxaaImage(), "control: a view on one sample makes FXAA's image");
+    RenderTextureTargets targets(*f.device, h.Renderer().GetTextureRegistry(), h.Renderer().GetUIImageStore());
+    RenderTextures::Target wanted;
+    wanted.name = "t";
+    wanted.width = 64;
+    wanted.height = 64;
+    targets.Sync({wanted}, vk::SampleCountFlagBits::e1, nullptr);
+    RenderTextureTargets::Picture* picture = targets.Find("t");
+    CHECK_MSG(picture != nullptr && picture->target->GetBloom() != nullptr, "the picture has a post chain");
+    if (picture == nullptr || picture->target->GetBloom() == nullptr) return;
+    CHECK_MSG(!picture->target->GetBloom()->HasFxaaImage(), "a render texture's chain makes no FXAA image on one sample either");
+}
+
+void testFxaaOnARenderedFrame(DeviceFixture& f) {
+    const auto draw = [](FrameHarness& h, bool fxaa) {
+        h.ResetScene();
+        entt::registry& registry = h.Registry();
+        displayEncodedScene(registry, glm::vec3(0.1f));
+        registry.ctx().find<RenderSettings>()->fxaa = fxaa;
+        const entt::entity quad = addQuad(registry, glm::vec2(0.0f), glm::vec2(2.0f), flatColor(glm::vec3(0.9f)));
+        registry.get<TransformComponent>(quad).rotation.z = 0.3f;
+        // An opaque mark in a corner, over flat background: its own hard edges must stay hard.
+        ScreenOverlay::Quad mark;
+        mark.min = glm::vec2(0.05f, 0.05f);
+        mark.max = glm::vec2(0.2f, 0.2f);
+        mark.color = glm::vec4(1.0f);
+        h.Overlay().Add(mark);
+        h.Render(sceneCamera());
+        return h.Composited();
+    };
+    {
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1);
+        const Image8 before = draw(h, false);
+        const Image8 after = draw(h, true);
+        const EdgeCounts counts = countEdges(before, after, 26, 230);
+        CHECK_MSG(counts.between > countEdges(before, before, 26, 230).between, "the quad's edges are smoothed: " + std::to_string(counts.between));
+        CHECK_MSG(counts.flat > 0, "and there are flat pixels to hold");
+        // The mark is drawn over the finished picture, so it and the pixels around it are the same with the key on and off; the flat check is
+        // made on the rest.
+        const uint32_t edge = kSize / 4;
+        int markMoved = 0, restMoved = 0;
+        for (uint32_t y = 0; y < kSize; ++y) {
+            for (uint32_t x = 0; x < kSize; ++x) {
+                const bool moved = after.At(x, y, 0) != before.At(x, y, 0);
+                if (x < edge && y < edge) markMoved += moved ? 1 : 0;
+                else if (moved && neighbourhoodIsOneColour(before, x, y)) ++restMoved;
+            }
+        }
+        CHECK_MSG(before.At(kSize / 8, kSize / 8, 0) == 255, "the mark is drawn: " + describePixel(before, kSize / 8, kSize / 8));
+        CHECK_MSG(markMoved == 0, "FXAA runs before the screen overlay: " + std::to_string(markMoved) + " pixels of the mark's corner moved");
+        CHECK_MSG(restMoved == 0, "no flat pixel moved: " + std::to_string(restMoved));
+        std::printf("  fxaa rendered: %d pixels between the quad and the background\n", counts.between);
+
+        h.Offscreen().RequestResize(48, 40);
+        const Image8 small = draw(h, false);
+        CHECK_MSG(small.width == 48 && small.height == 40, "the target was resized");
+        const Image8 smallAfter = draw(h, true);
+        CHECK_MSG(countEdges(small, smallAfter, 26, 230).between > countEdges(small, small, 26, 230).between,
+                  "and after a resize, with its new image, FXAA still smooths");
+    }
+    {
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e4);
+        const Image8 before = draw(h, false);
+        const ImageDiff diff = DiffImages(before, draw(h, true), 0.0);
+        CHECK_MSG(diff.Identical(), "on a multisampled target the key is ignored: " + diff.Describe());
+    }
 }
 
 // An edge through the middle of a pixel, drawn at four samples: the scene's resolve averages the radiance BEFORE the composite tone maps it, so a half covered
@@ -6680,6 +6916,9 @@ int main() {
         guarded("colour vision against its twin", [&] { testTheColourVisionFilterAgreesWithItsCpuTwin(f); });
         guarded("finishing dither", [&] { testDitheringSpreadsAShallowSlope(f); });
         guarded("finishing and render textures", [&] { testAPictureIsCompositedWithoutTheScreensEffects(f); });
+        guarded("fxaa on a known edge", [&] { testFxaaSmoothsAnEdgeAndLeavesFlatPixels(f); });
+        guarded("fxaa on a rendered frame", [&] { testFxaaOnARenderedFrame(f); });
+        guarded("a render texture's chain", [&] { testARenderTexturesChainMakesNoFxaaImage(f); });
         guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });
         guarded("shadow resize", [&] { testTheShadowMapsAreReplacedAtRunTime(f); });
         guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });

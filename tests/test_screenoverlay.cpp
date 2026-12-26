@@ -793,6 +793,34 @@ void testTheFinishingCompositeIsPushedItsSettings() {
     CHECK_EQ(BloomPass::GrainSeed(std::numeric_limits<double>::infinity()), 0u);
 }
 
+// FXAA (S21 B2): a pass of its own after the composite, only on a single-sampled target, and no reason for the finishing composite.
+void testFxaaFollowsTheCompositeOnlyOnASingleSample() {
+    BloomPass::Settings plain{};
+    BloomPass::Settings smooth{};
+    smooth.fxaa = true;
+    CHECK_MSG(!NeedsFinishing(smooth), "FXAA asks nothing of the composite");
+    CHECK_MSG(BloomPass::RunsFxaa(smooth, true) && !BloomPass::RunsFxaa(smooth, false) && !BloomPass::RunsFxaa(plain, true),
+              "it runs when asked for, on one sample");
+    const auto steps = [](const PostPlan& plan) { return std::vector<PostStage>(plan.begin(), plan.end()); };
+    CHECK_MSG(steps(PlanFor(smooth)) == steps(PlanFor(plain)), "a multisampled target's plan is as without it");
+    CHECK_MSG(steps(PlanFor(plain, true)) == steps(PlanFor(plain)), "and so is one that does not ask");
+    CHECK_MSG((steps(PlanFor(smooth, true)) == std::vector<PostStage>{PostStage::Bright, PostStage::BlurAcross, PostStage::BlurDown,
+                                                                      PostStage::CompositeWithBloom, PostStage::Fxaa}),
+              "on one sample it follows the composite");
+    smooth.encoding = RenderSettings::SceneEncoding::DisplayEncoded;
+    smooth.dither = true;
+    CHECK_MSG((steps(PlanFor(smooth, true)) == std::vector<PostStage>{PostStage::FinishingSceneOnly, PostStage::Fxaa}),
+              "whichever composite ran, with or without bloom");
+    CHECK_MSG(!BloomPass::ForRenderTexture(smooth).fxaa, "a render texture is never anti-aliased by FXAA");
+
+    // The shader's push block opens as the C++ pushes it, and its 5/6/5 quantise is the composite's.
+    const std::string shader = textOf("assets/shaders/fxaa.frag");
+    CHECK_MSG(shader.find("vec4 value;") != std::string::npos, "one vec4 is pushed");
+    const std::string quantise = "color = floor(floor(color * levels + 0.5) * 255.0 / levels + 0.5) / 255.0;";
+    CHECK_MSG(shader.find(quantise) != std::string::npos && textOf("assets/shaders/bloom_composite.frag").find(quantise) != std::string::npos,
+              "the quantise is the composite's, line for line");
+}
+
 void testTheGradeIsPushedInThreeVectors() {
     BloomPass::Settings settings{};
     const BloomPass::GradeValues identity = BloomPass::GradeValue(settings);
@@ -938,6 +966,7 @@ void testThePostSettingsCarryEverySceneSetting() {
     scene.grain = 0.03f;
     scene.chromaticAberration = 1.25f;
     scene.dither = true;
+    scene.fxaa = true;
     scene.grade.lift = {0.1f, 0.2f, 0.3f};
     scene.grade.gamma = {1.1f, 1.2f, 1.3f};
     scene.grade.gain = {0.7f, 0.8f, 0.9f};
@@ -948,7 +977,7 @@ void testThePostSettingsCarryEverySceneSetting() {
     CHECK(s.threshold == 2.0f && s.softKnee == 0.25f && s.intensity == 0.125f && s.exposure == 1.5f);
     CHECK(s.encoding == scene.encoding && s.quantize == scene.quantize);
     CHECK(s.toneMap == scene.toneMap && s.transfer == scene.transfer);
-    CHECK(s.vignette == 0.5f && s.vignetteSoftness == 0.75f && s.grain == 0.03f && s.chromaticAberration == 1.25f && s.dither);
+    CHECK(s.vignette == 0.5f && s.vignetteSoftness == 0.75f && s.grain == 0.03f && s.chromaticAberration == 1.25f && s.dither && s.fxaa);
     CHECK_EQ(s.grainSeed, 120u);
     const BloomPass::Settings none = PostSettingsFor(nullptr, 2.0, ColourVision::Tritanopia);
     CHECK_MSG(none.colourVision == ColourVision::Tritanopia, "which a scene with no look does not lose");
@@ -1268,6 +1297,7 @@ static void runTests() {
     testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero();
     testOnlyWhatIsAskedForTakesTheFinishingComposite();
     testTheFinishingCompositeIsPushedItsSettings();
+    testFxaaFollowsTheCompositeOnlyOnASingleSample();
     testTheGradeIsPushedInThreeVectors();
     testTheColourVisionFilterIsTheAccessibilityMatrix();
     testTheFinishingTwinGradesAfterTheEncoding();

@@ -31,6 +31,10 @@ enum class PostStage : uint8_t;
 // the end of shader.frag, which was right while that shader produced the image
 // on screen; with a floating-point scene target feeding this chain, tone mapping
 // before the bright pass would flatten exactly the highlights it looks for.
+//
+// On a single-sampled target it can also anti-alias what it composited (FXAA,
+// assets/shaders/fxaa.frag): the composite then writes an image of its own and
+// FXAA writes the output image, which is the one everything else reads either way.
 class BloomPass {
 public:
     // sceneView/sceneSampler are the resolved scene image. They are sampled, so
@@ -40,9 +44,10 @@ public:
     // drag recompiling three pipelines from source on every resize, while the
     // renderer's own cache - which exists, persists to disk and is validated
     // against the driver UUID - sat unused two frames away.
+    // `singleSampled` says the scene target has one sample: only then is FXAA's image made and the key RenderSettings::fxaa obeyed.
     BloomPass(VulkanDevice& device, uint32_t width, uint32_t height,
               vk::ImageView sceneView, vk::Sampler sceneSampler,
-              vk::PipelineCache cache = nullptr);
+              vk::PipelineCache cache = nullptr, bool singleSampled = false);
     ~BloomPass();
 
     BloomPass(const BloomPass&) = delete;
@@ -126,6 +131,9 @@ public:
         float chromaticAberration{0.0f};
         bool dither{false};
 
+        // FXAA over the composited picture, on a single-sampled target (RunsFxaa).
+        bool fxaa{false};
+
         // The parametric grade (HK6 stage A), identity at the defaults.
         RenderSettings::Grade grade{};
 
@@ -142,6 +150,13 @@ public:
     static bool RunsBloomChain(const Settings& settings) {
         return settings.encoding != RenderSettings::SceneEncoding::DisplayEncoded;
     }
+
+    // Whether FXAA follows the composite: asked for, and the target has one sample. With more, the key is ignored (FXAA would soften what the
+    // multisampling resolved).
+    static bool RunsFxaa(const Settings& settings, bool singleSampled) { return settings.fxaa && singleSampled; }
+
+    // Whether the pass made the image the composite writes for FXAA to read: it does when it was built for one sample.
+    bool HasFxaaImage() const { return m_preFxaaImage != nullptr; }
 
     // The composite's four numbers, as bloom_composite.frag reads them:
     // x intensity (0 when the chain is not recorded), y exposure, z the
@@ -212,12 +227,13 @@ public:
 
     // What a render texture is composited with. Its composited picture is what a HUD image or a screen-overlay quad shows, drawn after the view has
     // been composited, so nothing finishes it later: the exposure, the operator, the transfer, the grade, the player's colour-vision filter and the
-    // dithering stay. The vignette, the grain and the aberration are effects of the screen and are left off: a surface wearing the texture samples
-    // the scene image and gets them with the view around it.
+    // dithering stay. The vignette, the grain and the aberration are effects of the screen and are left off, and so is FXAA: a surface wearing the
+    // texture samples the scene image and is anti-aliased with the view around it, a HUD image or an overlay quad of it is not anti-aliased.
     static Settings ForRenderTexture(Settings settings) {
         settings.vignette = 0.0f;
         settings.grain = 0.0f;
         settings.chromaticAberration = 0.0f;
+        settings.fxaa = false;
         return settings;
     }
 
@@ -229,7 +245,7 @@ private:
     Settings m_settings{};
     std::function<void(PostStage)> m_passObserver;
 
-    // Within the guaranteed push constant range of 128 bytes. A stage is pushed the first pushSize bytes of it: the bright, blur and plain composite
+    // Within the guaranteed push constant range of 128 bytes. A stage is pushed the first pushSize bytes of it: the bright, blur, plain composite and FXAA
     // stages the first four floats, as their shaders declare, and the finishing composite all twenty-four (bloom_composite_fx.frag's Params).
     struct Params {
         glm::vec4 value{0.0f};
@@ -272,13 +288,14 @@ private:
     vk::Pipeline buildPipeline(const std::string& fragmentPath, vk::RenderPass pass,
                                vk::PipelineLayout layout) const;
     Params paramsFor(PostStage step) const;
-    void recordStage(vk::CommandBuffer cmd, const Stage& stage, const Params& params) const;
+    void recordStage(vk::CommandBuffer cmd, const Stage& stage, vk::Framebuffer framebuffer, const Params& params) const;
 
     VulkanDevice& m_deviceRef;
     uint32_t m_width{1};
     uint32_t m_height{1};
     uint32_t m_halfWidth{1};
     uint32_t m_halfHeight{1};
+    bool m_singleSampled{false};
 
     vk::PipelineCache m_pipelineCache{nullptr};
     vk::RenderPass m_hdrPass{nullptr};     // half-res float targets
@@ -288,7 +305,9 @@ private:
     std::unique_ptr<VulkanImage> m_brightImage;
     std::unique_ptr<VulkanImage> m_blurImage;
     std::unique_ptr<VulkanImage> m_outputImage;
+    std::unique_ptr<VulkanImage> m_preFxaaImage;   // what the composite writes when FXAA follows it; only on a single-sampled target
 
+    vk::Framebuffer m_preFxaaFramebuffer{nullptr};
     vk::Framebuffer m_brightFramebuffer{nullptr};
     vk::Framebuffer m_blurFramebuffer{nullptr};
     vk::Framebuffer m_outputFramebuffer{nullptr};

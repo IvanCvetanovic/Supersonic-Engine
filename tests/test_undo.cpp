@@ -1390,9 +1390,10 @@ static void testTheFinishingSettingsSurviveUndoRedoAndPlayStop() {
     CHECK(play.Play(registry).ok);
     registry.ctx().get<RenderSettings>().grain = 0.1f;
     registry.ctx().get<RenderSettings>().dither = true;
+    registry.ctx().get<RenderSettings>().fxaa = true;
     registry.ctx().get<RenderSettings>().grade.gain = {2.0f, 2.0f, 2.0f};
     CHECK(play.Stop(registry).ok);
-    CHECK_MSG(now().grain == 0.0f && !now().dither && now().vignette == 0.5f, "Stop restores the finishing the scene had at Play");
+    CHECK_MSG(now().grain == 0.0f && !now().dither && !now().fxaa && now().vignette == 0.5f, "Stop restores the finishing the scene had at Play");
     CHECK_MSG(now().grade.gain[0] == 1.0f && now().grade.saturation == 0.25f, "and the grade it had");
 }
 

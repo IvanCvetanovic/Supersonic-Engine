@@ -223,7 +223,7 @@ endfunction()
 # Two pins, each written once. Literals on purpose, not derived from the table: a job added or an include reached by one
 # more source has to be said here. SHADER_JOB_COUNT is the number of rows of cmake/ShaderJobs.cmake; SCENE_UBO_JOBS is the
 # jobs whose source reaches scene_ubo.glsl, so that an edit to it makes exactly these stale. The counts below follow.
-set(SHADER_JOB_COUNT 22)
+set(SHADER_JOB_COUNT 23)
 set(SCENE_UBO_JOBS vert.spv frag.spv frag_compact.spv world_shape_vert.spv grid_vert.spv sky_vert.spv sky_frag.spv
     surface_lava.spv surface_hologram.spv surface_shield.spv)
 list(SORT SCENE_UBO_JOBS)

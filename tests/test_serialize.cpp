@@ -3095,7 +3095,7 @@ static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
         std::remove(path.c_str());
         return text;
     };
-    const char* keys[] = {"\"ToneMap\"", "\"Transfer\"", "\"Vignette\"", "\"VignetteSoftness\"", "\"Grain\"", "\"ChromaticAberration\"", "\"Dither\""};
+    const char* keys[] = {"\"ToneMap\"", "\"Transfer\"", "\"Vignette\"", "\"VignetteSoftness\"", "\"Grain\"", "\"ChromaticAberration\"", "\"Dither\"", "\"Fxaa\""};
     const std::string plain = write(RenderSettings{});
     for (const char* key : keys) CHECK_MSG(plain.find(key) == std::string::npos, std::string("a scene at the defaults has no ") + key);
 
@@ -3110,6 +3110,7 @@ static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
         {"\"Grain\": 0.02", [](RenderSettings& r) { r.grain = 0.02f; }},
         {"\"ChromaticAberration\": 1.5", [](RenderSettings& r) { r.chromaticAberration = 1.5f; }},
         {"\"Dither\": true", [](RenderSettings& r) { r.dither = true; }},
+        {"\"Fxaa\": true", [](RenderSettings& r) { r.fxaa = true; }},
     };
     for (const auto& [text, change] : one) {
         RenderSettings look;
@@ -3130,12 +3131,13 @@ static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
     fine.grain = 0.0123456789f;
     fine.chromaticAberration = 1.23456789f;
     fine.dither = true;
+    fine.fxaa = true;
     entt::registry snapshotted;
     snapshotted.ctx().insert_or_assign<RenderSettings>(RenderSettings(fine));
     entt::registry restored;
     CHECK(SceneSerializer::DeserializeFromString(restored, SceneSerializer::SerializeSnapshot(snapshotted)).ok);
     const RenderSettings& back = restored.ctx().get<RenderSettings>();
-    CHECK(back.toneMap == fine.toneMap && back.transfer == fine.transfer && back.dither);
+    CHECK(back.toneMap == fine.toneMap && back.transfer == fine.transfer && back.dither && back.fxaa);
     CHECK(back.vignette == fine.vignette && back.vignetteSoftness == fine.vignetteSoftness && back.grain == fine.grain &&
           back.chromaticAberration == fine.chromaticAberration);
 
@@ -3150,7 +3152,7 @@ static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
     std::remove(path.c_str());
     const RenderSettings& read = stale.ctx().get<RenderSettings>();
     CHECK(read.toneMap == RenderSettings::ToneMap::Reinhard && read.transfer == RenderSettings::OutputTransfer::Gamma22);
-    CHECK(read.vignette == 0.0f && read.vignetteSoftness == 0.5f && read.grain == 0.0f && read.chromaticAberration == 0.0f && !read.dither);
+    CHECK(read.vignette == 0.0f && read.vignetteSoftness == 0.5f && read.grain == 0.0f && read.chromaticAberration == 0.0f && !read.dither && !read.fxaa);
 }
 
 static void testTheGradeIsWrittenOnlyWhenItIsNotTheIdentity() {

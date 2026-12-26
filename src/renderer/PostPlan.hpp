@@ -22,6 +22,7 @@ enum class PostStage : uint8_t {
     CompositeSceneOnly,  // the same composite with the scene bound where the bloom would be, for a chain that records none
     FinishingWithBloom,  // the finishing composite (bloom_composite_fx.frag) with the bloom
     FinishingSceneOnly,  // and without it
+    Fxaa,                // anti-aliasing of whichever composite ran, into the output image (fxaa.frag); only on a single-sampled target
     Count
 };
 
@@ -52,15 +53,20 @@ inline bool NeedsFinishing(const BloomPass::Settings& settings) {
 
 // The composite alone for a DisplayEncoded scene, and for one that turned the bloom down to exactly nothing: the composite reads scene + bloom * intensity, so
 // at zero the three passes that make the bloom would make a term that adds nothing (for every finite value bloom * 0 is a zero, and scene + 0 is scene).
-// Otherwise the whole chain. The composite is never left out: it writes the image --screenshot reads and the screen overlay loads. Which composite is
-// NeedsFinishing's answer.
-inline PostPlan PlanFor(const BloomPass::Settings& settings) {
+// Otherwise the whole chain. The composite is never left out: it writes the image --screenshot reads and the screen overlay loads (with FXAA, the image
+// FXAA reads, and FXAA writes that one). Which composite is NeedsFinishing's answer; whether FXAA follows it, RunsFxaa's (`singleSampled` is what the pass
+// was built for).
+inline PostPlan PlanFor(const BloomPass::Settings& settings, bool singleSampled = false) {
     const bool finishing = NeedsFinishing(settings);
+    PostPlan plan;
     if (!BloomPass::RunsBloomChain(settings) || settings.intensity == 0.0f) {
-        return PostPlan{{finishing ? PostStage::FinishingSceneOnly : PostStage::CompositeSceneOnly}, 1};
+        plan = PostPlan{{finishing ? PostStage::FinishingSceneOnly : PostStage::CompositeSceneOnly}, 1};
+    } else {
+        plan = PostPlan{{PostStage::Bright, PostStage::BlurAcross, PostStage::BlurDown,
+                         finishing ? PostStage::FinishingWithBloom : PostStage::CompositeWithBloom}, 4};
     }
-    return PostPlan{{PostStage::Bright, PostStage::BlurAcross, PostStage::BlurDown,
-                     finishing ? PostStage::FinishingWithBloom : PostStage::CompositeWithBloom}, 4};
+    if (BloomPass::RunsFxaa(settings, singleSampled)) plan.steps[plan.count++] = PostStage::Fxaa;
+    return plan;
 }
 
 // The post chain's settings for a scene's look (RenderSettings, null for a scene that never said), the frame clock's real seconds and the player's
@@ -85,6 +91,7 @@ inline BloomPass::Settings PostSettingsFor(const RenderSettings* rendering, doub
     applied.grain = rendering->grain;
     applied.chromaticAberration = rendering->chromaticAberration;
     applied.dither = rendering->dither;
+    applied.fxaa = rendering->fxaa;
     applied.grade = rendering->grade;
     applied.grainSeed = BloomPass::GrainSeed(realSeconds);
     return applied;

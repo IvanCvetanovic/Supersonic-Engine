@@ -160,6 +160,13 @@ struct RenderSettings {
     // Ordered 4x4 Bayer dithering of one 8-bit step before the store. Never with Rgb565, which is there to show its own levels.
     bool dither{false};
 
+    // ---- Anti-aliasing of the finished picture (card S21 B2) --------------
+    //
+    // FXAA on the composite's encoded picture, before the screen overlay (assets/shaders/fxaa.frag). Only on a single-sampled target: with
+    // multisampling on the key is ignored, with one line in the log. The sample count is fixed when the app starts (GameManifest::sceneSamples,
+    // four by default), so only a game that asks for one sample draws it. Grain runs before it and is softened; Rgb565 is quantised after it.
+    bool fxaa{false};
+
     // ---- The grade (HK6 stage A) -----------------------------------------
     //
     // A parametric grade of the picture after it is encoded for the screen, in every encoding, DisplayEncoded included (renderer/CompositeMath.hpp's
