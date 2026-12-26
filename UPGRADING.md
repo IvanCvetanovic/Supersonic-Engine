@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Ragdoll bones are of the character's surface and take no decal (HP8 with HP14 and HP4)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour
+Changed:    Each body of a ragdoll is given the character's surface id (a `PhysicsMaterialComponent` with that surface, when it is not the default one), so a shot, an impact effect or a footstep on a corpse reads what it read on the character. No decal is made on a bone: nothing draws it, and the mark would hang beside the skin.
+Affects:    A game with ragdolls and a surface table. Friction and restitution of the bones are unchanged (a rigid body's own). Saved scenes and runtime snapshots of such a ragdoll carry the material on its bodies.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none needed.
+Switch:     none.
+Verified:   `test_ragdoll` (the surface on the bones and a ray's hit, none added for a character of no surface, no decal on a bone and one on nothing), `test_decals`.
+
 ### A projectile takes a ragdoll for its character (HP1 and HP7 with HP8)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    A ragdoll's bodies are part of their character to a projectile. A character with hit zones is met through them alone while it lies limp too: its bones are refused, a zone hit names the character with its group and damage, and its `pushMass` pushes the bone nearest the point. A ragdoll is one target: one pierce, however many bones the path crosses. The shooter's own corpse is not in the way. Before, the bones stood beside the zones (a hit on one had no zone and damage 1), each bone cost a pierce, and a shot could stop in its owner's corpse.

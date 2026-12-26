@@ -312,6 +312,10 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
             box.layer = authored.layer;
             box.collidesWith = authored.collidesWith;
         }
+        // What a shot or a step meets on a bone is the character's (HP14). A rigid body's friction and restitution are its own, so the surface is all this says.
+        if (const SurfaceId surface = PhysicsSystem::SurfaceOf(registry, character); surface != kDefaultSurface) {
+            registry.emplace<PhysicsMaterialComponent>(body).surface = surface;
+        }
         registry.emplace<TagComponent>(body).tag = name + " ragdoll " + bone.joint;
         registry.emplace<RagdollBoneComponent>(body, character, joints[i]);
         EntityIds::AssignIfInUse(registry, body);

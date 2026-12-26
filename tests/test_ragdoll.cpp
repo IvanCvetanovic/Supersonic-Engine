@@ -13,6 +13,7 @@
 #include "core/AnimationSystem.hpp"
 #include "core/CameraRig3D.hpp"
 #include "core/CameraRig3DSystem.hpp"
+#include "core/Decals.hpp"
 #include "core/Ragdoll.hpp"
 #include "core/RagdollSystem.hpp"
 #include "core/SimAnimator.hpp"
@@ -1818,6 +1819,35 @@ void testACorpseIsOneTargetAndItsOwnersNeverOne() {
     CHECK_MSG((stopped == std::vector<std::string>{"bone"}), "CONTROL: another's stops the shot");
 }
 
+// What a shot, a footstep and a bullet hole meet on a corpse: its bones are of the character's surface (HP14), and no decal lies on one (HP4), it cannot be seen.
+void testABoneIsOfItsCharactersSurfaceAndTakesNoDecal() {
+    Town town;
+    found(town);
+    const entt::entity fleshy = person(town, glm::vec3(0.0f));
+    town.registry.emplace<PhysicsMaterialComponent>(fleshy).surface = 7;
+    const entt::entity plain = person(town, glm::vec3(3.0f, 0.0f, 0.0f));
+    CHECK(RagdollSystem::Activate(town.registry, fleshy));
+    CHECK(RagdollSystem::Activate(town.registry, plain));
+    const entt::entity bone = bodyOf(town, fleshy, 2);
+    const entt::entity bare = bodyOf(town, plain, 2);
+    CHECK(bone != entt::null && bare != entt::null);
+    if (bone == entt::null || bare == entt::null) return;
+    CHECK_EQ(PhysicsSystem::SurfaceOf(town.registry, bone), 7u);
+    CHECK_EQ(PhysicsSystem::SurfaceOf(town.registry, bare), kDefaultSurface);
+    CHECK_MSG(!town.registry.all_of<PhysicsMaterialComponent>(bare), "a character of no surface adds nothing to its bones");
+    const PhysicsSystem::RayHit ray = PhysicsSystem::Raycast(town.registry, glm::vec3(0.0f, 1.3f, 3.0f), glm::vec3(0.0f, 0.0f, -1.0f), 10.0f, QueryFilter{});
+    CHECK(ray.hit && town.registry.all_of<RagdollBoneComponent>(ray.entity));
+    CHECK_EQ(ray.surface, 7u);
+
+    DecalSpawn hole;
+    hole.point = ray.point;
+    hole.normal = ray.normal;
+    hole.on = ray.entity;
+    CHECK_MSG(!DecalPool::For(town.registry).Spawn(town.registry, hole), "no decal on a bone nobody sees");
+    hole.on = entt::null;
+    CHECK_MSG(DecalPool::For(town.registry).Spawn(town.registry, hole), "CONTROL: on nothing, one is made");
+}
+
 // A follow rig with collision (HU18) on a character that falls limp: the bones are the character's own body, not a wall that pushes the camera in. A target that only
 // hangs from the character (a head) is the same, and anything else still is a wall.
 void testAFollowCameraIsNotPushedInByTheCorpse() {
@@ -1943,6 +1973,7 @@ static void runTests() {
     testAZonedCorpseIsHitThroughItsZones();
     testAShotPushesAZonedCorpse();
     testACorpseIsOneTargetAndItsOwnersNeverOne();
+    testABoneIsOfItsCharactersSurfaceAndTakesNoDecal();
 }
 
 TEST_MAIN("test_ragdoll", 595)

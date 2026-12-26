@@ -6,6 +6,7 @@
 #include "core/Activation.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/PresentationRandom.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SurfaceTable.hpp"
@@ -43,9 +44,10 @@ Surface surfaceOf(const entt::registry& registry, entt::entity on, EntityIds::Id
 constexpr std::uint64_t kRollStream = 0x48503464u;   // "HP4d"
 
 // A flat quad cannot follow a skin. What has one, or has one below it (a character whose capsule is its root and whose mesh is a child), or has hit zones (which only a character has), takes
-// no decal. Only the animated are walked up, which is a few entities: nothing else is read.
+// no decal. Neither does a bone of a ragdoll (HP8): nothing draws it, so a mark on it would hang in the air beside the skin. Only the animated are walked up, which is a few entities:
+// nothing else is read.
 bool carriesASkin(const entt::registry& registry, entt::entity on) {
-    if (registry.any_of<SkinnedMeshComponent, AnimatorComponent, HitboxSetComponent>(on)) return true;
+    if (registry.any_of<SkinnedMeshComponent, AnimatorComponent, HitboxSetComponent, RagdollBoneComponent>(on)) return true;
     const auto under = [&registry, on](entt::entity entity) {
         for (int depth = 0; depth < 64; ++depth) {   // bounded: a malformed hierarchy may loop
             const auto* link = registry.try_get<HierarchyComponent>(entity);
