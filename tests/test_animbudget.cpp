@@ -75,6 +75,9 @@ struct UnitSpec {
     std::string clip{"Wave"};
     float time{0.5f};
     float x{0.0f};
+    bool loop{true};
+    bool playing{true};
+    uint64_t id{0};   // an IdComponent when not 0
     std::function<void(entt::registry&, entt::entity)> extra;
 };
 
@@ -93,6 +96,9 @@ struct Crowd {
             animator.clipName = spec.clip;
             animator.activeClip = spec.clip;
             animator.time = spec.time;
+            animator.loop = spec.loop;
+            animator.playing = spec.playing;
+            if (spec.id != 0) registry.emplace<IdComponent>(unit).value = spec.id;
             registry.emplace<SkinnedMeshComponent>(unit).skeletonID = rig;
             auto& renderable = registry.emplace<RenderableComponent>(unit);
             renderable.localBoundsMin = glm::vec3(-0.5f);
@@ -362,6 +368,122 @@ static void testGroupsDoNotOutliveThePass() {
     CHECK_EQ(three.base(0), three.base(1));
 }
 
+// The bucket rule by itself: the start of the bucket the phase is in, a loop wrapping and a clip played once reaching its end.
+static void testTheBucketRule() {
+    const auto at = [](float time, bool loop, uint32_t offset = 0) { return AnimationSystem::BucketedTime(time, 2.0f, loop, 4, offset); };
+    CHECK_EQ(at(0.0f, true), 0.0f);
+    CHECK_EQ(at(0.49f, true), 0.0f);
+    CHECK_EQ(at(0.5f, true), 0.5f);
+    CHECK_EQ(at(0.99f, true), 0.5f);
+    CHECK_EQ(at(1.99f, true), 1.5f);
+    CHECK_EQ(at(2.0f, true), 0.0f);
+    CHECK_EQ(at(2.6f, true), 0.5f);
+    CHECK_EQ(at(-0.01f, true), 1.5f);
+    CHECK_EQ(at(-1.0e-9f, true), 1.5f);   // wraps to a phase that rounds to 1: the last bucket
+    CHECK_EQ(at(2.0f, false), 2.0f);
+    CHECK_EQ(at(1.99f, false), 1.5f);
+    CHECK_EQ(at(5.0f, false), 2.0f);
+    CHECK_EQ(at(-1.0f, false), 0.0f);
+    CHECK_EQ(at(0.1f, true, 1), 0.5f);
+    CHECK_EQ(at(1.6f, true, 1), 0.0f);
+    CHECK_EQ(at(0.1f, false, 1), 0.0f);
+    // No buckets, or a clip with no length, changes nothing.
+    CHECK_EQ(AnimationSystem::BucketedTime(0.37f, 2.0f, true, 0, 3), 0.37f);
+    CHECK_EQ(AnimationSystem::BucketedTime(0.37f, 0.0f, true, 4, 0), 0.37f);
+}
+
+// Each unit's pose against the same clip alone at `expected`, after a budget of four buckets.
+void expectPosesOf(Crowd& crowd, const std::vector<UnitSpec>& expected) {
+    Crowd plain(expected);
+    plain.pose();
+    for (size_t i = 0; i < expected.size(); ++i) {
+        CHECK_MSG(sameBytes(crowd.matrices(i), plain.matrices(i)), "unit " + std::to_string(i) + " is posed at " + std::to_string(expected[i].time));
+    }
+}
+
+static void testQuantisedPhases() {
+    std::vector<UnitSpec> specs(7);
+    specs[0].time = 0.05f;
+    specs[1].time = 0.49f;
+    specs[2].time = 0.51f;
+    specs[3].time = 2.01f;    // wraps to the first bucket
+    specs[4].time = 1.99f;
+    specs[4].loop = false;    // played once: the last bucket
+    specs[5].time = 2.0f;
+    specs[5].loop = false;    // and at its end
+    specs[6].time = 0.3f;
+    specs[6].playing = false; // parked by a game: drawn where it is
+    Crowd crowd(specs);
+    AnimationBudget& budget = AnimationBudget::Get(crowd.registry);
+    budget.sharePoses = true;
+    budget.phaseBuckets = 4;
+    crowd.pose();
+
+    std::vector<UnitSpec> expected = specs;
+    expected[0].time = expected[1].time = expected[3].time = 0.0f;
+    expected[2].time = 0.5f;
+    expected[4].time = 1.5f;
+    expected[5].time = 2.0f;
+    expectPosesOf(crowd, expected);
+    CHECK_EQ(budget.stats.evaluated, 5u);
+    CHECK_EQ(budget.stats.shared, 2u);
+    // The clock is left alone: only what is sampled is quantised.
+    CHECK_EQ(crowd.registry.get<AnimatorComponent>(crowd.units[1]).time, 0.49f);
+
+    // The control: with no buckets the seven are seven, and posed where they stand.
+    budget.phaseBuckets = 0;
+    crowd.pose();
+    expectPosesOf(crowd, specs);
+    CHECK_EQ(budget.stats.shared, 0u);
+
+    // Without sharing there is nothing to quantise for.
+    budget.phaseBuckets = 4;
+    budget.sharePoses = false;
+    crowd.pose();
+    expectPosesOf(crowd, specs);
+}
+
+// Spread: a crowd that spawned in step does not march in step, each unit a whole number of buckets off by its stable id, and the same number every frame.
+static void testSpreadPhases() {
+    std::vector<UnitSpec> specs(40);
+    for (size_t i = 0; i < specs.size(); ++i) specs[i].id = i + 1;
+    specs[39].loop = false;
+    specs[39].time = 0.1f;
+
+    Crowd crowd(specs);
+    AnimationBudget& budget = AnimationBudget::Get(crowd.registry);
+    budget.sharePoses = true;
+    budget.phaseBuckets = 8;
+    budget.spreadPhases = true;
+    crowd.pose();
+    std::vector<glm::mat4> palette;
+    const uint32_t spreadCount = gather(crowd.registry, palette) / kJoints;
+    CHECK_MSG(spreadCount >= 5 && spreadCount <= 9, "eight buckets of looping units and one played once, got " + std::to_string(spreadCount));
+    std::vector<std::vector<glm::mat4>> first;
+    for (size_t i = 0; i < specs.size(); ++i) first.push_back(crowd.matrices(i));
+    crowd.pose();
+    for (size_t i = 0; i < specs.size(); ++i) CHECK_MSG(sameBytes(crowd.matrices(i), first[i]), "the same offset next frame");
+
+    // Stable by id: the same ids in another registry, made in another order, are posed the same.
+    std::vector<UnitSpec> reversed(specs.rbegin(), specs.rend());
+    Crowd other(reversed);
+    AnimationBudget::Get(other.registry) = budget;
+    other.pose();
+    for (size_t i = 0; i < specs.size(); ++i) CHECK_MSG(sameBytes(other.matrices(specs.size() - 1 - i), first[i]), "id " + std::to_string(i + 1));
+
+    // A clip played once is not moved: it is posed at its own bucket's start.
+    std::vector<UnitSpec> start(1);
+    start[0].time = 0.0f;
+    Crowd alone(start);
+    alone.pose();
+    CHECK(sameBytes(first[39], alone.matrices(0)));
+
+    // The control: without spread the looping ones are one, and the one played once its own.
+    budget.spreadPhases = false;
+    crowd.pose();
+    CHECK_EQ(gather(crowd.registry, palette) / kJoints, 2u);
+}
+
 void runTests() {
     testAClipSlotAnswersAsTheSearchDoes();
     testAResolvedSlotIsNotSearchedAgain();
@@ -369,6 +491,9 @@ void runTests() {
     testWhatIsNotTheSameIsNotShared();
     testASharedCrowdAndTheCapacity();
     testGroupsDoNotOutliveThePass();
+    testTheBucketRule();
+    testQuantisedPhases();
+    testSpreadPhases();
 }
 
 TEST_MAIN("test_animbudget", 1)

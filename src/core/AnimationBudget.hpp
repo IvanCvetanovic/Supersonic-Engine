@@ -20,6 +20,15 @@ struct AnimationBudget {
     // a graph, turned by a joint override or solved by IK is never shared.
     bool sharePoses{false};
 
+    // With sharing, and for a unit that is playing: the time it is SAMPLED at is the start of the phase bucket it is in, of this many in the clip's length (a loop wraps,
+    // a clip played once reaches its end), so units a few frames apart are one pose. 0 does not quantise. The clock is never touched: events, sounds and cross-fades
+    // are where they were.
+    uint32_t phaseBuckets{0};
+
+    // With buckets, a whole number of them is added to a looping unit's phase, chosen by its stable id (else its entity index), so that a crowd that spawned together
+    // does not march in step. A spread unit's sound events keep the real clock.
+    bool spreadPhases{false};
+
     AnimationBudgetStats stats;
 
     bool Active() const { return sharePoses; }

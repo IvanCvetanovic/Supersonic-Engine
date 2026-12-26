@@ -5,6 +5,7 @@
 #include "core/AnimationSystem.hpp"
 #include "core/ClipEvents.hpp"
 #include "core/InverseKinematics.hpp"
+#include "core/RandomService.hpp"
 #include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/SimulationClock.hpp"
@@ -629,6 +630,13 @@ struct SharedPose {
     uint32_t group{0};
 };
 
+// How many buckets a spread unit is moved by: a mix of its stable id, else of its entity index, so the same unit is moved by the same number every frame.
+uint32_t spreadOffset(entt::registry& registry, entt::entity entity, uint32_t buckets) {
+    const IdComponent* id = registry.try_get<IdComponent>(entity);
+    const uint64_t key = id != nullptr && id->value != 0 ? id->value : static_cast<uint64_t>(entt::to_entity(entity)) + 1;
+    return static_cast<uint32_t>(RandomService::Mix64(key * RandomService::kGamma) % buckets);
+}
+
 // Whether something on the entity makes its pose its own, whatever its clip and time are.
 bool posedByItself(entt::registry& registry, entt::entity entity) {
     if (const auto* turned = registry.try_get<JointOverrideComponent>(entity); turned && turned->count > 0) return true;
@@ -672,6 +680,21 @@ const AnimationClip* AnimationSystem::ResolveClip(const AnimationLibrary& librar
     skin.clipSlotSkeleton = skin.skeletonID;
     skin.clipSlotGeneration = generation;
     return found;
+}
+
+float AnimationSystem::BucketedTime(float time, float duration, bool loop, uint32_t buckets, uint32_t offset) {
+    if (buckets == 0 || !(duration > 0.0f) || !std::isfinite(time)) return time;
+    const float count = static_cast<float>(buckets);
+    float phase = time / duration;
+    phase = loop ? phase - std::floor(phase) : std::clamp(phase, 0.0f, 1.0f);
+    uint64_t bucket = static_cast<uint64_t>(phase * count);
+    if (loop) {
+        // A time a hair below 0 wraps to a phase that rounds to 1: it is in the last bucket, not the first.
+        bucket = (std::min<uint64_t>(bucket, buckets - 1) + offset) % buckets;
+    } else {
+        bucket = std::min<uint64_t>(bucket, buckets);
+    }
+    return duration * (static_cast<float>(bucket) / count);
 }
 
 void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& library,
@@ -881,6 +904,10 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
 
         // Another unit that samples this clip at this very time has the same pose: copy it and stop.
         if (share && !onTick && !(at.remaining > 0.0f && animator.blendTotal > 0.0f) && !posedByItself(registry, entity)) {
+            if (budget->phaseBuckets > 0 && animator.playing) {
+                const uint32_t offset = budget->spreadPhases ? spreadOffset(registry, entity, budget->phaseBuckets) : 0u;
+                at.time = BucketedTime(at.time, clip->duration, animator.loop, budget->phaseBuckets, offset);
+            }
             const auto [found, first] = groups.try_emplace(PoseKey{clip, std::bit_cast<uint32_t>(at.time)}, SharedPose{entity, 0});
             if (!first) {
                 skin.jointMatrices = registry.get<SkinnedMeshComponent>(found->second.source).jointMatrices;

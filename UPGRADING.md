@@ -94,13 +94,13 @@ cards landing on the joined engine, newest group first.
 
 ### A crowd may share poses (HS14)    the commits that carry this entry, 26 December 2026
 Level:      Additive: opt-in
-Changed:    `core/AnimationBudget.hpp` adds `AnimationBudget`, a settings object a game puts in the registry's context (`AnimationBudget::Get(registry).sharePoses = true`). With `sharePoses`, animated units whose pose is the same function of (rig, clip, time) are sampled once and take ONE slice of the joint palette; `SkinnedMeshComponent` gained `poseGroup` (derived, not saved). A unit that is blending, on the tick, driven by a graph, turned by a joint override or solved by IK is never shared, and a unit whose matrices are written over after the pose pass keeps a slot of its own. A registry without the object is posed and gathered as before.
-Affects:    Nothing unless asked. A game with skinned scenes that turns it on draws the same picture and uses fewer "Skinned matrices"; a layer that reads `SkinnedMeshComponent::paletteBase` sees one number for several units.
+Changed:    `core/AnimationBudget.hpp` adds `AnimationBudget`, a settings object a game puts in the registry's context (`AnimationBudget::Get(registry).sharePoses = true`). With `sharePoses`, animated units whose pose is the same function of (rig, clip, time) are sampled once and take ONE slice of the joint palette; `SkinnedMeshComponent` gained `poseGroup` (derived, not saved). A unit that is blending, on the tick, driven by a graph, turned by a joint override or solved by IK is never shared, and a unit whose matrices are written over after the pose pass keeps a slot of its own. A registry without the object is posed and gathered as before. With `phaseBuckets = B`, a playing unit is SAMPLED at the start of the bucket (of B in the clip's length) its phase is in, so units a few frames apart share too, and `spreadPhases` moves each looping unit by a whole number of buckets chosen by its stable id so a crowd does not march in step; the clock (and so events, sounds and cross-fades) is not touched. `AnimationSystem::BucketedTime` is the rule.
+Affects:    Nothing unless asked. A game with skinned scenes that turns sharing on draws the same picture and uses fewer "Skinned matrices"; with buckets or spread the pictures DIFFER (a pose a fraction of a bucket behind, or elsewhere in the loop, and a spread unit's footstep sounds out of step with its legs); a layer that reads `SkinnedMeshComponent::paletteBase` sees one number for several units.
 To do:      Nothing.
 Fallout:    none. No pinned value moves.
 Migrator:   none.
 Switch:     off by default; `sharePoses = false`.
-Verified:   `test_animbudget` (each shared unit against the same unit posed alone). No game suite run.
+Verified:   `test_animbudget` (each shared unit against the same unit posed alone, the bucket rule against the clip sampled at the bucket's start). No game suite run.
 
 ### A clip is looked up by name once per rig (HS14)    the commit that carries this entry, 26 December 2026
 Level:      Additive: a function and three derived fields

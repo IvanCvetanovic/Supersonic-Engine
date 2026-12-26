@@ -46,6 +46,10 @@ public:
     // none), found once: the slot is kept on the skin and taken while the rig, its generation and the name there still match (HS14).
     static const AnimationClip* ResolveClip(const AnimationLibrary& library, SkinnedMeshComponent& skin, const std::string& name);
 
+    // The time a unit of a budget with phase buckets is sampled at (core/AnimationBudget.hpp): the start of the bucket, of `buckets` in `duration`, that `time`'s
+    // phase is in, plus `offset` buckets for a loop. A loop wraps; a clip played once is clamped, and its end is a bucket of its own. No buckets or no length: `time`.
+    static float BucketedTime(float time, float duration, bool loop, uint32_t buckets, uint32_t offset);
+
     // Advances the clock only. Separate from EvaluatePoses because the editor
     // must be able to scrub a pose without gameplay running. An animator marked
     // `simulated` is the tick's (SimAnimationSystem) and is left alone here; the
