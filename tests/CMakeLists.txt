@@ -881,3 +881,5 @@ add_engine_test(test_aidebug)
 
 # The crowd's animation budget (HS14, core/AnimationBudget.hpp): clip slots, shared and quantised poses, level of detail and parallel posing, each held against the unbudgeted pose. CPU only, no device.
 add_engine_test(test_animbudget)
+# WORKING_DIRECTORY: its rig-reload case loads assets/models/bender.gltf.
+set_tests_properties(test_animbudget PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

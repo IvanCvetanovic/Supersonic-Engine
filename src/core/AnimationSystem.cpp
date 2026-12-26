@@ -562,6 +562,13 @@ bool poseByGraph(entt::registry& registry, const AnimationLibrary& library, Anim
     return true;
 }
 
+// The posed box, over the bind box the renderable was captured with.
+void applyPosedBounds(RenderableComponent& renderable, const SkinnedMeshComponent& skin) {
+    if (!skin.posedBoundsValid || !skin.bindBoundsCaptured) return;
+    renderable.localBoundsMin = glm::min(skin.bindBoundsMin, skin.posedBoundsMin);
+    renderable.localBoundsMax = glm::max(skin.bindBoundsMax, skin.posedBoundsMax);
+}
+
 // Widen the render bounds to the posed extent.
 //
 // Culling reads RenderableComponent's local bounds, which SyncResources
@@ -606,9 +613,11 @@ void widenPosedBounds(entt::registry& registry, entt::entity entity, SkinnedMesh
             posedMax = glm::max(posedMax, worldCentre + worldExtent);
         }
 
-        if (posedMax.x >= posedMin.x) {
-            renderable->localBoundsMin = glm::min(bindMin, posedMin);
-            renderable->localBoundsMax = glm::max(bindMax, posedMax);
+        skin.posedBoundsValid = posedMax.x >= posedMin.x;
+        if (skin.posedBoundsValid) {
+            skin.posedBoundsMin = posedMin;
+            skin.posedBoundsMax = posedMax;
+            applyPosedBounds(*renderable, skin);
         }
     }
 }
@@ -628,6 +637,7 @@ struct PoseKeyHash {
 struct SharedPose {
     entt::entity source{entt::null};
     uint32_t group{0};
+    bool posedNow{false};   // the source was posed by this pass: only then may another copy it (a held one may have been written over)
 };
 
 // How many buckets a spread unit is moved by: a mix of its stable id, else of its entity index, so the same unit is moved by the same number every frame.
@@ -635,6 +645,38 @@ uint32_t spreadOffset(entt::registry& registry, entt::entity entity, uint32_t bu
     const IdComponent* id = registry.try_get<IdComponent>(entity);
     const uint64_t key = id != nullptr && id->value != 0 ? id->value : static_cast<uint64_t>(entt::to_entity(entity)) + 1;
     return static_cast<uint32_t>(RandomService::Mix64(key * RandomService::kGamma) % buckets);
+}
+
+// Of two intervals, the one that poses less often: 0 is never.
+uint32_t slowerInterval(uint32_t a, uint32_t b) {
+    return a == 0 || b == 0 ? 0u : std::max(a, b);
+}
+
+// How often the budget poses this unit (core/AnimationBudget.hpp): 1 without a camera to judge by, or without anything to draw it by.
+uint32_t poseInterval(const AnimationBudget& budget, const AnimationView* view, const Frustum& frustum, entt::registry& registry, entt::entity entity,
+                      const SkinnedMeshComponent& skin) {
+    if (view == nullptr) return 1;
+    const auto* renderable = registry.try_get<RenderableComponent>(entity);
+    const auto* world = registry.try_get<WorldTransformComponent>(entity);
+    if (renderable == nullptr || world == nullptr) return 1;
+
+    glm::vec3 low = renderable->localBoundsMin;
+    glm::vec3 high = renderable->localBoundsMax;
+    if (skin.posedBoundsValid) {
+        low = glm::min(low, skin.posedBoundsMin);
+        high = glm::max(high, skin.posedBoundsMax);
+    }
+    glm::vec3 worldMin, worldMax;
+    Frustum::TransformAABB(world->matrix, low, high, worldMin, worldMax);
+
+    uint32_t interval = renderable->isVisible && frustum.IntersectsAABB(worldMin, worldMax) ? 1u : budget.offscreenInterval;
+    const float distance = glm::length(view->position - glm::clamp(view->position, worldMin, worldMax));
+    const AnimationTier* beyond = nullptr;
+    for (const AnimationTier& tier : budget.tiers) {
+        if (distance > tier.distance && (beyond == nullptr || tier.distance > beyond->distance)) beyond = &tier;
+    }
+    if (beyond != nullptr) interval = slowerInterval(interval, beyond->interval);
+    return interval;
 }
 
 // Whether something on the entity makes its pose its own, whatever its clip and time are.
@@ -849,6 +891,47 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
     const bool share = budget != nullptr && budget->sharePoses;
     std::unordered_map<PoseKey, SharedPose, PoseKeyHash> groups;
 
+    // Level of detail: whose turn it is, and the camera the last frame was drawn with (none without a renderer, and then everyone is posed).
+    const bool detail = budget != nullptr && budget->LevelsOfDetail();
+    const uint32_t frame = detail ? budget->frame++ : 0u;
+    const AnimationView* const view = detail ? registry.ctx().find<AnimationView>() : nullptr;
+    const Frustum frustum = view != nullptr ? Frustum::FromMatrix(view->viewProjection) : Frustum{};
+
+    // Puts a unit into its pose's group; `posed` when its matrices are this pass's. Returns the unit to copy them from instead, or null.
+    const auto joinGroup = [&](entt::entity entity, SkinnedMeshComponent& skin, const PoseKey& key, bool posed) -> entt::entity {
+        const auto [found, first] = groups.try_emplace(key);
+        SharedPose& group = found->second;
+        if (first) {
+            group.group = static_cast<uint32_t>(groups.size());
+            group.source = entity;
+            group.posedNow = posed;
+        }
+        skin.poseGroup = group.group;
+        if (!first && group.posedNow) return group.source;
+        if (!first && posed) {
+            group.source = entity;
+            group.posedNow = true;
+        }
+        return entt::null;
+    };
+
+    // Whether the unit keeps the pose it has: never posed, another rig or clip, a cross-fade and a clip that has just ended are posed whatever its turn.
+    const auto holds = [&](entt::entity entity, const AnimatorComponent& animator, SkinnedMeshComponent& skin, size_t joints, int32_t clip, float time,
+                           bool blending) {
+        const SkinnedMeshComponent::PoseStamp& stamp = skin.poseStamp;
+        if (stamp.skeleton != skin.skeletonID || stamp.generation != library.GenerationOf(skin.skeletonID) || stamp.clip != clip ||
+            skin.jointMatrices.size() != joints || !stamp.settled || blending) {
+            return false;
+        }
+        if (clip >= 0 && !animator.loop && animator.finished && stamp.timeBits != std::bit_cast<uint32_t>(time)) return false;
+        const uint32_t interval = poseInterval(*budget, view, frustum, registry, entity, skin);
+        return interval != 1 && (interval == 0 || (frame + entt::to_entity(entity)) % interval != 0);
+    };
+    const auto keep = [&](entt::entity entity, SkinnedMeshComponent& skin) {
+        if (auto* renderable = registry.try_get<RenderableComponent>(entity)) applyPosedBounds(*renderable, skin);
+        ++budget->stats.held;
+    };
+
     for (auto entity : registry.view<AnimatorComponent, SkinnedMeshComponent>()) {
         // Nothing is drawn from a switched-off model, so no pose is built for it.
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
@@ -859,11 +942,19 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         if (!skeleton || skeleton->empty()) continue;
 
         if (AnimationGraphComponent* driven = drivenByGraph(registry, entity)) {
+            if (detail && holds(entity, animator, skin, skeleton->joints.size(), -1, 0.0f, false)) {
+                keep(entity, skin);
+                continue;
+            }
             if (poseByGraph(registry, library, *driven, skin.skeletonID, *skeleton, animator.simulated, alpha, pose)) {
                 finishPose(registry, library, entity, *skeleton, skin, pose, locals, sim);
-                if (budget != nullptr) ++budget->stats.evaluated;
+                if (budget != nullptr) {
+                    ++budget->stats.evaluated;
+                    skin.poseStamp = {skin.skeletonID, library.GenerationOf(skin.skeletonID), -1, 0u, false, true};
+                }
             } else {
                 skin.jointMatrices.assign(skeleton->joints.size(), glm::mat4(1.0f));
+                skin.poseStamp.skeleton = 0xFFFFFFFFu;
             }
             continue;
         }
@@ -892,6 +983,7 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
             }
             // Bind pose, which is what the identity palette produces.
             skin.jointMatrices.assign(skeleton->joints.size(), glm::mat4(1.0f));
+            skin.poseStamp.skeleton = 0xFFFFFFFFu;
             continue;
         }
         animator.warnedMissing = false;
@@ -902,22 +994,35 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
             at = SimAnimationSystem::RenderAt(animator, tickState, clip->duration, fading != nullptr ? fading->duration : 0.0f, alpha);
         }
 
+        const bool blending = at.remaining > 0.0f && animator.blendTotal > 0.0f;
+        const bool shareable = share && !onTick && !blending && !posedByItself(registry, entity);
+        if (shareable && budget->phaseBuckets > 0 && animator.playing) {
+            const uint32_t offset = budget->spreadPhases ? spreadOffset(registry, entity, budget->phaseBuckets) : 0u;
+            at.time = BucketedTime(at.time, clip->duration, animator.loop, budget->phaseBuckets, offset);
+        }
+        const int32_t clipIndex = budget != nullptr ? static_cast<int32_t>(clip - library.GetClips(skin.skeletonID)->data()) : -1;
+
+        // Not its turn (level of detail): it keeps the pose it has, and stands in its group by the time that pose is of.
+        if (detail && holds(entity, animator, skin, skeleton->joints.size(), clipIndex, at.time, blending)) {
+            keep(entity, skin);
+            if (share && skin.poseStamp.shareable) joinGroup(entity, skin, PoseKey{clip, skin.poseStamp.timeBits}, false);
+            continue;
+        }
+        const auto stampPose = [&] {
+            if (budget == nullptr) return;
+            skin.poseStamp = {skin.skeletonID, library.GenerationOf(skin.skeletonID), clipIndex, std::bit_cast<uint32_t>(at.time), shareable, !blending};
+        };
+
         // Another unit that samples this clip at this very time has the same pose: copy it and stop.
-        if (share && !onTick && !(at.remaining > 0.0f && animator.blendTotal > 0.0f) && !posedByItself(registry, entity)) {
-            if (budget->phaseBuckets > 0 && animator.playing) {
-                const uint32_t offset = budget->spreadPhases ? spreadOffset(registry, entity, budget->phaseBuckets) : 0u;
-                at.time = BucketedTime(at.time, clip->duration, animator.loop, budget->phaseBuckets, offset);
-            }
-            const auto [found, first] = groups.try_emplace(PoseKey{clip, std::bit_cast<uint32_t>(at.time)}, SharedPose{entity, 0});
-            if (!first) {
-                skin.jointMatrices = registry.get<SkinnedMeshComponent>(found->second.source).jointMatrices;
+        if (shareable) {
+            const entt::entity source = joinGroup(entity, skin, PoseKey{clip, std::bit_cast<uint32_t>(at.time)}, true);
+            if (source != entt::null) {
+                skin.jointMatrices = registry.get<SkinnedMeshComponent>(source).jointMatrices;
                 widenPosedBounds(registry, entity, skin);
-                skin.poseGroup = found->second.group;
+                stampPose();
                 ++budget->stats.shared;
                 continue;
             }
-            found->second.group = static_cast<uint32_t>(groups.size());
-            skin.poseGroup = found->second.group;
         }
 
         if (onTick) SamplePoseDet(*skeleton, *clip, at.time, pose);
@@ -925,7 +1030,7 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         // A clip whose root moves its body (HP6) is drawn in place: the body has been moved by it.
         if (onTick) RootMotionSystem::PoseInPlace(registry, library, entity, skin.skeletonID, *clip, at.time, pose);
 
-        if (at.remaining > 0.0f && animator.blendTotal > 0.0f) {
+        if (blending) {
             if (const AnimationClip* previous =
                     library.FindClip(skin.skeletonID, animator.blendFromClip)) {
                 if (onTick) SamplePoseDet(*skeleton, *previous, at.fromTime, previousPose);
@@ -943,7 +1048,10 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         }
 
         finishPose(registry, library, entity, *skeleton, skin, pose, locals, sim);
-        if (budget != nullptr) ++budget->stats.evaluated;
+        if (budget != nullptr) {
+            ++budget->stats.evaluated;
+            stampPose();
+        }
     }
 }
 

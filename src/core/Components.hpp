@@ -2261,6 +2261,20 @@ struct SkinnedMeshComponent {
     // on its own, which is every unit of a registry without a budget.
     uint32_t poseGroup{0};
 
+    // The posed box of the last posing (put back over the bind box while a level of detail holds the unit) and what that posing was of, so that a unit whose turn it
+    // is not can keep it (AnimationBudget, HS14). Written by the pose pass and derived from it.
+    glm::vec3 posedBoundsMin{0.0f};
+    glm::vec3 posedBoundsMax{0.0f};
+    bool posedBoundsValid{false};
+    struct PoseStamp {
+        uint32_t skeleton{0xFFFFFFFFu};   // none: never posed under a budget
+        uint32_t generation{0};
+        int32_t clip{-1};                 // -1: a graph's pose
+        uint32_t timeBits{0};             // the time it was sampled at
+        bool shareable{false};            // another unit of the same clip and time has this very pose
+        bool settled{false};              // not in the middle of a cross-fade
+    } poseStamp;
+
     bool valid() const { return skeletonID != 0xFFFFFFFFu && !jointMatrices.empty(); }
 };
 

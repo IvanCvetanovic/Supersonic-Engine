@@ -484,6 +484,262 @@ static void testSpreadPhases() {
     CHECK_EQ(gather(crowd.registry, palette) / kJoints, 2u);
 }
 
+// A crowd seen by an orthographic camera looking down -Z from the origin that sees from -20 to 20 across; the unit at x is `x` from it.
+void seeFromOrigin(entt::registry& registry) {
+    registry.ctx().insert_or_assign<AnimationView>(
+        AnimationView{glm::ortho(-20.0f, 20.0f, -20.0f, 20.0f, -20.0f, 20.0f), glm::vec3(0.0f)});
+}
+
+void setTime(Crowd& crowd, float time) {
+    for (const entt::entity unit : crowd.units) crowd.registry.get<AnimatorComponent>(unit).time = time;
+}
+
+// Whether unit i shows the pose of its clip at `time`.
+bool showsTime(Crowd& crowd, size_t i, float time) {
+    std::vector<UnitSpec> one(1);
+    one[0].time = time;
+    one[0].clip = crowd.registry.get<AnimatorComponent>(crowd.units[i]).clipName;
+    Crowd plain(one);
+    plain.pose();
+    return sameBytes(crowd.matrices(i), plain.matrices(0));
+}
+
+// Unit 0 is seen, units 1 and 2 are far to the side.
+std::vector<UnitSpec> oneSeenTwoNot() {
+    std::vector<UnitSpec> specs(3);
+    specs[1].x = 1000.0f;
+    specs[2].x = 1001.0f;
+    return specs;
+}
+
+static void testAnUnseenUnitHoldsItsPose() {
+    Crowd crowd(oneSeenTwoNot());
+    AnimationBudget& budget = AnimationBudget::Get(crowd.registry);
+    budget.offscreenInterval = 0;
+
+    // No camera seen yet: all are posed, every frame.
+    setTime(crowd, 0.25f);
+    crowd.pose();
+    setTime(crowd, 0.5f);
+    crowd.pose();
+    CHECK_EQ(budget.stats.held, 0u);
+    CHECK_EQ(budget.stats.evaluated, 3u);
+    CHECK(showsTime(crowd, 1, 0.5f));
+
+    seeFromOrigin(crowd.registry);
+    setTime(crowd, 0.75f);
+    crowd.pose();
+    CHECK_EQ(budget.stats.held, 2u);
+    CHECK_EQ(budget.stats.evaluated, 1u);
+    CHECK(showsTime(crowd, 0, 0.75f));
+    CHECK(showsTime(crowd, 1, 0.5f));
+    CHECK(showsTime(crowd, 2, 0.5f));
+
+    // The control: an interval of 1 is every frame.
+    budget.offscreenInterval = 1;
+    crowd.pose();
+    CHECK(showsTime(crowd, 1, 0.75f));
+
+    // A unit never posed by the budget is posed whatever its interval.
+    Crowd fresh(oneSeenTwoNot());
+    AnimationBudget::Get(fresh.registry).offscreenInterval = 0;
+    seeFromOrigin(fresh.registry);
+    fresh.pose();
+    CHECK_EQ(AnimationBudget::Get(fresh.registry).stats.evaluated, 3u);
+    CHECK(showsTime(fresh, 1, 0.5f));
+}
+
+static void testIntervalsTakeTurns() {
+    Crowd crowd(oneSeenTwoNot());
+    AnimationBudget& budget = AnimationBudget::Get(crowd.registry);
+    budget.offscreenInterval = 4;
+    seeFromOrigin(crowd.registry);
+    crowd.pose();
+
+    int posed[3] = {0, 0, 0};
+    int together = 0;
+    for (int step = 1; step <= 8; ++step) {
+        const float time = 0.5f + 0.01f * static_cast<float>(step);
+        setTime(crowd, time);
+        crowd.pose();
+        int off = 0;
+        for (size_t i = 0; i < 3; ++i) {
+            if (showsTime(crowd, i, time)) {
+                ++posed[i];
+                if (i != 0) ++off;
+            }
+        }
+        together += off == 2 ? 1 : 0;
+    }
+    CHECK_EQ(posed[0], 8);
+    CHECK_EQ(posed[1], 2);
+    CHECK_EQ(posed[2], 2);
+    CHECK_MSG(together == 0, "two units of consecutive index are not posed on the same frame");
+}
+
+static void testDistanceTiers() {
+    std::vector<UnitSpec> specs(3);
+    specs[0].x = 5.0f;
+    specs[1].x = 12.0f;
+    specs[2].x = 18.0f;
+    Crowd crowd(specs);
+    AnimationBudget& budget = AnimationBudget::Get(crowd.registry);
+    budget.tiers = {{15.0f, 0u}, {8.0f, 2u}};   // the farther tier first: the order they are listed in does not matter
+    seeFromOrigin(crowd.registry);
+    crowd.pose();
+    int posed[3] = {0, 0, 0};
+    for (int step = 1; step <= 6; ++step) {
+        const float time = 0.5f + 0.01f * static_cast<float>(step);
+        setTime(crowd, time);
+        crowd.pose();
+        for (size_t i = 0; i < 3; ++i) posed[i] += showsTime(crowd, i, time) ? 1 : 0;
+    }
+    CHECK_EQ(posed[0], 6);
+    CHECK_EQ(posed[1], 3);
+    CHECK_EQ(posed[2], 0);
+
+    // The off-screen interval and the tier's: the slower wins. Unit 1 is turned invisible.
+    budget.offscreenInterval = 3;
+    crowd.registry.get<RenderableComponent>(crowd.units[1]).isVisible = false;
+    int hidden = 0;
+    for (int step = 1; step <= 6; ++step) {
+        const float time = 0.8f + 0.01f * static_cast<float>(step);
+        setTime(crowd, time);
+        crowd.pose();
+        hidden += showsTime(crowd, 1, time) ? 1 : 0;
+    }
+    CHECK_EQ(hidden, 2);
+}
+
+// Whatever its interval a unit is posed when what it plays changes, while it fades to it, and once when a clip played once ends.
+static void testWhatForcesAPose() {
+    std::vector<UnitSpec> specs(2);
+    specs[0].x = 1000.0f;
+    specs[1].x = 1001.0f;
+    specs[1].loop = false;
+    Crowd crowd(specs);
+    AnimationBudget& budget = AnimationBudget::Get(crowd.registry);
+    budget.offscreenInterval = 0;
+    seeFromOrigin(crowd.registry);
+    crowd.pose();
+    AnimationSystem::Advance(crowd.registry, crowd.library, 0.1f);
+    crowd.pose();
+    CHECK_EQ(budget.stats.held, 2u);
+
+    // A change of clip: posed while it fades and once it has, then held.
+    crowd.registry.get<AnimatorComponent>(crowd.units[0]).clipName = "Twist";
+    crowd.registry.get<AnimatorComponent>(crowd.units[0]).blendDuration = 0.2f;
+    int posedFrames = 0;
+    float lastPosed = -1.0f;
+    for (int frame = 0; frame < 6; ++frame) {
+        AnimationSystem::Advance(crowd.registry, crowd.library, 0.1f);
+        crowd.pose();
+        if (budget.stats.evaluated >= 1u) {
+            ++posedFrames;
+            lastPosed = crowd.registry.get<AnimatorComponent>(crowd.units[0]).time;
+        }
+    }
+    CHECK_MSG(posedFrames >= 2 && posedFrames <= 3, "got " + std::to_string(posedFrames));
+    CHECK_EQ(budget.stats.held, 2u);
+    // The new clip, without the old one, at the time of its last posing: not at the clock's, which has run on.
+    CHECK(showsTime(crowd, 0, lastPosed));
+    CHECK(!showsTime(crowd, 0, crowd.registry.get<AnimatorComponent>(crowd.units[0]).time));
+
+    // A change with no cross-fade is posed once too.
+    crowd.registry.get<AnimatorComponent>(crowd.units[0]).clipName = "Wave";
+    crowd.registry.get<AnimatorComponent>(crowd.units[0]).blendDuration = 0.0f;
+    AnimationSystem::Advance(crowd.registry, crowd.library, 0.1f);
+    crowd.pose();
+    CHECK_EQ(budget.stats.evaluated, 1u);
+    CHECK(showsTime(crowd, 0, crowd.registry.get<AnimatorComponent>(crowd.units[0]).time));
+    crowd.pose();
+    CHECK_EQ(budget.stats.held, 2u);
+
+    // A clip played once, run to its end: the end pose is shown, and then it holds.
+    for (int frame = 0; frame < 25; ++frame) {
+        AnimationSystem::Advance(crowd.registry, crowd.library, 0.1f);
+        crowd.pose();
+    }
+    CHECK(crowd.registry.get<AnimatorComponent>(crowd.units[1]).finished);
+    CHECK(showsTime(crowd, 1, 2.0f));
+    CHECK_EQ(budget.stats.held, 2u);
+}
+
+// A rig that changes under a held unit (another rig, or the same one reloaded) is posed again.
+static void testARigChangePosesAgain() {
+    AnimationLibrary library;
+    const uint32_t first = addRig(library, "first");
+    const uint32_t second = addRig(library, "second");
+    entt::registry registry;
+    const entt::entity unit = registry.create();
+    registry.emplace<AnimatorComponent>(unit).clipName = "Wave";
+    registry.emplace<SkinnedMeshComponent>(unit).skeletonID = first;
+    registry.emplace<RenderableComponent>(unit);
+    registry.emplace<WorldTransformComponent>(unit).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(1000.0f, 0.0f, 0.0f));
+    AnimationBudget& budget = AnimationBudget::Get(registry);
+    budget.offscreenInterval = 0;
+    seeFromOrigin(registry);
+    AnimationSystem::EvaluatePoses(registry, library);
+    AnimationSystem::EvaluatePoses(registry, library);
+    CHECK_EQ(budget.stats.held, 1u);
+    registry.get<SkinnedMeshComponent>(unit).skeletonID = second;
+    AnimationSystem::EvaluatePoses(registry, library);
+    CHECK_EQ(budget.stats.evaluated, 1u);
+    AnimationSystem::EvaluatePoses(registry, library);
+    CHECK_EQ(budget.stats.held, 1u);
+
+    const uint32_t reloaded = library.Acquire("assets/models/bender.gltf");
+    registry.get<SkinnedMeshComponent>(unit).skeletonID = reloaded;
+    registry.get<AnimatorComponent>(unit).clipName = "Bend";
+    AnimationSystem::EvaluatePoses(registry, library);
+    AnimationSystem::EvaluatePoses(registry, library);
+    CHECK_EQ(budget.stats.held, 1u);
+    CHECK(library.Reload("assets/models/bender.gltf"));
+    AnimationSystem::EvaluatePoses(registry, library);
+    CHECK_EQ(budget.stats.evaluated, 1u);
+}
+
+// A held unit's posed bounds are put back over the box SyncResources resets, and what a held unit holds is never copied by one that is posed.
+static void testHeldUnitsKeepBoundsAndGiveNothing() {
+    std::vector<UnitSpec> specs(2);
+    specs[1].x = 1000.0f;   // the last made, so met first
+    Crowd crowd(specs);
+    AnimationBudget& budget = AnimationBudget::Get(crowd.registry);
+    budget.offscreenInterval = 0;
+    budget.sharePoses = true;
+    seeFromOrigin(crowd.registry);
+    crowd.pose();
+    const auto posed = crowd.registry.get<RenderableComponent>(crowd.units[1]);
+    CHECK(posed.localBoundsMax.y > 0.5f);   // the control: the pose widened it
+
+    auto& reset = crowd.registry.get<RenderableComponent>(crowd.units[1]);
+    reset.localBoundsMin = glm::vec3(-0.5f);
+    reset.localBoundsMax = glm::vec3(0.5f);
+    // A layer writes over the held unit's matrices.
+    crowd.registry.get<SkinnedMeshComponent>(crowd.units[1]).jointMatrices[0][3][0] += 5.0f;
+    crowd.pose();
+    CHECK_EQ(budget.stats.held, 1u);
+    CHECK_EQ(budget.stats.evaluated, 1u);
+    CHECK_EQ(budget.stats.shared, 0u);
+    CHECK(showsTime(crowd, 0, 0.5f));
+    const auto& held = crowd.registry.get<RenderableComponent>(crowd.units[1]);
+    CHECK(held.localBoundsMin == posed.localBoundsMin && held.localBoundsMax == posed.localBoundsMax);
+    std::vector<glm::mat4> palette;
+    CHECK_EQ(gather(crowd.registry, palette), 2u * kJoints);
+
+    // Untouched, a held unit and a posed one at the same time are one slice.
+    Crowd pair(std::vector<UnitSpec>(2));
+    pair.registry.get<WorldTransformComponent>(pair.units[1]).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(1000.0f, 0.0f, 0.0f));
+    AnimationBudget& both = AnimationBudget::Get(pair.registry);
+    both.offscreenInterval = 0;
+    both.sharePoses = true;
+    seeFromOrigin(pair.registry);
+    pair.pose();
+    pair.pose();
+    CHECK_EQ(both.stats.held, 1u);
+    CHECK_EQ(gather(pair.registry, palette), kJoints);
+}
+
 void runTests() {
     testAClipSlotAnswersAsTheSearchDoes();
     testAResolvedSlotIsNotSearchedAgain();
@@ -494,6 +750,12 @@ void runTests() {
     testTheBucketRule();
     testQuantisedPhases();
     testSpreadPhases();
+    testAnUnseenUnitHoldsItsPose();
+    testIntervalsTakeTurns();
+    testDistanceTiers();
+    testWhatForcesAPose();
+    testARigChangePosesAgain();
+    testHeldUnitsKeepBoundsAndGiveNothing();
 }
 
 TEST_MAIN("test_animbudget", 1)

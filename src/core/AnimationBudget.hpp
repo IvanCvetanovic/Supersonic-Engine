@@ -1,15 +1,31 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include <entt/entt.hpp>
+#include <glm/glm.hpp>
 
 namespace Supersonic {
+
+// A distance tier of the budget below: a unit farther from the camera than `distance` is posed every `interval`th frame (0: not again until it is closer).
+struct AnimationTier {
+    float distance{0.0f};
+    uint32_t interval{1};
+};
+
+// The camera the last frame was drawn with, published by the renderer into the registry's context while a budget with a level of detail is there. Without it (a
+// run with no window) every unit is posed every frame.
+struct AnimationView {
+    glm::mat4 viewProjection{1.0f};
+    glm::vec3 position{0.0f};
+};
 
 // What the last pose pass did, for a panel or a test. Written by AnimationSystem::EvaluatePoses whenever the budget below is in the registry.
 struct AnimationBudgetStats {
     uint32_t evaluated{0};   // poses sampled and composed
     uint32_t shared{0};      // units that took another's pose
+    uint32_t held{0};        // units not due, which kept their pose
 };
 
 // How much a skinned crowd is allowed to cost (HS14), in the registry's context. A registry without one, and a default one, is posed and gathered exactly as it
@@ -29,9 +45,26 @@ struct AnimationBudget {
     // does not march in step. A spread unit's sound events keep the real clock.
     bool spreadPhases{false};
 
+    // LEVEL OF DETAIL. A unit's interval is the slower of two: `offscreenInterval` when last frame's camera did not see its posed bounds (or it is not visible),
+    // and that of the farthest tier it is beyond. 1 is every frame, N every Nth (units take turns by entity index), 0 not again until it is seen or nearer. A unit
+    // not due keeps its matrices and posed bounds. Its CLOCK runs all the same, so events, sounds and cross-fades are on time; it is posed whatever the interval
+    // when it has never been posed, when its rig or clip changed, while it cross-fades, and once when a clip played once reaches its end.
+    uint32_t offscreenInterval{1};
+    std::vector<AnimationTier> tiers;
+
+    uint32_t frame{0};   // counted by the pose pass while a level of detail is set: whose turn it is
+
     AnimationBudgetStats stats;
 
-    bool Active() const { return sharePoses; }
+    bool LevelsOfDetail() const {
+        if (offscreenInterval != 1) return true;
+        for (const AnimationTier& tier : tiers) {
+            if (tier.interval != 1) return true;
+        }
+        return false;
+    }
+
+    bool Active() const { return sharePoses || LevelsOfDetail(); }
 
     // The budget of the registry, made default if there is none.
     static AnimationBudget& Get(entt::registry& registry) {
