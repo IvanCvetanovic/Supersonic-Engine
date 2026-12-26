@@ -2943,7 +2943,7 @@ void testATexturedParticleIsAQuadFacingTheCamera(FrameHarness& h) {
 
 // A beam (HP9) is a quad from its tail to its head, turned to the eye. Seen square on it is, to the pixel, the Quad mesh of the same size with the same picture: u runs from
 // the tail to the head, so a beam drawn the other way round shows its picture turned half a turn, which is what the second render holds.
-void testABeamIsAQuadFromItsTailToItsHead(FrameHarness& h) {
+void testABeamIsAQuadFromItsTailToItsHead(DeviceFixture& f, FrameHarness& h) {
     const fs::path picture = writeTexels("beam4", 2, 2, {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255});
     const glm::vec3 background(0.1f);
     const auto beamOf = [&](float fromX, bool unlit) {
@@ -3002,13 +3002,18 @@ void testABeamIsAQuadFromItsTailToItsHead(FrameHarness& h) {
     // Unlit (the default) the picture is its own colours, whatever the light.
     const Image8 glowing = beamOf(-1.0f, true);
     CHECK_MSG(glowing.At(18, 18, 0) > 245 && glowing.At(18, 18, 1) < 10, "unlit, the red texel is red: " + describePixel(glowing, 18, 18));
-    CHECK_MSG(largestDifference(glowing, forward) > 20, "and it is not what the light made of it");
+    if (f.device->UsesCompactSceneSet()) {
+        // The compact set has no lit surface: a lit beam is drawn as an unlit one.
+        CHECK_MSG(largestDifference(glowing, forward) <= 1, "compact, lit and unlit are one picture: largest difference " + std::to_string(largestDifference(glowing, forward)));
+    } else {
+        CHECK_MSG(largestDifference(glowing, forward) > 20, "and it is not what the light made of it");
+    }
     std::error_code ec;
     fs::remove(picture, ec);
 }
 
 // A flash's light (HP9) lights the scene: it is added after the simulation's lights, into the slots they left, and it is gone when the effect is.
-void testAnEffectsLightLightsTheScene(FrameHarness& h) {
+void testAnEffectsLightLightsTheScene(DeviceFixture& f, FrameHarness& h) {
     const fs::path prefab = scratchFile("flashlight", ".prefab");
     std::ofstream(prefab, std::ios::binary) << "{\"Version\": 2, \"Tag\": \"Flash\", \"Transform\": {\"Position\": [0,0,0]},\n"
                                                " \"Script\": {\"Name\": \"TimedDestroyScript\", \"Enabled\": true, \"Parameters\": {\"Lifetime\": 5}},\n"
@@ -3030,7 +3035,12 @@ void testAnEffectsLightLightsTheScene(FrameHarness& h) {
     const Image8 dark = picture(false);
     const Image8 lit = picture(true);
     const Image8 after = picture(false);
-    CHECK_MSG(lit.At(32, 32, 0) > dark.At(32, 32, 0) + 20, "a flash in front of the quad brightens it: " + describePixel(lit, 32, 32) + " against " + describePixel(dark, 32, 32));
+    if (f.device->UsesCompactSceneSet()) {
+        // The compact set has no lit surface, so a light changes nothing.
+        CHECK_MSG(largestDifference(dark, lit) <= 1, "compact, a flash changes nothing: " + describePixel(lit, 32, 32) + " against " + describePixel(dark, 32, 32));
+    } else {
+        CHECK_MSG(lit.At(32, 32, 0) > dark.At(32, 32, 0) + 20, "a flash in front of the quad brightens it: " + describePixel(lit, 32, 32) + " against " + describePixel(dark, 32, 32));
+    }
     CHECK_MSG(largestDifference(dark, after) <= 1, "and it is gone with the effect");
     std::error_code ec;
     fs::remove(prefab, ec);
@@ -3038,7 +3048,7 @@ void testAnEffectsLightLightsTheScene(FrameHarness& h) {
 
 // Decals (HP4) are blended quads where their placement says, over the surface they lie on and under what is nearer, faded as they age, carried by what
 // they are on, biased so that a tie with the surface is theirs, and counted. Each picture has its control: without the decal the pixel is the wall's.
-void testDecalsAreDrawnOnTheirSurfaces(FrameHarness& h) {
+void testDecalsAreDrawnOnTheirSurfaces(DeviceFixture& f, FrameHarness& h) {
     const glm::vec3 wallColor(0.2f, 0.6f, 0.2f);
     const glm::vec3 decalColor(0.9f, 0.1f, 0.2f);
     const glm::vec3 blockerColor(0.1f, 0.2f, 0.9f);
@@ -3213,8 +3223,13 @@ void testDecalsAreDrawnOnTheirSurfaces(FrameHarness& h) {
         spawn.unlit = false;
         pool.Spawn(h.Registry(), spawn);
     });
-    CHECK_MSG(lit.decals == 1 && !reads(lit.picture, 32, 32, wallColor) && !reads(lit.picture, 32, 32, glm::vec3(1.0f)),
-              "lit, it is drawn and shaded: " + describePixel(lit.picture, 32, 32));
+    if (f.device->UsesCompactSceneSet()) {
+        // The compact set has no lit surface: a lit decal shows its own colour.
+        CHECK_MSG(lit.decals == 1 && reads(lit.picture, 32, 32, glm::vec3(1.0f)), "compact, it is drawn unlit: " + describePixel(lit.picture, 32, 32));
+    } else {
+        CHECK_MSG(lit.decals == 1 && !reads(lit.picture, 32, 32, wallColor) && !reads(lit.picture, 32, 32, glm::vec3(1.0f)),
+                  "lit, it is drawn and shaded: " + describePixel(lit.picture, 32, 32));
+    }
     h.ResetScene();
     h.Registry().ctx().erase<SimulationClock>();
 }
@@ -4962,9 +4977,9 @@ int main() {
             guarded("biased pipelines", [&] { testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(h); });
             guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(h); });
             guarded("textured particle", [&] { testATexturedParticleIsAQuadFacingTheCamera(h); });
-            guarded("beam", [&] { testABeamIsAQuadFromItsTailToItsHead(h); });
-            guarded("effect light", [&] { testAnEffectsLightLightsTheScene(h); });
-            guarded("decals", [&] { testDecalsAreDrawnOnTheirSurfaces(h); });
+            guarded("beam", [&] { testABeamIsAQuadFromItsTailToItsHead(f, h); });
+            guarded("effect light", [&] { testAnEffectsLightLightsTheScene(f, h); });
+            guarded("decals", [&] { testDecalsAreDrawnOnTheirSurfaces(f, h); });
             guarded("decals and layers", [&] { testADecalIsOnTheLayersOfWhatItLiesOn(h); });
             guarded("nearest texels", [&] { testANearestTextureShowsItsTexelsWholeOnASurface(h); });
             guarded("particle atlas", [&] { testAParticleAtlasPlaysOverItsLife(h); });
