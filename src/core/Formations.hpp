@@ -70,6 +70,9 @@ struct FormationMember {
     bool issued{false};
     NavAgentComponent::Goal issuedGoal{NavAgentComponent::Goal::None};
     glm::vec3 issuedTarget{0.0f};
+    // The entity last seen under the id, and the scene generation it was seen in. In no hash and no checkpoint: see Update.
+    entt::entity held{entt::null};
+    uint64_t heldIn{0};
 };
 
 struct Formation {

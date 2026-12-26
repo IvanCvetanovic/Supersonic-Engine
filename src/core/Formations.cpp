@@ -662,7 +662,12 @@ uint32_t FormationStore::Form(entt::registry& registry, std::span<const entt::en
     }
     Formation formation;
     formation.shape = shape;
-    for (const entt::entity unit : taken) formation.members.push_back(FormationMember{EntityIds::Assign(registry, unit)});
+    for (const entt::entity unit : taken) {
+        FormationMember& member = formation.members.emplace_back();
+        member.unit = EntityIds::Assign(registry, unit);
+        member.held = unit;
+        member.heldIn = SceneGenerationOf(registry);
+    }
     std::sort(formation.members.begin(), formation.members.end(), [](const FormationMember& a, const FormationMember& b) { return a.unit < b.unit; });
     for (const FormationMember& member : formation.members) leave(member.unit);
     formation.id = m_next++;
@@ -732,9 +737,13 @@ void FormationStore::Update(entt::registry& registry, const NavAgentWorld& world
         Formation& formation = it->second;
         std::vector<entt::entity> entities;
         std::vector<FormationMember> members;
-        for (const FormationMember& member : formation.members) {
+        for (FormationMember member : formation.members) {
             const entt::entity entity = EntityIds::Find(registry, member.unit);
-            if (entity == entt::null || !canBeMember(registry, entity) || orderedElsewhere(registry, entity, formation, member)) {
+            // An id handed to another entity with no scene replaced (AiWorld::Update says when) is not the member.
+            const bool another = member.held != entt::null && member.heldIn == SceneGenerationOf(registry) && member.held != entity;
+            member.held = entity;
+            member.heldIn = SceneGenerationOf(registry);
+            if (entity == entt::null || another || !canBeMember(registry, entity) || orderedElsewhere(registry, entity, formation, member)) {
                 formation.reassign = true;
                 continue;
             }

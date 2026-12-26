@@ -17,6 +17,7 @@
 #include "core/RandomService.hpp"
 #include "core/RuntimeState.hpp"
 #include "core/SaveGame.hpp"
+#include "core/SceneMembership.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
@@ -546,6 +547,30 @@ void testTheSwitchedOffAndTheGone() {
     CHECK(thinkersAt(2) == std::vector<uint64_t>{1});
     world.Update(registry);
     CHECK(thinkersAt(3) == std::vector<uint64_t>{2});
+}
+
+// An additive scene unloaded and another loaded between two ticks places the file's own numbers: the entity that has one is not the agent that had it.
+void testAnIdHandedToAnotherEntityIsNotTheAgent() {
+    g_thinks.clear();
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("record", recordThink));
+    AiWorld world(leaves);
+    CHECK(loads(world, "a", actionBrain("record", 1)));
+    const std::string room = R"({"Version":1,"NextEntityId":3,"Entities":[{"Id":1,"Transform":{}},{"Id":2,"Transform":{}}]})";
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, room, 1, "room.scene").ok);
+    for (const entt::entity e : registry.view<TransformComponent>()) CHECK(world.Add(registry, e, "a"));
+    world.Update(registry);
+    CHECK(world.Size() == 2);
+
+    SceneMembership::Unload(registry, 1);
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, room, 2, "room.scene").ok);
+    CHECK_MSG(EntityIds::Find(registry, 1) != entt::null && EntityIds::Find(registry, 2) != entt::null, "CONTROL: the numbers are handed out again");
+    g_thinks.clear();
+    const AiReport report = world.Update(registry);
+    CHECK_MSG(report.removed == 2 && world.Size() == 0, std::to_string(world.Size()) + " agents are left");
+    CHECK_MSG(report.thought == 0, "nothing thinks for the new room");
 }
 
 std::string g_note;
@@ -1804,6 +1829,7 @@ static void runTests() {
     testNobodyIsStarved();
     testAQueuedAgentKeepsItsPlace();
     testTheSwitchedOffAndTheGone();
+    testAnIdHandedToAnotherEntityIsNotTheAgent();
     testTheBlackboardIsTypedAndPerAgent();
     testALeafTheRegistryDoesNotHaveRefusesTheBrain();
     testSequencesAndSelectors();

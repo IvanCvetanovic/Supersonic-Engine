@@ -340,6 +340,8 @@ bool AiWorld::Add(entt::registry& registry, entt::entity entity, std::string_vie
     agent.slot = takeSlot(chosen);
     agent.ownPeriod = period != 0;
     agent.period = period != 0 ? period : chosen.data.period;
+    agent.held = entity;
+    agent.heldIn = SceneGenerationOf(registry);
     start(agent);
     const auto at = std::lower_bound(m_agents.begin(), m_agents.end(), agent.id, [](const Agent& a, uint64_t wanted) { return a.id < wanted; });
     if (at != m_agents.end() && at->id == agent.id) *at = agent;
@@ -393,11 +395,17 @@ AiReport AiWorld::Update(entt::registry& registry, const AiInputs& inputs) {
     // Who is gone, who comes due, and who is waiting.
     const bool anyOff = Activation::Any(registry);
     m_scratch.clear();
+    const uint64_t generation = SceneGenerationOf(registry);
     size_t kept = 0;
     for (size_t i = 0; i < m_agents.size(); ++i) {
         Agent agent = m_agents[i];
         const entt::entity entity = EntityIds::Find(registry, agent.id);
-        if (entity == entt::null) {
+        // An id can be handed to another entity without the scene being replaced (an additive scene unloaded and one loaded at the same boundary places its file's
+        // numbers): that entity is not the agent. A scene replaced or restored keeps agents by their ids.
+        const bool another = agent.held != entt::null && agent.heldIn == generation && agent.held != entity;
+        agent.held = entity;
+        agent.heldIn = generation;
+        if (entity == entt::null || another) {
             releaseSlot(m_brains[agent.brain], agent.slot);
             ++report.removed;
             continue;

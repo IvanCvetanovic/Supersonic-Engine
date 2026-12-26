@@ -242,6 +242,9 @@ private:
         uint16_t state{0};
         bool entered{false};    // a state machine has entered its initial state
         uint8_t status{0};      // AiStatus
+        // The entity last seen under the id, and the scene generation it was seen in. In no hash and no checkpoint: see Update.
+        entt::entity held{entt::null};
+        uint64_t heldIn{0};
     };
 
     Agent* find(uint64_t id);

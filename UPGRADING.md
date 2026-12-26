@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### An id handed to another entity is not the same agent or formation member (HS9 and HS7 with X4)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour
+Changed:    `AiWorld::Update` and `FormationStore::Update` drop an agent or member whose id now names another entity although no scene was replaced, which happens when an additive scene is unloaded and one loaded at the same boundary (the new file's numbers are free again). Before, the new entity took over the old agent's brain memory, or the old member's slot. A scene replaced or restored keeps them by id, as before. `AiWorld`'s private record and `FormationMember` hold the entity last seen (`held`, `heldIn`), in no hash and no checkpoint.
+Affects:    A game with additive scenes and `AiWorld` or `FormationStore`. An entity of a newly loaded room is an agent only when the game adds it.
+To do:      Nothing.
+Fallout:    replays of such a game may differ.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_ai` and `test_formations` (a room unloaded and loaded again between two ticks, the numbers handed out again: no agent and no group is left).
+
 ### A vision wall set to the height it has changes nothing (HS12)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    `VisionSystem::SetWall` with the height a cell already has leaves the store alone. Before, it marked every watcher that could see the cell to look again, which is hashed: a game that set its walls again after a checkpoint left the run it was restored from.

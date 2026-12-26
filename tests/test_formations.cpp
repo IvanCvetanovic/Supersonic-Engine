@@ -23,6 +23,7 @@
 #include "core/PathFollowerSystem.hpp"
 #include "core/RuntimeState.hpp"
 #include "core/SaveGame.hpp"
+#include "core/SceneMembership.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
@@ -208,6 +209,25 @@ void testEveryShapeKeepsItsSpacing() {
             CHECK_MSG(glm::length(mean) < 1e-3f, name + ": the middle is at " + text(mean));
         }
     }
+}
+
+// An additive scene unloaded and another loaded between two ticks places the file's own numbers: the unit that has one is not the member that had it.
+void testAnIdHandedToAnotherUnitIsNotTheMember() {
+    const std::string room = R"({"Version":1,"NextEntityId":3,"Entities":[{"Id":1,"Transform":{},"NavAgent":{}},{"Id":2,"Transform":{},"NavAgent":{}}]})";
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, room, 1, "room.scene").ok);
+    std::vector<entt::entity> list;
+    for (const entt::entity e : registry.view<NavAgentComponent>()) list.push_back(e);
+    FormationStore store;
+    CHECK(store.Form(registry, list, shaped(FormationShape::Line, 2.0f)) != 0);
+
+    SceneMembership::Unload(registry, 1);
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, room, 2, "room.scene").ok);
+    CHECK_MSG(EntityIds::Find(registry, 1) != entt::null && registry.all_of<NavAgentComponent>(EntityIds::Find(registry, 1)), "CONTROL: the numbers are handed out again");
+    NavAgentWorld world;
+    store.Update(registry, world, 1.0f / 60.0f);
+    CHECK_MSG(store.Find(1) == nullptr, "the group of a room that went is gone");
 }
 
 void testWhatIsNotAShape() {
@@ -1696,6 +1716,7 @@ static void runTests() {
     testTheSlotTables();
     testEveryShapeKeepsItsSpacing();
     testWhatIsNotAShape();
+    testAnIdHandedToAnotherUnitIsNotTheMember();
     testTheTableComparisonCanFail();
     testRightIsAViewersRight();
     testFormingAGroup();

@@ -17,6 +17,12 @@ struct SceneGeneration {
     uint64_t value{0};
 };
 
+// The generation of the scene in `registry`, 0 before any load.
+inline uint64_t SceneGenerationOf(const entt::registry& registry) {
+    const SceneGeneration* generation = registry.ctx().find<const SceneGeneration>();
+    return generation != nullptr ? generation->value : 0u;
+}
+
 // Stable entity ids.
 //
 // THE PROBLEM. An EnTT handle is an index and a version, and an index is reused: build A,
