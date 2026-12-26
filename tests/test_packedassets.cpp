@@ -3,7 +3,8 @@
 // from that empty folder with the pack mounted, which must answer exactly as the loose files did. The loose files are copies of the repository's own assets and
 // fixtures (the suite's working directory is the repository root) and a few files written here for the formats the repository has no file of.
 //
-// What this cannot reach without a device is the three shader readers; tools/verify-package.sh runs a packed game that has nothing but its pack to read them from.
+// Without a device the pipeline and bloom shader readers cannot be reached: tools/verify-package.sh runs a packed game that has nothing but its pack to read them from. Its
+// scene has no surface shader, so that reader (renderer/SurfaceShaders.cpp) is asked here with a stand-in for the pipeline build.
 #include "TestHarness.hpp"
 
 #include "AudioFixtures.hpp"
@@ -38,6 +39,7 @@
 #include "core/TurnSession.hpp"
 #include "core/UIFonts.hpp"
 #include "core/UIImageFiles.hpp"
+#include "renderer/SurfaceShaders.hpp"
 
 #include <entt/entt.hpp>
 
@@ -510,6 +512,29 @@ void stringTableNamesOutsideAscii() {
     CHECK_MSG(mounted == "Jouer", mounted);
 }
 
+// The surface-shader reader (HK9) reads its SPIR-V through the mounts too: the bytes are checked and handed to the pipeline build only when they could be read.
+void surfaceShaderFromAMount() {
+    const Scratch temp("supersonic_packed_surface");
+    const fs::path mod = temp.path / "mod";
+    const fs::path empty = temp.path / "empty";
+    fs::create_directories(empty);
+    copy("assets/shaders/shadow_frag.spv", mod, "assets/shaders/surface_probe.spv");
+    const CurrentDir in(empty);
+    const auto built = [] {
+        int asked = 0;
+        SurfaceShaders shaders([&asked](const std::string&, const SurfaceVariant&) {
+            ++asked;
+            return std::unique_ptr<VulkanPipeline>();   // no device: the read and the check are what is asked
+        }, true);
+        (void)shaders.Resolve("assets/shaders/surface_probe.spv", SurfaceVariant{});
+        return asked;
+    };
+    // THE CONTROL: with nothing mounted there is no file to read, and nothing is built.
+    CHECK_EQ(built(), 0);
+    const AssetIO::ScopedMount mount(std::make_shared<AssetIO::FolderSource>(mod));
+    CHECK_EQ(built(), 1);
+}
+
 void runTests() {
     g_repo = fs::current_path();
     CHECK(RegisterDataType<PackedUnit>("packedunit", ComponentFields::Field("health", &PackedUnit::health)));
@@ -518,9 +543,10 @@ void runTests() {
     prefetchFromAPack();
     looseModelWithSomethingElseMounted();
     stringTableNamesOutsideAscii();
+    surfaceShaderFromAMount();
     mountedAssetsAnchorTheAssetRoot();
 }
 
 } // namespace
 
-TEST_MAIN("packedassets", 120)
+TEST_MAIN("packedassets", 131)
