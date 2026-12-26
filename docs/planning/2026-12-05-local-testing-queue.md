@@ -1550,6 +1550,12 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HU10: who says which face the captions are drawn in? | As built: The captions file (`"Font"`, a face of the UI font table), else the default font. Other way: a face name the engine reserves, or a setting of the player's. | [HU10](2026-11-27-plan/cards/HU10.md) |
 | HU10: store `highContrast` and `colourVision` before the filter exists? | As built: Yes, so a game's menu and settings files are ready. Other way: add them with the shader. | [HU10](2026-11-27-plan/cards/HU10.md) |
 | HU10: is a store or publisher requirement forcing this (the row's open question)? | None known: the basic set is built with every default as before. | [HU10](2026-11-27-plan/cards/HU10.md) |
+| HU12: which mount wins a tie? | As built: of equal priorities the one mounted first, and every mount before the filesystem. Other way: the last mounted (a mod added later overrides without naming a priority). | [HU12](2026-11-27-plan/cards/HU12.md) |
+| HU12: are asset names case-sensitive? | As built: in a pack and in an APK, yes; loose files and a folder mount as their disk does, so a wrong case that loads loose on Windows fails from a pack. Other way: fold case in a pack's lookup, or have the export check every name. | [HU12](2026-11-27-plan/cards/HU12.md) |
+| HU12: compression, and how the table is ordered? | As built: version 1 stores every file as it is, the table sorted by path bytes (the row said a hash of the path). Other way: per-file Zstd when HU6 decides on Zstd (a version 2 pack). | [HU12](2026-11-27-plan/cards/HU12.md) |
+| HU12: encryption or obfuscation of packs? | As built: none. Other way: if a publisher asks, a key in the game, which only slows a casual look. | [HU12](2026-11-27-plan/cards/HU12.md) |
+| HU12: does Android mount the APK's assets by itself? | As built: no, a game mounts in `SupersonicMain`. Other way: mount them when the manifest says so. | [HU12](2026-11-27-plan/cards/HU12.md) |
+| HU12: an Export dialog field for `"Pack"`? | As built: none; the key is written into `export_presets.json` by hand. Other way: a checkbox and a name in the dialog. | [HU12](2026-11-27-plan/cards/HU12.md) |
 
 ## 6. What the cloud already ran
 
@@ -4297,3 +4303,15 @@ Card: [HU10.md](2026-11-27-plan/cards/HU10.md). No game and no editor panel sets
 | [ ] | one laptop | person | BK.HU10.05: an action named in `holdToToggle` on a keyboard key and on a pad button: press, let go, press; open a pause menu, press there, close it; record with `--record` and replay on the other laptop | One press switches it on, the next off; nothing pressed in the pause menu counts; the replay reproduces every tick |
 | [ ] | one laptop | person | BK.HU10.06: camera shake, first-person bob and field-of-view kick, then `reduceMotion` | No shake, bob or kick on the screen; aim, hits and the pointer's clicks are where they look |
 | [ ] | one laptop | person | BK.HU10.07: a muzzle flash effect at `flashLimit` 1, 0.25 and 0 | Dimmer, then none; the fade as before |
+
+#### HU12, packed archives and platform asset access (branch `cloud/bk-vfs`)
+
+Card: [HU12.md](2026-11-27-plan/cards/HU12.md). Nothing changes until an export preset says `"Pack"` or a game mounts a source.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HU12.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON` (`SupersonicPack` included); run `test_assetio`, `test_packedassets`, `test_packaging`, `test_exportpreset`, `test_simdriver`, `test_audio`, `test_gltf` | No warning; 0 failures; `test_assetio` 1441 checks, `test_packedassets` 127. A text file that loads differently from a pack (CR LF) is a finding |
+| [ ] | PC | person | BK.HU12.02: add `"Pack": "game.sspk"` to a preset in `export_presets.json`, export, and run the exported program from another folder | The folder holds `game.sspk` and no `assets/`; the game looks and sounds as the loose export does, MP3 and streamed music included (a packed MP3 decodes with dr_mp3, not Media Foundation) |
+| [ ] | PC | agent | BK.HU12.03: from the repository root, `SupersonicPack create a.sspk . assets`, `SupersonicPack verify a.sspk`, `SupersonicPack create b.sspk . assets`, then `fc /b a.sspk b.sspk` | Verified; no difference |
+| [ ] | a phone (Android) | person | BK.HU12.04: build a game of the engine with the real NDK; in `SupersonicMain` mount `Android::MakeApkAssetSource(Android::App()->activity->assetManager, "", error)`, with `supersonic.assetindex` (`SupersonicPack index <folder>`) in the APK's assets; then instead a pack through `Android::OpenApkPackReader`, the APK built with `noCompress "sspk"` | `AndroidAssetSource.cpp` compiles (it has only been syntax-checked against a stand-in header); both ways load a level; a missing file is a log line that names it |
+| [ ] | PC | person | BK.HU12.05: a scene that names a texture with another letter case than its file, exported loose and with `"Pack"` | Loose loads (Windows ignores case); packed does not (a pack matches case). Report what the log says |

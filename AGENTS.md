@@ -592,7 +592,8 @@ dialog writes a default one when there is none). A preset names its output folde
 startup scene, title, window, input map, UI font table, asset trees, excludes and whether a missing tree is an error. `"Pack": "game.sspk"`
 (HU12) puts what would be loose under `assets/` and `cache/` into one pack of that name, which the manifest names and the game mounts. The export
 is strict: it is refused, writing nothing, when it can see the result would be broken, and it removes what the previous export
-of that folder wrote and this one does not (`ARCHITECTURE.md` section 9). "Package Standalone Game" reads no preset. Every
+of that folder wrote and this one does not (`ARCHITECTURE.md` section 9). "Package Standalone Game" reads no preset.
+`SupersonicPack create <pack> <root> [<subtree>...]`, `list`, `verify` and `index` (the file list an APK's listing needs) work on packs by hand. Every
 package also holds `licenses/`, the engine's licence texts (S33; `"Notices": false` leaves them out of a preset's export).
 
 ```bash

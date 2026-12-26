@@ -138,7 +138,7 @@ code quietly contradicts.
 | **Statistics** | Per-frame CPU zone timings, a frame-time graph plotted from the raw delta so a hitch is actually visible, entity count, draw/cull counts per pass, contact count, worker threads, script-host state |
 | **Console** | Levelled, categorised engine log: level checkboxes, a category list, substring filtering (`a,-b`), times on request, repeats collapsed with a count, Copy, mirrored to a file beside the binary |
 | **Interface** | Inter and Font Awesome embedded in the binary, an accent palette from the engine's own branding, image thumbnails in the browser, a floating viewport HUD, and DPI scaling from the monitor |
-| **Packaging** | One-click standalone build of the current scene, and named export presets (`export_presets.json`, *File > Export...*) that choose the output folder, the manifest and the asset trees, refuse an export they can see is broken, and remove what the last one left (ARCHITECTURE.md section 9); `SupersonicEngine --package <dir>` does it from a command line or CI, and every package carries the licence texts in `licenses/` |
+| **Packaging** | One-click standalone build of the current scene, and named export presets (`export_presets.json`, *File > Export...*) that choose the output folder, the manifest and the asset trees, refuse an export they can see is broken, and remove what the last one left (ARCHITECTURE.md section 9); `SupersonicEngine --package <dir>` does it from a command line or CI, and every package carries the licence texts in `licenses/`; a preset may put the assets in one pack (`"Pack"`), which the game mounts, and `SupersonicPack` makes and checks packs (8ac) |
 
 #### Placing things and moving around (S23)
 
