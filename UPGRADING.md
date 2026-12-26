@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A terrain ray straight up or down with no range returns (found by HS2)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour
+Changed:    `Heightfield::Raycast` and `RaycastExact` could loop for ever: a ray that does not move across the grid (straight up or down, no direction, a direction that is not a number) with a range that is infinite or not a number, and that misses the cell it is over. The march now ends at an axis that does not move. `PhysicsSystem`'s ray queries and `IsGrounded` against terrain go through `Raycast`, so a call with no range limit, or a legacy (`approximateShapes`) call beside a collider with a NaN centre, could hang the game.
+Affects:    A game that hit it hung. Every call that returned before returns the same answer.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game (no game sources here); `test_heightfield` (the new case times out without the fix).
+
 ### Two switches for order independence, off (HS18)    the commit that carries this entry, 26 December 2026
 Level:      Data (only for a scene that turns one on)
 Changed:    `PhysicsSettings` has `canonicalOrder` and `canonicalScriptOrder`, both false. A scene's `"Physics"` block writes `"CanonicalOrder": true` and `"CanonicalScriptOrder": true` only when on, and the state hash folds them in its `physics.switches` byte (bits 4 and 8) only when on. With `canonicalOrder` on, the solver gathers the bodies of each collider kind by stable id (`EntityIds::Before`), and solves joints of one `solveOrder` and wakes jointed sleepers in id order. The physics queries walk the same way, so a tie goes to the lowest id and a list comes out by id, and so does a `TerrainPick` tie between two terrains at one distance. Contact Exit events come in the order their pairs were seen the tick before (the contacts', so by id), whatever `sortedContactExits` says. A full sprite event list drops the highest ids. With `canonicalScriptOrder` on, scripts run by stable id (a plugin sees nothing new).
