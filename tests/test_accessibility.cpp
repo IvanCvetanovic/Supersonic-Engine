@@ -966,6 +966,29 @@ void testTheHudDrawsTheCaptionsAtTheBottomInTheMiddle() {
     CHECK(draw(registry).widthOf(kWhite) == 0.0f);   // CONTROL: off draws nothing
 }
 
+// The safe area reaches the captions whether or not the scene has an on-screen control, and an earlier scene's is not kept.
+void testCaptionsKeepAboveTheSafeAreaWithoutWidgets() {
+    HeadlessImGui gui;
+    entt::registry registry;
+    showCaptions(registry, {"Hello"});
+    const auto plain = draw(registry).boundsOf(kWhite);
+    TouchControls::TouchFrame frame;
+    frame.view = kScreen;
+    frame.safeInsets = glm::vec4(0.0f, 0.0f, 0.0f, 100.0f);
+    TouchControls::Update(registry, frame);   // no stick, no button
+    const auto raised = draw(registry).boundsOf(kWhite);
+    CHECK(plain && raised && std::fabs(plain->max.y - raised->max.y - 100.0f) < 1.0f);
+
+    const entt::entity button = registry.create();
+    registry.emplace<UITouchButtonComponent>(button);
+    TouchControls::Update(registry, frame);
+    registry.destroy(button);   // the next scene has no control, and the phone's insets are gone
+    frame.safeInsets = glm::vec4(0.0f);
+    TouchControls::Update(registry, frame);
+    const auto again = draw(registry).boundsOf(kWhite);
+    CHECK(plain && again && std::fabs(plain->max.y - again->max.y) < 1.0f);
+}
+
 void testCaptionsShowWithTheHudHiddenAndTheBackingIsSet() {
     HeadlessImGui gui;
     entt::registry registry;
@@ -1194,6 +1217,7 @@ void runTests() {
     testTheAudioSystemWritesWhatShouldShow();
     testTheHudDrawsTheCaptionsAtTheBottomInTheMiddle();
     testCaptionsShowWithTheHudHiddenAndTheBackingIsSet();
+    testCaptionsKeepAboveTheSafeAreaWithoutWidgets();
     testTheSettingsFileKeepsThePlayersChoices();
     testABadFieldCostsOnlyItself();
     testWhatThisBuildDoesNotKnowIsKept();

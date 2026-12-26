@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Captions keep above the safe area without on-screen controls (HU10, HU14)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (captions only).
+Changed:    The captions read the safe area from the on-screen controls' state, which was written only in a scene with a stick or button, so on a phone without them the captions ignored the bottom inset, and an earlier scene's inset could stay. The state is written every frame now.
+Affects:    A game with captions on a screen with a bottom inset.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_accessibility`. No game suite run.
+
 ### A reload keeps a pointer to a data asset's value (HU16)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (only a game that holds a `const DataValue*` from `DataAsset::Find`).
 Changed:    A reload freed the record's fields, so a held `const DataValue*` dangled. The values are now written into the fields that are there, and a record of another shape (type changed, schema registered again) keeps the old fields alive.
