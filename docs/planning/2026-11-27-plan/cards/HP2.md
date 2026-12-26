@@ -54,3 +54,36 @@ A game can have a second camera that draws over the first one: its own lens (fie
 - No fixture entry: its picture would have to be recorded into the committed baseline, which is the owner's step (queue row); the view-model scene is a smoke scene.
 
 **Not built**: split screen and picture-in-picture, a camera drawing to its own target or texture (HP3), layers on particles, a script ABI for cameras or layers, layer names, per-view post processing, a preview of an overlay in the editor, per-view scene depth.
+
+## As built
+
+On `cloud/bk-physics`, 26 December 2026. What the design says stands, with the differences below. No pinned value, hash, checksum or fixture picture moved, no shader was touched and no script ABI block was taken.
+
+| Commit | What |
+|---|---|
+| c4f02dd | This card |
+| ccd94e9 | Camera `enabled`, `priority`, `renderLayerMask`, `clearMode`, renderable `renderLayers`, the codec, the selection rules, `core/CameraViews.hpp`, `tests/test_cameraviews.cpp` |
+| 0638889 | The layer mask in the draw gather, the depth prepass and `RenderSystem::Render`; `Overlay views`, `Overlay drawn`, `Layer hidden` |
+| 38b0cb9 | The overlay views in `DrawFrame`, their buffers and sets, the app's composition, the picture tests, `tests/smoke/viewmodel.scene` |
+| f583e3e | View > Cameras and the Inspector fields |
+| closing | ARCHITECTURE 5f, README, queue rows BK.HP2.01 to .06, owner decisions, tracker, this section |
+
+**Differences from the design**
+- `DrawFrame` takes `std::span<const CameraComponent> overlays = {}`. The froxel assignment moved, unchanged, into `VulkanRenderer::assignClusters`, which each view calls with its own buffers; the "too many lights" warning is remembered per view.
+- `CameraViews::Overlays` reports how many cameras were left out over the cap, and the app logs it once.
+- The editor list and its roles are `CameraViews::List`, `RoleName` and `LayerList`; a camera under a switched-off entity reads "Inactive". The window is `editor/CameraListPanel`. The Inspector shows each layer mask as a node that says the bits set and opens to 32 boxes.
+
+**Seen to fail first, and the controls**
+- Selection, composition, codec and undo: 46 of 98 checks failed against stubs.
+- Layers: 20 failures in `test_gpupass` and 3 in `test_speed` against stubs that ignored the mask.
+- The overlay pass: 12 failures in `test_gpupass` against a `DrawFrame` that drew no overlay. Two defects planted in the finished code: an overlay reading the main view's froxels (the first version of the lighting test let it through, because its lamp reached most tiles; the lamp and the views were changed until it failed), and an overlay's opaque pass planned from instance 0.
+- The list and the Inspector: 15 failures of 123 against stubs, then 8 of 142 before the fields. Three defects planted (a disabled camera listed as not drawn, a click that returns the old selection, a box that toggles the next layer): 4 failures.
+
+**Checks run** (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, lavapipe under Xvfb)
+- `test_gpupass` with the validation layer, with synchronization validation and with the compact scene set: no failure and no validation error.
+- `tools/fixtures.py check`: all 14 pictures equal the baseline, as they did before the first change.
+- The headless replay pins of MainScene, TimeStutter, RandomWalk, SignalDemo, AnimationDemo and CameraFollowDemo reproduce.
+- The suites the change touches pass (`test_savegame` ends Skipped by its own line, as before), and `tools/check.sh docs`.
+- `tests/smoke/viewmodel.scene` through the real engine as a packaged game: the held item over the wall with Depth Only, hidden with None, no validation error.
+
+**Not run**: the full `ctest`, Clang, the sanitizers, MSVC, a real GPU, and `tools/check.sh` `frames`, `speed`, `bench` and `corpus` (the integration gate's and the queue's).

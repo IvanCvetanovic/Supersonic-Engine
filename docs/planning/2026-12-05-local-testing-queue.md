@@ -1414,6 +1414,11 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP8: a ragdoll in a Gameplay save slot | As built: not kept; its bodies are destroyed on the first tick and the character returns with a stopped animator. Other way: the slot keeps the frozen pose. | [HP8](2026-11-27-plan/cards/HP8.md) |
 | HP8: blending and a script call | As built: none; a ragdoll starts at once from C++. Other way: a blend time from the animation into the bodies, and an ABI call. | [HP8](2026-11-27-plan/cards/HP8.md) |
 | HP8: which joint is a motion root | As built: a parentless joint whose one child branches and is nearer its own children than the root gets no body. Other way: the definition file or the rig's sidecar says which. | [HP8](2026-11-27-plan/cards/HP8.md) |
+| HP2: what an overlay camera looks from | As built: the main camera's pose and aspect, through its own lens; its own pose is not read. Other way: a flag that lets it use its own pose (a portal or a second viewpoint). | [HP2.md](2026-11-27-plan/cards/HP2.md) |
+| HP2: what draws over, and split screen | As built: only a camera whose clear mode is not Colour, at most four, after the world shapes and the grid, with the sky in the main view only; no split screen or picture-in-picture. Other way: a viewport rectangle per camera, which needs its own targets (HP3). | [HP2.md](2026-11-27-plan/cards/HP2.md) |
+| HP2: layers | As built: 32 bits with no names; particles are layer 0; lights and shadows are not filtered by them; cascades, LOD and palette priority are the main camera's. Other way: named layers in a project file, and shadow or light masks. | [HP2.md](2026-11-27-plan/cards/HP2.md) |
+| HP2: two primaries of equal priority | As built: the first the view walks, as before, so no existing scene changes camera. Other way: the lower stable id, as the row suggested. | [HP2.md](2026-11-27-plan/cards/HP2.md) |
+| HP2: a fixtures picture for the view split | As built: none, since it would be recorded into the committed baseline; `tests/smoke/viewmodel.scene` and `test_gpupass` hold the behaviour. Other way: add the scene to `fixtures.json` and record it on the baseline machine. | [HP2.md](2026-11-27-plan/cards/HP2.md) |
 
 ## 6. What the cloud already ran
 
@@ -3936,3 +3941,16 @@ Card: [HP12.md](2026-11-27-plan/cards/HP12.md). `tests/smoke/compound.scene` has
 | [ ] | PC and a laptop | agent | BK.HP12.02: from the repository root, `SupersonicHeadless --scene tests/smoke/compound.scene --frames 600 --record cp.replay` on one, `--replay cp.replay` on the other | `Replay reproduced 600 of 600 recorded tick(s) across 11 checkpoint(s)`. The cloud's result line (GCC 13.3, x64) has `hash=e03b2e6be397ee66` |
 | [ ] | one laptop | person | BK.HP12.03: the editor on `tests/smoke/compound.scene`, Debug Draw > Colliders on, Play | The hammer tips onto its side, the dumbbells roll, the capsule cross settles; each part's outline turns with its body, nothing jitters or sinks, and a body at rest sleeps |
 | [ ] | one laptop | person | BK.HP12.04: in the editor, on a new entity: Add Component > Compound Collider, add a sphere and a capsule part, move and turn them, click each in the viewport with Debug Draw > Colliders on, undo and redo, then add a Rigid Body and Play | The inspector lists the parts and every edit is one undo step; a click on a part's own shape selects the entity and a click in a gap does not; in Play the body falls and tumbles as one |
+
+#### HP2, a second camera view and the view-model pass (branch `cloud/bk-physics`)
+
+Card: [HP2.md](2026-11-27-plan/cards/HP2.md). `tests/smoke/viewmodel.scene` has a world camera, a second camera in Depth Only on layer 1 with a narrower field of view, a red wall and a green held item that is on the second layer and behind the wall.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HP2.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_cameraviews`, `test_gpupass` (with `SUPERSONIC_REQUIRE_DEVICE=1`), `test_speed`, `test_activation`, `test_assetwatcher` | No warning, 0 failures; `test_cameraviews` 142 checks (floor 140) |
+| [ ] | each laptop, each GPU | agent | BK.HP2.02: a validation tree: `test_device` and `test_gpupass` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1`, then again with `VK_LAYER_VALIDATE_SYNC=1` | 0 failures and 0 validation errors: the overlay's depth clear, its own uniform, cluster and light buffers, and its set on a real driver |
+| [ ] | each laptop, each GPU | agent | BK.HP2.03: `tools/fixtures.py diff --base <engine at 0ff77a8> --new <engine at the tip>` | Every entry identical: with no second camera and default masks no picture moves |
+| [ ] | one laptop | person | BK.HP2.04: the editor on `tests/smoke/viewmodel.scene`, Play | The green item is drawn over the red wall; with the second camera's Clear Mode set to None the wall hides it |
+| [ ] | one laptop | person | BK.HP2.05: View > Cameras; click each row; in the Inspector turn the second camera off and on, change its priority and layers, then undo | The roles read Main, Overlay, Disabled as expected, a click selects, the changes show in the viewport in Play and undo restores them |
+| [ ] | one laptop | person | BK.HP2.06: a game's own view-model: a weapon mesh on layer 1, a second camera with Depth Only, the world camera's mask without layer 1; look around, walk into a wall, stand beside a lamp | The weapon never clips into the wall, is lit and shadowed like the world, and keeps its field of view when the world's kicks |

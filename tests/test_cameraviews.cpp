@@ -543,4 +543,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_cameraviews", 100)
+TEST_MAIN("test_cameraviews", 140)
