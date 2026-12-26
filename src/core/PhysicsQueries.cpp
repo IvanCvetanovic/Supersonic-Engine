@@ -43,6 +43,7 @@
 #include "core/HeightfieldCache.hpp"
 #include "core/MeshColliderCache.hpp"
 #include "core/MeshContacts.hpp"
+#include "core/PhysicsQueryIndex.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RayGeometry.hpp"
 #include "core/ShapeSweep.hpp"
@@ -2162,5 +2163,180 @@ bool isGroundedQuery(const Source& source, const glm::vec3& footPosition, float 
 }
 
 } // namespace
+
+// ---- The query index (HS2) ----------------------------------------------------------------------------------
+//
+// The index files what the walk emits and, for a query, hands the SAME bodies above the colliders whose filed box the query could accept, in walk order, through the
+// same emitters. So an answer can differ from the walk's only if the grid left out a collider a body would not have rejected. Each box below is at least as large as
+// the test it stands in for:
+//   a ray            the slab of rayMissesBounds, over the same corners, asked through the same function (BoundsGrid::RayEnters);
+//   an overlap       overlapAgainstPlaced's probe box against centre +- bounds;
+//   a point          overlapPointQuery's centre +- bounds;
+//   a cast           castAgainstOnce's swept box, grown by the tolerance of the largest coordinate FILED, which is no smaller than any one target's.
+// Terrain is asked about whatever a query's box is (its bounds are no superset of its surface), and so is every collider by the legacy queries of
+// `approximateShapes`, whose shapes these boxes do not hold.
+
+namespace {
+
+// Which emitter finds a shape again.
+enum class Indexed : uint8_t { Box, Capsule, Sphere, Hull, Terrain, Tiles, Mesh, Part };
+
+Indexed indexedKind(const QueryShape& shape) {
+    if (shape.part != kNoPart) return Indexed::Part;   // a compound's: the only emitter that names a part
+    switch (shape.kind) {
+    case QueryShape::Kind::Box: return Indexed::Box;
+    case QueryShape::Kind::Sphere: return Indexed::Sphere;
+    case QueryShape::Kind::Capsule: return Indexed::Capsule;
+    case QueryShape::Kind::Hull: return Indexed::Hull;
+    case QueryShape::Kind::Heightfield: return Indexed::Terrain;
+    case QueryShape::Kind::TileGrid: return Indexed::Tiles;
+    case QueryShape::Kind::Mesh: return Indexed::Mesh;
+    }
+    return Indexed::Box;
+}
+
+} // namespace
+
+// The walk of the query bodies above, over an index instead of the registry's views.
+struct IndexSource {
+    PhysicsQueryIndex& index;
+    entt::registry& registry;
+
+    template <typename Wanted, typename Visit>
+    void All(Wanted&& wanted, Visit&& visit) const {
+        ShapeEmitter<std::remove_reference_t<Wanted>, std::remove_reference_t<Visit>> emitter(registry, wanted, visit);
+        index.m_stats = {index.m_entries.size(), 0, 0};
+        for (const PhysicsQueryIndex::Entry& entry : index.m_entries) emit(emitter, entry);
+    }
+
+    template <typename Wanted, typename Visit>
+    void Ray(const glm::vec3& origin, const glm::vec3& ray, float range, Wanted&& wanted, Visit&& visit) const {
+        Found([&](std::vector<uint32_t>& out, BoundsGrid::Stats& stats) { index.m_grid.AlongRay(origin, ray, range, out, &stats); }, wanted, visit);
+    }
+
+    template <typename Wanted, typename Visit>
+    void Box(const glm::vec3& lo, const glm::vec3& hi, Wanted&& wanted, Visit&& visit) const {
+        Found([&](std::vector<uint32_t>& out, BoundsGrid::Stats& stats) { index.m_grid.Overlapping(lo, hi, out, &stats); }, wanted, visit);
+    }
+
+    template <typename Wanted, typename Visit>
+    void Swept(const Probe& probe, const glm::vec3& motion, Wanted&& wanted, Visit&& visit) const {
+        const glm::vec3 endMin = probe.boundsMin + motion;
+        const glm::vec3 endMax = probe.boundsMax + motion;
+        const float largest = std::max(std::max(std::max(largestAbsolute(probe.boundsMin), largestAbsolute(probe.boundsMax)),
+                                                std::max(largestAbsolute(endMin), largestAbsolute(endMax))),
+                                       index.m_largestTarget);
+        const glm::vec3 grown(ShapeSweep::Tolerance(largest));
+        Box(glm::min(probe.boundsMin, endMin) - grown, glm::max(probe.boundsMax, endMax) + grown, wanted, visit);
+    }
+
+private:
+    template <typename Query, typename Wanted, typename Visit>
+    void Found(const Query& query, Wanted& wanted, Visit& visit) const {
+        std::vector<uint32_t> items;
+        items.swap(index.m_found);   // the scratch, by hand: a hook that asked a second query would otherwise rewrite the list being walked
+        BoundsGrid::Stats stats;
+        query(items, stats);
+        index.m_stats = {items.size(), stats.itemsTested, stats.cellsVisited};
+        ShapeEmitter<Wanted, Visit> emitter(registry, wanted, visit);
+        for (const uint32_t item : items) emit(emitter, index.m_entries[index.m_entryOfItem[item]]);
+        index.m_found.swap(items);
+    }
+
+    template <typename Emitter>
+    void emit(Emitter& emitter, const PhysicsQueryIndex::Entry& entry) const {
+        if (!registry.valid(entry.entity)) return;
+        switch (static_cast<Indexed>(entry.kind)) {
+        case Indexed::Box: emitter.Box(entry.entity); break;
+        case Indexed::Capsule: emitter.Capsule(entry.entity); break;
+        case Indexed::Sphere: emitter.Sphere(entry.entity); break;
+        case Indexed::Hull: emitter.Hull(entry.entity); break;
+        case Indexed::Terrain: emitter.Terrain(entry.entity); break;
+        case Indexed::Tiles: emitter.Tiles(entry.entity); break;
+        case Indexed::Mesh: emitter.Mesh(entry.entity); break;
+        case Indexed::Part: emitter.Compound(entry.entity, entry.part); break;
+        }
+    }
+};
+
+void PhysicsQueryIndex::Clear() {
+    m_registry = nullptr;
+    m_entries.clear();
+    m_entryOfItem.clear();
+    m_grid.Build({});
+    m_largestTarget = 0.0f;
+    m_stats = {};
+}
+
+void PhysicsQueryIndex::Build(entt::registry& registry) {
+    Clear();
+    m_registry = &registry;
+    std::vector<BoundsGrid::Item> items;
+    forEachShape(
+        registry, [](entt::entity, bool, uint32_t, uint32_t) { return true; },
+        [&](const QueryShape& shape) {
+            const auto at = static_cast<uint32_t>(m_entries.size());
+            m_entries.push_back(Entry{shape.entity, shape.part != kNoPart ? shape.part : 0u, static_cast<uint8_t>(indexedKind(shape))});
+            // A shape with no finite place is met by the legacy queries alone, which ask about every entry.
+            if (!shape.placeable) return;
+            BoundsGrid::Item item;
+            item.lo = shape.centre - shape.bounds - glm::vec3(kRaySlack);
+            item.hi = shape.centre + shape.bounds + glm::vec3(kRaySlack);
+            item.always = shape.kind == QueryShape::Kind::Heightfield;
+            items.push_back(item);
+            m_entryOfItem.push_back(at);
+            m_largestTarget = std::max(m_largestTarget, largestAbsolute(shape.centre) + largestAbsolute(shape.bounds));
+        });
+    m_grid.Build(std::move(items));
+}
+
+PhysicsSystem::RayHit PhysicsQueryIndex::Raycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, const QueryFilter& filter) {
+    m_stats = {};
+    if (!m_registry) return {};
+    return raycastQuery(IndexSource{*this, *m_registry}, origin, direction, maxDistance, filter);
+}
+
+void PhysicsQueryIndex::RaycastAll(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, const QueryFilter& filter,
+                                   std::vector<PhysicsSystem::RayHit>& out, size_t maxHits) {
+    m_stats = {};
+    if (m_registry) raycastAllQuery(IndexSource{*this, *m_registry}, origin, direction, maxDistance, filter, out, maxHits);
+}
+
+void PhysicsQueryIndex::OverlapSphere(const glm::vec3& centre, float radius, std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
+    m_stats = {};
+    if (m_registry) overlapSphereQuery(IndexSource{*this, *m_registry}, centre, radius, outEntities, filter);
+}
+
+void PhysicsQueryIndex::OverlapShape(const PhysicsShape& shape, std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
+    m_stats = {};
+    if (m_registry) overlapShapeQuery(IndexSource{*this, *m_registry}, shape, outEntities, filter);
+}
+
+void PhysicsQueryIndex::OverlapShapeHits(const PhysicsShape& shape, std::vector<PhysicsSystem::OverlapHit>& out, const QueryFilter& filter) {
+    m_stats = {};
+    if (m_registry) overlapShapeHitsQuery(IndexSource{*this, *m_registry}, shape, out, filter);
+}
+
+void PhysicsQueryIndex::OverlapPoint(const glm::vec3& point, std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
+    m_stats = {};
+    if (m_registry) overlapPointQuery(IndexSource{*this, *m_registry}, point, outEntities, filter);
+}
+
+void PhysicsQueryIndex::ShapeCastAll(const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter, const ShapeCastOptions& options,
+                                     std::vector<ShapeCastHit>& out, size_t maxHits) {
+    m_stats = {};
+    if (m_registry) shapeCastAllQuery(IndexSource{*this, *m_registry}, shape, motion, filter, options, out, maxHits);
+}
+
+ShapeCastHit PhysicsQueryIndex::ShapeCast(const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter, const ShapeCastOptions& options) {
+    std::vector<ShapeCastHit> hits;
+    ShapeCastAll(shape, motion, filter, options, hits, 1);
+    return hits.empty() ? ShapeCastHit{} : hits.front();
+}
+
+bool PhysicsQueryIndex::IsGrounded(const glm::vec3& footPosition, float distance, const QueryFilter& filter) {
+    m_stats = {};
+    return m_registry && isGroundedQuery(IndexSource{*this, *m_registry}, footPosition, distance, filter);
+}
 
 } // namespace Supersonic

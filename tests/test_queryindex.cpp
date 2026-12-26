@@ -5,16 +5,25 @@
 
 #include "core/BoundsGrid.hpp"
 
+#include "core/Activation.hpp"
+#include "core/Components.hpp"
+#include "core/EntityIds.hpp"
+#include "core/PhysicsQueryIndex.hpp"
+#include "core/PhysicsSettings.hpp"
+#include "core/PhysicsSystem.hpp"
+
 #include "TestHarness.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <string>
 #include <vector>
 
+#include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 using namespace Supersonic;
@@ -292,7 +301,560 @@ void testGridEdges() {
     CHECK(out == bruteAlongRay({{glm::vec3(10.0f), glm::vec3(11.0f), false}}, glm::vec3(kNaN), glm::vec3(1.0f, 0.0f, 0.0f), 5.0f));
 }
 
+// ---- The differential: the index's answers are the walk's ------------------------------------------------------
+
+// Every byte of an answer, so that two answers are the same only when they are bit for bit the same.
+struct Bytes {
+    std::string text;
+    template <typename T>
+    void put(const T& value) {
+        text.append(reinterpret_cast<const char*>(&value), sizeof(T));
+    }
+    void put(const glm::vec3& v) { put(v.x); put(v.y); put(v.z); }
+};
+
+void write(Bytes& b, const PhysicsSystem::RayHit& h) {
+    b.put(h.hit); b.put(h.entity); b.put(h.distance); b.put(h.point); b.put(h.normal); b.put(h.startsInside); b.put(h.isTrigger); b.put(h.surface); b.put(h.part);
+}
+void write(Bytes& b, const ShapeCastHit& h) {
+    b.put(h.hit); b.put(h.entity); b.put(h.fraction); b.put(h.distance); b.put(h.point); b.put(h.normal); b.put(h.startsOverlapping); b.put(h.penetration);
+    b.put(h.isTrigger); b.put(h.converged); b.put(h.iterations); b.put(h.part); b.put(h.surface);
+}
+void write(Bytes& b, const PhysicsSystem::OverlapHit& h) {
+    b.put(h.entity); b.put(h.normal); b.put(h.depth); b.put(h.isTrigger); b.put(h.part); b.put(h.surface);
+}
+template <typename T>
+void write(Bytes& b, const std::vector<T>& list) {
+    b.put(static_cast<uint32_t>(list.size()));
+    for (const T& item : list) write(b, item);
+}
+void write(Bytes& b, const std::vector<entt::entity>& list) {
+    b.put(static_cast<uint32_t>(list.size()));
+    for (const entt::entity e : list) b.put(e);
+}
+
+// The accept hooks a cast asks: what they were asked, in order, and a yes or no that depends only on the candidate.
+struct HookLog {
+    Bytes asked;
+    uint32_t calls{0};
+    static bool Accept(void* user, const ShapeCastHit& candidate) {
+        auto& log = *static_cast<HookLog*>(user);
+        ++log.calls;
+        write(log.asked, candidate);
+        return (static_cast<uint32_t>(candidate.entity) + candidate.part) % 3u != 0u;
+    }
+    static bool Part(void* user, const ShapeCastHit& candidate) {
+        auto& log = *static_cast<HookLog*>(user);
+        ++log.calls;
+        write(log.asked, candidate);
+        return candidate.part % 2u != 0u;
+    }
+};
+
+struct WorldOptions {
+    float extent{8.0f};    // half the side of the square the colliders are put in
+    int entities{30};
+    bool snap{false};      // positions on a half grid and quarter turns: ties
+    float offset{0.0f};    // how far the whole world is from the origin
+    bool canonical{false};
+    bool ids{false};
+};
+
+glm::vec3 randomPoint(Rng& rng, const WorldOptions& o) {
+    glm::vec3 p(rng.Range(-o.extent, o.extent), rng.Range(-2.0f, 4.0f), rng.Range(-o.extent, o.extent));
+    if (o.snap) p = glm::vec3(std::round(p.x * 2.0f), std::round(p.y * 2.0f), std::round(p.z * 2.0f)) * 0.5f;
+    return p + glm::vec3(o.offset, 0.0f, -o.offset);
+}
+
+uint32_t randomLayer(Rng& rng) { return 1u << rng.Below(3); }
+uint32_t randomMask(Rng& rng) { return rng.Chance(0.8f) ? CollisionLayer::kAll : rng.Below(8); }
+
+void fillTilemap(Rng& rng, entt::registry& registry, entt::entity e) {
+    TilemapComponent map;
+    map.atlasColumns = 3;
+    const uint32_t w = 2 + rng.Below(6), h = 2 + rng.Below(4);
+    map.Resize(w, h);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            if (rng.Chance(0.55f)) map.Set(x, y, TilemapComponent::MakeCell(rng.Below(3), rng.Chance(0.2f), rng.Chance(0.2f)));
+        }
+    }
+    registry.emplace<TilemapComponent>(e, map);
+    TilemapColliderComponent collider;
+    collider.layer = randomLayer(rng);
+    collider.collidesWith = randomMask(rng);
+    collider.isTrigger = rng.Chance(0.08f);
+    if (rng.Chance(0.5f)) collider.shapes = {static_cast<uint8_t>(0), static_cast<uint8_t>(rng.Below(4)), static_cast<uint8_t>(rng.Below(4))};
+    registry.emplace<TilemapColliderComponent>(e, collider);
+}
+
+entt::entity makeCollider(Rng& rng, entt::registry& registry, const WorldOptions& o, int& kindOut) {
+    const entt::entity e = registry.create();
+    auto& t = registry.emplace<TransformComponent>(e);
+    t.position = randomPoint(rng, o);
+    if (o.snap) t.rotation = glm::vec3(0.0f, static_cast<float>(rng.Below(4)) * 1.5707963f, 0.0f);
+    else if (rng.Chance(0.7f)) t.rotation = glm::vec3(rng.Range(-3.0f, 3.0f), rng.Range(-3.0f, 3.0f), rng.Range(-3.0f, 3.0f));
+    const uint32_t scale = rng.Below(20);
+    if (scale < 3) t.scale = glm::vec3(rng.Range(0.3f, 3.0f));
+    else if (scale < 6) t.scale = glm::vec3(rng.Range(0.3f, 3.0f), rng.Range(0.3f, 3.0f), rng.Range(0.3f, 3.0f));
+    else if (scale == 6) t.scale = glm::vec3(-1.0f, 1.0f, 1.0f);
+    else if (scale == 7 && rng.Chance(0.3f)) t.scale = glm::vec3(0.0f, 1.0f, 1.0f);
+    if (rng.Chance(0.012f)) t.position.x = kNaN;
+    if (rng.Chance(0.006f)) t.position.y = kInf;
+    if (rng.Chance(0.006f)) t.scale = glm::vec3(kInf);
+
+    const uint32_t pick = rng.Below(100);
+    const uint32_t layer = randomLayer(rng), mask = randomMask(rng);
+    const bool trigger = rng.Chance(0.1f);
+    int kind = 0;
+    if (pick < 26) {
+        auto& box = registry.emplace<BoxColliderComponent>(e);
+        box.size = o.snap ? glm::vec3(1.0f) : glm::vec3(rng.Range(0.1f, 3.0f), rng.Range(0.1f, 3.0f), rng.Range(0.1f, 3.0f));
+        if (rng.Chance(0.02f)) box.size.x = -1.0f;
+        if (rng.Chance(0.02f)) box.size = glm::vec3(50.0f, 0.5f, 50.0f);
+        if (rng.Chance(0.1f)) box.center = glm::vec3(rng.Range(-1.0f, 1.0f), rng.Range(-1.0f, 1.0f), rng.Range(-1.0f, 1.0f));
+        box.isTrigger = trigger; box.layer = layer; box.collidesWith = mask;
+        kind = 1;
+    } else if (pick < 40) {
+        auto& sphere = registry.emplace<SphereColliderComponent>(e);
+        sphere.radius = o.snap ? 0.5f : rng.Range(0.1f, 2.0f);
+        if (rng.Chance(0.02f)) sphere.radius = -0.5f;
+        sphere.isTrigger = trigger; sphere.layer = layer; sphere.collidesWith = mask;
+        kind = 2;
+    } else if (pick < 54) {
+        auto& capsule = registry.emplace<CapsuleColliderComponent>(e);
+        capsule.radius = rng.Range(0.1f, 1.0f);
+        capsule.height = rng.Range(0.0f, 3.0f);
+        capsule.isTrigger = trigger; capsule.layer = layer; capsule.collidesWith = mask;
+        kind = 3;
+    } else if (pick < 62) {
+        auto& hull = registry.emplace<ConvexHullColliderComponent>(e);
+        hull.sourcePrimitive = rng.Chance(0.9f) ? "Cube" : "Sphere";
+        hull.isTrigger = trigger; hull.layer = layer; hull.collidesWith = mask;
+        kind = 4;
+    } else if (pick < 68) {
+        auto& mesh = registry.emplace<MeshColliderComponent>(e);
+        mesh.sourcePrimitive = rng.Chance(0.6f) ? "Cube" : "Plane";
+        mesh.doubleSided = rng.Chance(0.5f);
+        mesh.isTrigger = trigger; mesh.layer = layer; mesh.collidesWith = mask;
+        kind = 5;
+    } else if (pick < 80) {
+        CompoundColliderComponent compound;
+        const int parts = 1 + static_cast<int>(rng.Below(3));
+        for (int i = 0; i < parts; ++i) {
+            ColliderPart part;
+            part.shape = static_cast<ColliderPart::Shape>(rng.Below(3));
+            part.center = o.snap ? glm::vec3(0.0f) : glm::vec3(rng.Range(-1.0f, 1.0f), rng.Range(-1.0f, 1.0f), rng.Range(-1.0f, 1.0f));
+            part.size = glm::vec3(rng.Range(0.2f, 1.5f));
+            part.radius = rng.Range(0.1f, 0.8f);
+            part.height = rng.Range(0.2f, 2.0f);
+            part.isTrigger = rng.Chance(0.2f);
+            part.layer = randomLayer(rng);
+            part.collidesWith = randomMask(rng);
+            part.surface = rng.Chance(0.3f) ? static_cast<SurfaceId>(rng.Below(4)) : kDefaultSurface;
+            compound.parts.push_back(part);
+        }
+        registry.emplace<CompoundColliderComponent>(e, compound);
+        kind = 6;
+    } else if (pick < 88) {
+        fillTilemap(rng, registry, e);
+        kind = 7;
+    } else if (pick < 91) {
+        HeightfieldColliderComponent terrain;
+        terrain.width = 4 + rng.Below(8);
+        terrain.depth = 4 + rng.Below(8);
+        terrain.heightScale = rng.Range(0.1f, 1.5f);
+        terrain.isTrigger = trigger; terrain.layer = layer; terrain.collidesWith = mask;
+        registry.emplace<HeightfieldColliderComponent>(e, terrain);
+        kind = 8;
+    } else if (pick < 95) {
+        // Two colliders on one entity: the gather's precedence.
+        registry.emplace<BoxColliderComponent>(e).layer = layer;
+        registry.emplace<SphereColliderComponent>(e).radius = 1.5f;
+        kind = 9;
+    }
+    if (rng.Chance(0.15f)) registry.emplace<PhysicsMaterialComponent>(e).surface = static_cast<SurfaceId>(rng.Below(4));
+    kindOut = kind;
+    return e;
+}
+
+struct World {
+    std::vector<entt::entity> entities;
+    std::vector<int> kinds;
+};
+
+void buildWorld(Rng& rng, entt::registry& registry, World& world, const WorldOptions& o) {
+    for (int i = 0; i < o.entities; ++i) {
+        int kind = 0;
+        world.entities.push_back(makeCollider(rng, registry, o, kind));
+        world.kinds.push_back(kind);
+    }
+    // A history: some destroyed and made again, so that the view's order is not the order of the list.
+    for (int i = 0; i < o.entities / 8; ++i) {
+        const std::size_t at = rng.Below(static_cast<uint32_t>(world.entities.size()));
+        registry.destroy(world.entities[at]);
+        world.entities[at] = makeCollider(rng, registry, o, world.kinds[at]);
+    }
+    // A few parents, each carrying a world matrix the children are placed under.
+    for (std::size_t i = 1; i < world.entities.size(); ++i) {
+        if (!rng.Chance(0.05f)) continue;
+        const entt::entity parent = world.entities[rng.Below(static_cast<uint32_t>(i))];
+        glm::mat4 matrix(1.0f);
+        matrix[0][0] = rng.Range(0.5f, 2.0f);
+        matrix[3] = glm::vec4(rng.Range(-2.0f, 2.0f), rng.Range(-1.0f, 1.0f), rng.Range(-2.0f, 2.0f), 1.0f);
+        registry.emplace_or_replace<WorldTransformComponent>(parent).matrix = matrix;
+        registry.emplace_or_replace<HierarchyComponent>(world.entities[i]).parent = parent;
+    }
+    for (const entt::entity e : world.entities) {
+        if (rng.Chance(0.04f)) Activation::SetActive(registry, e, false);
+    }
+    if (o.ids) {
+        EntityIds::Attach(registry);
+        for (std::size_t i = 0; i < world.entities.size(); ++i) {
+            EntityIds::AssignExact(registry, world.entities[i], static_cast<EntityIds::Id>(world.entities.size() - i));
+        }
+    }
+    auto& settings = registry.ctx().emplace<PhysicsSettings>();
+    settings.canonicalOrder = o.canonical;
+    settings.hasGroundPlane = rng.Chance(0.3f);
+    settings.groundPlaneY = rng.Range(-2.0f, 0.0f);
+}
+
+QueryFilter randomFilter(Rng& rng, const World& world, bool mayApproximate) {
+    QueryFilter f;
+    if (rng.Chance(0.2f)) f.layerMask = rng.Below(8);
+    if (rng.Chance(0.15f) && !world.entities.empty()) f.ignore = world.entities[rng.Below(static_cast<uint32_t>(world.entities.size()))];
+    f.includeTriggers = rng.Chance(0.5f);
+    if (rng.Chance(0.1f)) f.moverLayer = randomLayer(rng);
+    f.approximateShapes = mayApproximate && rng.Chance(0.1f);
+    f.hitFromInside = rng.Chance(0.6f);
+    return f;
+}
+
+// A point in the world, more often than not near a collider.
+glm::vec3 queryPoint(Rng& rng, const entt::registry& registry, const World& world, const WorldOptions& o) {
+    if (!world.entities.empty() && rng.Chance(0.65f)) {
+        const entt::entity e = world.entities[rng.Below(static_cast<uint32_t>(world.entities.size()))];
+        if (const auto* t = registry.try_get<TransformComponent>(e)) {
+            if (std::isfinite(t->position.x) && std::isfinite(t->position.y)) {
+                glm::vec3 p = t->position;
+                if (rng.Chance(0.7f)) p += glm::vec3(rng.Range(-1.5f, 1.5f), rng.Range(-1.5f, 1.5f), rng.Range(-1.5f, 1.5f));
+                if (o.snap) p = glm::vec3(std::round(p.x * 2.0f), std::round(p.y * 2.0f), std::round(p.z * 2.0f)) * 0.5f;
+                return p;
+            }
+        }
+    }
+    return randomPoint(rng, o);
+}
+
+glm::mat3 randomBasis(Rng& rng) {
+    if (rng.Chance(0.4f)) return glm::mat3(1.0f);
+    TransformComponent t;
+    t.rotation = glm::vec3(rng.Range(-3.0f, 3.0f), rng.Range(-3.0f, 3.0f), rng.Range(-3.0f, 3.0f));
+    return glm::mat3(t.getModelMatrix());
+}
+
+PhysicsShape randomShape(Rng& rng, const glm::vec3& at) {
+    const uint32_t kind = rng.Below(3);
+    if (kind == 0) {
+        float radius = rng.Range(0.05f, 2.0f);
+        if (rng.Chance(0.03f)) radius = 60.0f;
+        return PhysicsShape::MakeSphere(at, radius);
+    }
+    if (kind == 1) return PhysicsShape::MakeCapsule(at, randomBasis(rng), rng.Range(0.05f, 0.8f), rng.Range(0.0f, 3.0f));
+    return PhysicsShape::MakeBox(at, randomBasis(rng), glm::vec3(rng.Range(0.0f, 1.5f), rng.Range(0.05f, 1.5f), rng.Range(0.05f, 1.5f)));
+}
+
+struct Witness {
+    std::size_t queries{0}, different{0};
+    std::size_t rayHits{0}, rayAllHits{0}, ties{0}, overlapFound{0}, shapeHits{0}, pointFound{0}, castHits{0}, grounded{0}, hookCalls{0}, approximate{0};
+    std::size_t hitKinds[10]{};
+    std::string firstDifference;
+};
+
+// One world, `count` queries of every kind, each asked of the walk and of the index. `indexFirst` asks the index before the walk has warmed any cache.
+void compareWorld(Rng& rng, entt::registry& registry, const World& world, const WorldOptions& o, PhysicsQueryIndex& index, int count, bool indexFirst,
+                  const std::string& label, Witness& witness) {
+    const auto kindOf = [&](entt::entity e) {
+        for (std::size_t i = 0; i < world.entities.size(); ++i) {
+            if (world.entities[i] == e) return world.kinds[i];
+        }
+        return 0;
+    };
+    const auto compare = [&](const char* what, int query, const std::function<void(Bytes&, bool)>& run) {
+        Bytes walk, grid;
+        if (indexFirst) { run(grid, true); run(walk, false); }
+        else { run(walk, false); run(grid, true); }
+        ++witness.queries;
+        if (walk.text != grid.text) {
+            ++witness.different;
+            if (witness.firstDifference.empty()) witness.firstDifference = label + ": " + what + ", query " + std::to_string(query);
+        }
+    };
+
+    for (int q = 0; q < count; ++q) {
+        const glm::vec3 origin = queryPoint(rng, registry, world, o);
+        glm::vec3 direction = queryPoint(rng, registry, world, o) - origin;
+        if (rng.Chance(0.2f)) direction = glm::vec3(rng.Range(-1.0f, 1.0f), rng.Range(-1.0f, 1.0f), rng.Range(-1.0f, 1.0f));
+        if (rng.Chance(0.15f)) { direction = glm::vec3(0.0f); direction[rng.Below(3)] = rng.Chance(0.5f) ? -1.0f : 1.0f; }
+        if (rng.Chance(0.05f)) direction.x = 1.0e-9f;
+        if (rng.Chance(0.02f)) direction = glm::vec3(0.0f);
+        float range = rng.Range(0.1f, o.extent * 3.0f);
+        if (rng.Chance(0.1f)) range = kInf;
+        if (rng.Chance(0.02f)) range = -1.0f;
+        const QueryFilter filter = randomFilter(rng, world, true);
+        witness.approximate += filter.approximateShapes ? 1 : 0;
+
+        compare("Raycast", q, [&](Bytes& b, bool indexed) {
+            const PhysicsSystem::RayHit hit = indexed ? index.Raycast(origin, direction, range, filter) : PhysicsSystem::Raycast(registry, origin, direction, range, filter);
+            if (!indexed && hit.hit) { ++witness.rayHits; ++witness.hitKinds[kindOf(hit.entity)]; }
+            write(b, hit);
+        });
+        const size_t maxHits = rng.Chance(0.5f) ? 0 : 1 + rng.Below(3);
+        compare("RaycastAll", q, [&](Bytes& b, bool indexed) {
+            std::vector<PhysicsSystem::RayHit> hits{PhysicsSystem::RayHit{}};   // appended to, never cleared
+            if (indexed) index.RaycastAll(origin, direction, range, filter, hits, maxHits);
+            else PhysicsSystem::RaycastAll(registry, origin, direction, range, filter, hits, maxHits);
+            if (!indexed) {
+                witness.rayAllHits += hits.size() - 1;
+                for (std::size_t i = 2; i < hits.size(); ++i) witness.ties += hits[i].distance == hits[i - 1].distance ? 1 : 0;
+            }
+            write(b, hits);
+        });
+
+        float radius = rng.Range(0.05f, 3.0f);
+        if (rng.Chance(0.05f)) radius = kInf;
+        if (rng.Chance(0.03f)) radius = o.extent * 4.0f;
+        if (rng.Chance(0.02f)) radius = -1.0f;
+        compare("OverlapSphere", q, [&](Bytes& b, bool indexed) {
+            std::vector<entt::entity> found;
+            if (indexed) index.OverlapSphere(origin, radius, found, filter);
+            else PhysicsSystem::OverlapSphere(registry, origin, radius, found, filter);
+            if (!indexed) witness.overlapFound += found.size();
+            write(b, found);
+        });
+
+        const PhysicsShape shape = randomShape(rng, origin);
+        compare("OverlapShape", q, [&](Bytes& b, bool indexed) {
+            std::vector<entt::entity> found;
+            if (indexed) index.OverlapShape(shape, found, filter);
+            else PhysicsSystem::OverlapShape(registry, shape, found, filter);
+            write(b, found);
+        });
+        compare("OverlapShapeHits", q, [&](Bytes& b, bool indexed) {
+            std::vector<PhysicsSystem::OverlapHit> found;
+            if (indexed) index.OverlapShapeHits(shape, found, filter);
+            else PhysicsSystem::OverlapShapeHits(registry, shape, found, filter);
+            if (!indexed) witness.shapeHits += found.size();
+            write(b, found);
+        });
+        compare("OverlapPoint", q, [&](Bytes& b, bool indexed) {
+            std::vector<entt::entity> found;
+            if (indexed) index.OverlapPoint(origin, found, filter);
+            else PhysicsSystem::OverlapPoint(registry, origin, found, filter);
+            if (!indexed) witness.pointFound += found.size();
+            write(b, found);
+        });
+
+        compare("IsGrounded", q, [&](Bytes& b, bool indexed) {
+            const float below = 0.05f + 0.1f * static_cast<float>(q % 7);
+            const bool grounded = indexed ? index.IsGrounded(origin, below, filter) : PhysicsSystem::IsGrounded(registry, origin, below, filter);
+            if (!indexed) witness.grounded += grounded ? 1 : 0;
+            b.put(grounded);
+        });
+
+        glm::vec3 motion(rng.Range(-1.0f, 1.0f), rng.Range(-1.0f, 1.0f), rng.Range(-1.0f, 1.0f));
+        motion *= rng.Range(0.0f, o.extent * 2.0f);
+        if (rng.Chance(0.05f)) motion = glm::vec3(0.0f);
+        ShapeCastOptions options;
+        options.reportInitialOverlap = rng.Chance(0.7f);
+        if (rng.Chance(0.3f)) options.initialOverlapDepth = rng.Chance(0.5f) ? 0.0f : 0.5f;
+        const bool hooked = rng.Chance(0.3f);
+        const bool partHooked = rng.Chance(0.25f);
+        const size_t castHits = rng.Chance(0.5f) ? 0 : 1 + rng.Below(3);
+        compare("ShapeCastAll", q, [&](Bytes& b, bool indexed) {
+            HookLog log;
+            ShapeCastOptions asked = options;
+            asked.acceptUser = &log;
+            if (hooked) asked.accept = &HookLog::Accept;
+            if (partHooked) asked.acceptPart = &HookLog::Part;
+            std::vector<ShapeCastHit> found;
+            if (indexed) index.ShapeCastAll(shape, motion, filter, asked, found, castHits);
+            else PhysicsSystem::ShapeCastAll(registry, shape, motion, filter, asked, found, castHits);
+            if (!indexed) { witness.castHits += found.size(); witness.hookCalls += log.calls; }
+            write(b, found);
+            b.put(log.calls);
+            b.text += log.asked.text;
+        });
+        compare("ShapeCast", q, [&](Bytes& b, bool indexed) {
+            const ShapeCastHit hit = indexed ? index.ShapeCast(shape, motion, filter, options) : PhysicsSystem::ShapeCast(registry, shape, motion, filter, options);
+            write(b, hit);
+        });
+    }
+}
+
+void testDifferential() {
+    Witness witness;
+    const int scenes = 1400;
+    for (int scene = 0; scene < scenes; ++scene) {
+        Rng rng(5000u + static_cast<uint64_t>(scene));
+        WorldOptions o;
+        o.extent = scene % 4 == 0 ? 2.0f : scene % 4 == 1 ? 8.0f : scene % 4 == 2 ? 30.0f : 12.0f;
+        o.entities = scene % 9 == 0 ? static_cast<int>(rng.Below(4)) : scene % 100 == 7 ? 300 : 4 + static_cast<int>(rng.Below(46));
+        o.snap = scene % 3 == 0;
+        o.offset = scene % 13 == 5 ? 4096.0f : scene % 31 == 6 ? 1.0e5f : 0.0f;
+        o.canonical = scene % 5 == 1 || scene % 5 == 2;
+        o.ids = scene % 2 == 0;
+        entt::registry registry;
+        World world;
+        buildWorld(rng, registry, world, o);
+        PhysicsQueryIndex index;
+        index.Build(registry);
+        compareWorld(rng, registry, world, o, index, 6, scene % 2 == 1, "scene " + std::to_string(scene), witness);
+    }
+    CHECK_MSG(witness.different == 0, witness.firstDifference);
+    CHECK_EQ(witness.different, std::size_t{0});
+    CHECK(witness.queries > 60000);
+    // Every kind of answer happened, or the comparison proved nothing about it.
+    CHECK(witness.rayHits > 1500);
+    CHECK(witness.rayAllHits > 3000);
+    CHECK(witness.ties > 30);
+    CHECK(witness.overlapFound > 3000);
+    CHECK(witness.shapeHits > 3000);
+    CHECK(witness.pointFound > 400);
+    CHECK(witness.castHits > 3000);
+    CHECK(witness.grounded > 800);
+    CHECK(witness.hookCalls > 1000);
+    CHECK(witness.approximate > 300);
+    for (int kind = 1; kind <= 9; ++kind) CHECK_MSG(witness.hitKinds[kind] > 0, "a ray never hit collider kind " + std::to_string(kind));
+}
+
+// Controls: the comparison sees a difference when there is one, ties are real, and the canonical flag is honoured.
+void testDifferentialCanFail() {
+    // A collider moved after Build (which the contract forbids): the walk sees it, the index does not.
+    {
+        entt::registry registry;
+        const entt::entity e = registry.create();
+        registry.emplace<TransformComponent>(e).position = glm::vec3(0.0f);
+        registry.emplace<BoxColliderComponent>(e);
+        PhysicsQueryIndex index;
+        index.Build(registry);
+        registry.get<TransformComponent>(e).position = glm::vec3(40.0f, 0.0f, 0.0f);
+        const QueryFilter filter;
+        const PhysicsSystem::RayHit walk = PhysicsSystem::Raycast(registry, {40.0f, 5.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 10.0f, filter);
+        const PhysicsSystem::RayHit stale = index.Raycast({40.0f, 5.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 10.0f, filter);
+        CHECK(walk.hit);
+        CHECK(!stale.hit);
+        Bytes a, b;
+        write(a, walk);
+        write(b, stale);
+        CHECK(a.text != b.text);
+        index.Build(registry);
+        CHECK(index.Raycast({40.0f, 5.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 10.0f, filter).hit);
+    }
+    // Two colliders at one place: the first of the walk wins, so the order they are walked in is what the answer is. The view walks the newest first; `canonicalOrder`
+    // walks by stable id, and the ids here are given so that the two orders pick different winners.
+    for (const bool canonical : {false, true}) {
+        entt::registry registry;
+        const entt::entity older = registry.create(), newer = registry.create();
+        for (const entt::entity e : {older, newer}) {
+            registry.emplace<TransformComponent>(e);
+            registry.emplace<BoxColliderComponent>(e);
+        }
+        EntityIds::Attach(registry);
+        EntityIds::AssignExact(registry, older, 1);
+        EntityIds::AssignExact(registry, newer, 2);
+        registry.ctx().emplace<PhysicsSettings>().canonicalOrder = canonical;
+        PhysicsQueryIndex index;
+        index.Build(registry);
+        const QueryFilter filter;
+        const PhysicsSystem::RayHit walk = PhysicsSystem::Raycast(registry, {0.0f, 5.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 10.0f, filter);
+        const PhysicsSystem::RayHit found = index.Raycast({0.0f, 5.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 10.0f, filter);
+        CHECK(walk.hit);
+        CHECK(walk.entity == (canonical ? older : newer));
+        CHECK(found.entity == walk.entity);
+    }
+}
+
+// The index does prune: a short ray and a small overlap in a wide world are asked about a few of its colliders.
+void testIndexPrunes() {
+    entt::registry registry;
+    Rng rng(91u);
+    for (int i = 0; i < 2000; ++i) {
+        const entt::entity e = registry.create();
+        registry.emplace<TransformComponent>(e).position = glm::vec3(rng.Range(-100.0f, 100.0f), 0.0f, rng.Range(-100.0f, 100.0f));
+        registry.emplace<BoxColliderComponent>(e);
+    }
+    PhysicsQueryIndex index;
+    index.Build(registry);
+    CHECK_EQ(index.Size(), std::size_t{2000});
+    const QueryFilter filter;
+    std::vector<entt::entity> found;
+    index.OverlapSphere({10.0f, 0.0f, 10.0f}, 3.0f, found, filter);
+    CHECK(index.LastStats().candidates < 100u);
+    index.Raycast({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.3f}, 20.0f, filter);
+    CHECK(index.LastStats().candidates < 100u);
+    index.ShapeCast(PhysicsShape::MakeSphere({5.0f, 0.0f, 5.0f}, 0.5f), {6.0f, 0.0f, 0.0f}, filter);
+    CHECK(index.LastStats().candidates < 100u);
+    // And a query over everything is handed everything.
+    index.OverlapSphere({0.0f, 0.0f, 0.0f}, kInf, found, filter);
+    CHECK_EQ(index.LastStats().candidates, std::size_t{2000});
+}
+
+// What is gone after Build is left out, not answered for and not a crash. An index that was never built finds nothing.
+void testStale() {
+    PhysicsQueryIndex empty;
+    const QueryFilter filter;
+    std::vector<entt::entity> found;
+    empty.OverlapSphere(glm::vec3(0.0f), 10.0f, found, filter);
+    CHECK(found.empty());
+    CHECK(!empty.Raycast(glm::vec3(0.0f), {0.0f, -1.0f, 0.0f}, 10.0f, filter).hit);
+    CHECK(!empty.ShapeCast(PhysicsShape::MakeSphere(glm::vec3(0.0f), 1.0f), {1.0f, 0.0f, 0.0f}, filter).hit);
+    CHECK(!empty.IsGrounded(glm::vec3(0.0f), 1.0f, filter));
+    CHECK_EQ(empty.Size(), std::size_t{0});
+
+    entt::registry registry;
+    std::vector<entt::entity> made;
+    for (int i = 0; i < 6; ++i) {
+        const entt::entity e = registry.create();
+        registry.emplace<TransformComponent>(e).position = glm::vec3(static_cast<float>(i) * 3.0f, 0.0f, 0.0f);
+        if (i % 3 == 0) registry.emplace<BoxColliderComponent>(e);
+        else if (i % 3 == 1) registry.emplace<ConvexHullColliderComponent>(e).sourcePrimitive = "Cube";
+        else registry.emplace<HeightfieldColliderComponent>(e).width = 4;
+        made.push_back(e);
+    }
+    PhysicsQueryIndex index;
+    index.Build(registry);
+    registry.destroy(made[0]);
+    registry.remove<ConvexHullColliderComponent>(made[1]);
+    registry.destroy(made[2]);
+    const entt::entity recycled = registry.create();   // takes one of the destroyed slots with a new version
+    registry.emplace<TransformComponent>(recycled);
+    registry.emplace<BoxColliderComponent>(recycled);
+    Activation::SetActive(registry, made[3], false);
+    index.OverlapSphere(glm::vec3(8.0f, 0.0f, 0.0f), kInf, found, filter);
+    // The walk's answer, less what was made after Build.
+    std::vector<entt::entity> walk;
+    PhysicsSystem::OverlapSphere(registry, glm::vec3(8.0f, 0.0f, 0.0f), kInf, walk, filter);
+    CHECK(std::find(walk.begin(), walk.end(), recycled) != walk.end());
+    walk.erase(std::remove(walk.begin(), walk.end(), recycled), walk.end());
+    CHECK(!walk.empty());
+    CHECK(found == walk);
+    // The terrain that is left still answers.
+    CHECK(index.Raycast({15.0f, 20.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 60.0f, filter).entity == made[5]);
+    CHECK(!index.Raycast({0.0f, 5.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 10.0f, filter).hit);
+    index.Clear();
+    CHECK_EQ(index.Size(), std::size_t{0});
+    found.clear();
+    index.OverlapSphere(glm::vec3(8.0f, 0.0f, 0.0f), kInf, found, filter);
+    CHECK(found.empty());
+}
+
 void runTests() {
+    testDifferential();
+    testDifferentialCanFail();
+    testIndexPrunes();
+    testStale();
     testGridAgainstBruteForce();
     testGridOracleCanFail();
     testGridPrunes();
@@ -301,4 +863,5 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_queryindex", 20)
+// Nothing here depends on the machine, the layers or a device.
+TEST_MAIN("test_queryindex", 82)
