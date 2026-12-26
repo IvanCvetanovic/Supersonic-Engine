@@ -1,0 +1,351 @@
+#include "core/AiWorld.hpp"
+
+#include "core/Activation.hpp"
+
+#include <entt/entt.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+
+namespace Supersonic {
+
+namespace {
+
+bool finite(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+
+AiCell cellOf(int32_t v) { return {static_cast<uint32_t>(v), 0u, 0u}; }
+AiCell cellOf(float v) { return {std::bit_cast<uint32_t>(v), 0u, 0u}; }
+AiCell cellOf(uint64_t id) { return {static_cast<uint32_t>(id), static_cast<uint32_t>(id >> 32), 0u}; }
+AiCell cellOf(const glm::vec3& v) { return {std::bit_cast<uint32_t>(v.x), std::bit_cast<uint32_t>(v.y), std::bit_cast<uint32_t>(v.z)}; }
+
+int32_t asInt(const AiCell& c) { return static_cast<int32_t>(c[0]); }
+float asFloat(const AiCell& c) { return std::bit_cast<float>(c[0]); }
+uint64_t asId(const AiCell& c) { return static_cast<uint64_t>(c[0]) | (static_cast<uint64_t>(c[1]) << 32); }
+glm::vec3 asVec3(const AiCell& c) { return glm::vec3(std::bit_cast<float>(c[0]), std::bit_cast<float>(c[1]), std::bit_cast<float>(c[2])); }
+
+} // namespace
+
+// ---- what a leaf is handed ------------------------------------------------------------------------------------------------------------------
+
+size_t AiContext::ArgCount() const { return m_leaf->args.size(); }
+double AiContext::Arg(size_t index, double fallback) const { return index < m_leaf->args.size() ? m_leaf->args[index] : fallback; }
+size_t AiContext::KeyCount() const { return m_leaf->keys.size(); }
+AiKey AiContext::KeyArg(size_t index) const {
+    return index < m_leaf->keys.size() ? m_world->m_brains[m_brain].keys[m_leaf->keys[index]] : kAiNoKey;
+}
+AiKey AiContext::Key(std::string_view name) const { return m_world->Key(name); }
+
+int32_t AiContext::Int(AiKey key, int32_t fallback) const {
+    const AiCell* c = m_world->cell(m_brain, m_slot, key, AiType::Int);
+    return c != nullptr ? asInt(*c) : fallback;
+}
+float AiContext::Float(AiKey key, float fallback) const {
+    const AiCell* c = m_world->cell(m_brain, m_slot, key, AiType::Float);
+    return c != nullptr ? asFloat(*c) : fallback;
+}
+uint64_t AiContext::Id(AiKey key, uint64_t fallback) const {
+    const AiCell* c = m_world->cell(m_brain, m_slot, key, AiType::Id);
+    return c != nullptr ? asId(*c) : fallback;
+}
+glm::vec3 AiContext::Vec3(AiKey key, const glm::vec3& fallback) const {
+    const AiCell* c = m_world->cell(m_brain, m_slot, key, AiType::Vec3);
+    return c != nullptr ? asVec3(*c) : fallback;
+}
+
+bool AiContext::SetInt(AiKey key, int32_t value) { return m_world->write(m_brain, m_slot, key, AiType::Int, cellOf(value)); }
+bool AiContext::SetFloat(AiKey key, float value) { return std::isfinite(value) && m_world->write(m_brain, m_slot, key, AiType::Float, cellOf(value)); }
+bool AiContext::SetId(AiKey key, uint64_t value) { return value <= EntityIds::kMax && m_world->write(m_brain, m_slot, key, AiType::Id, cellOf(value)); }
+bool AiContext::SetVec3(AiKey key, const glm::vec3& value) { return finite(value) && m_world->write(m_brain, m_slot, key, AiType::Vec3, cellOf(value)); }
+
+// ---- the world -----------------------------------------------------------------------------------------------------------------------------
+
+AiWorld::AiWorld(const AiLeafRegistry& leaves, AiSettings settings)
+    : m_leaves(leaves), m_settings(settings), m_resolvedVersion(leaves.Version()) {}
+
+int AiWorld::brainIndex(std::string_view name) const {
+    for (size_t i = 0; i < m_brains.size(); ++i) {
+        if (m_brains[i].name == name) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+bool AiWorld::HasBrain(std::string_view name) const { return brainIndex(name) >= 0; }
+
+bool AiWorld::resolve(Brain& brain, std::string* missing, int* line) const {
+    const std::vector<AiLeafRef>& refs = brain.data.leaves;
+    brain.actions.assign(refs.size(), nullptr);
+    brain.conditions.assign(refs.size(), nullptr);
+    brain.resolved = true;
+    for (size_t i = 0; i < refs.size(); ++i) {
+        const AiLeafRef& ref = refs[i];
+        if (ref.condition) brain.conditions[i] = m_leaves.FindCondition(ref.name);
+        else brain.actions[i] = m_leaves.FindAction(ref.name);
+        if (brain.conditions[i] != nullptr || brain.actions[i] != nullptr) continue;
+        if (brain.resolved) {
+            if (missing != nullptr) *missing = (ref.condition ? std::string("condition \"") : std::string("action \"")) + ref.name + "\"";
+            if (line != nullptr) *line = ref.line;
+        }
+        brain.resolved = false;
+    }
+    return brain.resolved;
+}
+
+bool AiWorld::LoadBrain(const std::string& name, std::string_view text, std::string& error) {
+    error.clear();
+    if (m_updating) {
+        error = name + ": a brain cannot be loaded while the agents are thinking";
+        return false;
+    }
+    if (name.empty() || name.size() > kMaxBrainName) {
+        error = name + ": a brain's name is 1 to " + std::to_string(kMaxBrainName) + " bytes";
+        return false;
+    }
+    Brain brain;
+    brain.name = name;
+    if (!ParseAiBrain(name, text, brain.data, error)) return false;
+    std::string missing;
+    int line = 0;
+    if (!resolve(brain, &missing, &line)) {
+        error = name + ":" + std::to_string(line) + ": there is no " + missing;
+        return false;
+    }
+    brain.fingerprint = brain.data.Fingerprint();
+    for (const AiKeyDecl& key : brain.data.keys) {
+        const auto [found, added] = m_keys.emplace(key.name, static_cast<AiKey>(m_keyNames.size()));
+        if (added) m_keyNames.push_back(key.name);
+        brain.keys.push_back(found->second);
+    }
+    const int existing = brainIndex(name);
+    if (existing < 0) m_brains.push_back(std::move(brain));
+    else replaceBrain(static_cast<size_t>(existing), std::move(brain));
+    return true;
+}
+
+void AiWorld::replaceBrain(size_t index, Brain brain) {
+    Brain old = std::move(m_brains[index]);
+    m_brains[index] = std::move(brain);
+    // The agents of the old brain start over in the new one, keeping the values of the keys whose name and type are unchanged.
+    Brain& fresh = m_brains[index];
+    for (Agent& agent : m_agents) {
+        if (agent.brain != index) continue;
+        const uint32_t oldSlot = agent.slot;
+        agent.slot = takeSlot(fresh);
+        for (size_t k = 0; k < fresh.keys.size(); ++k) {
+            for (size_t o = 0; o < old.keys.size(); ++o) {
+                if (old.keys[o] != fresh.keys[k] || old.data.keys[o].type != fresh.data.keys[k].type) continue;
+                fresh.values[agent.slot * fresh.keys.size() + k] = old.values[oldSlot * old.keys.size() + o];
+            }
+        }
+        start(agent);
+    }
+}
+
+uint32_t AiWorld::takeSlot(Brain& brain) {
+    uint32_t slot = 0;
+    if (!brain.freeSlots.empty()) {
+        slot = brain.freeSlots.back();
+        brain.freeSlots.pop_back();
+    } else {
+        slot = brain.slots++;
+        brain.values.resize(static_cast<size_t>(brain.slots) * brain.keys.size());
+    }
+    for (size_t k = 0; k < brain.keys.size(); ++k) brain.values[slot * brain.keys.size() + k] = brain.data.keys[k].initial;
+    return slot;
+}
+
+void AiWorld::releaseSlot(Brain& brain, uint32_t slot) { brain.freeSlots.push_back(slot); }
+
+void AiWorld::start(Agent& agent) {
+    agent.due = 0;
+    agent.status = static_cast<uint8_t>(AiStatus::Idle);
+}
+
+AiWorld::Agent* AiWorld::find(uint64_t id) {
+    const auto at = std::lower_bound(m_agents.begin(), m_agents.end(), id, [](const Agent& a, uint64_t wanted) { return a.id < wanted; });
+    return at != m_agents.end() && at->id == id ? &*at : nullptr;
+}
+
+const AiWorld::Agent* AiWorld::find(uint64_t id) const { return const_cast<AiWorld*>(this)->find(id); }
+
+bool AiWorld::Add(entt::registry& registry, entt::entity entity, std::string_view brain, uint32_t period) {
+    const int index = brainIndex(brain);
+    if (m_updating || index < 0 || period > kMaxBrainPeriod || !registry.valid(entity)) return false;
+    const EntityIds::Id id = EntityIds::Assign(registry, entity);
+    if (id == EntityIds::kNone) return false;
+    if (const Agent* old = find(id)) releaseSlot(m_brains[old->brain], old->slot);
+
+    Brain& chosen = m_brains[static_cast<size_t>(index)];
+    Agent agent;
+    agent.id = id;
+    agent.brain = static_cast<uint16_t>(index);
+    agent.slot = takeSlot(chosen);
+    agent.period = period != 0 ? period : chosen.data.period;
+    start(agent);
+    const auto at = std::lower_bound(m_agents.begin(), m_agents.end(), agent.id, [](const Agent& a, uint64_t wanted) { return a.id < wanted; });
+    if (at != m_agents.end() && at->id == agent.id) *at = agent;
+    else m_agents.insert(at, agent);
+    return true;
+}
+
+bool AiWorld::Remove(uint64_t id) {
+    if (m_updating) return false;
+    const Agent* agent = find(id);
+    if (agent == nullptr) return false;
+    releaseSlot(m_brains[agent->brain], agent->slot);
+    m_agents.erase(m_agents.begin() + (agent - m_agents.data()));
+    return true;
+}
+
+std::vector<uint64_t> AiWorld::Agents() const {
+    std::vector<uint64_t> out;
+    out.reserve(m_agents.size());
+    for (const Agent& agent : m_agents) out.push_back(agent.id);
+    return out;
+}
+
+void AiWorld::Clear() {
+    if (m_updating) return;
+    m_agents.clear();
+    for (Brain& brain : m_brains) {
+        brain.values.clear();
+        brain.freeSlots.clear();
+        brain.slots = 0;
+    }
+    m_tick = 0;
+}
+
+void AiWorld::resolveIfMoved() {
+    if (m_resolvedVersion == m_leaves.Version()) return;
+    m_resolvedVersion = m_leaves.Version();
+    for (Brain& brain : m_brains) resolve(brain, nullptr, nullptr);
+}
+
+AiReport AiWorld::Update(entt::registry& registry, const AiInputs& inputs) {
+    AiReport report;
+    if (m_updating) return report;
+    resolveIfMoved();
+
+    // Who is gone, who comes due, and who is waiting.
+    const bool anyOff = Activation::Any(registry);
+    m_scratch.clear();
+    size_t kept = 0;
+    for (size_t i = 0; i < m_agents.size(); ++i) {
+        Agent agent = m_agents[i];
+        const entt::entity entity = EntityIds::Find(registry, agent.id);
+        if (entity == entt::null) {
+            releaseSlot(m_brains[agent.brain], agent.slot);
+            ++report.removed;
+            continue;
+        }
+        if (anyOff && !Activation::IsActive(registry, entity)) {
+            agent.due = 0;
+        } else if (!m_brains[agent.brain].resolved) {
+            agent.due = 0;
+            ++report.unresolved;
+        } else {
+            if (agent.due == 0 && m_tick % agent.period == agent.id % agent.period) agent.due = m_tick + 1;
+            if (agent.due != 0) m_scratch.push_back(kept);
+        }
+        m_agents[kept++] = agent;
+    }
+    m_agents.resize(kept);
+
+    // Up to the cap, the longest waiting first (by id among those of one tick), run in ascending id order, which is the agents' own.
+    const size_t cap = m_settings.maxThinksPerTick;
+    if (cap != 0 && m_scratch.size() > cap) {
+        report.waiting = static_cast<uint32_t>(m_scratch.size() - cap);
+        std::nth_element(m_scratch.begin(), m_scratch.begin() + static_cast<std::ptrdiff_t>(cap), m_scratch.end(), [this](size_t a, size_t b) {
+            return m_agents[a].due != m_agents[b].due ? m_agents[a].due < m_agents[b].due : a < b;
+        });
+        m_scratch.resize(cap);
+        std::sort(m_scratch.begin(), m_scratch.end());
+    }
+
+    m_updating = true;
+    for (const size_t index : m_scratch) {
+        Agent& agent = m_agents[index];
+        think(agent, inputs);
+        agent.due = 0;
+        ++report.thought;
+    }
+    m_updating = false;
+    ++m_tick;
+    return report;
+}
+
+void AiWorld::think(Agent& agent, const AiInputs& inputs) {
+    static_cast<void>(inputs);
+    const Brain& brain = m_brains[agent.brain];
+    AiContext context;
+    context.m_world = this;
+    context.m_self = agent.id;
+    context.m_tick = m_tick;
+    context.m_brain = agent.brain;
+    context.m_slot = agent.slot;
+    if (brain.data.IsTree() && brain.data.nodes[0].type == AiNodeType::Action) {
+        const size_t leaf = static_cast<size_t>(brain.data.nodes[0].leaf);
+        context.m_leaf = &brain.data.leaves[leaf];
+        agent.status = static_cast<uint8_t>(brain.actions[leaf](context));
+    }
+}
+
+AiStatus AiWorld::Status(uint64_t id) const {
+    const Agent* agent = find(id);
+    return agent != nullptr ? static_cast<AiStatus>(agent->status) : AiStatus::Idle;
+}
+
+// ---- blackboards ------------------------------------------------------------------------------------------------------------------------------
+
+AiKey AiWorld::Key(std::string_view name) const {
+    const auto found = m_keys.find(name);
+    return found != m_keys.end() ? found->second : kAiNoKey;
+}
+
+const AiCell* AiWorld::cell(uint16_t brain, uint32_t slot, AiKey key, AiType type) const {
+    const Brain& b = m_brains[brain];
+    for (size_t k = 0; k < b.keys.size(); ++k) {
+        if (b.keys[k] == key) return b.data.keys[k].type == type ? &b.values[slot * b.keys.size() + k] : nullptr;
+    }
+    return nullptr;
+}
+
+bool AiWorld::write(uint16_t brain, uint32_t slot, AiKey key, AiType type, const AiCell& value) {
+    const AiCell* found = cell(brain, slot, key, type);
+    if (found == nullptr) return false;
+    *const_cast<AiCell*>(found) = value;
+    return true;
+}
+
+const AiCell* AiWorld::agentCell(uint64_t id, AiKey key, AiType type) const {
+    const Agent* agent = find(id);
+    return agent != nullptr ? cell(agent->brain, agent->slot, key, type) : nullptr;
+}
+
+bool AiWorld::writeAgent(uint64_t id, AiKey key, AiType type, const AiCell& value) {
+    const Agent* agent = find(id);
+    return agent != nullptr && write(agent->brain, agent->slot, key, type, value);
+}
+
+int32_t AiWorld::GetInt(uint64_t id, AiKey key, int32_t fallback) const {
+    const AiCell* c = agentCell(id, key, AiType::Int);
+    return c != nullptr ? asInt(*c) : fallback;
+}
+float AiWorld::GetFloat(uint64_t id, AiKey key, float fallback) const {
+    const AiCell* c = agentCell(id, key, AiType::Float);
+    return c != nullptr ? asFloat(*c) : fallback;
+}
+uint64_t AiWorld::GetId(uint64_t id, AiKey key, uint64_t fallback) const {
+    const AiCell* c = agentCell(id, key, AiType::Id);
+    return c != nullptr ? asId(*c) : fallback;
+}
+glm::vec3 AiWorld::GetVec3(uint64_t id, AiKey key, const glm::vec3& fallback) const {
+    const AiCell* c = agentCell(id, key, AiType::Vec3);
+    return c != nullptr ? asVec3(*c) : fallback;
+}
+bool AiWorld::SetInt(uint64_t id, AiKey key, int32_t value) { return writeAgent(id, key, AiType::Int, cellOf(value)); }
+bool AiWorld::SetFloat(uint64_t id, AiKey key, float value) { return std::isfinite(value) && writeAgent(id, key, AiType::Float, cellOf(value)); }
+bool AiWorld::SetId(uint64_t id, AiKey key, uint64_t value) { return value <= EntityIds::kMax && writeAgent(id, key, AiType::Id, cellOf(value)); }
+bool AiWorld::SetVec3(uint64_t id, AiKey key, const glm::vec3& value) { return finite(value) && writeAgent(id, key, AiType::Vec3, cellOf(value)); }
+
+} // namespace Supersonic

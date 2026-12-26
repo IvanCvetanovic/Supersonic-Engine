@@ -1,0 +1,179 @@
+#pragma once
+
+#include "core/AiBrain.hpp"
+#include "core/EntityIds.hpp"
+
+#include <entt/entity/fwd.hpp>
+#include <glm/glm.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// UNIT AI, THE RUNNING HALF (card HS8): the agents, their blackboards and what their brains (core/AiBrain.hpp) have got to, and who thinks on which tick.
+//
+// AN AiWorld IS A VALUE THE GAME OWNS, like a FormationStore: there is no component. A game loads brains, Adds its units and calls Update once a tick from
+// OnFixedUpdate (the `layers` step, ARCHITECTURE.md 8f), then hands the commands the leaves issued to OrderSystem::Update with the tick's other commands.
+// An agent is named by its stable id (core/EntityIds.hpp). Time is the world's own count of Update calls.
+namespace Supersonic {
+
+class AiWorld;
+
+struct AiSettings {
+    // The most agents that think in one tick; 0 is no limit. The rest wait, and are taken first in the order they came due.
+    uint32_t maxThinksPerTick{0};
+};
+
+struct AiInputs {
+};
+
+struct AiReport {
+    uint32_t thought{0};      // agents that thought this tick
+    uint32_t waiting{0};      // due and held back by the cap
+    uint32_t removed{0};      // agents whose entity was gone
+    uint32_t unresolved{0};   // agents not run because their brain names a leaf the registry has not
+};
+
+// What a leaf is handed: the agent it acts for and nothing else of the world. It is valid for the call only.
+class AiContext {
+public:
+    AiContext(const AiContext&) = delete;
+    AiContext& operator=(const AiContext&) = delete;
+
+    uint64_t Self() const { return m_self; }          // the agent's stable id
+    uint64_t Tick() const { return m_tick; }          // the world's Update count, from 0
+
+    // What the brain file gave this node or state.
+    size_t ArgCount() const;
+    double Arg(size_t index, double fallback = 0.0) const;
+    size_t KeyCount() const;
+    AiKey KeyArg(size_t index) const;                 // kAiNoKey past the end
+    AiKey Key(std::string_view name) const;           // kAiNoKey for a name no brain declares
+
+    // The agent's blackboard. A key its brain does not declare, or of another type, reads the fallback and refuses the write.
+    int32_t Int(AiKey key, int32_t fallback = 0) const;
+    float Float(AiKey key, float fallback = 0.0f) const;
+    uint64_t Id(AiKey key, uint64_t fallback = 0) const;
+    glm::vec3 Vec3(AiKey key, const glm::vec3& fallback = glm::vec3(0.0f)) const;
+    bool SetInt(AiKey key, int32_t value);
+    bool SetFloat(AiKey key, float value);            // refused when not finite
+    bool SetId(AiKey key, uint64_t value);            // refused past EntityIds::kMax
+    bool SetVec3(AiKey key, const glm::vec3& value);  // refused when not finite
+
+private:
+    friend class AiWorld;
+    AiContext() = default;
+
+    AiWorld* m_world{nullptr};
+    uint64_t m_self{0};
+    uint64_t m_tick{0};
+    uint16_t m_brain{0};
+    uint32_t m_slot{0};
+    const AiLeafRef* m_leaf{nullptr};
+};
+
+class AiWorld {
+public:
+    // `leaves` must outlive the world.
+    explicit AiWorld(const AiLeafRegistry& leaves, AiSettings settings = {});
+
+    // ---- brains --------------------------------------------------------------------------------------------------------------------------
+
+    // Reads `text` as the brain `name`. False, with `error` "name:line: message" and nothing changed, for a bad file or a leaf the registry has not.
+    bool LoadBrain(const std::string& name, std::string_view text, std::string& error);
+    bool HasBrain(std::string_view name) const;
+
+    // ---- agents --------------------------------------------------------------------------------------------------------------------------
+
+    // The entity, as an agent of `brain`: it gets a stable id if it has none. `period` 0 is the brain's. An entity that already is an agent
+    // starts again. False for a dead entity, an unknown brain, or while updating.
+    bool Add(entt::registry& registry, entt::entity entity, std::string_view brain, uint32_t period = 0);
+    bool Remove(uint64_t id);
+    bool Has(uint64_t id) const { return find(id) != nullptr; }
+    size_t Size() const { return m_agents.size(); }
+    std::vector<uint64_t> Agents() const;             // ascending
+
+    // One tick: every agent due, or waiting, thinks, up to the cap, in ascending id order.
+    AiReport Update(entt::registry& registry, const AiInputs& inputs = {});
+    uint64_t Tick() const { return m_tick; }
+
+    // What the agent's brain last answered: the root's status, or the state's Update.
+    AiStatus Status(uint64_t id) const;
+
+    // ---- blackboards ----------------------------------------------------------------------------------------------------------------------
+
+    AiKey Key(std::string_view name) const;
+    int32_t GetInt(uint64_t id, AiKey key, int32_t fallback = 0) const;
+    float GetFloat(uint64_t id, AiKey key, float fallback = 0.0f) const;
+    uint64_t GetId(uint64_t id, AiKey key, uint64_t fallback = 0) const;
+    glm::vec3 GetVec3(uint64_t id, AiKey key, const glm::vec3& fallback = glm::vec3(0.0f)) const;
+    bool SetInt(uint64_t id, AiKey key, int32_t value);
+    bool SetFloat(uint64_t id, AiKey key, float value);
+    bool SetId(uint64_t id, AiKey key, uint64_t value);
+    bool SetVec3(uint64_t id, AiKey key, const glm::vec3& value);
+
+    // Every agent gone and the tick back to 0. The brains, the settings and the leaf registry stay: a game calls it when it replaces its scene.
+    void Clear();
+
+    const AiSettings& Settings() const { return m_settings; }
+
+private:
+    friend class AiContext;
+
+    struct Brain {
+        std::string name;
+        AiBrain data;
+        uint64_t fingerprint{0};
+        std::vector<AiKey> keys;                 // each declared key's interned name
+        std::vector<AiActionFn> actions;         // by leaf index; null for a condition
+        std::vector<AiConditionFn> conditions;   // by leaf index; null for an action
+        bool resolved{false};
+        // One slot an agent: the blackboard values, keys.size() a slot.
+        std::vector<AiCell> values;
+        std::vector<uint32_t> freeSlots;
+        uint32_t slots{0};
+    };
+
+    struct Agent {
+        uint64_t id{0};
+        uint16_t brain{0};
+        uint32_t slot{0};
+        uint32_t period{1};
+        uint64_t due{0};        // 0: not waiting; else the tick it came due, plus 1
+        uint8_t status{0};      // AiStatus
+    };
+
+    Agent* find(uint64_t id);
+    const Agent* find(uint64_t id) const;
+    int brainIndex(std::string_view name) const;
+    // Finds the functions of every leaf; false, naming the first that is not there, leaves the brain unrun.
+    bool resolve(Brain& brain, std::string* missing, int* line) const;
+    void resolveIfMoved();
+    void replaceBrain(size_t index, Brain brain);
+    uint32_t takeSlot(Brain& brain);             // with the defaults in it
+    void releaseSlot(Brain& brain, uint32_t slot);
+    static void start(Agent& agent);             // the runtime of an agent that has not thought
+    void think(Agent& agent, const AiInputs& inputs);
+
+    // Null for a key the brain does not declare or of another type.
+    const AiCell* cell(uint16_t brain, uint32_t slot, AiKey key, AiType type) const;
+    bool write(uint16_t brain, uint32_t slot, AiKey key, AiType type, const AiCell& value);
+    const AiCell* agentCell(uint64_t id, AiKey key, AiType type) const;
+    bool writeAgent(uint64_t id, AiKey key, AiType type, const AiCell& value);
+
+    const AiLeafRegistry& m_leaves;
+    AiSettings m_settings;
+    uint64_t m_resolvedVersion{0};
+    std::vector<Brain> m_brains;             // in the order loaded
+    std::vector<std::string> m_keyNames;     // interned, by AiKey
+    std::map<std::string, AiKey, std::less<>> m_keys;
+    std::vector<Agent> m_agents;             // ascending id
+    std::vector<size_t> m_scratch;           // Update's, kept for its capacity
+    uint64_t m_tick{0};
+    bool m_updating{false};
+};
+
+} // namespace Supersonic

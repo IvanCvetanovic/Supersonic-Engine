@@ -2,12 +2,22 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
 #include "core/AiBrain.hpp"
+#include "core/AiWorld.hpp"
+#include "core/Components.hpp"
+#include "core/EntityIds.hpp"
+
+#include <entt/entt.hpp>
+#include <glm/glm.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -296,6 +306,296 @@ void testTheLeafRegistry() {
     CHECK(leaves.Version() != cleared && leaves.FindAction("walk") == nullptr);
 }
 
+
+// ---- the world: agents, blackboards and the think schedule ---------------------------------------------------------------------------------------
+
+// Every think, in order, as (tick, agent), and what the leaf was handed.
+struct Think {
+    uint64_t tick;
+    uint64_t self;
+};
+std::vector<Think> g_thinks;
+
+AiStatus recordThink(AiContext& context) {
+    g_thinks.push_back({context.Tick(), context.Self()});
+    return AiStatus::Running;
+}
+
+entt::entity makeUnit(entt::registry& registry, float x = 0.0f, float z = 0.0f) {
+    EntityIds::Attach(registry);
+    const entt::entity e = registry.create();
+    registry.emplace<TransformComponent>(e).position = glm::vec3(x, 0.0f, z);
+    return e;
+}
+
+uint64_t idOf(const entt::registry& registry, entt::entity e) { return EntityIds::Of(registry, e); }
+
+std::string actionBrain(const std::string& leaf, uint32_t period = 1, const std::string& extra = "") {
+    return "{\"Version\": 1, \"Period\": " + std::to_string(period) + ", " + extra + "\"Tree\": {\"Type\": \"Action\", \"Leaf\": \"" + leaf + "\"}}";
+}
+
+bool loads(AiWorld& world, const std::string& name, const std::string& text) {
+    std::string error;
+    const bool ok = world.LoadBrain(name, text, error);
+    CHECK_MSG(ok, error);
+    return ok;
+}
+
+// The ids that thought on `tick`, in the order they did.
+std::vector<uint64_t> thinkersAt(uint64_t tick) {
+    std::vector<uint64_t> out;
+    for (const Think& t : g_thinks) {
+        if (t.tick == tick) out.push_back(t.self);
+    }
+    return out;
+}
+
+void testAgentsAreNamedByStableId() {
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("record", recordThink));
+    AiWorld world(leaves);
+    CHECK(loads(world, "a", actionBrain("record")));
+    CHECK(world.HasBrain("a") && !world.HasBrain("b"));
+
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 4; ++i) units.push_back(makeUnit(registry));
+    CHECK(idOf(registry, units[0]) == EntityIds::kNone);
+    // Added out of order: the world holds them by id, whatever the order.
+    for (const int i : {2, 0, 3, 1}) CHECK(world.Add(registry, units[i], "a"));
+    for (const entt::entity e : units) CHECK(idOf(registry, e) != EntityIds::kNone);
+    std::vector<uint64_t> agents = world.Agents();
+    CHECK(agents.size() == 4 && std::is_sorted(agents.begin(), agents.end()));
+    CHECK(world.Size() == 4 && world.Has(idOf(registry, units[2])) && !world.Has(999));
+
+    CHECK(!world.Add(registry, units[0], "b"));                        // no such brain
+    CHECK(!world.Add(registry, entt::null, "a"));
+    CHECK(!world.Add(registry, units[0], "a", kMaxBrainPeriod + 1));
+    const entt::entity gone = registry.create();
+    registry.destroy(gone);
+    CHECK(!world.Add(registry, gone, "a"));
+    CHECK(world.Size() == 4);
+    CHECK(world.Add(registry, units[0], "a"));                          // again: it starts over, and is not listed twice
+    CHECK(world.Size() == 4);
+    CHECK(world.Remove(idOf(registry, units[1])) && !world.Remove(idOf(registry, units[1])));
+    CHECK(world.Size() == 3 && !world.Has(idOf(registry, units[1])));
+}
+
+void testEveryAgentThinksOnItsPhase() {
+    g_thinks.clear();
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("record", recordThink));
+    AiWorld world(leaves);
+    CHECK(loads(world, "a", actionBrain("record", 4)));
+    CHECK(loads(world, "b", actionBrain("record", 1)));
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 10; ++i) {
+        units.push_back(makeUnit(registry));
+        CHECK(world.Add(registry, units.back(), i == 9 ? "b" : "a", i == 8 ? 3u : 0u));
+    }
+    for (uint64_t tick = 0; tick < 24; ++tick) {
+        CHECK(world.Tick() == tick);
+        const AiReport report = world.Update(registry);
+        CHECK(report.thought == thinkersAt(tick).size() && report.waiting == 0 && report.removed == 0 && report.unresolved == 0);
+        std::vector<uint64_t> expected;
+        for (int i = 0; i < 10; ++i) {
+            const uint64_t id = idOf(registry, units[static_cast<size_t>(i)]);
+            const uint64_t period = i == 9 ? 1 : (i == 8 ? 3 : 4);
+            if (tick % period == id % period) expected.push_back(id);
+        }
+        CHECK_MSG(thinkersAt(tick) == expected, "tick " + std::to_string(tick));
+    }
+    CHECK(!g_thinks.empty());
+    CHECK(world.Status(idOf(registry, units[0])) == AiStatus::Running);
+}
+
+// The most `maxGap` any agent waited between two thinks, over `ticks` ticks, counting the wait before the first think and after the last.
+uint64_t longestWait(const std::vector<Think>& log, const std::vector<uint64_t>& agents, uint64_t ticks) {
+    std::map<uint64_t, uint64_t> last;
+    uint64_t longest = 0;
+    for (const Think& t : log) {
+        const uint64_t since = last.count(t.self) != 0 ? t.tick - last[t.self] : t.tick + 1;
+        longest = std::max(longest, since);
+        last[t.self] = t.tick;
+    }
+    for (const uint64_t id : agents) longest = std::max(longest, last.count(id) != 0 ? ticks - last[id] : ticks + 1);
+    return longest;
+}
+
+void testTheCapTakesTheLongestWaitingFirst() {
+    g_thinks.clear();
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("record", recordThink));
+    AiWorld world(leaves, AiSettings{3});
+    CHECK(loads(world, "a", actionBrain("record", 1)));
+    entt::registry registry;
+    for (int i = 0; i < 8; ++i) CHECK(world.Add(registry, makeUnit(registry), "a"));
+    const std::vector<uint64_t> ids = world.Agents();
+    CHECK(ids.size() == 8);
+    if (ids.size() != 8) return;
+    // Everyone is due on every tick, three at a time: by the tick they came due, then by id, run in ascending id order. Worked out by hand: at tick 4
+    // the queue is 4 5 (waiting since tick 2), then 0 6 7 (since tick 3), then 1 2 3.
+    const std::vector<std::vector<size_t>> expected = {{0, 1, 2}, {3, 4, 5}, {6, 7, 0}, {1, 2, 3}, {0, 4, 5}, {1, 6, 7}};
+    for (uint64_t tick = 0; tick < expected.size(); ++tick) {
+        const AiReport report = world.Update(registry);
+        std::vector<uint64_t> want;
+        for (const size_t i : expected[tick]) want.push_back(ids[i]);
+        std::sort(want.begin(), want.end());
+        CHECK_MSG(thinkersAt(tick) == want, "tick " + std::to_string(tick));
+        CHECK(report.thought == 3 && report.waiting == 5);
+    }
+}
+
+void testNobodyIsStarved() {
+    g_thinks.clear();
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("record", recordThink));
+    constexpr uint32_t kAgents = 5000, kCap = 64, kPeriod = 8;
+    AiWorld world(leaves, AiSettings{kCap});
+    CHECK(loads(world, "a", actionBrain("record", kPeriod)));
+    entt::registry registry;
+    for (uint32_t i = 0; i < kAgents; ++i) CHECK(world.Add(registry, makeUnit(registry), "a"));
+    const std::vector<uint64_t> agents = world.Agents();
+    constexpr uint64_t kTicks = 1000;
+    for (uint64_t tick = 0; tick < kTicks; ++tick) world.Update(registry);
+    // Every agent thinks again within one turn of the whole queue (5000 / 64 ticks) plus its period.
+    const uint64_t bound = (kAgents + kCap - 1) / kCap + kPeriod;
+    CHECK_MSG(longestWait(g_thinks, agents, kTicks) <= bound, std::to_string(longestWait(g_thinks, agents, kTicks)) + " > " + std::to_string(bound));
+    CHECK(g_thinks.size() > static_cast<size_t>(kCap) * (kTicks - 10));
+
+    // The control: a schedule that serves by id alone starves the high ids, and the same oracle says so.
+    std::vector<Think> byId;
+    for (uint64_t tick = 0; tick < kTicks; ++tick) {
+        uint32_t served = 0;
+        for (const uint64_t id : agents) {
+            if (served == kCap) break;
+            byId.push_back({tick, id});
+            ++served;
+        }
+    }
+    CHECK(longestWait(byId, agents, kTicks) > bound);
+}
+
+void testAQueuedAgentKeepsItsPlace() {
+    // Period 4 and a cap of 1: two agents of the same phase are due together; the second waits and is taken before the next one comes due.
+    g_thinks.clear();
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("record", recordThink));
+    AiWorld world(leaves, AiSettings{1});
+    CHECK(loads(world, "a", actionBrain("record", 4)));
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 5; ++i) {
+        units.push_back(makeUnit(registry));
+        CHECK(world.Add(registry, units.back(), "a"));
+    }
+    // ids 1..5, phases 1 2 3 0 1: ids 1 and 5 share a phase.
+    for (int tick = 0; tick < 6; ++tick) world.Update(registry);
+    std::vector<uint64_t> got;
+    for (const Think& t : g_thinks) got.push_back(t.self);
+    // tick 0: 4. tick 1: 1 (5 waits). tick 2: 5 came due at 1, 2 at 2: 5. tick 3: 2. tick 4: 3 (due 3) before 4 (due 4). tick 5: 4.
+    CHECK_MSG(got == (std::vector<uint64_t>{4, 1, 5, 2, 3, 4}), [&] {
+        std::string out;
+        for (const uint64_t id : got) out += std::to_string(id) + " ";
+        return out;
+    }());
+}
+
+void testTheSwitchedOffAndTheGone() {
+    g_thinks.clear();
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("record", recordThink));
+    AiWorld world(leaves, AiSettings{1});
+    CHECK(loads(world, "a", actionBrain("record", 1)));
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 3; ++i) {
+        units.push_back(makeUnit(registry));
+        CHECK(world.Add(registry, units.back(), "a"));
+    }
+    world.Update(registry);                                    // 1; 2 and 3 wait
+    Activation::SetActive(registry, units[1], false);
+    registry.destroy(units[2]);
+    const AiReport report = world.Update(registry);            // 2 is switched off and owed nothing, 3 is gone
+    CHECK(report.removed == 1 && report.thought == 1 && world.Size() == 2);
+    CHECK(thinkersAt(1) == std::vector<uint64_t>{1});
+    Activation::SetActive(registry, units[1], true);
+    world.Update(registry);                                    // 1 and 2 both come due now, and go by id: what 2 waited for before is forgotten
+    CHECK(thinkersAt(2) == std::vector<uint64_t>{1});
+    world.Update(registry);
+    CHECK(thinkersAt(3) == std::vector<uint64_t>{2});
+}
+
+std::string g_note;
+
+// Reads the blackboard through every accessor, writes it back changed, and records its args.
+AiStatus useBlackboard(AiContext& c) {
+    const AiKey count = c.Key("count"), speed = c.Key("speed"), target = c.Key("target"), place = c.Key("place");
+    std::ostringstream note;
+    note << c.Int(count, -1) << ' ' << c.Float(speed, -1.0f) << ' ' << c.Id(target, 99) << ' ' << c.Vec3(place).x << ',' << c.Vec3(place).z;
+    note << " args " << c.ArgCount() << ' ' << c.Arg(0, -1.0) << ' ' << c.Arg(5, -7.0) << " keys " << c.KeyCount() << ' ' << (c.KeyArg(0) == count) << ' ' << (c.KeyArg(9) == kAiNoKey);
+    // Wrong types and unknown keys read the fallback and write nothing.
+    note << " wrong " << c.Int(speed, -2) << ' ' << c.Float(count, -3.0f) << ' ' << c.SetInt(speed, 4) << c.SetFloat(count, 1.0f) << c.SetInt(kAiNoKey, 1);
+    note << " bad " << c.SetFloat(speed, std::nanf("")) << c.SetVec3(place, glm::vec3(std::numeric_limits<float>::infinity(), 0, 0)) << c.SetId(target, EntityIds::kMax + 1);
+    CHECK(c.SetInt(count, c.Int(count) + 1));
+    CHECK(c.SetFloat(speed, c.Float(speed) * 2.0f));
+    CHECK(c.SetId(target, c.Self()));
+    CHECK(c.SetVec3(place, c.Vec3(place) + glm::vec3(1.0f, 0.0f, -1.0f)));
+    g_note = note.str();
+    return AiStatus::Success;
+}
+
+void testTheBlackboardIsTypedAndPerAgent() {
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("use", useBlackboard));
+    CHECK(leaves.RegisterAction("record", recordThink));
+    AiWorld world(leaves);
+    const std::string keys =
+        "\"Blackboard\": [{\"Key\": \"count\", \"Type\": \"Int\", \"Default\": 5}, {\"Key\": \"speed\", \"Type\": \"Float\", \"Default\": 1.5},"
+        "{\"Key\": \"target\", \"Type\": \"Id\"}, {\"Key\": \"place\", \"Type\": \"Vec3\", \"Default\": [3, 0, 4]}], ";
+    CHECK(loads(world, "a", "{\"Version\": 1, " + keys + "\"Tree\": {\"Type\": \"Action\", \"Leaf\": \"use\", \"Args\": [2.5], \"Keys\": [\"count\"]}}"));
+    // A second brain with the same names in another order: one interned key a name, the values apart.
+    CHECK(loads(world, "b", "{\"Version\": 1, \"Blackboard\": [{\"Key\": \"speed\", \"Type\": \"Float\"}, {\"Key\": \"count\", \"Type\": \"Int\"}], \"Tree\": {\"Type\": \"Action\", \"Leaf\": \"record\"}}"));
+    entt::registry registry;
+    const entt::entity one = makeUnit(registry), two = makeUnit(registry), other = makeUnit(registry);
+    CHECK(world.Add(registry, one, "a") && world.Add(registry, two, "a") && world.Add(registry, other, "b"));
+    const uint64_t a = idOf(registry, one), b = idOf(registry, two), o = idOf(registry, other);
+    const AiKey count = world.Key("count"), speed = world.Key("speed"), target = world.Key("target"), place = world.Key("place");
+    CHECK(count != kAiNoKey && speed != kAiNoKey && count != speed && world.Key("nothing") == kAiNoKey);
+    CHECK(world.GetInt(a, count) == 5 && world.GetFloat(a, speed) == 1.5f && world.GetId(a, target, 7) == 0 && world.GetVec3(a, place) == glm::vec3(3, 0, 4));
+    CHECK(world.GetInt(o, count, -1) == 0 && world.GetFloat(o, speed, -1.0f) == 0.0f && world.GetVec3(o, place, glm::vec3(9)) == glm::vec3(9));
+    CHECK(!world.SetId(o, target, 1) && !world.SetInt(o, place, 1) && !world.SetInt(12345, count, 1));
+    CHECK(world.SetInt(b, count, -8) && world.GetInt(b, count) == -8 && world.GetInt(a, count) == 5);
+
+    g_thinks.clear();
+    world.Update(registry);
+    CHECK_MSG(g_note == "-8 1.5 0 3,4 args 1 2.5 -7 keys 1 1 1 wrong -2 -3 000 bad 000", g_note);
+    CHECK(world.GetInt(a, count) == 6 && world.GetFloat(a, speed) == 3.0f && world.GetId(a, target) == a && world.GetVec3(a, place) == glm::vec3(4, 0, 3));
+    CHECK(world.GetInt(b, count) == -7 && world.GetId(b, target) == b);
+
+    // An agent added again starts from the defaults, and a slot another agent left is clean.
+    CHECK(world.Add(registry, one, "a") && world.GetInt(a, count) == 5 && world.GetId(a, target, 3) == 0);
+    CHECK(world.Remove(b));
+    const entt::entity three = makeUnit(registry);
+    CHECK(world.Add(registry, three, "a") && world.GetInt(idOf(registry, three), count) == 5);
+    world.Clear();
+    CHECK(world.Size() == 0 && world.Tick() == 0 && world.HasBrain("a"));
+    CHECK(world.GetInt(a, count, -4) == -4);
+}
+
+void testALeafTheRegistryDoesNotHaveRefusesTheBrain() {
+    AiLeafRegistry leaves;
+    CHECK(leaves.RegisterAction("record", recordThink));
+    AiWorld world(leaves);
+    std::string error;
+    CHECK(!world.LoadBrain("a", "{\"Version\": 1,\n\"Tree\": {\"Type\": \"Sequence\", \"Children\": [\n{\"Type\": \"Condition\", \"Leaf\": \"record\"}]}}", error));
+    CHECK_MSG(error.rfind("a:3: ", 0) == 0 && error.find("condition \"record\"") != std::string::npos, error);
+    CHECK(!world.HasBrain("a"));
+    CHECK(!world.LoadBrain("a", "{\"Version\": 1, \"Tree\": {\"Type\": \"Action\", \"Leaf\": \"rec\"}}", error));
+    CHECK_MSG(error.rfind("a:1: ", 0) == 0 && error.find("action \"rec\"") != std::string::npos, error);
+}
+
 } // namespace
 
 static void runTests() {
@@ -305,6 +605,14 @@ static void runTests() {
     testTheLineFollowsTheFault();
     testTheFingerprintIsWhatARunDependsOn();
     testTheLeafRegistry();
+    testAgentsAreNamedByStableId();
+    testEveryAgentThinksOnItsPhase();
+    testTheCapTakesTheLongestWaitingFirst();
+    testNobodyIsStarved();
+    testAQueuedAgentKeepsItsPlace();
+    testTheSwitchedOffAndTheGone();
+    testTheBlackboardIsTypedAndPerAgent();
+    testALeafTheRegistryDoesNotHaveRefusesTheBrain();
 }
 
-TEST_MAIN("test_ai", 340)
+TEST_MAIN("test_ai", 5500)

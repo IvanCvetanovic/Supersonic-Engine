@@ -92,9 +92,9 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### Unit AI: brain files and a leaf registry (HS8)    the commit that carries this entry, 25 December 2026
+### Unit AI: brain files, a leaf registry and a think schedule (HS8)    the commits that carry this entry, 26 December 2026
 Level:      Additive: two new headers and an asset type
-Changed:    `core/AiBrain.hpp` reads a `.aibrain` JSON file (a behaviour tree or a state machine with a typed blackboard and a think period) and refuses a bad one naming its line; `AiLeafRegistry` holds a game's leaves, plain C++ functions, by name. Nothing runs them yet (`core/AiWorld.hpp` follows).
+Changed:    `core/AiBrain.hpp` reads a `.aibrain` JSON file (a behaviour tree or a state machine with a typed blackboard and a think period) and refuses a bad one naming its line; `AiLeafRegistry` holds a game's leaves, plain C++ functions, by name. `core/AiWorld.hpp` is the running half a game owns: `Add` makes an entity an agent of a brain, and `Update`, once a tick, lets every agent that is due think, on its own phase, up to a cap with a carry-over queue, with a typed blackboard each.
 Affects:    Nothing: no component, no file format of an existing asset, no tick step and no plugin ABI.
 To do:      Nothing.
 Fallout:    none. No pinned value moves.
