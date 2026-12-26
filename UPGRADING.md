@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A shot past a compound's sensor part still hits its body (HP12 with HP1)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour
+Changed:    A projectile with `hitTriggers` that passes a trigger part of a compound collider, entering it or starting inside it, leaves the rest of the entity to be met. Before, the whole compound counted as passed, so the shot went through its solid parts too. A passed solid part still passes the whole body.
+Affects:    A compound with a trigger part, shot by projectiles with `HitTriggers`.
+To do:      Nothing.
+Fallout:    replays of such a game may differ.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_compound` (a sensor round a box, from inside it and from outside with one pierce, as two entities answer), `test_projectiles`.
+
 ### Ragdoll bones are of the character's surface and take no decal (HP8 with HP14 and HP4)    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    Each body of a ragdoll is given the character's surface id (a `PhysicsMaterialComponent` with that surface, when it is not the default one), so a shot, an impact effect or a footstep on a corpse reads what it read on the character. No decal is made on a bone: nothing draws it, and the mark would hang beside the skin.

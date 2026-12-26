@@ -710,6 +710,52 @@ static void testAShotPiercesACompoundOnce() {
     }
 }
 
+// A sensor round a body is no part of it: passing it, from inside or on the way in, leaves the body to be met, as two entities would.
+static void testASensorPartDoesNotCoverTheBody() {
+    struct Met {
+        bool trigger;
+        ProjectileOutcome outcome;
+        bool operator==(const Met&) const = default;
+    };
+    for (const bool inside : {true, false}) {
+        std::vector<Met> seen[2];
+        for (const bool compound : {true, false}) {
+            entt::registry registry;
+            ColliderPart sensor = spherePart(glm::vec3(0.0f), 2.0f);
+            sensor.isTrigger = true;
+            if (compound) {
+                const entt::entity e = registry.create();
+                registry.emplace<TransformComponent>(e).position.x = 5.0f;
+                registry.emplace<CompoundColliderComponent>(e, compoundOf({sensor, boxPart(glm::vec3(0.0f))}));
+            } else {
+                const entt::entity body = registry.create();
+                registry.emplace<TransformComponent>(body).position.x = 5.0f;
+                registry.emplace<BoxColliderComponent>(body);
+                const entt::entity zone = registry.create();
+                registry.emplace<TransformComponent>(zone).position.x = 5.0f;
+                auto& ball = registry.emplace<SphereColliderComponent>(zone);
+                ball.radius = 2.0f;
+                ball.isTrigger = true;
+            }
+            const entt::entity shot = registry.create();
+            registry.emplace<TransformComponent>(shot).position.x = inside ? 3.5f : 0.0f;
+            auto& projectile = registry.emplace<ProjectileComponent>(shot);
+            projectile.velocity = glm::vec3(30.0f, 0.0f, 0.0f);
+            projectile.gravityScale = 0.0f;
+            projectile.hitTriggers = true;
+            projectile.pierceCount = inside ? 0u : 1u;
+            for (int i = 0; i < 30; ++i) {
+                ProjectileSystem::Update(registry, kStep);
+                for (const ProjectileHit& hit : ProjectileSystem::Hits(registry)) seen[compound ? 0 : 1].push_back({hit.isTrigger, hit.outcome});
+                if (registry.get<ProjectileComponent>(shot).stopped) break;
+            }
+        }
+        const std::vector<Met> expected = {{true, ProjectileOutcome::Pierced}, {false, ProjectileOutcome::Stopped}};
+        CHECK_MSG(seen[1] == expected, std::string("CONTROL: two entities") + (inside ? ", from inside" : "") + ": " + std::to_string(seen[1].size()));
+        CHECK_MSG(seen[0] == expected, std::string("one compound") + (inside ? ", from inside" : "") + ": " + std::to_string(seen[0].size()));
+    }
+}
+
 // Two boxes side by side with a gap between them, on an entity with nothing to draw.
 static entt::entity pair(entt::registry& registry, const ColliderPart& left, const ColliderPart& right) {
     const entt::entity e = registry.create();
@@ -992,6 +1038,7 @@ static void runTests() {
     testAMoverIsItsFirstSolidPart();
     testARadialImpulsePushesACompoundOnce();
     testAShotPiercesACompoundOnce();
+    testASensorPartDoesNotCoverTheBody();
     testThePickerFindsACompoundVolume();
     testPlacementBoundsAreTheUnionOfTheParts();
     testTheNavigationGridStampsTheParts();

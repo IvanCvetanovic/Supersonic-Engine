@@ -77,6 +77,13 @@ ProjectileComponent::Passed passedAs(const entt::registry& registry, const Shape
     return {whole, whole == hit.entity ? hit.part : kNoPart};
 }
 
+// Whether what was passed is a sensor part of a compound (HP12). A sensor is no part of the body, so passing it leaves the body, and the other sensors, to be met.
+bool passedSensor(const entt::registry& registry, const ProjectileComponent::Passed& past) {
+    if (past.part == kNoPart || !CompoundCollider::Active(registry, past.entity)) return false;
+    const auto& parts = registry.get<CompoundColliderComponent>(past.entity).parts;
+    return past.part < parts.size() && parts[past.part].isTrigger;
+}
+
 bool acceptHit(void* user, const ShapeCastHit& hit) {
     const Refusal& refusal = *static_cast<const Refusal*>(user);
     const entt::entity whole = wholeOf(*refusal.registry, hit.entity);
@@ -88,6 +95,10 @@ bool acceptHit(void* user, const ShapeCastHit& hit) {
         // What was passed as one thing is passed whole: a zone records no part (HP7), so a zoned character that loses its zones later is not met again on
         // the triangles of its mesh collider either (HP11).
         // A compound collider (HP12) is one body: what was passed once is passed whole, its other parts too.
+        if (past.entity == hit.entity && passedSensor(*refusal.registry, past)) {
+            if (hit.part == past.part) return false;
+            continue;
+        }
         if (past.entity == hit.entity &&
             (hit.part == kNoPart || past.part == kNoPart || hit.part == past.part || hit.startsOverlapping || CompoundCollider::Active(*refusal.registry, hit.entity) ||
              sameSurface(*refusal.registry, past.part, hit, refusal.radius))) {
