@@ -10,7 +10,7 @@
 # written), one package of MainScene (one JSON line, its file count the manifest's, licenses/ there), the same package again (byte
 # for byte), the launch, and controls that must fail (no game.manifest, no assets/shaders, one byte changed). Then the same game with its
 # assets in one pack (HU12, the preset key "Pack"): no loose assets/, the same headless state hash and the same picture as the loose
-# package, with controls that must differ or fail (a frame later, and a pack with a changed byte).
+# package, with controls that must differ or fail (a frame later, and a pack with a changed byte in its header).
 #
 # Exit status: 0 held; 1 a failure or a CONTROL BROKEN; 2 a usage error; 77 the launch leg was NOT CHECKED (no display and no
 # xvfb-run) and everything else held. SUPERSONIC_REQUIRE_DISPLAY=1 makes that a failure.
@@ -273,7 +273,8 @@ else
     pass "the packed game draws the loose game's picture, byte for byte, and a frame later is a different one (control)"
 fi
 
-# A pack with a changed byte must stop the game, saying why. The first byte is the header's magic.
+# A pack with a changed byte in its header must stop the game, saying why. The first byte is the header's magic. (A changed byte in a file's data is a failed read of that
+# file only, found when it is read: test_assetio holds every flipped byte to its CRC.)
 cp -R "$packed" "$WORK/bad-pack"
 printf 'X' | dd of="$WORK/bad-pack/game.sspk" bs=1 seek=0 conv=notrunc 2>/dev/null
 run_package "$WORK/bad-pack" --headless --frames 5
@@ -282,7 +283,7 @@ if [ "$status" -eq 0 ]; then
 elif ! grep -q "pack cannot be opened" "$WORK/run.out"; then
     fail "the damaged pack stops the game without saying it is the pack: $(tail -5 "$WORK/run.out")"
 else
-    pass "control: with a byte of the pack changed the game stops (exit $status), saying the pack cannot be opened"
+    pass "control: with a byte of the pack's header changed the game stops (exit $status), saying the pack cannot be opened"
 fi
 
 if [ "$failed" -ne 0 ]; then exit 1; fi
