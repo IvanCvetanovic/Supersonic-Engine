@@ -88,20 +88,21 @@ void sortAndUnique(std::vector<std::string>& names) {
     names.erase(std::unique(names.begin(), names.end()), names.end());
 }
 
-bool readDisk(const std::string& path, std::vector<std::uint8_t>& out, std::string& error) {
+// Takes the path as the file system has it (wide on Windows), and `shown` for the sentences: a mounted folder's names are UTF-8, which a narrow string is not there.
+bool readDisk(const fs::path& path, const std::string& shown, std::vector<std::uint8_t>& out, std::string& error) {
     std::error_code ec;
     if (fs::is_directory(path, ec)) {
-        error = "'" + path + "' is a folder";
+        error = "'" + shown + "' is a folder";
         return false;
     }
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file) {
-        error = "'" + path + "' cannot be opened";
+        error = "'" + shown + "' cannot be opened";
         return false;
     }
     const std::streamoff size = file.tellg();
     if (size < 0) {
-        error = "'" + path + "' cannot be read";
+        error = "'" + shown + "' cannot be read";
         return false;
     }
     out.resize(static_cast<std::size_t>(size));
@@ -109,7 +110,7 @@ bool readDisk(const std::string& path, std::vector<std::uint8_t>& out, std::stri
     if (size > 0) file.read(reinterpret_cast<char*>(out.data()), size);
     if (!file) {
         out.clear();
-        error = "'" + path + "' cannot be read whole";
+        error = "'" + shown + "' cannot be read whole";
         return false;
     }
     return true;
@@ -191,7 +192,8 @@ bool FolderSource::Read(const std::string& logical, std::vector<std::uint8_t>& o
         error = "there is no file '" + logical + "' in " + Describe();
         return false;
     }
-    return readDisk(utf8Text(full(logical)), out, error);
+    const fs::path path = full(logical);
+    return readDisk(path, utf8Text(path), out, error);
 }
 
 void FolderSource::ListFiles(const std::string& logical, bool recursive, std::vector<std::string>& out) const {
@@ -205,7 +207,7 @@ std::string FolderSource::Describe() const { return "folder " + utf8Text(m_root)
 
 bool FolderSource::Stamp(const std::string& logical, AssetStat& out) const {
     if (Stat(logical).kind != Kind::File) return false;
-    return StatAssetFile(utf8Text(full(logical)), out);
+    return StatAssetPath(full(logical), out);
 }
 
 // ---- The mounts ----------------------------------------------------------------------------------------------------------------
@@ -340,7 +342,7 @@ bool Read(const std::string& path, std::vector<std::uint8_t>& out, std::string& 
         case MountedRead::Failed: return false;
         case MountedRead::NotMounted: break;
     }
-    return readDisk(path, out, error);
+    return readDisk(fs::path(path), path, out, error);
 }
 
 bool Stamp(const std::string& path, AssetStat& out) {

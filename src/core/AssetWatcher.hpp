@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -21,6 +22,8 @@ struct AssetStat {
 // The stat the watcher makes by default: false when the path cannot be looked at (not there, refused). The decode cache (core/AssetPrefetch.hpp) uses it to see whether the file it decoded is still
 // the file.
 bool StatAssetFile(const std::string& path, AssetStat& out);
+// The same of a path already made. For a caller whose names are not the narrow strings of this machine (on Windows the ANSI code page), such as a mounted folder's UTF-8 names.
+bool StatAssetPath(const std::filesystem::path& path, AssetStat& out);
 
 // Notices when an asset file on disk changes, so the engine can drop what it
 // cached and read it again.

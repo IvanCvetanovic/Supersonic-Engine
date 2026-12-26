@@ -152,6 +152,32 @@ void folderSource() {
     CHECK(source.Describe().find(scratch.root.filename().string()) != std::string::npos);
 }
 
+// A name, and a mount root, with a letter outside ASCII. A narrow string on Linux is UTF-8 as the mounts' names are, so only a Windows build, where a narrow string is the
+// ANSI code page, can fail here (queue BK.HU12.06): what a folder source lists it must also read and stamp.
+void folderSourceNonAscii() {
+    const Scratch scratch;
+    const std::string rootName = "Bj\xc3\xb6rn";           // a mount root such as a user's own folder
+    const std::string fileName = "\xc3\xa9t\xc3\xa9.txt";   // a file in it
+    scratch.write(rootName + "/" + fileName, "summer");
+
+    const auto source = std::make_shared<AssetIO::FolderSource>(scratch.root / fs::path(std::u8string(rootName.begin(), rootName.end())));
+    std::vector<std::string> listed;
+    source->ListFiles("", true, listed);
+    CHECK((listed == std::vector<std::string>{fileName}));
+    std::vector<std::uint8_t> bytes;
+    std::string error;
+    CHECK_MSG(source->Read(fileName, bytes, error), error);
+    CHECK_TEXT(textOf(bytes), std::string("summer"));
+    AssetStat stamp;
+    CHECK(source->Stamp(fileName, stamp));
+    CHECK_EQ(stamp.size, 6u);
+
+    const AssetIO::ScopedMount mount(source);
+    CHECK_TEXT(readText(fileName), std::string("summer"));
+    CHECK_TEXT(streamText(fileName), std::string("summer"));
+    CHECK(AssetIO::Stamp(fileName, stamp));
+}
+
 void nothingMounted() {
     const Scratch scratch;
     scratch.write("data/one.txt", "first line\r\nsecond\n");
@@ -840,6 +866,7 @@ void assetIndex() {
 void runTests() {
     logicalPaths();
     folderSource();
+    folderSourceNonAscii();
     nothingMounted();
     overlayOrder();
     listings();
