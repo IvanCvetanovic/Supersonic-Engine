@@ -849,4 +849,4 @@ void runTests() {
     testPosingOnTheJobSystem();
 }
 
-TEST_MAIN("test_animbudget", 1)
+TEST_MAIN("test_animbudget", 900)

@@ -66,7 +66,7 @@ run() {
     shift 2
     [ "$program" = "$EXE" ] && runner=(${RUNNER[@]+"${RUNNER[@]}"})   # a stand-in opens no window
     env -u SUPERSONIC_ANIMBUDGET_HOST_SHARE -u SUPERSONIC_ANIMBUDGET_HOST_BUCKETS -u SUPERSONIC_ANIMBUDGET_HOST_SPREAD \
-        -u SUPERSONIC_ANIMBUDGET_HOST_OFFSCREEN -u SUPERSONIC_ANIMBUDGET_HOST_PARALLEL "$@" \
+        -u SUPERSONIC_ANIMBUDGET_HOST_OFFSCREEN -u SUPERSONIC_ANIMBUDGET_HOST_PARALLEL -u SUPERSONIC_ANIMBUDGET_HOST_TIER "$@" \
         ${runner[@]+"${runner[@]}"} ${STOPPER[@]+"${STOPPER[@]}"} "$program" --hidden --frames 40 --fixed-step --window 640x360 --screenshot "$WORK/$name.png" > "$WORK/$name.log" 2>&1
     RUN_CODE=$?
 }

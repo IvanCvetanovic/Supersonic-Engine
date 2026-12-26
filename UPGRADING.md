@@ -100,7 +100,7 @@ To do:      Nothing.
 Fallout:    none. No pinned value moves.
 Migrator:   none.
 Switch:     off by default; `sharePoses = false`.
-Verified:   `test_animbudget` (each shared unit against the same unit posed alone, the bucket rule against the clip sampled at the bucket's start). No game suite run.
+Verified:   `test_animbudget` (each shared unit against the same unit posed alone, the bucket rule against the clip sampled at the bucket's start) and `tools/verify-anim-budget.sh` (through the real app on lavapipe: shared, threaded and held draw the unbudgeted picture byte for byte, quantised phases do not). No game suite run.
 
 ### A clip is looked up by name once per rig (HS14)    the commit that carries this entry, 26 December 2026
 Level:      Additive: a function and three derived fields

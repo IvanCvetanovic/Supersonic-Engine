@@ -8,6 +8,7 @@
 //   SUPERSONIC_ANIMBUDGET_HOST_SPREAD=1      spread units over the buckets by id
 //   SUPERSONIC_ANIMBUDGET_HOST_OFFSCREEN=<n> pose a unit out of view every nth frame (0: hold)
 //   SUPERSONIC_ANIMBUDGET_HOST_PARALLEL=1    pose on the job system
+//   SUPERSONIC_ANIMBUDGET_HOST_TIER=<distance>,<n>  pose a unit farther from the camera than distance every nth frame
 //
 // Run it from the repository's root. It prints, at the end, what the pose passes did:
 //   [AnimBudgetHost] passes=<n> evaluated=<n> shared=<n> held=<n> parallel=<n>
@@ -59,6 +60,11 @@ public:
         budget.spreadPhases = envNumber("SUPERSONIC_ANIMBUDGET_HOST_SPREAD", 0) != 0;
         budget.offscreenInterval = envNumber("SUPERSONIC_ANIMBUDGET_HOST_OFFSCREEN", 1);
         budget.parallel = envNumber("SUPERSONIC_ANIMBUDGET_HOST_PARALLEL", 0) != 0;
+        const std::string tier = envText("SUPERSONIC_ANIMBUDGET_HOST_TIER", "");
+        const size_t comma = tier.find(',');
+        if (comma != std::string::npos) {
+            budget.tiers = {{std::strtof(tier.c_str(), nullptr), static_cast<uint32_t>(std::strtoul(tier.c_str() + comma + 1, nullptr, 10))}};
+        }
     }
 
     // The stats of the pass of the frame before (the pose pass runs after the layers).

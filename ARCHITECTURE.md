@@ -1063,7 +1063,7 @@ is that while ANY skin animates every one of the eighteen passes records again, 
 caster's own matrices into the passes that hold it would fix that, and is not built (HK1 step 5, card HK1).
 
 The palette itself is one storage buffer per frame in flight, sized at construction from `GameManifest::skinPaletteMatrices` (8,192 by
-default, clamped by the device; `core/SkinPalette.hpp`), and `AnimationSystem::GatherPalettes` packs every active skin back to back in registry
+default, clamped by the device; `core/SkinPalette.hpp`), and `AnimationSystem::GatherPalettes` packs every active skin (one slice for a shared pose group, 8r) back to back in registry
 order. When they do not all fit, the skins whose posed bounds meet the camera's frustum are served first and the rest fill what is left, in
 registry order both times: by membership of the view and never by distance, so a base moves only when a skin crosses the frustum (a moved base
 re-records the passes holding it). A skin with no room draws in its bind pose, is counted (`Stats::skinnedDropped`, the `Skinned dropped`
@@ -1097,7 +1097,7 @@ Three places, in this order in a frame:
 
 What stays level 0's: the bounds culled (a level that is larger than its unit is culled by the unit's box, so levels should fill the same box), picking, physics and the cascade fit, and the entity's material. A level's own surface colours apply as a multi-surface mesh's do; a single-surface level takes the entity's material and its textures.
 
-A far level marked `unskinned` is also given no room in the joint palette (`AnimationSystem::GatherPalettes` skips it: -1, not counted as dropped, not part of the demand that lets the camera choose), so a distant crowd stops competing with the units on screen. The level file's vertices are drawn as loaded, placed by the entity's transform: a static mesh looks as exported, while a skinned glTF is drawn with its raw vertices, not its rest pose, so author such a level without a skin. Its pose is still EVALUATED every frame; not evaluating it is backlog item HS14.
+A far level marked `unskinned` is also given no room in the joint palette (`AnimationSystem::GatherPalettes` skips it: -1, not counted as dropped, not part of the demand that lets the camera choose), so a distant crowd stops competing with the units on screen. The level file's vertices are drawn as loaded, placed by the entity's transform: a static mesh looks as exported, while a skinned glTF is drawn with its raw vertices, not its rest pose, so author such a level without a skin. Its pose is still evaluated every frame unless an animation budget holds it (8r).
 
 There is no cross-fade, no simplifier and no per-section choice: a level is authored, and it pops where the distance says.
 
@@ -5874,6 +5874,20 @@ A bullet hole or a scorch mark is a flat quad laid on the surface it hit, not a 
 | Riding | A decal is stored in the space of the entity it lies on, from its current local transforms, and drawn with that entity's resolved (interpolated) world matrix. An entity with a skin, hit zones or an animated child takes none: a flat quad cannot follow a skin |
 | Drawing | `RenderSystem::AppendDecalDraws`: a blended quad with the depth bias of `groundBias` (HK10), in sort layer -1, first in its layer and among themselves in spawn order, culled by the frustum, lit (or not) as its spawn says, reading the reflection probe of what it lies on. `[Counts]` has a `Decals` row when a frame drew one |
 | Not built | Projected decals (they need the scene's depth and a shader), a per-surface cap, an authored `DecalComponent` (a game authors a flat quad with `groundBias` today), a script verb, decals on skins, a skip on a headless host (a headless run makes decals and effects as a windowed one does; none is hashed) |
+
+### 8r. A crowd's animation budget (HS14)
+
+A game that fields hundreds of skinned units puts an `AnimationBudget` (`core/AnimationBudget.hpp`) in the registry's context. Without it, or with a default one, `AnimationSystem::EvaluatePoses` and `GatherPalettes` behave exactly as before. It is presentation: nothing of it is saved, hashed, or read by a tick, and **gameplay never reads `AnimatorComponent::time` or the drawn pose** (hit zones and `SimAnimationSystem::JointWorld` pose from the tick's clock, 8l).
+
+| | |
+|---|---|
+| Clips | Every frame's passes find a clip by the slot kept on the skin (`ResolveClip`): a name is searched once per rig and generation. Always on; the answer is `FindClip`'s |
+| Sharing | `sharePoses`: units whose pose is the same function of (rig, clip, sample time) are sampled once; the others copy the matrices, and `GatherPalettes` gives the group one `paletteBase`, checked byte for byte so a unit written over after the pass keeps its own slot. A group that does not fit the palette drops each member (`skinnedDropped`), and counts once when the camera chooses whom to serve (HK1). Never shared: a blending, ticked, graph, overridden or IK unit |
+| Phases | `phaseBuckets`: a playing shareable unit is SAMPLED at the start of its phase's bucket (`BucketedTime`); `spreadPhases` adds whole buckets to a looping one by its stable id. The clock is untouched, so events, sounds and cross-fades are on time, and a spread unit's footstep is out of step with its legs |
+| Level of detail | A unit's interval is the slower of `offscreenInterval` (last frame's camera did not see its posed bounds, or it is invisible) and that of the farthest `tiers` distance it is beyond; 0 holds. A held unit keeps its matrices and posed bounds. It is posed anyway when never posed, on a change of rig or clip, while cross-fading, and once when a clip played once ends. The renderer publishes `AnimationView` while such a budget is there; a run with no renderer poses everyone |
+| Parallel | `parallel`: plain clip units are sampled and composed by `JobSystem::Dispatch`, one writer each, from pointers resolved on the calling thread; the followers copy after. Byte for byte the serial result. Off while any entity has IK or foot IK (a solver reads other units' drawn joints through a socket) and without a job system |
+| Held by | `test_animbudget` (each answer against the unbudgeted pose of the same unit), `tools/verify-anim-budget.sh` (the picture through the real app: shared, threaded and held draw the unbudgeted frame, quantised does not) |
+| Not built | Vertex-animation textures (they need a shader), sharing between graph units or across rigs, a shadow-aware view test (a unit whose shadow alone is in view may hold), gating of `SocketSystem` work |
 
 ### 9. Game runtime and packaging
 
