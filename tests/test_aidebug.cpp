@@ -14,6 +14,7 @@
 #include "core/StateHash.hpp"
 #include "editor/AiDebugPanel.hpp"
 #include "core/WorldShapes.hpp"
+#include "core/Activation.hpp"
 #include "core/AiTrace.hpp"
 #include "core/AiWorld.hpp"
 #include "core/Commands.hpp"
@@ -666,6 +667,10 @@ void testTheMarkTheListsAndWhoIsDrawn() {
     AiWorld::Publish(s.registry, "w", nullptr);
     CHECK(s.draw().Empty());
     AiWorld::Publish(s.registry, "w", &s.world);
+    CHECK(Activation::SetActive(s.registry, other, false));
+    CHECK(linesOf(s.draw(), kPalette.aiAgent).size() == 3);
+    CHECK(Activation::SetActive(s.registry, other, true));
+    CHECK(linesOf(s.draw(), kPalette.aiAgent).size() == 6);
     s.registry.remove<TransformComponent>(other);
     CHECK(linesOf(s.draw(), kPalette.aiAgent).size() == 3);
 }
@@ -956,6 +961,19 @@ void testThePanelReadsAndWatches() {
 
     CHECK(panel.Watch(s.registry, "w", s.id, false));
     CHECK(!s.world.Trace().Watching(s.id));
+
+    // Selected before its world is published (a level still starting): picked up once it is, and only then.
+    AiDebugPanel early;
+    AiWorld::Publish(s.registry, "w", nullptr);
+    early.Follow(s.registry, s.unit);
+    CHECK(early.Agent() == 0);
+    AiWorld::Publish(s.registry, "w", &s.world);
+    early.Follow(s.registry, s.unit);
+    CHECK(early.Agent() == s.id);
+    early.Select("w", otherId);
+    early.Follow(s.registry, s.unit);
+    CHECK(early.Agent() == otherId);
+
     panel.Close();
     CHECK(!panel.IsOpen());
 }

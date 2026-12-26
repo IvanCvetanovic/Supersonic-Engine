@@ -163,7 +163,7 @@ void think(std::ostringstream& out, const AiBrain& brain, const AiTraceThink& t)
     }
 }
 
-void world(std::ostringstream& out, const AiWorld& world, std::string_view label) {
+void writeWorld(std::ostringstream& out, const AiWorld& world, std::string_view label) {
     out << "world " << label << '\n';
     const AiTrace& trace = world.Trace();
     for (const uint64_t id : trace.Watched()) {
@@ -353,14 +353,14 @@ std::string Describe(const AiWorld& source, uint64_t id) {
 std::string Dump(const AiWorld& source, std::string_view label) {
     std::ostringstream out = text();
     out << kHeading;
-    world(out, source, label);
+    writeWorld(out, source, label);
     return out.str();
 }
 
 std::string Dump(const entt::registry& registry) {
     std::ostringstream out = text();
     out << kHeading;
-    for (const auto& [name, published] : AiWorld::Published(registry)) world(out, *published, name);
+    for (const auto& [name, published] : AiWorld::Published(registry)) writeWorld(out, *published, name);
     return out.str();
 }
 

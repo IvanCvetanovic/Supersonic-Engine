@@ -40,14 +40,18 @@ std::string agentLine(const entt::registry& registry, const AiWorld& world, uint
 } // namespace
 
 void AiDebugPanel::Follow(const entt::registry& registry, entt::entity selected) {
-    if (selected == m_followed) return;
-    m_followed = selected;
+    if (selected != m_followed) {
+        m_followed = selected;
+        m_taken = false;
+    }
+    if (m_taken) return;
     if (selected == entt::null || !registry.valid(selected)) return;
     const uint64_t id = EntityIds::Of(registry, selected);
     if (id == 0) return;
     for (const auto& [name, world] : AiWorld::Published(registry)) {
         if (world->Has(id)) {
             Select(name, id);
+            m_taken = true;
             return;
         }
     }

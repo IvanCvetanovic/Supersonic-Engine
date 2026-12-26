@@ -22,7 +22,7 @@ public:
     void Close() { m_open = false; }
     bool IsOpen() const { return m_open; }
 
-    // The hierarchy's selection, every frame: when it CHANGES to an entity that is an agent, that agent is chosen (the panel's own choice stands otherwise).
+    // The hierarchy's selection, every frame: an entity selected that is (or becomes) an agent is chosen once; after that the panel's own choice stands.
     void Follow(const entt::registry& registry, entt::entity selected);
     void Select(std::string world, uint64_t agent);
     const std::string& World() const { return m_world; }
@@ -41,7 +41,8 @@ private:
     bool m_open{false};
     std::string m_world;
     uint64_t m_agent{0};
-    entt::entity m_followed{entt::null};
+    entt::entity m_followed{entt::null};   // the hierarchy's selection last seen, and whether it has been taken as the choice
+    bool m_taken{false};
     char m_path[256]{"ai_trace.txt"};
 };
 
