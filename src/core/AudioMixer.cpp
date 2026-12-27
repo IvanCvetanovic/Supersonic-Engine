@@ -970,9 +970,9 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
             for (uint16_t channel = 0; channel < channels; ++channel) {
                 float sample = 0.0f;
                 if (stream) {
-                    const float a = sampleOfFrame(here, clip.bitsPerSample, clip.channels, channel);
-                    const float b = sampleOfFrame(next, clip.bitsPerSample, clip.channels, channel);
-                    sample = a + (b - a) * static_cast<float>(voice.cursor - std::floor(voice.cursor));
+                    const float atHere = sampleOfFrame(here, clip.bitsPerSample, clip.channels, channel);
+                    const float atNext = sampleOfFrame(next, clip.bitsPerSample, clip.channels, channel);
+                    sample = atHere + (atNext - atHere) * static_cast<float>(voice.cursor - std::floor(voice.cursor));
                 } else {
                     sample = sampleInterpolated(clip, voice.cursor, channel);
                 }

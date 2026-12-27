@@ -492,7 +492,7 @@ void testTheAssetTableDoesNotTakeAPictureForAFile() {
 // The Inspector's camera section (ImGui with no backend, the pointer walking down the window until ImGui says which widget it is over, as test_cameraviews does): the
 // five fields, and a preview of the picture, which is a UI command naming the picture's texture and so keeps the target drawn.
 struct InspectorFrames {
-    InspectorFrames(entt::registry& registry, entt::entity entity) : registry(registry), entity(entity) {
+    InspectorFrames(entt::registry& world, entt::entity picked) : registry(world), entity(picked) {
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 4000.0f);

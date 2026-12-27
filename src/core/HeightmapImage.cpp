@@ -448,10 +448,10 @@ bool Heightmap::Load(const std::string& path, uint32_t rawWidth, uint32_t rawDep
     // A raw file is exactly 2 x width x depth bytes and nothing else (DecodeRaw16 holds it to that), and the size is the collider's claim, held to the caps first: both
     // are decided from the file's length, so a file that cannot be the terrain asked for is refused before it is read, whatever its size (up to the 256 MiB the
     // reader allows).
-    const std::function<bool(uint64_t, std::string&)> rawAdmit = [rawWidth, rawDepth](uint64_t size, std::string& why) {
-        if (!sizeIsAcceptable(rawWidth, rawDepth, why)) return false;
+    const std::function<bool(uint64_t, std::string&)> rawAdmit = [rawWidth, rawDepth](uint64_t size, std::string& refusal) {
+        if (!sizeIsAcceptable(rawWidth, rawDepth, refusal)) return false;
         if (size != 2ull * rawWidth * rawDepth) {
-            why = rawLengthSentence(rawWidth, rawDepth, size);
+            refusal = rawLengthSentence(rawWidth, rawDepth, size);
             return false;
         }
         return true;

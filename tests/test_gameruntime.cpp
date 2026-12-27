@@ -4441,9 +4441,9 @@ static void testTheLimiterNeverUndershootsAndSpinsWhenSleepingCannotBeTrusted() 
     }
     {
         LimiterWorld fresh;
-        FrameLimiter first(fresh.Hooks());
-        first.SetLimit(30);
-        CHECK_MSG(nearlyD(first.WorkSeconds(0.020), 0.020), "a limit set before any frame has slept nothing to take off");
+        FrameLimiter unslept(fresh.Hooks());
+        unslept.SetLimit(30);
+        CHECK_MSG(nearlyD(unslept.WorkSeconds(0.020), 0.020), "a limit set before any frame has slept nothing to take off");
     }
 
     // The calibration is the limiter's time too, not the frame's work: eight 1 ms sleeps cost 10 ms on a machine that sleeps well

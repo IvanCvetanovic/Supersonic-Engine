@@ -262,9 +262,9 @@ void attachPeer(PeerState& s, SimulationHost& host) {
     host.PushLayer(std::make_unique<NetPeer::FeedLayer>(*s.session, [state](LockstepSession& session, uint64_t runTick) {
         // The wait: until the tick the run is at has every player's input, for at most the bound. The tick itself is the driver's.
         WallClockTime& clock = *state->clock;
-        const uint64_t began = clock.NowMicros();
+        const uint64_t waitStarted = clock.NowMicros();
         bool waited = false;
-        while (!session.Complete(runTick) && clock.NowMicros() - began < state->timeoutMicros) {
+        while (!session.Complete(runTick) && clock.NowMicros() - waitStarted < state->timeoutMicros) {
             waited = true;
             state->step();
             SleepMicros(200);

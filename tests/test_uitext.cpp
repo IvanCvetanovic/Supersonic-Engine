@@ -638,12 +638,12 @@ static void testEveryKindOfFontFileIsLetThroughAndOnlyThose() {
         CHECK_MSG(collection != nullptr && collection->IsGlyphInFont('A') && collection->IsGlyphInFont('B'), "a collection is a face, made of its first font");
         ImFont* mac = UIFonts::Resolve("mac");
         CHECK_MSG(mac != nullptr && mac->IsGlyphInFont(0xFE8D), "a TrueType file of the old Mac kind is a face");
-        ImFont* collectionTwo = UIFonts::Resolve("collectionTwo");
-        CHECK_MSG(collectionTwo != nullptr && collectionTwo->IsGlyphInFont('A'), "a collection of version 2.0 is a face too");
+        ImFont* versionTwo = UIFonts::Resolve("collectionTwo");
+        CHECK_MSG(versionTwo != nullptr && versionTwo->IsGlyphInFont('A'), "a collection of version 2.0 is a face too");
         ImFont* listToEdge = UIFonts::Resolve("listToEdge");
         CHECK_MSG(listToEdge != nullptr && listToEdge->IsGlyphInFont('A'), "a collection whose list of fonts ends on the last byte of the file is a face");
-        ImFont* directoryLast = UIFonts::Resolve("directoryLast");
-        CHECK_MSG(directoryLast != nullptr && directoryLast->IsGlyphInFont(0xFE8D), "a font whose table directory ends on the last byte of the file is a face");
+        ImFont* lastDirectory = UIFonts::Resolve("directoryLast");
+        CHECK_MSG(lastDirectory != nullptr && lastDirectory->IsGlyphInFont(0xFE8D), "a font whose table directory ends on the last byte of the file is a face");
         CHECK_MSG(errorsAbout("collection_list_to_edge.ttc", "is not a font") == 0 && errorsAbout("collection_directory_last.ttc", "is not a font") == 0, "and neither is said to be anything else");
         ImFont* secondHead = UIFonts::Resolve("secondHead");
         CHECK_MSG(secondHead != nullptr && secondHead->IsGlyphInFont(0xFE8D), "a second table of a name that is already there is not the one stb_truetype reads, so it is not held to a length");

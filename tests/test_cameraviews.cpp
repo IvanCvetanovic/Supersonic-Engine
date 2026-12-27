@@ -475,7 +475,7 @@ void testAClickInTheListSelectsTheCamera() {
 
 // The Inspector with nothing but itself, driven headless: the pointer walks down the window until ImGui says which widget it is over (as test_hitboxes does it).
 struct InspectorFrames {
-    InspectorFrames(entt::registry& registry, entt::entity entity) : registry(registry), entity(entity) {
+    InspectorFrames(entt::registry& world, entt::entity picked) : registry(world), entity(picked) {
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 4000.0f);

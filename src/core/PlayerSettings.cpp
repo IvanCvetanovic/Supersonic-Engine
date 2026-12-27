@@ -385,14 +385,14 @@ bool PlayerSettings::Parse(const std::string& text, LoadReport& report) {
             warnings.add("Audio", "must be an object");
         } else {
             if (audio.Has("Volumes")) {
-                const Json::Value& volumes = audio["Volumes"];
-                if (!volumes.IsObject()) {
+                const Json::Value& volumesValue = audio["Volumes"];
+                if (!volumesValue.IsObject()) {
                     warnings.add("Audio.Volumes", "must be an object of group name to gain");
                 } else {
                     bool overflowed = false;
-                    for (const std::string& name : volumes.OrderedKeys()) {
+                    for (const std::string& name : volumesValue.OrderedKeys()) {
                         const std::string path = "Audio.Volumes." + shortName(name);
-                        const Json::Value& gain = volumes[name];
+                        const Json::Value& gain = volumesValue[name];
                         if (!validName(name)) {
                             warnings.add(path, "a group name must be 1 to " + std::to_string(kMaxNameBytes) + " printable bytes of ASCII or UTF-8");
                         } else if (!gain.IsNumber() || !std::isfinite(gain.AsNumber()) || gain.AsNumber() < 0.0 || gain.AsNumber() > 1.0) {
@@ -417,19 +417,19 @@ bool PlayerSettings::Parse(const std::string& text, LoadReport& report) {
 
     // Language.
     if (root.Has("Language")) {
-        const Json::Value& language = root["Language"];
-        if (language.IsString() && validLanguage(language.AsString())) next.language = language.AsString();
+        const Json::Value& languageValue = root["Language"];
+        if (languageValue.IsString() && validLanguage(languageValue.AsString())) next.language = languageValue.AsString();
         else warnings.add("Language", "must be 1 to " + std::to_string(kMaxLanguageBytes) + " letters, digits, '-' or '_'");
     }
 
     // Controls: the text of controls.inputmap, read by its own reader.
     if (root.Has("Controls")) {
-        const Json::Value& controls = root["Controls"];
-        if (!controls.IsObject()) {
+        const Json::Value& controlsValue = root["Controls"];
+        if (!controlsValue.IsObject()) {
             warnings.add("Controls", "must be an object (controls.inputmap's format)");
         } else {
             Json::Writer writer(false);
-            writer.Tree(controls);
+            writer.Tree(controlsValue);
             InputMap map;
             std::string mapError;
             if (!writer.Ok()) warnings.add("Controls", writer.Error());

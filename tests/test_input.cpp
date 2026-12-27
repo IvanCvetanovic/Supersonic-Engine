@@ -2336,8 +2336,8 @@ static void testGetVectorIsHeldToLengthOne() {
     const float pairs[][2] = {{0.910613775f, 0.878890157f}, {0.566236973f, 0.899040699f}, {0.823127031f, 0.640440106f},
                               {0.947072625f, 0.814028859f}, {0.867020369f, 0.501312196f}, {0.678331017f, 0.921147704f}};
     for (const auto& pair : pairs) {
-        const float length = std::sqrt(pair[0] * pair[0] + pair[1] * pair[1]);
-        const float nx = pair[0] / length, ny = pair[1] / length;
+        const float rawLength = std::sqrt(pair[0] * pair[0] + pair[1] * pair[1]);
+        const float nx = pair[0] / rawLength, ny = pair[1] / rawLength;
         CHECK_MSG(std::sqrt(nx * nx + ny * ny) > 1.0f, "premise: one division leaves this pair one ulp long");
         RawInputState state = padInSlot(0);
         state.pads[0].axes[Pad::LeftX] = pair[0];

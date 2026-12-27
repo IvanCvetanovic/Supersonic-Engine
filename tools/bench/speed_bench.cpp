@@ -147,11 +147,11 @@ int main(int argc, char** argv) {
             }
             const auto runs = countedRuns(true, ticksOverride);
             std::printf("    \"%s\": {\n", Allocations::ToolchainId().c_str());
-            for (size_t i = 0; i < runs.size(); ++i) {
-                const AllocationSample& sample = runs[i].counts.allocations;
-                std::printf("      \"%s\": {\"physics\": %llu, \"transform\": %llu, \"poses\": %llu}%s\n", runs[i].name.c_str(),
+            for (size_t run = 0; run < runs.size(); ++run) {
+                const AllocationSample& sample = runs[run].counts.allocations;
+                std::printf("      \"%s\": {\"physics\": %llu, \"transform\": %llu, \"poses\": %llu}%s\n", runs[run].name.c_str(),
                             static_cast<unsigned long long>(sample.physics), static_cast<unsigned long long>(sample.transform),
-                            static_cast<unsigned long long>(sample.poses), i + 1 < runs.size() ? "," : "");
+                            static_cast<unsigned long long>(sample.poses), run + 1 < runs.size() ? "," : "");
             }
             std::printf("    }\n");
             return 0;

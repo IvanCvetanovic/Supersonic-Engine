@@ -340,13 +340,13 @@ void testNothingIsWrittenWhenNobodyAsked() {
 
     // And asking changes no result: 120 physics steps of the same scene, with and without it, to the bit.
     const auto run = [](bool asked) {
-        HandCounted run;
-        buildHandCounted(run);
+        HandCounted piled;
+        buildHandCounted(piled);
         // A pile as well, so that the solver, the sleep rule and the joint all have something to do.
-        for (int i = 0; i < 6; ++i) addBox(run.registry, glm::vec3(0.1f * static_cast<float>(i), 1.5f + 1.2f * static_cast<float>(i), 0.0f));
-        if (asked) run.registry.ctx().emplace<SimCounts>();
-        for (int i = 0; i < 120; ++i) PhysicsSystem::Update(run.registry, kDt);
-        return foldBodies(run.registry);
+        for (int i = 0; i < 6; ++i) addBox(piled.registry, glm::vec3(0.1f * static_cast<float>(i), 1.5f + 1.2f * static_cast<float>(i), 0.0f));
+        if (asked) piled.registry.ctx().emplace<SimCounts>();
+        for (int i = 0; i < 120; ++i) PhysicsSystem::Update(piled.registry, kDt);
+        return foldBodies(piled.registry);
     };
     CHECK_MSG(run(false) == run(true), "120 steps leave the same bits in every body with SimCounts present");
 }

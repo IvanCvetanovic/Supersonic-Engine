@@ -855,7 +855,7 @@ static void testTheColliderToolKnowsTheCompound() {
 
 // The inspector's section, drawn by the real panel with a pointer fed to ImGui by hand, as test_projectiles does.
 struct InspectorFrames {
-    InspectorFrames(entt::registry& registry, entt::entity entity) : registry(registry), entity(entity) {
+    InspectorFrames(entt::registry& world, entt::entity picked) : registry(world), entity(picked) {
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 4000.0f);

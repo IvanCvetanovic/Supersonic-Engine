@@ -2372,9 +2372,9 @@ static void testAMovingPlatformPingPongsDeterministically() {
         for (int i = 0; i < 3 * perSecond; ++i) tick(registry, gameTick);
         const float offset = at(registry, crate).x - at(registry, platform).x;
         for (int i = 0; i < 5 * perSecond; ++i) tick(registry, gameTick);
-        const float later = at(registry, crate).x - at(registry, platform).x;
+        const float afterwards = at(registry, crate).x - at(registry, platform).x;
         const std::string which = gameTick > 0.03f ? " (20 Hz tick)" : " (60 Hz tick)";
-        CHECK_MSG(std::fabs(later - offset) < 1.0e-3f, "a crate rides a platform at a steady offset: " + std::to_string(offset) + " then " + std::to_string(later) + which);
+        CHECK_MSG(std::fabs(afterwards - offset) < 1.0e-3f, "a crate rides a platform at a steady offset: " + std::to_string(offset) + " then " + std::to_string(afterwards) + which);
         CHECK_MSG(std::fabs(body(registry, crate).velocity.x - 2.0f) < 0.02f, "at the platform's speed: " + std::to_string(body(registry, crate).velocity.x) + which);
         CHECK_MSG(at(registry, platform).x > 15.0f && at(registry, platform).x < 17.0f, "the platform's own position after 8 s is 16 m of path" + which);
         CHECK_MSG(std::fabs(offset) < 0.6f, "and the crate is still on it" + which);

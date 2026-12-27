@@ -932,7 +932,7 @@ static void testTheSmokeSceneIsBusy() {
 // The inspector's section, drawn by the real panel with a pointer fed to ImGui by hand (no window, no device; the sweep test_feedback makes). A widget is found by
 // its ImGui id: the window's, then the entity, then the label.
 struct InspectorFrames {
-    InspectorFrames(entt::registry& registry, entt::entity entity) : registry(registry), entity(entity) {
+    InspectorFrames(entt::registry& world, entt::entity picked) : registry(world), entity(picked) {
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 4000.0f);
