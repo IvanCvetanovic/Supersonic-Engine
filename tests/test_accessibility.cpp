@@ -1110,9 +1110,11 @@ void testABadFieldCostsOnlyItself() {
         const PlayerSettings got = read(text, report);
         CHECK_MSG(report.ok && report.warnings.size() == 1 && report.warnings[0].find(std::string("Accessibility.") + key) != std::string::npos,
                   std::string(key) + " = " + value + ": " + (report.warnings.empty() ? std::string("no warning") : report.warnings[0]));
-        const int stated = got.textScale.has_value() + got.reduceMotion.has_value() + got.flashLimit.has_value() + got.highContrast.has_value() +
-                           got.colourVision.has_value() + got.captions.has_value() + got.captionSize.has_value() + got.captionBacking.has_value() +
-                           got.holdToToggle.has_value();
+        const bool present[] = {got.textScale.has_value(),     got.reduceMotion.has_value(), got.flashLimit.has_value(),
+                                got.highContrast.has_value(),  got.colourVision.has_value(), got.captions.has_value(),
+                                got.captionSize.has_value(),   got.captionBacking.has_value(), got.holdToToggle.has_value()};
+        int stated = 0;
+        for (const bool one : present) stated += one ? 1 : 0;
         CHECK_EQ(stated, 8);
     }
     LoadReport report;

@@ -1397,7 +1397,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                     if (ImGui::IsItemHovered()) {
                         ImGui::SetTooltip("How many times each soil repeats across the mesh's UV square.");
                     }
-                    if (!PushConstantData::kSoilBlendSampled) {
+                    if constexpr (!PushConstantData::kSoilBlendSampled) {
                         ImGui::TextDisabled("Not sampled yet (shader batch W6-1): the surface draws with its own maps.");
                     }
                 }

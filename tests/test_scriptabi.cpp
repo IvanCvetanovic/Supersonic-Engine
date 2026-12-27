@@ -375,7 +375,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
     CHECK_MSG(static_cast<size_t>(SUPERSONIC_SCRIPT_API_MINOR) < kRows,
               "every minor needs its row in this table, and its pins in the header");
-    if (static_cast<size_t>(SUPERSONIC_SCRIPT_API_MINOR) >= kRows) return;
+    if constexpr (static_cast<size_t>(SUPERSONIC_SCRIPT_API_MINOR) >= kRows) return;
 
     // Append-only: no block is narrower at a later minor than at an earlier one.
     for (size_t minor = 1; minor < kRows; ++minor) {
