@@ -48,6 +48,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <tlhelp32.h>
+#include <cwchar>
 #else
 #include <dlfcn.h>
 #include <unistd.h>
@@ -653,14 +655,22 @@ static void testLoadInPlaceNeverWatches() {
     if (ec || stale.empty()) return;
     HotReloadEngine engine;
     CHECK(engine.LoadInPlace(plugin));
-    const auto before = namesIn(folder);
+    auto before = namesIn(folder);
     // The plugin is rebuilt (replaced, with a time in the future) while the run is going: nothing notices, because nothing polls. Poll is never called by a host, and one
     // that was would not reload, since reloading is the copy this path exists to avoid. The new file REPLACES the old one's directory entry (a rename), as a linker's
     // output does: the file a library is mapped from is never written to, which is what the shadow copy is for and what this path gives up.
     const std::string replacement = (folder / "GameScripts.rebuilt").string();
     fs::copy_file(stale, replacement, fs::copy_options::overwrite_existing, ec);
     CHECK_MSG(!ec, "the rebuilt plugin was written");
+#if defined(_WIN32)
+    // Windows will not replace a file that is mapped as a library, but lets it be renamed: the old one is put aside first.
+    fs::rename(plugin, plugin + ".old", ec);
+    before.push_back("GameScripts.so.old");
+    std::sort(before.begin(), before.end());
+    if (!ec) fs::rename(replacement, plugin, ec);
+#else
     fs::rename(replacement, plugin, ec);
+#endif
     CHECK_MSG(!ec, "and put where the plugin was");
     fs::last_write_time(plugin, fs::file_time_type::clock::now() + std::chrono::seconds(30), ec);
     for (int frame = 0; frame < 50; ++frame) engine.Poll();
@@ -905,6 +915,22 @@ static unsigned long long thisProcess() {
 #endif
 }
 
+#if defined(_WIN32)
+// A process that is there and is somebody else's, as process 1 is elsewhere: the service control manager, which Windows always runs.
+static unsigned long long somebodyElsesProcess() {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    unsigned long long found = 0;
+    for (BOOL more = Process32FirstW(snapshot, &entry); more && found == 0; more = Process32NextW(snapshot, &entry)) {
+        if (_wcsicmp(entry.szExeFile, L"services.exe") == 0) found = entry.th32ProcessID;
+    }
+    CloseHandle(snapshot);
+    return found;
+}
+#endif
+
 static void testWatchingSweepsTheCopiesADeadProcessLeftAndNothingElse() {
     const fs::path folder = freshFolder("sweep");
     const fs::path plugin = folder / "GameScripts.so";
@@ -918,7 +944,9 @@ static void testWatchingSweepsTheCopiesADeadProcessLeftAndNothingElse() {
     std::vector<std::string> swept = {"GameScripts.loaded" + dead + "-1.so", "GameScripts.loaded" + dead + "-2.so.staged", "GameScripts.loaded7.so",
                                       "GameScripts.loaded8.so.staged"};
     std::vector<std::string> kept = {"GameScripts.loaded" + mine + "-99.so", "GameScripts.loadedx.so", "other.loaded1.so"};
-#if !defined(_WIN32)
+#if defined(_WIN32)
+    kept.push_back("GameScripts.loaded" + std::to_string(somebodyElsesProcess()) + "-5.so"); // alive, and somebody else's
+#else
     kept.push_back("GameScripts.loaded1-5.so"); // process 1 is alive (and somebody else's: kill answers EPERM to an unprivileged process)
 #endif
     for (const std::string& name : swept) std::ofstream(folder / name).put('x');

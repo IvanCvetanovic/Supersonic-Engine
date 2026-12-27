@@ -317,7 +317,13 @@ void listings() {
     scratch.write("disk/list/a.txt", "1");
     scratch.write("disk/list/c.txt", "disk");
     scratch.write("disk/list/sub/d.txt", "1");
-    scratch.write("mount/list/b.txt", "1");
+    // Windows and macOS name "B.txt" and "b.txt" the same file, so there the lower-case one is another name.
+#if defined(_WIN32) || defined(__APPLE__)
+    const std::string lower = "bb.txt";
+#else
+    const std::string lower = "b.txt";
+#endif
+    scratch.write("mount/list/" + lower, "1");
     scratch.write("mount/list/c.txt", "mount");
     scratch.write("mount/list/B.txt", "1");
     scratch.write("mount/list/_e.txt", "1");
@@ -326,12 +332,12 @@ void listings() {
     const AssetIO::ScopedMount mount(std::make_shared<AssetIO::FolderSource>(scratch.root / "mount"));
 
     // Byte order: 'B' (0x42) before '_' (0x5F) before 'a' (0x61); a folder's files under "sub/" sort by their whole path.
-    const std::vector<std::string> direct = {"list/B.txt", "list/_e.txt", "list/a.txt", "list/b.txt", "list/c.txt"};
+    const std::vector<std::string> direct = {"list/B.txt", "list/_e.txt", "list/a.txt", "list/" + lower, "list/c.txt"};
     CHECK(AssetIO::ListFiles("list", false) == direct);
     CHECK(AssetIO::ListFiles("./list/", false) == direct);
-    const std::vector<std::string> all = {"list/B.txt", "list/_e.txt", "list/a.txt", "list/b.txt", "list/c.txt", "list/sub/a.txt", "list/sub/d.txt"};
+    const std::vector<std::string> all = {"list/B.txt", "list/_e.txt", "list/a.txt", "list/" + lower, "list/c.txt", "list/sub/a.txt", "list/sub/d.txt"};
     CHECK(AssetIO::ListFiles("list", true) == all);
-    CHECK((AssetIO::MountedFiles("list", false) == std::vector<std::string>{"list/B.txt", "list/_e.txt", "list/b.txt", "list/c.txt"}));
+    CHECK((AssetIO::MountedFiles("list", false) == std::vector<std::string>{"list/B.txt", "list/_e.txt", "list/" + lower, "list/c.txt"}));
     CHECK(AssetIO::MountedFolder("list/sub"));
     CHECK(!AssetIO::MountedFolder("list/nothing"));
     CHECK(AssetIO::ListFiles("nothing", true).empty());
