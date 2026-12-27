@@ -10,6 +10,7 @@
 #include "core/AssetPrefetch.hpp"
 #include "core/AssetWatcher.hpp"
 #include "core/AudioEngine.hpp"
+#include "core/EnvironmentBake.hpp"
 #include "core/JobSystem.hpp"
 #include "core/Log.hpp"
 #include "core/SceneManager.hpp"
@@ -56,6 +57,10 @@ public:
             m_entered = true;
         }
         m_changed.notify_all();
+    }
+    bool waitFor(std::chrono::milliseconds time) {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        return m_changed.wait_for(lock, time, [this] { return m_open; });
     }
     bool waitEntered() {
         std::unique_lock<std::mutex> lock(m_mutex);
@@ -1260,6 +1265,109 @@ static void testTheSceneManagerPrewarmsAndAgesTheCacheAtEachSuccessfulLoad() {
     fs::remove_all(root, ignored);
 }
 
+// An environment's decoder that counts, waits at a gate or for its cancel flag, and hands back a bake that says which request made it.
+PrefetchDecoders countingEnvironments(Calls& calls, Gate* gate = nullptr, std::atomic<int>* cancelled = nullptr) {
+    PrefetchDecoders decoders;
+    decoders.environment = [&calls, gate, cancelled](const std::string& path, float intensity, const EnvironmentBake::Sizes& sizes, const std::atomic<bool>& cancel,
+                                                      const std::filesystem::path& folder, EnvironmentBake::Baked& out) {
+        calls.note(path + " " + folder.generic_string());
+        if (gate) {
+            gate->markEntered();
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+            while (!gate->waitFor(std::chrono::milliseconds(1)) && !cancel && std::chrono::steady_clock::now() < deadline) {
+            }
+            if (cancel) {
+                if (cancelled) ++*cancelled;
+                return false;
+            }
+        }
+        out.ok = true;
+        out.path = path;
+        out.width = sizes.prefiltered;
+        out.height = static_cast<uint32_t>(intensity * 1000.0f);
+        return true;
+    };
+    return decoders;
+}
+
+static void testAnEnvironmentIsBakedOnceForItsFileIntensityAndSizes() {
+    freshPrefetch();
+    JobSystem::Shutdown();
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    Calls calls;
+    cache.SetDecoders(countingEnvironments(calls));
+    cache.SetEnvironmentCacheFolder("x/cache");
+    const EnvironmentBake::Sizes sizes{64, 4, 32, 5};
+    CHECK(cache.RequestEnvironment("x/sky.hdr", 1.0f, sizes) && cache.RequestEnvironment("x/sky.hdr", 1.0f, sizes));
+    CHECK_MSG(calls.total.load() == 1 && calls.of("x/sky.hdr x/cache") == 1, "one bake for one key, with the cache folder it was given");
+    CHECK(cache.RequestEnvironment("x/sky.hdr", 2.0f, sizes));
+    CHECK(cache.RequestEnvironment("x/sky.hdr", 1.0f, EnvironmentBake::kProbeSizes));
+    CHECK_EQ(calls.total.load(), 3);
+    CHECK(!cache.RequestEnvironment("", 1.0f, sizes));
+    CHECK(AssetPrefetch::EnvironmentKey("x/sky.hdr", 1.0f, sizes) != AssetPrefetch::EnvironmentKey("x/sky.hdr", 2.0f, sizes));
+    CHECK(AssetPrefetch::EnvironmentKey("x/sky.hdr", 1.0f, sizes) != AssetPrefetch::EnvironmentKey("x/sky.hdr", 1.0f, EnvironmentBake::kProbeSizes));
+
+    EnvironmentBake::Baked baked;
+    CHECK(cache.TakeEnvironment(AssetPrefetch::EnvironmentKey("x/sky.hdr", 2.0f, sizes), baked));
+    CHECK_MSG(baked.ok && baked.path == "x/sky.hdr" && baked.width == 32 && baked.height == 2000, "the bake of that intensity and those sizes");
+    CHECK(!cache.TakeEnvironment(AssetPrefetch::EnvironmentKey("x/sky.hdr", 2.0f, sizes), baked));   // taken once
+    CHECK(cache.StateOf(PrefetchKind::Environment, AssetPrefetch::EnvironmentKey("x/sky.hdr", 1.0f, sizes)) == PrefetchState::Ready);
+    // An installer of another kind is never offered it, and a PrewarmStep uploads nothing of it: the renderer takes it when it asks.
+    cache.SetInstaller(PrefetchKind::Texture, [](const PrefetchEntryInfo&) {});
+    CHECK_EQ(cache.InstallReady(10), size_t{0});
+    cache.ResetForTest();
+}
+
+static void testReleasingAnEnvironmentStopsItsBake() {
+    freshPrefetch();
+    JobSystem::Initialize(2);
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    const EnvironmentBake::Sizes sizes{64, 4, 32, 5};
+    for (const bool clear : {false, true}) {
+        Calls calls;
+        Gate gate;
+        std::atomic<int> cancelled{0};
+        cache.SetDecoders(countingEnvironments(calls, &gate, &cancelled));
+        CHECK(cache.RequestEnvironment("x/sky.hdr", 1.0f, sizes));
+        CHECK(gate.waitEntered());
+        if (clear) cache.Clear();
+        else cache.ForgetPath("x/sky.hdr");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (cancelled.load() == 0 && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK_MSG(cancelled.load() == 1, std::string("a bake nobody will take is told to stop: ") + (clear ? "Clear" : "ForgetPath"));
+    }
+    cache.ResetForTest();
+    JobSystem::Shutdown();
+}
+
+static void testTheDefaultEnvironmentDecoderBakesWhatTheRendererWould() {
+    freshPrefetch();
+    JobSystem::Shutdown();
+    const fs::path path = fs::temp_directory_path() / "supersonic_test_assetprefetch_sky.hdr";
+    {
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 4 +X 8\n";
+        const unsigned char texel[4] = {200, 20, 20, 130};
+        for (int i = 0; i < 8 * 4; ++i) file.write(reinterpret_cast<const char*>(texel), 4);
+    }
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    const EnvironmentBake::Sizes sizes{16, 4, 16, 2};
+    CHECK(cache.RequestEnvironment(path.generic_string(), 0.5f, sizes));
+    EnvironmentBake::Baked baked;
+    CHECK(cache.TakeEnvironment(AssetPrefetch::EnvironmentKey(path.generic_string(), 0.5f, sizes), baked));
+    const EnvironmentBake::Baked direct = EnvironmentBake::Bake(path.generic_string(), 0.5f, sizes, false);
+    CHECK(baked.ok && direct.ok && baked.irradiance.size() == 4u && baked.prefiltered.size() == 2u);
+    bool same = baked.prefiltered.size() == direct.prefiltered.size() && baked.irradiance.pixels() == direct.irradiance.pixels();
+    for (size_t level = 0; same && level < baked.prefiltered.size(); ++level) same = baked.prefiltered[level].pixels() == direct.prefiltered[level].pixels();
+    CHECK_MSG(same, "the cubes of a bake on a worker are the cubes of a bake on this thread");
+    std::error_code ignored;
+    fs::remove(path, ignored);
+    // A file that is not there is a failed decode, not a baked one.
+    CHECK(cache.RequestEnvironment("x/no_such_sky.hdr", 1.0f, sizes));
+    CHECK(cache.StateOf(PrefetchKind::Environment, AssetPrefetch::EnvironmentKey("x/no_such_sky.hdr", 1.0f, sizes)) == PrefetchState::Failed);
+    cache.ResetForTest();
+}
+
 static void runTests() {
     testTheKeysAreTheKeysTheRegistriesUse();
     testTheCacheIsOffUntilSomethingTurnsItOn();
@@ -1293,6 +1401,9 @@ static void runTests() {
     testInstallReadyOnlyOffersReadyEntriesAndNeverOffersOneTwice();
     testAKindWithNoInstallerIsLeftAlone();
     testTheSceneManagerPrewarmsAndAgesTheCacheAtEachSuccessfulLoad();
+    testAnEnvironmentIsBakedOnceForItsFileIntensityAndSizes();
+    testReleasingAnEnvironmentStopsItsBake();
+    testTheDefaultEnvironmentDecoderBakesWhatTheRendererWould();
 }
 
 TEST_MAIN("test_assetprefetch", 290)

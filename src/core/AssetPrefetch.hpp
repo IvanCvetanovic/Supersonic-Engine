@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -12,6 +13,7 @@
 
 #include "core/AssetWatcher.hpp"
 #include "core/AudioClip.hpp"
+#include "core/EnvironmentBake.hpp"
 #include "core/GltfLoader.hpp"
 #include "core/JobSystem.hpp"
 
@@ -21,7 +23,8 @@ namespace Supersonic {
 //
 // What it is: a process-wide cache of DECODED assets (pixels, a parsed glTF, PCM), keyed by the key the registry that will consume it already uses, so
 // no new notion of identity exists: a texture is "srgb:" or "data:" + path (TextureRegistry), a model "file:" + path (MeshRegistry), a clip its path
-// (AudioEngine). `TextureRegistry::Acquire`, `MeshRegistry::Acquire` and `AudioEngine::LoadClip` take a finished entry (Take*) where they used to decode,
+// (AudioEngine). An environment's two cubes (an HDRI or a probe's file, baked: core/EnvironmentBake.hpp) are keyed by path, intensity and sizes, and the
+// renderer takes them where it would have baked. `TextureRegistry::Acquire`, `MeshRegistry::Acquire` and `AudioEngine::LoadClip` take a finished entry (Take*) where they used to decode,
 // and on a miss, a failed decode or a cache that is switched off do exactly what they did before and log exactly what they logged. What a prefetch makes
 // is never a GPU object: uploads stay on the main thread, in the registries, which is where PrewarmStep (SceneManager) bounds how many a frame does.
 //
@@ -42,12 +45,12 @@ namespace Supersonic {
 // and renames it (core/GltfLoader.cpp, review pass finding 3), so a second loader finds a whole file or none.
 //
 // Not prefetched, on purpose: OBJ models, the textures a glTF refers to (the model's own sections ask the texture registry for them as they always did),
-// UI images, convex hulls, materials, HDR environments. A prefetch is a latency tool for the three loads that are measurably the cost of a level change.
+// UI images, convex hulls, materials. A prefetch is a latency tool for the loads that are measurably the cost of a level change.
 //
 // Threads: the map is guarded by one mutex and a worker touches only the entry it was given (a shared_ptr it keeps alive), so an entry released while its
 // worker runs is finished by the worker into an orphan nobody reads. Requests and Takes are the main thread's in the engine, but they are safe from any thread.
 
-enum class PrefetchKind : uint8_t { Texture, Mesh, Clip };
+enum class PrefetchKind : uint8_t { Texture, Mesh, Clip, Environment };
 
 enum class PrefetchState : uint8_t { None, Pending, Ready, Failed, Installed };
 
@@ -63,12 +66,16 @@ struct DecodedImage {
     std::string error; // why a decode failed (stb_image's reason, read on the thread that failed)
 };
 
-// The three decoders, replaceable by a test (a fake that sleeps on a latch, returns at once, fails or counts). Each returns whether it produced something
+// The decoders, replaceable by a test (a fake that sleeps on a latch, returns at once, fails or counts). Each returns whether it produced something
 // to install; an exception out of one is caught and is a failed decode.
 struct PrefetchDecoders {
     std::function<bool(const std::string& path, DecodedImage& out)> image;
     std::function<bool(const std::string& path, GltfLoader::Scene& out)> mesh;
     std::function<bool(const std::string& path, AudioClip& out, std::string& error)> clip;
+    // An environment bake (the default is EnvironmentBake::Bake with the rows on the job system). `cancel` is set when the entry is released before it is done.
+    std::function<bool(const std::string& path, float intensity, const EnvironmentBake::Sizes& sizes, const std::atomic<bool>& cancel,
+                       const std::filesystem::path& cacheFolder, EnvironmentBake::Baked& out)>
+        environment;
 };
 
 // What the cache says about one entry, for an installer choosing what to upload next.
@@ -103,6 +110,7 @@ public:
     static std::string TextureKey(const std::string& path, bool srgb);
     static std::string MeshKey(const std::string& path);
     static std::string ClipKey(const std::string& path);
+    static std::string EnvironmentKey(const std::string& path, float intensity, const EnvironmentBake::Sizes& sizes);
     // Whether MeshRegistry reads this path with the glTF loader (".gltf" or ".glb", any case): the only models a prefetch decodes.
     static bool IsGltfPath(const std::string& path);
 
@@ -112,6 +120,10 @@ public:
     bool RequestTexture(const std::string& path, bool srgb, bool overlayOnly = false);
     bool RequestMesh(const std::string& path);
     bool RequestClip(const std::string& path);
+    // An environment's bake, in a job. Its release (Forget, ForgetPath, Clear, EndOfLoad) tells a running bake to stop.
+    bool RequestEnvironment(const std::string& path, float intensity, const EnvironmentBake::Sizes& sizes);
+    // Where the renderer keeps its bakes (VulkanRenderer::SetEnvironmentLoading's cacheFolder), so that a bake made here reads it too. Empty by default.
+    void SetEnvironmentCacheFolder(const std::filesystem::path& folder);
 
     PrefetchState StateOf(PrefetchKind kind, const std::string& key) const;
 
@@ -125,6 +137,7 @@ public:
     bool TakeImage(const std::string& key, DecodedImage& out);
     bool TakeMesh(const std::string& key, GltfLoader::Scene& out);
     bool TakeClip(const std::string& key, AudioClip& out);
+    bool TakeEnvironment(const std::string& key, EnvironmentBake::Baked& out);
 
     // Told of every decode that is handed over, after the Take that hands it over, on the thread that took and outside the cache's lock. Nothing by default; ResetForTest removes it.
     using TakenHook = std::function<void(const TakenDecode&)>;
@@ -151,7 +164,7 @@ public:
 
     // The upload step (X4, step 4). A registry that turns a decode into something the GPU or the mixer holds is not in core, so the app hands the cache an installer per
     // kind: a function that asks that registry for the asset by its own Acquire/LoadClip, which takes the entry. InstallReady calls the installers for Ready entries in a fixed
-    // order (models, then textures, then clips; each kind in request order) and stops after `maxInstalls` entries have actually been taken, so a frame's uploads are bounded and
+    // order (models, then textures, then clips; each kind in request order; an environment has no installer, the renderer takes it when it asks for it) and stops after `maxInstalls` entries have actually been taken, so a frame's uploads are bounded and
     // their order among the entries that are Ready is the order of the requests. WHICH entries are Ready at a call follows the workers' speed, so what one call uploads is not the same on two
     // runs; nothing of it is in a hash or a recording. An entry whose installer did not take it (the registry already held the asset, or has no installer) stays Ready and is not
     // offered again; the consumer's own Take still finds it. A Ready entry whose file is no longer what it was is not offered: it is released and read again by a worker, to be offered by a later call.
@@ -200,6 +213,10 @@ private:
         DecodedImage image;
         GltfLoader::Scene scene;
         AudioClip clip;
+        float intensity{1.0f};           // environments only
+        EnvironmentBake::Sizes sizes{};  // environments only
+        std::atomic<bool> cancel{false};   // set when the entry is released: an environment's bake stops
+        EnvironmentBake::Baked environment;
     };
 
     struct MapKey {
@@ -210,8 +227,15 @@ private:
         }
     };
 
-    bool request(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb, bool overlayOnly = false);
-    bool requestLocked(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb, uint64_t epoch, bool overlayOnly);
+    // What a new entry is made from beyond its kind, key and path.
+    struct Ask {
+        bool srgb{false};
+        bool overlayOnly{false};
+        float intensity{1.0f};
+        EnvironmentBake::Sizes sizes{};
+    };
+    bool request(PrefetchKind kind, const std::string& key, const std::string& path, const Ask& ask);
+    bool requestLocked(PrefetchKind kind, const std::string& key, const std::string& path, uint64_t epoch, const Ask& ask);
     // Whether the file a Ready entry was decoded from is no longer what it was when the worker read it.
     static bool stale(const Entry& entry);
     // Finds the entry, waits for it if a worker has it, and runs `moveOut(entry)` under the lock if it is Ready.
@@ -221,10 +245,11 @@ private:
     mutable std::mutex m_mutex;
     bool m_enabled{false};
     PrefetchDecoders m_decoders;
+    std::filesystem::path m_environmentCache;
     uint64_t m_sequence{0};
     uint64_t m_epoch{0};
     Counts m_counts;
-    Installer m_installers[3];
+    Installer m_installers[4];
     TakenHook m_takenHook;
     std::map<MapKey, std::shared_ptr<Entry>> m_entries;
 };

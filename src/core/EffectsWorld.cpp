@@ -14,6 +14,7 @@
 #include "core/PresentationRandom.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/VisionPresentation.hpp"
 
 namespace Supersonic {
 
@@ -205,14 +206,44 @@ void EffectsWorld::fly(Effect& effect, float dt) {
     }
 }
 
-bool EffectsWorld::Follow(entt::entity effect, entt::entity target, std::string joint) {
+bool EffectsWorld::Follow(const entt::registry& simulation, entt::entity effect, entt::entity target, std::string joint) {
     for (Effect& live : m_effects) {
         if (live.root != effect) continue;
         live.target = target;
         live.joint = std::move(joint);
+        live.targetUnseen = FogHides(simulation, target);   // the target may be gone before the next Advance asks
         return true;
     }
     return false;
+}
+
+bool EffectsWorld::SetOwner(const entt::registry& simulation, entt::entity effect, entt::entity owner) {
+    for (Effect& live : m_effects) {
+        if (live.root != effect) continue;
+        live.owner = owner;
+        live.ownerUnseen = FogHides(simulation, owner);   // as above: a killing hit, a shooter that dies as it fires
+        return true;
+    }
+    return false;
+}
+
+std::vector<entt::entity> EffectsWorld::HiddenByFog(const entt::registry& simulation, bool FogExtras::*part) const {
+    std::vector<entt::entity> hidden;
+    if (!FogAsks(simulation, part)) return hidden;
+    const auto unseen = [&](entt::entity entity, bool last) {
+        if (entity == entt::null) return false;
+        return simulation.valid(entity) ? FogHides(simulation, entity) : last;
+    };
+    std::vector<entt::entity> members;
+    for (const Effect& effect : m_effects) {
+        if (!m_registry->valid(effect.root)) continue;
+        if (!unseen(effect.target, effect.targetUnseen) && !unseen(effect.owner, effect.ownerUnseen)) continue;
+        members.clear();
+        TransformSystem::CollectSubtree(*m_registry, effect.root, members);
+        hidden.insert(hidden.end(), members.begin(), members.end());
+    }
+    std::sort(hidden.begin(), hidden.end(), [](entt::entity a, entt::entity b) { return entt::to_integral(a) < entt::to_integral(b); });
+    return hidden;
 }
 
 // The root moved to `world`'s position and orientation, keeping its own scale.
@@ -259,7 +290,9 @@ void EffectsWorld::advance(entt::registry& simulation, float deltaTime, const An
         }
         if (effect.casing && !effect.resting && dt > 0.0f) fly(effect, dt);
 
+        if (effect.owner != entt::null && simulation.valid(effect.owner)) effect.ownerUnseen = FogHides(simulation, effect.owner);
         if (effect.target != entt::null && simulation.valid(effect.target)) {
+            effect.targetUnseen = FogHides(simulation, effect.target);
             std::optional<glm::mat4> world;
             if (!effect.joint.empty()) {
                 world = library != nullptr ? SocketSystem::JointWorld(simulation, *library, effect.target, effect.joint)
@@ -303,7 +336,7 @@ bool EffectsWorld::ReloadTable(const std::string& path) {
     return true;
 }
 
-std::vector<entt::entity> EffectsWorld::Lights(std::size_t room) const {
+std::vector<entt::entity> EffectsWorld::Lights(std::size_t room, const std::vector<entt::entity>* skip) const {
     std::vector<entt::entity> lights;
     const bool anyInactive = Activation::Any(*m_registry);
     std::vector<entt::entity> members;
@@ -317,6 +350,9 @@ std::vector<entt::entity> EffectsWorld::Lights(std::size_t room) const {
             if (light == nullptr || light->type == static_cast<int>(LightType::Directional)) continue;
             if (!(light->intensity > 0.0f)) continue;
             if (anyInactive && !Activation::IsActive(*m_registry, member)) continue;
+            if (skip != nullptr && std::binary_search(skip->begin(), skip->end(), member,
+                                                      [](entt::entity a, entt::entity b) { return entt::to_integral(a) < entt::to_integral(b); }))
+                continue;
             lights.push_back(member);
         }
     }

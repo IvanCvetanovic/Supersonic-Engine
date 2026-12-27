@@ -27,6 +27,7 @@
 #include "core/NavGrid.hpp"
 #include "core/NavSystem.hpp"
 #include "core/Input.hpp"
+#include "core/InputRecording.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/RecordingSession.hpp"
 #include "core/SimulationHost.hpp"
@@ -42,6 +43,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <sstream>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -214,6 +217,8 @@ struct ClusterSetup {
     // covers it; `layers` runs before the mover (which hashes) is pushed, so that what a layer writes in a tick is in that tick's hash.
     std::function<void(unsigned machine, SimulationHost&)> prepare;
     std::function<void(unsigned machine, SimulationHost&)> layers;
+    // Not empty: machine 0 records its run (--record) to this file and writes it when the run is over.
+    std::string recordFile;
 };
 
 struct ClusterResult {
@@ -250,10 +255,12 @@ ClusterResult runCluster(const ClusterSetup& setup) {
     Machines machines;
     for (unsigned i = 0; i < setup.players; ++i) {
         auto m = std::make_unique<Machine>();
-        m->host = std::make_unique<SimulationHost>(hostOptions(), &manifest);
+        LaunchOptions options = hostOptions();
+        if (i == 0) options.recordPath = setup.recordFile;
+        m->host = std::make_unique<SimulationHost>(options, &manifest);
         auto queue = std::make_unique<QueuedInputProvider>();
         m->queue = queue.get();
-        CHECK_MSG(m->host->Session().SetInputProvider(std::move(queue)), "a plain host takes a queue");
+        CHECK_MSG(m->host->Session().SetRecordableInputProvider(std::move(queue)), "a host takes a queue, plain or recording");
         if (setup.prepare) setup.prepare(i, *m->host);
         m->end = &net.Open();
         m->link = std::make_unique<LinkSimulator>(*m->end, time, profile, setup.seed + i);
@@ -384,6 +391,10 @@ ClusterResult runCluster(const ClusterSetup& setup) {
         r.counters.push_back(m->session->Counters());
         r.framesRun.push_back(m->framesRun);
         r.links.push_back(m->link->Link());
+    }
+    if (!setup.recordFile.empty()) {
+        std::ostringstream said;
+        CHECK(machines.list[0]->host->Finish(said));
     }
     return r;
 }
@@ -964,6 +975,50 @@ void testTheSamePeersOverRealUdpInOneProcessRunTheSameWorldAsTheLoneHost() {
     }
 }
 
+// A NETWORKED RUN RECORDED ON ONE PEER REPLAYS ON A MACHINE WITH NO NETWORK: the file holds what the queue fed that peer, warm-up ticks first, and a lone host replaying it runs the same world
+// tick for tick, over a link bad enough that the peer waited for ticks (a tick it waited for is in the file once, and so is its checkpoint).
+void testANetworkedRunRecordedOnOnePeerReplaysWithNoNetwork() {
+    std::error_code ec;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "supersonic_netproof";
+    std::filesystem::create_directories(dir, ec);
+    const std::filesystem::path file = dir / "peer0.replay";
+    std::filesystem::remove(file, ec);
+    ClusterSetup setup;
+    setup.preset = "mobile";
+    setup.ticks = 200;
+    setup.warmup = 5;
+    setup.recordFile = file.string();
+    const ClusterResult r = runCluster(setup);
+    CHECK_MSG(r.finished, "the run finished: " + r.failure);
+    if (!r.finished) return;
+    CHECK_MSG(r.stalls[0].framesTotal > 0, "the recording peer waited for a tick at least once");
+
+    const InputRecording read = InputRecording::Load(file.string());
+    CHECK_MSG(read.ok, "the recording reads: " + read.error);
+    const size_t recorded = r.start + r.trails[0].size();
+    CHECK_EQ(read.ticks.size(), recorded);
+    bool oneEach = true;
+    for (size_t i = 1; i < read.checkpoints.size(); ++i) oneEach = oneEach && read.checkpoints[i - 1].tick < read.checkpoints[i].tick;
+    CHECK_MSG(oneEach && read.checkpoints.size() >= recorded / 60, "one checkpoint a tick, in order");
+
+    restProcess();
+    const GameManifest manifest;
+    LaunchOptions options = hostOptions();
+    options.replayPath = file.string();
+    SimulationHost host(options, &manifest);
+    CHECK_MSG(!host.Session().SetRecordableInputProvider(std::make_unique<QueuedInputProvider>()), "a replay takes no other input");
+    auto trail = std::make_shared<NetPeer::Trail>();
+    host.PushLayer(std::make_unique<NetPeer::MoverLayer>(setup.players, trail));
+    while (!host.ReplayExhausted()) host.RunFrame(host.Step());
+    // The recording peer's mover was pushed after the warm-up, so its trail begins at the match's first tick; the replay's begins at tick 0.
+    NetPeer::Trail replayed(trail->begin() + static_cast<std::ptrdiff_t>(std::min(trail->size(), static_cast<size_t>(r.start))), trail->end());
+    CHECK_EQ(replayed.size(), r.trails[0].size());
+    CHECK_EQ(firstDifference(replayed, r.trails[0], 0, r.trails[0].size()), kNoDifference);
+    std::ostringstream verdict;
+    CHECK(host.Finish(verdict));
+    CHECK_MSG(!host.Session().Diverged(), "the checkpoints hold: " + verdict.str());
+}
+
 void runTests() {
     testRealHostsOverEveryPresetRunTheSameWorldTickForTick();
     testThreePlayersOnABadLinkRunTheSameWorldAndSoDoMachinesAtOtherRatesWithClocksApart();
@@ -973,6 +1028,7 @@ void runTests() {
     testARunWhoseAcksAreSlowRefusesALocalPushAndTakesItAgainAndNeverDeadlocks();
     testWhatTheLoneHostRunsIsPinnedAndAPerfectLinkRunsIt();
     testTheSamePeersOverRealUdpInOneProcessRunTheSameWorldAsTheLoneHost();
+    testANetworkedRunRecordedOnOnePeerReplaysWithNoNetwork();
 }
 
 } // namespace
@@ -982,4 +1038,5 @@ void runTests() {
 // floor. (Clang 18.1.3 measured the earlier 15,431 and 15,098 the same.) Measured with the validation layers absent, as the suite has no device.
 // The terrain and nav grid case (a terrain read from a heightmap file and a published grid, over a lossy link, with its negative controls) added 1,339: 16,807, and 16,470 where the real-UDP leg
 // says NOT CHECKED (GCC 13.3 Release): the smaller is the floor.
-TEST_MAIN("test_netproof", 16470)
+// The recording of one peer's networked run and its replay with no network added 429: 17,236, and 16,899 where the real-UDP leg says NOT CHECKED (GCC 13.3 Release): the smaller is the floor.
+TEST_MAIN("test_netproof", 16899)

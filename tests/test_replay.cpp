@@ -2315,6 +2315,71 @@ static void testASessionThatTurnsNavigationOnMidRecordingReplaysInAProcessThatNe
     CHECK_MSG(!Input::IsDown("UIDown"), "and the replaying process never had the actions bound");
 }
 
+// A recorder with a limit (--record-limit) stops at it and the run goes on; so does one whose widget levels would pass what the reader takes. What is written is a whole file
+// that replays on its own. It holds the periodic checkpoints and none at its end: a checkpoint there would be taken at the top of a tick and compared after a frame.
+static void testARecordingStopsAtItsLimitAndTheRunGoesOn() {
+    {
+        restDevices();
+        SessionWorld world;
+        RecordingSession session;
+        const fs::path file = sessionFile("limited");
+        std::error_code ec;
+        fs::remove(file, ec);
+        session.SetRecordLimit(130);
+        CHECK(session.SetUp(world.registry, {"", file.string()}, kSessionScene));
+        bool every = true;
+        for (int i = 0; i < 200; ++i) every = every && world.tick(session, true);
+        CHECK_MSG(every, "the run goes on past the limit");
+        CHECK_EQ(world.clockTick(), uint64_t{200});
+        CHECK_EQ(session.RecordingTickCount(), size_t{130});
+        CHECK_MSG(session.Recording(), "still a recording run: it is written at the end");
+        std::ostringstream said;
+        CHECK(session.Finish(world.registry, file.string(), said));
+        const InputRecording read = InputRecording::Load(file.string());
+        CHECK_MSG(read.ok, "the limited recording reads: " + read.error);
+        CHECK_EQ(read.ticks.size(), size_t{130});
+        CHECK_EQ(read.checkpoints.size(), size_t{3});
+        if (read.checkpoints.size() == 3) CHECK_EQ(read.checkpoints.back().tick, uint64_t{120});
+
+        ReplayRig rig(read, "limited_replay");
+        CHECK_EQ(rig.runTo(200), uint64_t{130});
+        std::ostringstream verdict;
+        CHECK(rig.session.Finish(rig.world.registry, "", verdict));
+        CHECK_MSG(!rig.session.Diverged() && verdict.str() == "Replay reproduced 130 of 130 recorded tick(s) across 3 checkpoint(s).\n", verdict.str());
+    }
+    {   // a limit the run never reaches changes nothing: the file of the same run with none
+        const Recorded free = recordASession("limit_free", 70);
+        restDevices();
+        SessionWorld world;
+        RecordingSession session;
+        const fs::path file = sessionFile("limit_far");
+        session.SetRecordLimit(1000);
+        CHECK(session.SetUp(world.registry, {"", file.string()}, kSessionScene));
+        for (int i = 0; i < 70; ++i) world.tick(session, true);
+        std::ostringstream said;
+        CHECK(session.Finish(world.registry, file.string(), said));
+        CHECK_MSG(textOf(file) == textOf(sessionFile("limit_free")), "byte for byte");
+        CHECK(free.file.ticks.size() == 70);
+    }
+    {   // the widget budget: a slider is one level a tick, so a budget of 50 keeps 50 ticks, a file that reads under that very budget
+        restDevices();
+        SessionWorld world;
+        world.registry.emplace<UISliderComponent>(world.registry.create());
+        RecordingSession session;
+        const fs::path file = sessionFile("limit_widgets");
+        session.SetRecordLimit(0, 50);
+        CHECK(session.SetUp(world.registry, {"", file.string()}, kSessionScene));
+        for (int i = 0; i < 80; ++i) world.tick(session, true);
+        CHECK_EQ(session.RecordingTickCount(), size_t{50});
+        std::ostringstream said;
+        CHECK(session.Finish(world.registry, file.string(), said));
+        const InputRecording read = InputRecording::Parse(textOf(file), "limit_widgets", 50);
+        CHECK_MSG(read.ok, "read under the budget it was kept to: " + read.error);
+        CHECK_EQ(read.ticks.size(), size_t{50});
+    }
+    resetDevices();
+}
+
 static void testARecordingSessionStepsAndStopsWhereTheAppDid() {
     // A session with neither path is the plain run: nothing recorded, nothing replayed, every tick accepted, nothing said.
     {
@@ -4230,6 +4295,149 @@ static void testAMissingQueuedTickIsRefusedAndTheWorldDoesNotAdvance() {
     restDevices();
 }
 
+// A provider that hands the tick its input can be recorded (SetRecordableInputProvider): what is written is what it fed, so a name nothing binds here (a network's "P0")
+// is in the file, a tick it refused is not, and the checkpoint of a refused tick is the one of the attempt that ran. The replay needs no provider.
+static void testARecordingOfAQueuedRunIsWhatTheQueueFed() {
+    restDevices();
+    const auto step = [](SessionWorld& world, RecordingSession& session) {
+        auto& clock = world.registry.ctx().get<SimulationClock>();
+        if (!session.Step(world.registry, clock.runTick)) return false;
+        world.registry.get<TransformComponent>(world.body).position.x += Input::GetAxis("P0") * 0.1f + 0.01f;
+        world.registry.get<TransformComponent>(world.body).position.y += Input::GetAxis("P1");
+        ++clock.tick;
+        ++clock.runTick;
+        Input::EndReplayedTick();
+        return true;
+    };
+    const auto at = [](uint64_t tick) {
+        Input::TickInput input;
+        input.axes.emplace_back("P0", static_cast<float>(static_cast<int>(tick % 7) - 3) / 4.0f);
+        // A name that stops being in the tick: it reads 0 from then on, live, and has to in the replay.
+        if (tick < 3) input.axes.emplace_back("P1", 0.5f);
+        return input;
+    };
+
+    const fs::path file = sessionFile("queued_recorded");
+    uint64_t finalHash = 0;
+    {
+        SessionWorld world;
+        RecordingSession session;
+        CHECK(session.SetUp(world.registry, {"", file.string()}, kSessionScene));
+        CHECK_MSG(!session.SetRecordableInputProvider(nullptr), "no provider is refused");
+        CHECK_MSG(!session.SetRecordableInputProvider(std::make_unique<LiveInputProvider>()), "a provider that hands nothing of its own cannot be recorded");
+        CHECK(kindIs(session, "recording"));
+        auto queue = std::make_unique<QueuedInputProvider>();
+        QueuedInputProvider* const raw = queue.get();
+        CHECK_MSG(session.SetRecordableInputProvider(std::move(queue)), "a recording takes a queue this way");
+        CHECK_MSG(session.Recording() && kindIs(session, "recording queued"), std::string(session.InputKind()));
+        uint64_t refusals = 0;
+        for (uint64_t tick = 0; tick < 130; ++tick) {
+            // Every 20th tick is late: it is asked for twice before it arrives, ticks 0, 60 and 120 among them (the checkpoints' ticks).
+            if (tick % 20 == 0) {
+                for (int i = 0; i < 2; ++i) refusals += step(world, session) ? 0 : 1;
+                CHECK_EQ(session.RecordingTickCount(), static_cast<size_t>(tick));
+            }
+            CHECK(raw->Push(tick, at(tick)));
+            CHECK(step(world, session));
+        }
+        CHECK_EQ(refusals, uint64_t{14});
+        CHECK(!step(world, session));   // the run ends waiting for tick 130
+        finalHash = StateHash::Compute(world.registry);
+        std::ostringstream said;
+        CHECK(session.Finish(world.registry, file.string(), said));
+    }
+    const InputRecording read = InputRecording::Load(file.string());
+    CHECK_MSG(read.ok, "it reads back: " + read.error);
+    CHECK_EQ(read.ticks.size(), size_t{130});
+    CHECK_EQ(read.checkpoints.size(), size_t{4});
+    if (read.checkpoints.size() == 4) CHECK(read.checkpoints[3].tick == 130 && read.checkpoints[3].hash == finalHash);
+    if (read.ticks.size() == 130) {
+        CHECK_NEAR(axisIn(read.ticks[5], "P0"), 0.5f);
+        CHECK_NEAR(axisIn(read.ticks[2], "P1"), 0.5f);
+        CHECK_NEAR(axisIn(read.ticks[5], "P1"), 0.0f);
+    }
+
+    ReplayRig rig(read, "queued_replay");
+    CHECK_MSG(!rig.session.SetRecordableInputProvider(std::make_unique<QueuedInputProvider>()), "a replay feeds the file and nothing else");
+    uint64_t ran = 0;
+    while (ran < 130 && step(rig.world, rig.session)) ++ran;
+    CHECK_EQ(ran, uint64_t{130});
+    std::ostringstream verdict;
+    CHECK(rig.session.Finish(rig.world.registry, "", verdict));
+    CHECK_MSG(!rig.session.Diverged() && StateHash::Compute(rig.world.registry) == finalHash, "the replay of the file is the run the queue fed: " + verdict.str());
+
+    {   // a plain run takes it as SetInputProvider would
+        SessionWorld world;
+        RecordingSession session;
+        CHECK(session.SetUp(world.registry, {"", ""}, kSessionScene));
+        CHECK(session.SetRecordableInputProvider(std::make_unique<QueuedInputProvider>()));
+        CHECK_MSG(kindIs(session, "queued"), std::string(session.InputKind()));
+    }
+    {   // the devices' ticks first (a lobby), then the queue's: what was held on the devices is not carried into the ticks that do not name it
+        restDevices();
+        SessionWorld world;
+        RecordingSession session;
+        const fs::path mixed = sessionFile("queued_after_live");
+        CHECK(session.SetUp(world.registry, {"", mixed.string()}, kSessionScene));
+        for (int i = 0; i < 3; ++i) CHECK(world.tick(session, true));   // D is held: MoveX is 1
+        auto queue = std::make_unique<QueuedInputProvider>();
+        QueuedInputProvider* const raw = queue.get();
+        CHECK(session.SetRecordableInputProvider(std::move(queue)));
+        for (uint64_t tick = 3; tick < 10; ++tick) {
+            CHECK(raw->Push(tick, at(tick)));
+            CHECK(world.tick(session, false));
+        }
+        const uint64_t end = StateHash::Compute(world.registry);
+        std::ostringstream said;
+        CHECK(session.Finish(world.registry, mixed.string(), said));
+        const InputRecording both = InputRecording::Load(mixed.string());
+        CHECK_MSG(both.ok && both.ticks.size() == 10, "it reads back: " + both.error);
+        if (both.ticks.size() == 10) CHECK_NEAR(axisIn(both.ticks[4], "MoveX"), 0.0f);
+        ReplayRig again(both, "queued_after_live_replay");
+        CHECK_EQ(again.runTo(10), uint64_t{10});
+        std::ostringstream verdictBoth;
+        CHECK(again.session.Finish(again.world.registry, "", verdictBoth));
+        CHECK_MSG(!again.session.Diverged() && StateHash::Compute(again.world.registry) == end, verdictBoth.str());
+    }
+    {   // the widget budget counts a tick once, however often it was refused first
+        restDevices();
+        SessionWorld world;
+        world.registry.emplace<UISliderComponent>(world.registry.create());
+        RecordingSession session;
+        session.SetRecordLimit(0, 5);
+        CHECK(session.SetUp(world.registry, {"", sessionFile("queued_widgets").string()}, kSessionScene));
+        auto queue = std::make_unique<QueuedInputProvider>();
+        QueuedInputProvider* const raw = queue.get();
+        CHECK(session.SetRecordableInputProvider(std::move(queue)));
+        for (int i = 0; i < 50; ++i) CHECK(!step(world, session));
+        for (uint64_t tick = 0; tick < 5; ++tick) {
+            CHECK(raw->Push(tick, at(tick)));
+            CHECK(step(world, session));
+        }
+        CHECK_EQ(session.RecordingTickCount(), size_t{5});
+        CHECK(!session.RecordingClosed());
+        CHECK(raw->Push(5, at(5)));
+        CHECK(step(world, session));
+        CHECK_MSG(session.RecordingClosed() && session.RecordingTickCount() == 5 && kindIs(session, "queued"), "the sixth does not fit");
+    }
+    {   // a recording that reaches its limit stops writing and the queue goes on feeding the run
+        SessionWorld world;
+        RecordingSession session;
+        session.SetRecordLimit(10);
+        CHECK(session.SetUp(world.registry, {"", sessionFile("queued_limited").string()}, kSessionScene));
+        auto queue = std::make_unique<QueuedInputProvider>();
+        QueuedInputProvider* const raw = queue.get();
+        CHECK(session.SetRecordableInputProvider(std::move(queue)));
+        for (uint64_t tick = 0; tick < 20; ++tick) {
+            CHECK(raw->Push(tick, at(tick)));
+            CHECK(step(world, session));
+        }
+        CHECK_EQ(session.RecordingTickCount(), size_t{10});
+        CHECK_MSG(session.RecordingClosed() && kindIs(session, "queued") && raw->Handed() == 20, "the run is still the queue's");
+    }
+    restDevices();
+}
+
 static void testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun() {
     restDevices();
     QueuedInputProvider queue;
@@ -4387,6 +4595,7 @@ static void runTests() {
     testACaptureCarriesThePadsAndAReplayedTickReadsThemBack();
     testATickCanCarryPadsAndWidgetValuesAndASeedAtOnce();   // Wave 2 merge
     testARecordingSessionStepsAndStopsWhereTheAppDid();
+    testARecordingStopsAtItsLimitAndTheRunGoesOn();
     testASessionThatTurnsNavigationOnMidRecordingReplaysInAProcessThatNeverDid();
     testReplayExhaustedIsTheOneRuleTheEndOfAReplayIsDecidedBy();
     testAMidRunCheckpointIsComparedBeforeItsTick();
@@ -4479,6 +4688,7 @@ static void runTests() {
     testTheSessionMakesTheProviderItsKindOfRunNeeds();
     testAProviderCanOnlyBeInstalledOnAPlainSession();
     testAQueuedTickIsFedAsAReplayedOneIs();
+    testARecordingOfAQueuedRunIsWhatTheQueueFed();
     testAMissingQueuedTickIsRefusedAndTheWorldDoesNotAdvance();
     testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun();
     testTheQueueTakesTheTickTheRunWaitsForWhateverElseIsQueued();
@@ -4504,4 +4714,6 @@ static void runTests() {
 // S26's review pass: the queue's window (a tick far past the run is refused and the tick the run waits for is always taken, the window follows the run) and a provider that is handed
 // before SetUp is not replaced by a recording or a replay: 3641 (GCC 13.3, Release); the mutation pass's check that the window only moves up makes it 3643. Nothing in the suite depends on the machine.
 // Wave 5 integration: the two lanes' counts add (3098 + 292 from S24 + 545 from S26 = 3935, measured on the merged tree).
-TEST_MAIN("test_replay", 3981)
+// The recorder's limit (--record-limit and the reader's own limits, one case) brings the count to 4079 (GCC 13.3, Release).
+// The recording of a run a queue feeds (RecordedInputProvider) brings it to 4509 (GCC 13.3, Release).
+TEST_MAIN("test_replay", 4509)

@@ -7,6 +7,7 @@
 
 #include <entt/entt.hpp>
 
+#include "core/FogExtras.hpp"
 #include "core/MeshData.hpp"
 #include "core/VisionSystem.hpp"
 
@@ -26,6 +27,9 @@ public:
     // save written while something was hidden is put right by the next call. Their descendants follow, and only what this hid comes back. With no store, or a view team the
     // grid does not have (a spectator), everything this hid is shown again and nothing is hidden.
     void Apply(entt::registry& registry, uint32_t viewTeam);
+
+    // What the units it hides take with them besides (core/FogExtras.hpp), read by the next Apply. All off: nothing but what Apply itself hides.
+    FogExtras extras;
 
     // Shows everything this hid and forgets it. Call it before a save is written: a hidden CHILD is saved as hidden, and no later hider knows that it was this that hid it.
     void Restore(entt::registry& registry);

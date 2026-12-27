@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -560,6 +561,15 @@ struct UINavigationSettings {
     glm::vec4 ringColor{1.0f, 0.82f, 0.25f, 1.0f};
     float ringThickness{3.0f};   // in authored units, scaled with the UI
     float ringPadding{4.0f};     // how far the ring stands off the element, in authored units
+    // The left stick of any pad moves the focus as the D-pad does (StickNavDirection), one press for each push. Off by default. While the ring shows and
+    // captureGameInput is set, the left stick is then held back from the game's actions and axes as well (Input::SetNavigationStickCapture).
+    bool leftStick{false};
+    // Auto-repeat of a direction that stays held (a key, a D-pad button or the stick), in seconds: after repeatDelay it presses again, then every repeatInterval. A delay
+    // of 0, the default, is no repeat; accept never repeats. The time is the frame's, so a replay is not affected: what it changes reaches a tick as any click or value does.
+    float repeatDelay{0.0f};
+    float repeatInterval{0.1f};
+    // Text fields are places the focus can rest: accept starts typing in one, and cancel (Escape, or a pad's B) leaves it. Off by default.
+    bool textFields{false};
 };
 
 // What the navigation remembers between frames. FRAME-SCOPE state: never recorded and never hashed (a script cannot read it; there is no hasFocus), and cleared whenever the
@@ -581,7 +591,38 @@ struct UINavInput {
 };
 
 enum class UINavDirection : uint8_t { Up, Down, Left, Right };
-enum class UINavKind : uint8_t { Button, Toggle, Slider };
+enum class UINavKind : uint8_t { Button, Toggle, Slider, Field };
+
+// Which of the four navigation actions are held down this frame (levels, not edges).
+struct UINavLevels {
+    bool up{false};
+    bool down{false};
+    bool left{false};
+    bool right{false};
+};
+
+// The seconds the next publication of navigation input covers (UIInput::SetNavigationFrameTime).
+struct UINavFrameTime {
+    float seconds{0.0f};
+};
+
+// What the stick and the auto-repeat remember between frames. Frame-scope like UINavigationState, and cleared with it.
+struct UINavHeld {
+    bool primed{false};                         // false until a first frame has been seen: a stick already pushed then presses nothing
+    std::optional<UINavDirection> stick;        // the direction the stick names
+    std::optional<UINavDirection> repeating;    // the direction pressed last, while it is held
+    float untilRepeat{0.0f};                    // seconds
+};
+
+// The direction a left stick names, from its two axes as the device reads them (x right, y DOWN): none inside kNavStickPress, else the axis pushed harder. A direction
+// already `held` is kept, whatever the other axis does, until its own component falls under kNavStickRelease, so a diagonal does not flutter.
+constexpr float kNavStickPress = 0.5f;
+constexpr float kNavStickRelease = 0.35f;
+std::optional<UINavDirection> StickNavDirection(const glm::vec2& stick, std::optional<UINavDirection> held);
+
+// One frame of the held rules, adding presses to `input`'s edges: the stick's new push (settings.leftStick) and the auto-repeat (settings.repeatDelay). `keys` are the
+// actions' levels, `stick` the stick's axes. With both settings off, `input` is left as it was.
+void ApplyHeldNavigation(UINavHeld& held, const UINavigationSettings& settings, const UINavLevels& keys, const glm::vec2& stick, float deltaSeconds, UINavInput& input);
 
 // An element focus can rest on: visible, enabled, not hidden by its container and not clipped away (the caller filters), with the rectangle the layout pass gave it.
 struct UINavCandidate {
@@ -590,9 +631,11 @@ struct UINavCandidate {
     UIRect rect;
     int32_t layer{0};
     bool horizontal{true};   // a slider's axis
+    // Explicit neighbours (UINavigationNeighboursComponent), in the order of UINavDirection; entt::null is none.
+    std::array<entt::entity, 4> neighbours{entt::null, entt::null, entt::null, entt::null};
 };
 
-// The element a direction moves focus to, from `from`: among the candidates (all of them, whatever their layer: the caller passes the active set), the one whose CENTRE lies
+// The element a direction moves focus to, from `from`: the neighbour `from` names for that direction when it is one of the candidates, and otherwise, among the candidates (all of them, whatever their layer: the caller passes the active set), the one whose CENTRE lies
 // strictly in that half-plane of the focused centre, nearest first with the sideways offset counted double, so a column steps to the next row and a grid to the cell beside
 // it. A tie goes to the smaller sideways offset, then to the earlier candidate. With none in that direction: `wrap` goes to the candidate farthest back (the far side of
 // the row or column), otherwise `from` stays focused. `from` must be one of the candidates, or entt::null is returned.

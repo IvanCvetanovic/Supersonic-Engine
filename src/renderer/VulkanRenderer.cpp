@@ -18,11 +18,13 @@
 #include "core/EffectsWorld.hpp"
 #include "core/MaterialSystem.hpp"
 #include "core/LightSelection.hpp"
+#include "core/VisionPresentation.hpp"
 #include "core/CameraViews.hpp"
 #include "core/ClusterGrid.hpp"
 #include "core/WorldShapes.hpp"
 #include "core/ScreenOverlay.hpp"
 #include "core/EnvironmentCache.hpp"
+#include "core/AssetPrefetch.hpp"
 #include "core/Components.hpp"
 #include "core/EcsUtils.hpp"
 #include "core/ImagePixels.hpp"
@@ -1265,7 +1267,12 @@ bool VulkanRenderer::loadEnvironmentSlot(size_t slot, const std::string& path, f
     // What a failed read leaves: the cubes it had, still lighting the scene (EnvironmentSlots::Record keeps the map), or nothing where it held none.
     const bool keeps = m_environmentSlots.KeepsOnFailedRead(slot, path);
     const auto begin = std::chrono::steady_clock::now();
-    const bool hasMap = m_environments[slot]->Load(path, intensity, m_environmentSizes);
+    // A bake made ahead for a level being prepared (SceneManager::Prepare) is taken rather than made again. One still running is waited for, which is no longer
+    // than making it.
+    EnvironmentBake::Baked prepared;
+    const bool ahead = AssetPrefetch::Get().TakeEnvironment(AssetPrefetch::EnvironmentKey(path, intensity, m_environmentSizes), prepared);
+    const bool hasMap = ahead ? m_environments[slot]->Adopt(prepared) : m_environments[slot]->Load(path, intensity, m_environmentSizes);
+    if (ahead && hasMap) keepEnvironmentBake(std::move(prepared));
     if (again) {
         logReadAgain(slot, path, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count(), hasMap, keeps);
     }
@@ -1330,34 +1337,52 @@ void VulkanRenderer::submitEnvironmentJob(size_t slot, EnvironmentRequest reques
 }
 
 void VulkanRenderer::applyEnvironmentJob(EnvironmentJob& job) {
-    const size_t slot = job.slot;
-    const std::string& path = job.request.path;
+    if (job.result.handle.Failed()) {
+        SUPERSONIC_LOG_ERROR("EnvironmentProbe") << job.request.path << " could not be loaded: " << job.result.handle.Error() << std::endl;
+        applyEnvironment(job.slot, job.request, nullptr);
+        return;
+    }
+    applyEnvironment(job.slot, job.request, &job.result.Value());
+}
+
+void VulkanRenderer::applyEnvironment(size_t slot, const EnvironmentRequest& request, EnvironmentBake::Baked* baked) {
+    const std::string& path = request.path;
     // As loadEnvironmentSlot reads them, before Record.
     const bool again = m_environmentSlots.Stale(slot) && m_environmentSlots.Path(slot) == path;
     const bool keeps = m_environmentSlots.KeepsOnFailedRead(slot, path);
 
-    bool hasMap = false;
-    if (job.result.handle.Failed()) {
-        SUPERSONIC_LOG_ERROR("EnvironmentProbe") << path << " could not be loaded: " << job.result.handle.Error() << std::endl;
-    } else {
-        hasMap = m_environments[slot]->Adopt(job.result.Value());
-    }
+    const bool hasMap = baked != nullptr && m_environments[slot]->Adopt(*baked);
     if (again) {
-        logReadAgain(slot, path, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - job.request.asked).count(), hasMap, keeps);
+        logReadAgain(slot, path, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - request.asked).count(), hasMap, keeps);
     }
-    m_environmentSlots.Record(slot, path, job.request.intensity, hasMap);
+    m_environmentSlots.Record(slot, path, request.intensity, hasMap);
     if (!hasMap) return;
     updateEnvironmentDescriptors();
+    // Only a result that was adopted is kept, so an intensity being dragged or a path being typed writes nothing on the way.
+    keepEnvironmentBake(std::move(*baked));
+}
 
-    // Only a result that was adopted is kept, so an intensity being dragged or a path being typed writes nothing on the way. In a job of its own: the file is
-    // megabytes, and the frame does not wait for a disk.
-    if (!m_environmentCache.empty() && !job.result.Value().fromCache) {
-        auto baked = std::make_shared<EnvironmentBake::Baked>(std::move(job.result.Value()));
-        JobSystem::Submit([folder = m_environmentCache, baked] { EnvironmentCache::Store(folder, *baked); });
-    }
+void VulkanRenderer::keepEnvironmentBake(EnvironmentBake::Baked&& baked) {
+    if (m_environmentCache.empty() || baked.fromCache) return;
+    // In a job of its own: the file is megabytes, and the frame does not wait for a disk.
+    auto kept = std::make_shared<EnvironmentBake::Baked>(std::move(baked));
+    JobSystem::Submit([folder = m_environmentCache, kept] { EnvironmentCache::Store(folder, *kept); });
 }
 
 void VulkanRenderer::stepEnvironmentLoads() {
+    AssetPrefetch& prefetch = AssetPrefetch::Get();
+    const auto keyOf = [this](const EnvironmentRequest& request) { return AssetPrefetch::EnvironmentKey(request.path, request.intensity, m_environmentSizes); };
+    // A bake made ahead (SceneManager::Prepare) is applied the frame it is ready, whatever job is running.
+    for (size_t slot = 0; slot < m_environmentRequests.size(); ++slot) {
+        EnvironmentRequest& request = m_environmentRequests[slot];
+        if (!m_environmentSlots.Live(slot, request.ticket)) continue;
+        const std::string key = keyOf(request);
+        EnvironmentBake::Baked prepared;
+        if (prefetch.StateOf(PrefetchKind::Environment, key) != PrefetchState::Ready || !prefetch.TakeEnvironment(key, prepared)) continue;
+        applyEnvironment(slot, request, &prepared);
+        request = EnvironmentRequest{};
+    }
+
     if (m_environmentJob) {
         if (!m_environmentSlots.Live(m_environmentJob->slot, m_environmentJob->request.ticket)) {
             // Superseded or given up: told to stop, and its result is not looked at.
@@ -1370,17 +1395,22 @@ void VulkanRenderer::stepEnvironmentLoads() {
     }
     if (m_environmentJob) return;
 
-    // One at a time, the scene's environment first.
+    // One at a time, the scene's environment first. A request whose bake ahead is still running waits for it.
     for (size_t slot = 0; slot < m_environmentRequests.size(); ++slot) {
-        EnvironmentRequest request = std::move(m_environmentRequests[slot]);
-        m_environmentRequests[slot] = EnvironmentRequest{};
-        if (!m_environmentSlots.Live(slot, request.ticket)) continue;
+        EnvironmentRequest& request = m_environmentRequests[slot];
+        if (!m_environmentSlots.Live(slot, request.ticket)) {
+            request = EnvironmentRequest{};
+            continue;
+        }
+        if (prefetch.StateOf(PrefetchKind::Environment, keyOf(request)) == PrefetchState::Pending) continue;
         submitEnvironmentJob(slot, std::move(request));
+        request = EnvironmentRequest{};
         break;
     }
 }
 
 void VulkanRenderer::claimProbeSlots(entt::registry& registry) {
+    static_assert(VulkanPipeline::kMaxEnvironmentProbes == 1 + EnvironmentBake::kProbeSlots, "SceneManager::Prepare bakes as many probes as there are slots for");
     // Slot 0 is the scene-wide environment and is never a probe.
     uint32_t nextSlot = 1;
 
@@ -1700,10 +1730,10 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
     // the old behaviour so hard to account for.
     // Lights that exist for the scene: a switched-off one is neither selected nor counted in the over-cap message.
     size_t authored = registry.view<LightComponent>().size();
-    if (Activation::Any(registry)) {
+    if (Activation::Any(registry) || FogAsks(registry, &FogExtras::lights)) {
         authored = 0;
         for (const auto entity : registry.view<LightComponent>()) {
-            if (Activation::IsActive(registry, entity)) ++authored;
+            if (Activation::IsActive(registry, entity) && !FogHidesPart(registry, entity, &FogExtras::lights)) ++authored;
         }
     }
     if (authored > static_cast<size_t>(kMaxLights)) {
@@ -1813,7 +1843,8 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
 
     // The effects world's flashes and pulses (HP9, core/EffectsWorld.hpp): point and spot lights into the slots the simulation's lights left, never a shadow. A game that plays none has none.
     if (const EffectsWorld* effects = EffectsWorld::Find(std::as_const(registry)); effects != nullptr && count < kMaxLights) {
-        for (const entt::entity entity : effects->Lights(static_cast<size_t>(kMaxLights - count))) {
+        const std::vector<entt::entity> hidden = effects->HiddenByFog(registry, &FogExtras::lights);
+        for (const entt::entity entity : effects->Lights(static_cast<size_t>(kMaxLights - count), &hidden)) {
             const entt::registry& world = effects->Registry();
             const auto& light = world.get<LightComponent>(entity);
             const glm::vec3 position = LightWorldPosition(world, entity);

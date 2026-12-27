@@ -1,11 +1,13 @@
 #include "core/UIInput.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
+#include "core/UINavigationNeighbours.hpp"
 #include "core/ViewportInfo.hpp"
 
 namespace Supersonic {
@@ -282,7 +284,7 @@ void updateTextFields(entt::registry& registry, const UIRect& gameRect, float sc
 // The candidates are the elements a person can act on: visible, enabled, not hidden by a container and not clipped away, in the rectangle the layout pass gave them. A
 // disabled button is drawn and covers (the pointer rule), but focus does not rest on what cannot be pressed.
 void collectNavigationCandidates(const entt::registry& registry, const UIRect& gameRect, float scale, const UICanvas::StackedLayout& stacked,
-                                 std::vector<UICanvas::UINavCandidate>& out) {
+                                 bool textFields, std::vector<UICanvas::UINavCandidate>& out) {
     using UICanvas::UINavCandidate;
     using UICanvas::UINavKind;
     for (auto [entity, button] : registry.view<const UIButtonComponent>().each()) {
@@ -299,6 +301,22 @@ void collectNavigationCandidates(const entt::registry& registry, const UIRect& g
         if (!slider.visible || !slider.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         out.push_back(UINavCandidate{entity, UINavKind::Slider, rectFor(stacked, entity, slider.anchor, slider.offset, slider.size, gameRect, scale),
                                      layerOf(registry, entity), slider.horizontal});
+    }
+    if (textFields) {
+        for (auto [entity, field] : registry.view<const UITextFieldComponent>().each()) {
+            if (!field.visible || !field.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+            out.push_back(UINavCandidate{entity, UINavKind::Field, rectFor(stacked, entity, field.anchor, field.offset, field.size, gameRect, scale),
+                                         layerOf(registry, entity), true});
+        }
+    }
+    // The named neighbours, as entities; a name that finds nothing is left to the geometric rule.
+    for (UINavCandidate& candidate : out) {
+        const auto* named = registry.try_get<UINavigationNeighboursComponent>(candidate.entity);
+        if (named == nullptr) continue;
+        const EntityRef* const refs[4] = {&named->up, &named->down, &named->left, &named->right};
+        for (size_t direction = 0; direction < 4; ++direction) {
+            if (refs[direction]->id != EntityIds::kNone) candidate.neighbours[direction] = refs[direction]->Resolve(registry);
+        }
     }
 }
 
@@ -342,9 +360,13 @@ void updateNavigation(entt::registry& registry, const UIRect& gameRect, float sc
         // A name is being typed: the keys are the field's, and a pad button that would activate something has to wait. The focus is kept, the ring put away.
         result.state = previous;
         result.state.ringVisible = false;
+        // With fields as targets, a pad can be what started the typing, so its cancel has to be able to end it (Escape has already done so in the field's own pass).
+        if (settings->textFields && input.cancel) {
+            for (auto [entity, field] : registry.view<UITextFieldComponent>().each()) field.focused = false;
+        }
     } else {
         std::vector<UICanvas::UINavCandidate> candidates;
-        if (settings->enabled) collectNavigationCandidates(registry, gameRect, scale, stacked, candidates);
+        if (settings->enabled) collectNavigationCandidates(registry, gameRect, scale, stacked, settings->textFields, candidates);
         if (stacked.mirrored) {
             // HU5: navigation is worked out in the left-to-right layout the mirrored one reflects, with left and right swapped: the focus moves where the eye does,
             // reading order starts at the right, and a horizontal slider steps down to the right.
@@ -366,6 +388,10 @@ void updateNavigation(entt::registry& registry, const UIRect& gameRect, float sc
             // wasClicked all see an accept as they see a click.
             button->clicked = true;
             button->clickPending = true;
+        } else if (auto* field = registry.try_get<UITextFieldComponent>(result.activated)) {
+            // As taking the focus with the pointer: the caret at the end. The keys are read by the field from the next frame on.
+            field->focused = true;
+            field->caret = static_cast<int>(field->text.size());
         } else {
             ActivateToggle(registry, result.activated);
         }
@@ -503,11 +529,19 @@ void Update(entt::registry& registry, const UIRect& gameRect,
     updateNavigation(registry, gameRect, scale, stacked);
 }
 
+void SetNavigationFrameTime(entt::registry& registry, float seconds) { registry.ctx().insert_or_assign(UICanvas::UINavFrameTime{seconds}); }
+
 void PublishNavigationInput(entt::registry& registry, bool active) {
+    float seconds = 0.0f;
+    if (auto* time = registry.ctx().find<UICanvas::UINavFrameTime>()) {
+        seconds = time->seconds;
+        time->seconds = 0.0f;
+    }
     const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
     if (settings == nullptr || !settings->enabled || !active) {
         // Off, or the keyboard is not this game's right now: nothing, and nothing left over from a frame that was.
         if (auto* waiting = registry.ctx().find<UICanvas::UINavInput>()) *waiting = UICanvas::UINavInput{};
+        if (auto* held = registry.ctx().find<UICanvas::UINavHeld>()) *held = UICanvas::UINavHeld{};
         return;
     }
 
@@ -523,6 +557,26 @@ void PublishNavigationInput(entt::registry& registry, bool active) {
     input.accept = Input::WasPressed(NavAction::Accept);
     input.cancel = Input::WasPressed(NavAction::Cancel);
 
+    // The stick's push and the auto-repeat, only for a game that asked for either.
+    if (settings->leftStick || settings->repeatDelay > 0.0f) {
+        UICanvas::UINavHeld* held = registry.ctx().find<UICanvas::UINavHeld>();
+        if (held == nullptr) held = &registry.ctx().emplace<UICanvas::UINavHeld>();
+        UICanvas::UINavLevels keys;
+        keys.up = Input::IsDown(NavAction::Up);
+        keys.down = Input::IsDown(NavAction::Down);
+        keys.left = Input::IsDown(NavAction::Left);
+        keys.right = Input::IsDown(NavAction::Right);
+        // Any pad: the one whose left stick is pushed farthest.
+        glm::vec2 stick(0.0f);
+        for (int slot = 0; slot < Pad::kMaxPads; ++slot) {
+            const glm::vec2 here(Input::PadAxisValue(slot, Pad::LeftX), Input::PadAxisValue(slot, Pad::LeftY));
+            if (std::max(std::fabs(here.x), std::fabs(here.y)) > std::max(std::fabs(stick.x), std::fabs(stick.y))) stick = here;
+        }
+        UICanvas::ApplyHeldNavigation(*held, *settings, keys, stick, seconds, input);
+    } else if (auto* held = registry.ctx().find<UICanvas::UINavHeld>()) {
+        *held = UICanvas::UINavHeld{};
+    }
+
     // The pointer is in use when it moved or a button is down. A locked pointer reports a delta that is a camera and not a person pointing at a menu.
     const glm::vec2 delta = Input::MouseDelta();
     input.pointerMoved = Input::EffectiveCursorMode() != CursorMode::Locked &&
@@ -533,6 +587,12 @@ void PublishNavigationInput(entt::registry& registry, bool active) {
 void ResetNavigation(entt::registry& registry) {
     if (auto* state = registry.ctx().find<UICanvas::UINavigationState>()) *state = UICanvas::UINavigationState{};
     if (auto* waiting = registry.ctx().find<UICanvas::UINavInput>()) *waiting = UICanvas::UINavInput{};
+    if (auto* held = registry.ctx().find<UICanvas::UINavHeld>()) *held = UICanvas::UINavHeld{};
+}
+
+bool NavigationCapturesStick(const entt::registry& registry) {
+    const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+    return settings != nullptr && settings->leftStick && NavigationCapturesGameInput(registry);
 }
 
 bool NavigationCapturesGameInput(const entt::registry& registry) {

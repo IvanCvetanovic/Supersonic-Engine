@@ -253,6 +253,76 @@ Migrator:   none
 Switch:     none needed: the component and the cull are opt-in
 Verified:   not run against a game
 
+### A hidden unit's effect stays hidden when the unit dies before the effects advance (HS12)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (only with `FogHider::extras` set), Compile (`EffectsWorld::Follow` and `SetOwner` take the simulation registry first).
+Changed:    The fog was asked about an effect's owner or target only at `EffectsWorld::Advance`, so a unit that died between the tick that made its muzzle flash or impact and that call (a killing hit, a shooter that dies as it fires) left the effect drawn at the hidden spot for its whole life. It is now asked when the owner or the target is given, as well as at each Advance.
+Affects:    A game with fog of war that sets `extras`; and any game that calls `EffectsWorld::Follow` or `SetOwner` itself.
+To do:      Pass the simulation registry first: `effects.Follow(registry, effect, target)`, `effects.SetOwner(registry, effect, unit)`.
+Fallout:    none in hashes or pictures.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_vision`, `test_weaponfx`, `test_accessibility`. No game suite run.
+
+### A networked (lockstep) run can be recorded to a replay (S26)    the commit that carries this entry, 26 December 2026
+Level:      Additive: a game that wants it calls another function.
+Changed:    `RecordingSession::SetRecordableInputProvider` (new) puts a queue in as `SetInputProvider` does, and on a session that is RECORDING it wraps it in `RecordedInputProvider` (`core/TickInputProvider.hpp`), which writes down the `TickInput` the queue fed for each tick; the file replays with no network. `TickInputProvider` gains two virtuals with defaults, `Recordable()` (false) and `LastHanded()` (null); `QueuedInputProvider` answers both. An axis the file has named and a fed tick does not is written as 0, and a tick the queue refused leaves no tick and no checkpoint. A recording at its limit goes on with the queue. `tests/net_peer_host.cpp` uses the new call, and replays its own recording (`--replay`): there it opens no socket and starts no session, and takes the player count from `SUPERSONIC_NET_PLAYERS`.
+Affects:    Nothing that calls `SetInputProvider`: it still refuses a recording.
+To do:      A networked game that runs with `--record` installs its queue with `SetRecordableInputProvider`, and in a `--replay` run (where it answers false) starts no network session. A turn session (`TurnSession::Provider`) is not recordable this way: its orders travel beside the input, and its command log is its replay.
+Fallout:    none: no file of a run that is not networked changed, and the pinned checkpoints are what they were.
+Migrator:   none.
+Switch:     the call.
+Verified:   `test_replay`, `test_netproof` (one peer of a run over a bad link records, and a lone host replaying the file has that peer's hash at every tick), `test_simdriver`, `test_turnsession`, `tools/verify-net-udp.sh`, `tools/verify-replay.sh --headless` (MainScene, TimeStutter). No game suite run; no second machine.
+
+### `SceneManager::Prepare` bakes the next level's sky and probe ahead (S21, X4)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour for a game that calls `Prepare` on a scene with an HDRI or a probe; Compile (additive).
+Changed:    `Prepare` now also asks for the two cubemaps of the scene's `hdriPath` and of the first reflection probe that is on and names a file (`EnvironmentBake::kProbeSlots`), baked in a job by the new `PrefetchKind::Environment` (`AssetPrefetch::RequestEnvironment`, `TakeEnvironment`, `EnvironmentKey`, `SetEnvironmentCacheFolder`; `PrefetchDecoders::environment`; `EnvironmentBake::kProbeSizes`). The renderer adopts a finished bake instead of making one, in both loading modes; in background mode a request waits for a bake still running rather than starting a second. `PrepareProgress` counts the bakes, so `IsPrepared` answers true once they are over too; the swap does not wait for them. The app gives the cache the renderer's `cache/ibl` folder.
+Affects:    A game that calls `Prepare` on such a scene: more CPU time while preparing (seconds of convolution on workers), about 7 MB held per environment until taken or two loads old, and a loading screen that waits on `IsPrepared` now waits for the sky.
+To do:      Nothing. A `switch` over `PrefetchKind` without a `default` needs the new value.
+Fallout:    none in hashes or pictures: the bake adopted is the one the renderer would have made.
+Migrator:   none.
+Switch:     none; a run with the decode cache off (`--hidden`, `--replay`, `--headless`) prepares nothing, as before.
+Verified:   `test_assetprefetch`, `test_sceneload`, `test_device` (lavapipe, both loading modes), `tools/verify-background-environment.sh`. No GPU but lavapipe; no game suite run.
+
+### A unit the fog hides can take its particles, beams, lights and world HUD with it (HS12)    the commit that carries this entry, 26 December 2026
+Level:      Additive: off until a game sets it.
+Changed:    `FogHider::extras` (`core/FogExtras.hpp`: `particles`, `beams`, `lights`, `worldUi`), read by `Apply`; `FogAsks` and `FogHidesPart`. With one set, the particle pass, the light selections (3D and 2D), `UISystem`'s world-space shapes and texts, `SelectionDraw::Rings` and the new `HealthBar(..., unit, ...)` overload leave out what is on a hidden unit and its children, and of the effects that follow it or belong to it: `EffectsWorld::SetOwner` (new), `HiddenByFog` (new), `Lights(room, skip)`. `WeaponEffects` now gives a muzzle flash to its shooter and an impact to what it struck.
+Affects:    Nothing that leaves `extras` as it is.
+To do:      Set the parts you want before `Apply`; a game that hid these itself with `FogHides` can stop. Draw a unit's health bar with the overload that takes the unit. Give your own effects an owner with `SetOwner` when they should go with a unit. Sound, and effects that belong to no unit, are still the game's to hide.
+Fallout:    none in hashes or pictures.
+Migrator:   none.
+Switch:     `FogHider::extras`.
+Verified:   `test_vision`, `test_weaponfx`, `test_light2d`, `test_lightselection`, `test_particles`, `test_selection`, `test_worldshapes`. The renderer's own two lines (the effects' lights) have run no suite. No game suite run.
+
+### A picture dropped on the editor's viewport becomes a sprite of its shape (S23)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour of the editor only; Compile (additive: `ImageFile::Size`).
+Changed:    The sprite a texture drop makes is scaled to the picture's aspect: the longer side stays 1 unit, the other shrinks. It was always 1 x 1.
+Affects:    Nothing already in a scene; only drops made from now on.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none; set the entity's scale back to 1, 1, 1.
+Verified:   `test_camera`. Not dropped by hand (a hidden window has no pointer): queue W4.125.
+
+### HUD navigation can take the left stick, repeat a held direction, stop on text fields and follow named neighbours (S14)    the commit that carries this entry, 26 December 2026
+Level:      Additive: each is off or absent until a game asks. Compile for a program that builds `UINavCandidate` or switches over `UINavKind` itself.
+Changed:    `UINavigationSettings` gains `leftStick`, `repeatDelay`, `repeatInterval` and `textFields`; `UINavKind` gains `Field`; a new component `UINavigationNeighboursComponent` (scene key `UINavigationNeighbours`, Inspector) names the element each direction goes to; `Input::SetNavigationStickCapture`, `UIInput::SetNavigationFrameTime` and `NavigationCapturesStick` are new. With `leftStick` and `captureGameInput`, the left stick reads as at rest in the game's actions and axes while the ring shows.
+Affects:    No game until it sets one of them or adds the component: with the defaults navigation behaves as before.
+To do:      Nothing. A program that drives the UI itself (not through the editor layer) calls `SetNavigationFrameTime` before `PublishNavigationInput` for a held direction to repeat, and `Input::SetNavigationStickCapture` beside `SetNavigationCaptureActive`.
+Fallout:    none in hashes or pictures; a scene with no such component is written byte for byte as before. None of this is recorded: what it does (a click, a flip, a step, typed text as before) reaches a tick the way it did.
+Migrator:   none.
+Switch:     off by default. No script call sets them yet.
+Verified:   `test_uinav` (the stick's thresholds, repeat timing, named neighbours and their round trip, text fields). No pad, no game suite run.
+
+### A recording stops at a limit instead of growing for as long as the run (S14, F4)    the commit that carries this entry, 26 December 2026
+Level:      Behaviour only past nineteen hours at 60 Hz or 2^26 widget levels; Compile (additive).
+Changed:    The recorder takes no more ticks at `InputRecording::kMaxTicks` (2^22, now public) or `kMaxWidgetLevels`, the two things the reader refuses, or earlier at the new `--record-limit <ticks>` (`LaunchOptions::recordLimit`, `RecordingSession::SetRecordLimit`, `RecordingClosed`). The run goes on; the file is written when it ends, without a checkpoint at its end.
+Affects:    A recording that long used to be written and then refused by `--replay`; it is now a shorter file that replays. A program that embeds `RecordingSession` and sets nothing gets the same two limits.
+To do:      Nothing.
+Fallout:    none: a run within the limits writes the same file byte for byte.
+Migrator:   none.
+Switch:     none for the two limits; `--record-limit` is off unless given.
+Verified:   `test_replay`, `test_launchoptions`, a `SupersonicHeadless` record at `--record-limit 130` over 180 frames and its replay. No game suite run.
+
 ### A picture taken from the editor shows the scene's own materials    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    A `--frames` run of the engine binary that is not a packaged game checks itself at frame N/2, which included making two of the scene's materials half transparent and one emissive. A run that takes a picture (`--screenshot`, `--screenshot-ui`) no longer touches materials: every such capture of 2 frames or more used to show them rewritten (one object cream, two translucent with the editor's grid through them). A run with no picture does as before.

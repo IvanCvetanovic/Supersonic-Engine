@@ -402,6 +402,7 @@ private:
     void claimProbeSlots(entt::registry& registry);
     void placeProbes(entt::registry& registry);
     // Asks one slot for a file. In synchronous mode, or for an empty path, the slot is built now; in background mode a new request waits for its turn.
+    // Either takes a bake made ahead (AssetPrefetch, SceneManager::Prepare) instead of making one; in background mode a request waits for one still running.
     void askEnvironmentSlot(size_t slot, const std::string& path, float intensity);
     void stepEnvironmentLoads();
     // Reads a Radiance file into one environment slot; the time it takes is logged when the slot was marked stale (InvalidateEnvironment).
@@ -591,6 +592,10 @@ private:
     };
     void submitEnvironmentJob(size_t slot, EnvironmentRequest request);
     void applyEnvironmentJob(EnvironmentJob& job);
+    // A finished bake (nullptr: the job failed, and has said so) into its slot.
+    void applyEnvironment(size_t slot, const EnvironmentRequest& request, EnvironmentBake::Baked* baked);
+    // Writes an adopted bake to the disk cache, in a job, when there is a folder and it did not come from there.
+    void keepEnvironmentBake(EnvironmentBake::Baked&& baked);
 
     EnvironmentLoading m_environmentLoading{EnvironmentLoading::Synchronous};
     std::filesystem::path m_environmentCache;

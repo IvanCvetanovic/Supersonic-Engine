@@ -73,12 +73,8 @@ int versionNeededBy(const InputRecording& recording) {
     return needed;
 }
 
-// The most ticks a file may declare: about nineteen hours at sixty a second, and
-// about a gigabyte of TickInput once materialised. The count in the header is the
-// file's own claim and the tick array was sized from it as written - "ticks
-// 4000000000" is a forty-byte file that asked for a terabyte. A hand-edited or
-// corrupted file is the reason; a real session of this length is not.
-constexpr uint64_t kMaxRecordedTicks = uint64_t{1} << 22;
+// The most ticks a file may declare (InputRecording::kMaxTicks). The count in the header is the file's own claim and the tick array was sized from it as written -
+// "ticks 4000000000" is a forty-byte file that asked for a terabyte. A hand-edited or corrupted file is the reason; a real session of this length is not.
 
 // --- floats, by their bits -------------------------------------------------
 //
@@ -1038,10 +1034,10 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
             if (!(line >> token) || !parseIndex(token, declaredTicks)) {
                 return fail(lineNumber, "the tick count must be a whole number");
             }
-            if (declaredTicks > kMaxRecordedTicks) {
+            if (declaredTicks > InputRecording::kMaxTicks) {
                 return fail(lineNumber, "a replay of " + std::to_string(declaredTicks) +
                                             " ticks is more than the " +
-                                            std::to_string(kMaxRecordedTicks) +
+                                            std::to_string(InputRecording::kMaxTicks) +
                                             " this reads - the count is not believed");
             }
             sawTickCount = true;

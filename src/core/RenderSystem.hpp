@@ -712,7 +712,7 @@ public:
 
     // Every draw of the particle pass (HK14, HP9) into `draws` and `models` (both cleared first): the particles of `registry` as GatherParticleDraws makes them, then the beams of the
     // registry (core/Beam.hpp), each as one draw whose `model` indexes `models`. With no beam and no `effects` (the effects world's registry, core/EffectsWorld.hpp, whose
-    // particles and beams are added after the registry's own) the draws are exactly GatherParticleDraws'.
+    // particles and beams are added after the registry's own) the draws are exactly GatherParticleDraws'. A hidden unit's are left out when the game's FogHider asks (core/FogExtras.hpp).
     static void GatherEffectDraws(const entt::registry& registry, const Frustum& frustum, const glm::vec3& viewPosition,
                                   std::vector<ParticleDraw>& draws, std::vector<glm::mat4>& models, const entt::registry* effects = nullptr);
 
@@ -737,9 +737,10 @@ public:
                                     const glm::vec3& viewDirection, std::vector<ParticleDraw>& out);
     // The same without clearing `out`, and the beams of a registry as GatherEffectDraws adds them (HP9).
     static void AppendParticleDraws(const entt::registry& registry, const glm::vec3& viewPosition,
-                                    const glm::vec3& viewDirection, std::vector<ParticleDraw>& out);
+                                    const glm::vec3& viewDirection, std::vector<ParticleDraw>& out,
+                                    const std::vector<entt::entity>* skip = nullptr);
     static void AppendBeamDraws(const entt::registry& registry, const Frustum& frustum, const glm::vec3& viewPosition,
-                                std::vector<ParticleDraw>& out, std::vector<glm::mat4>& models);
+                                std::vector<ParticleDraw>& out, std::vector<glm::mat4>& models, const std::vector<entt::entity>* skip = nullptr);
 
     // Orders particles back to front, then by gather order. Total, static and
     // pure, for the reason SortTransparentDraws is.

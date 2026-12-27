@@ -10,6 +10,7 @@
 #include "core/CameraFollow.hpp"
 #include "core/CameraRig3D.hpp"
 #include "core/Components.hpp"
+#include "core/UINavigationNeighbours.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/Log.hpp"
 #include "core/PersistOnLoad.hpp"
@@ -113,6 +114,12 @@ void putTheWorldsPoseBackAlongTheChain(entt::registry& registry, entt::entity en
 void ForEachReference(entt::registry& registry, entt::entity entity, const std::function<void(EntityRef&)>& visit) {
     if (auto* follow = registry.try_get<CameraFollowComponent>(entity)) visit(follow->target);
     if (auto* attach = registry.try_get<BoneAttachComponent>(entity)) visit(attach->skinned);
+    if (auto* named = registry.try_get<UINavigationNeighboursComponent>(entity)) {
+        visit(named->up);
+        visit(named->down);
+        visit(named->left);
+        visit(named->right);
+    }
     if (auto* projectile = registry.try_get<ProjectileComponent>(entity)) visit(projectile->owner);
     if (auto* follower = registry.try_get<PathFollowerComponent>(entity)) visit(follower->spline);
     if (auto* rig = registry.try_get<CameraRig3DComponent>(entity)) {

@@ -49,7 +49,7 @@ namespace Supersonic::Net {
 // PushLocal's FALSE IS FLOW CONTROL, not an error (round 3, found by tools/verify-net-udp.sh: one run in four of two processes deadlocked at tick 255). The stream is bounded to a ring (255 ticks) ahead of
 // the slowest ack; when it is full the push is refused and counted (`localRefused`), and the acks that make room arrive in a later Pump. So a game pushes AFTER EVERY PUMP as well as after every tick: a game
 // that pushes only from inside a tick has nothing to push from once the tick is waiting for ITS OWN input (tests/NetPeer.hpp's TopUpLocal is the loop). `sink` is borrowed for as long as the session is
-// Pumped: a QueuedInputProvider handed to RecordingSession::SetInputProvider is freed with the host, so a game that pumps after its host is gone (a linger at the end, to repeat a datagram the other
+// Pumped: a QueuedInputProvider handed to RecordingSession::SetInputProvider (or SetRecordableInputProvider) is freed with the host, so a game that pumps after its host is gone (a linger at the end, to repeat a datagram the other
 // peer lost) does it from a layer's OnDetach, while the host is whole, as net_peer_host does.
 //
 // THE LOCAL INPUT DELAY is each player's own and is not agreed: the input sampled while the run is at tick t is for tick t + delay, and the ticks [startTick, startTick + delay) are neutral
@@ -151,8 +151,8 @@ public:
     // place a game decides what its bytes mean; it must be a pure function of its arguments, as every peer runs it on the same bytes.
     using ComposeFn = std::function<Input::TickInput(uint64_t tick, const std::vector<std::vector<uint8_t>>& payloads)>;
 
-    // `transport`, `time` and `sink` are borrowed and must outlive the session (or its last Pump). `sink` is the provider the run is fed from (RecordingSession::SetInputProvider takes
-    // ownership of a provider, so a game keeps a pointer to it, as test_replay does). A configuration that is out of range leaves the session inert and Problem() says why.
+    // `transport`, `time` and `sink` are borrowed and must outlive the session (or its last Pump). `sink` is the provider the run is fed from (RecordingSession::SetInputProvider, or
+    // SetRecordableInputProvider for a run that may be recorded, takes ownership of a provider, so a game keeps a pointer to it, as test_replay does). A configuration that is out of range leaves the session inert and Problem() says why.
     LockstepSession(Transport& transport, const NetTimeSource& time, QueuedInputProvider& sink, LockstepConfig config, ComposeFn compose);
 
     bool Valid() const { return m_problem.empty(); }

@@ -57,8 +57,8 @@ struct HealthBarStyle {
 
 namespace SelectionDraw {
 
-// A ring under each of `entities` (the dead, the switched off and those with no transform are skipped), of `radiusOf(entity)` or
-// style.radius; a radius that is not above 0 draws none.
+// A ring under each of `entities` (the dead, the switched off and those with no transform are skipped, and a unit the fog of war hides
+// when the game asks that of its FogHider, core/FogExtras.hpp), of `radiusOf(entity)` or style.radius; a radius that is not above 0 draws none.
 void Rings(WorldShapes& shapes, const entt::registry& registry, std::span<const entt::entity> entities,
            const SelectionRingStyle& style = SelectionRingStyle{}, const std::function<float(entt::entity)>& radiusOf = {});
 
@@ -78,6 +78,9 @@ void Marquee(WorldShapes& shapes, const CameraComponent& camera, const UIRect& v
 // or a hidden HUD (UIHudSettings).
 bool HealthBar(ScreenOverlay& overlay, const entt::registry& registry, const CameraComponent& camera, const UIRect& view, const glm::vec3& worldPoint,
                float fraction, const HealthBarStyle& style = HealthBarStyle{});
+// The same for the bar of `unit`: none (false) when the fog of war hides it and the game asks that of its FogHider (core/FogExtras.hpp).
+bool HealthBar(ScreenOverlay& overlay, const entt::registry& registry, const CameraComponent& camera, const UIRect& view, entt::entity unit,
+               const glm::vec3& worldPoint, float fraction, const HealthBarStyle& style = HealthBarStyle{});
 
 // The same rectangle as four HUD lines, placed so that they land on those pixels at the HUD's scale, also under a right-to-left HUD.
 std::array<UIShapeComponent, 4> MarqueeShapes(const entt::registry& registry, const UIRect& view, const glm::vec2& cornerA,

@@ -4,6 +4,7 @@
 #include "core/AudioClipInfo.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <exception>
 #include <filesystem>
@@ -47,6 +48,12 @@ bool decodeClipFile(const std::string& path, AudioClip& out, std::string& error)
     return AudioClip::Load(path, out, error);
 }
 
+bool decodeEnvironmentFile(const std::string& path, float intensity, const EnvironmentBake::Sizes& sizes, const std::atomic<bool>& cancel,
+                           const std::filesystem::path& cacheFolder, EnvironmentBake::Baked& out) {
+    out = EnvironmentBake::Bake(path, intensity, sizes, /*parallel*/ true, &cancel, cacheFolder);
+    return out.ok;
+}
+
 } // namespace
 
 const char* PrefetchKindName(PrefetchKind kind) {
@@ -54,6 +61,7 @@ const char* PrefetchKindName(PrefetchKind kind) {
         case PrefetchKind::Texture: return "texture";
         case PrefetchKind::Mesh: return "mesh";
         case PrefetchKind::Clip: return "clip";
+        case PrefetchKind::Environment: return "environment";
     }
     return "?";
 }
@@ -98,6 +106,12 @@ std::string AssetPrefetch::ClipKey(const std::string& path) {
     return path;
 }
 
+std::string AssetPrefetch::EnvironmentKey(const std::string& path, float intensity, const EnvironmentBake::Sizes& sizes) {
+    // The intensity's bits, so that two intensities a decimal print would round together are two bakes.
+    return std::to_string(std::bit_cast<uint32_t>(intensity)) + ":" + std::to_string(sizes.source) + "," + std::to_string(sizes.irradiance) + "," +
+           std::to_string(sizes.prefiltered) + "," + std::to_string(sizes.levels) + ":" + path;
+}
+
 bool AssetPrefetch::IsGltfPath(const std::string& path) {
     std::string extension = std::filesystem::path(path).extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -106,18 +120,34 @@ bool AssetPrefetch::IsGltfPath(const std::string& path) {
 
 bool AssetPrefetch::RequestTexture(const std::string& path, bool srgb, bool overlayOnly) {
     if (path.empty()) return false;
-    return request(PrefetchKind::Texture, TextureKey(path, srgb), path, srgb, overlayOnly);
+    Ask ask;
+    ask.srgb = srgb;
+    ask.overlayOnly = overlayOnly;
+    return request(PrefetchKind::Texture, TextureKey(path, srgb), path, ask);
 }
 
 bool AssetPrefetch::RequestMesh(const std::string& path) {
     if (path.empty() || !IsGltfPath(path)) return false;
-    return request(PrefetchKind::Mesh, MeshKey(path), path, false);
+    return request(PrefetchKind::Mesh, MeshKey(path), path, Ask{});
 }
 
 bool AssetPrefetch::RequestClip(const std::string& path) {
     // A name declared streamed is never decoded whole ahead of its play (HK19).
     if (path.empty() || AudioClipInfo::IsStreamed(path)) return false;
-    return request(PrefetchKind::Clip, ClipKey(path), path, false);
+    return request(PrefetchKind::Clip, ClipKey(path), path, Ask{});
+}
+
+bool AssetPrefetch::RequestEnvironment(const std::string& path, float intensity, const EnvironmentBake::Sizes& sizes) {
+    if (path.empty()) return false;
+    Ask ask;
+    ask.intensity = intensity;
+    ask.sizes = sizes;
+    return request(PrefetchKind::Environment, EnvironmentKey(path, intensity, sizes), path, ask);
+}
+
+void AssetPrefetch::SetEnvironmentCacheFolder(const std::filesystem::path& folder) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_environmentCache = folder;
 }
 
 bool AssetPrefetch::stale(const Entry& entry) {
@@ -126,21 +156,21 @@ bool AssetPrefetch::stale(const Entry& entry) {
     return there != entry.stamped || (there && now != entry.stamp);
 }
 
-bool AssetPrefetch::request(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb, bool overlayOnly) {
+bool AssetPrefetch::request(PrefetchKind kind, const std::string& key, const std::string& path, const Ask& ask) {
     // The lock is held through Submit: with no worker pool the decode runs inside it (there is one thread then, and a decoder never calls back here), and
     // with one Submit returns at once. What it buys is that an entry in the map always has its handle, so a Take that finds it can wait on it.
     std::lock_guard<std::mutex> lock(m_mutex);
-    return requestLocked(kind, key, path, srgb, m_epoch, overlayOnly);
+    return requestLocked(kind, key, path, m_epoch, ask);
 }
 
-bool AssetPrefetch::requestLocked(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb, uint64_t epoch, bool overlayOnly) {
+bool AssetPrefetch::requestLocked(PrefetchKind kind, const std::string& key, const std::string& path, uint64_t epoch, const Ask& ask) {
     if (!m_enabled) return false;
 
     const MapKey mapKey{kind, key};
     if (const auto found = m_entries.find(mapKey); found != m_entries.end()) {
         const PrefetchState state = found->second->state.load(std::memory_order_acquire);
         if (state == PrefetchState::Pending || state == PrefetchState::Ready) {
-            if (!overlayOnly) found->second->overlayOnly = false;
+            if (!ask.overlayOnly) found->second->overlayOnly = false;
             ++m_counts.deduplicated;
             return true;
         }
@@ -152,16 +182,19 @@ bool AssetPrefetch::requestLocked(PrefetchKind kind, const std::string& key, con
     entry->kind = kind;
     entry->key = key;
     entry->path = path;
-    entry->srgb = srgb;
+    entry->srgb = ask.srgb;
+    entry->intensity = ask.intensity;
+    entry->sizes = ask.sizes;
     entry->sequence = ++m_sequence;
     entry->epoch = epoch;
-    entry->overlayOnly = overlayOnly;
+    entry->overlayOnly = ask.overlayOnly;
     m_entries[mapKey] = entry;
     ++m_counts.requested;
 
     // The decoders are copied into the job: a test that swaps them while a decode is in flight changes the next request, never this one.
     const PrefetchDecoders decoders = m_decoders;
-    entry->handle = JobSystem::Submit([entry, decoders] {
+    const std::filesystem::path environmentCache = kind == PrefetchKind::Environment ? m_environmentCache : std::filesystem::path{};
+    entry->handle = JobSystem::Submit([entry, decoders, environmentCache] {
         bool ok = false;
         try {
             // Before the read, so that a write during it leaves a stamp the take sees is old.
@@ -181,6 +214,11 @@ bool AssetPrefetch::requestLocked(PrefetchKind kind, const std::string& key, con
                     std::string error;
                     const auto& decode = decoders.clip ? decoders.clip : std::function<bool(const std::string&, AudioClip&, std::string&)>(decodeClipFile);
                     ok = decode(entry->path, entry->clip, error);
+                    break;
+                }
+                case PrefetchKind::Environment: {
+                    if (decoders.environment) ok = decoders.environment(entry->path, entry->intensity, entry->sizes, entry->cancel, environmentCache, entry->environment);
+                    else ok = decodeEnvironmentFile(entry->path, entry->intensity, entry->sizes, entry->cancel, environmentCache, entry->environment);
                     break;
                 }
             }
@@ -261,6 +299,10 @@ bool AssetPrefetch::TakeClip(const std::string& key, AudioClip& out) {
     return take(PrefetchKind::Clip, key, [&out](Entry& entry) { out = std::move(entry.clip); entry.clip = AudioClip{}; });
 }
 
+bool AssetPrefetch::TakeEnvironment(const std::string& key, EnvironmentBake::Baked& out) {
+    return take(PrefetchKind::Environment, key, [&out](Entry& entry) { out = std::move(entry.environment); entry.environment = EnvironmentBake::Baked{}; });
+}
+
 PrefetchState AssetPrefetch::StateOf(PrefetchKind kind, const std::string& key) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     const auto found = m_entries.find(MapKey{kind, key});
@@ -301,6 +343,7 @@ std::vector<PrefetchEntryInfo> AssetPrefetch::Entries(PrefetchKind kind) const {
 void AssetPrefetch::releaseLocked(const std::map<MapKey, std::shared_ptr<Entry>>::iterator& it) {
     const PrefetchState state = it->second->state.load(std::memory_order_acquire);
     if (state != PrefetchState::Installed) ++m_counts.released;   // an installed entry was used: dropping it is housekeeping, not waste
+    it->second->cancel.store(true);   // a bake nobody will take stops; the other decoders do not read it
     m_entries.erase(it);
 }
 
@@ -395,9 +438,11 @@ size_t AssetPrefetch::InstallReady(size_t maxInstalls) {
                 if (found->second->state.load(std::memory_order_acquire) == PrefetchState::Ready && stale(*found->second)) {
                     // Not uploaded: read again, to be offered by a later call, and kept as long as the request it replaces would have been.
                     const uint64_t epoch = found->second->epoch;
-                    const bool overlayOnly = found->second->overlayOnly;
+                    Ask ask;
+                    ask.srgb = info.srgb;
+                    ask.overlayOnly = found->second->overlayOnly;
                     releaseLocked(found);
-                    requestLocked(kind, info.key, info.path, info.srgb, epoch, overlayOnly);
+                    requestLocked(kind, info.key, info.path, epoch, ask);
                     continue;
                 }
                 found->second->offered = true;
@@ -437,6 +482,7 @@ void AssetPrefetch::SetDecoders(const PrefetchDecoders& decoders) {
     if (decoders.image) m_decoders.image = decoders.image;
     if (decoders.mesh) m_decoders.mesh = decoders.mesh;
     if (decoders.clip) m_decoders.clip = decoders.clip;
+    if (decoders.environment) m_decoders.environment = decoders.environment;
 }
 
 void AssetPrefetch::ResetDecoders() {
@@ -450,6 +496,8 @@ void AssetPrefetch::ResetForTest() {
     m_decoders = PrefetchDecoders{};
     for (Installer& installer : m_installers) installer = nullptr;
     m_takenHook = nullptr;
+    m_environmentCache.clear();
+    for (const auto& [mapKey, entry] : m_entries) entry->cancel.store(true);
     m_entries.clear();
     m_sequence = 0;
     m_epoch = 0;

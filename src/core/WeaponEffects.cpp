@@ -119,7 +119,10 @@ entt::entity Impact(entt::registry& simulation, const ImpactSite& site) {
     if (!entry.impactCue.empty()) pushCue(simulation, entry.impactCue, site.point, site.counter, site.key);
     if (entry.impactEffect.empty()) return entt::null;
     const glm::vec3 rotation = RotationFromUp(site.normal);
-    return EffectsWorld::For(simulation).Play(entry.impactEffect, site.point, &rotation);
+    EffectsWorld& effects = EffectsWorld::For(simulation);
+    const entt::entity effect = effects.Play(entry.impactEffect, site.point, &rotation);
+    if (effect != entt::null && site.on != entt::null) effects.SetOwner(simulation, effect, site.on);   // a hit on a unit the fog of war hides is hidden with it
+    return effect;
 }
 
 void BeforeProjectiles(entt::registry& simulation, float dt) {
@@ -133,13 +136,19 @@ void BeforeProjectiles(entt::registry& simulation, float dt) {
         noted.legStart = worldPosition(view, entity);
         noted.legStartKnown = true;
     }
-    std::vector<std::pair<std::string, std::pair<glm::vec3, glm::vec3>>> flashes;
+    struct Flash {
+        std::string prefab;
+        glm::vec3 position;
+        glm::vec3 direction;
+        entt::entity owner;   // the shooter, whose flash it is (the fog of war hides it with the shooter, core/FogExtras.hpp)
+    };
+    std::vector<Flash> flashes;
     std::vector<EjectSite> casings;
     const auto* clock = view.ctx().find<SimulationClock>();
     for (auto [entity, feedback, projectile] : view.view<const WeaponFeedbackComponent, const ProjectileComponent>().each()) {
         if ((feedback.muzzlePrefab.empty() && feedback.casingPrefab.empty()) || projectile.ticksAlive != 0 || !view.all_of<TransformComponent>(entity) || !ProjectileSystem::WouldMove(view, entity)) continue;
         const glm::vec3 position = worldPosition(view, entity);
-        if (!feedback.muzzlePrefab.empty()) flashes.push_back({feedback.muzzlePrefab, {position, projectile.velocity}});
+        if (!feedback.muzzlePrefab.empty()) flashes.push_back({feedback.muzzlePrefab, position, projectile.velocity, projectile.owner.Resolve(view)});
         if (feedback.casingPrefab.empty()) continue;
         EjectSite site;
         site.prefab = feedback.casingPrefab;
@@ -152,7 +161,10 @@ void BeforeProjectiles(entt::registry& simulation, float dt) {
         site.shooter = projectile.owner.Resolve(view);
         casings.push_back(std::move(site));
     }
-    for (const auto& [prefab, at] : flashes) Muzzle(simulation, prefab, at.first, at.second);
+    for (const Flash& flash : flashes) {
+        const entt::entity effect = Muzzle(simulation, flash.prefab, flash.position, flash.direction);
+        if (effect != entt::null && flash.owner != entt::null) EffectsWorld::For(simulation).SetOwner(simulation, effect, flash.owner);
+    }
     for (const EjectSite& site : casings) Eject(simulation, site);
 }
 

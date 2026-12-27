@@ -41,7 +41,8 @@ struct ImpactSite {
     entt::entity on{entt::null};             // what was struck: the decal rides it (HP4). null: the decal stays in the world
 };
 
-// A flash: `prefab` in the effects world at `position`, +Y along `direction`. entt::null for no prefab or one that cannot be had.
+// A flash: `prefab` in the effects world at `position`, +Y along `direction`. entt::null for no prefab or one that cannot be had. BeforeProjectiles makes a projectile's flash its
+// shooter's (EffectsWorld::SetOwner), and Impact an impact what it struck's, so that the fog of war can hide them (core/FogExtras.hpp).
 entt::entity Muzzle(entt::registry& simulation, const std::string& prefab, const glm::vec3& position, const glm::vec3& direction);
 
 // A shell thrown out of a gun. The port is `offset` from `position` in the shot's frame (right, up, forward of `direction`), and the casing leaves it at `velocity` of the same frame, each

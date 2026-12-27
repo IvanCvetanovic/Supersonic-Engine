@@ -7,6 +7,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
+#include <set>
+#include <string>
 
 namespace Supersonic {
 
@@ -40,6 +43,13 @@ public:
 
     // What kind of provider this is: "live", "recording", "replaying" or "queued". For a log line and for a test; nothing branches on it.
     virtual const char* Kind() const = 0;
+
+    // WHETHER A RECORDING MAY WRITE DOWN WHAT THIS PROVIDER HANDS (RecordingSession::SetRecordableInputProvider). True means that the TickInput LastHanded answers after a BeginTick that
+    // was true is all the tick was given, so that a file of those, fed back with no provider, is the same run. A provider whose tick holds less than that says false: the live one (it hands
+    // nothing), a turn session's (its orders travel beside the input, core/TurnSession.hpp, which has its own command log) and any provider that does not say.
+    virtual bool Recordable() const { return false; }
+    // What the last BeginTick that returned true handed; null before there was one, and for a provider that is not Recordable.
+    virtual const Input::TickInput* LastHanded() const { return nullptr; }
 };
 
 // THE ONE PLACE A TICK IS HANDED A TickInput that no device made: the recorded tick of a replay and the composed tick of a network are fed by this function and by
@@ -98,6 +108,8 @@ public:
 
     bool BeginTick(entt::registry& registry, uint64_t runTick) override;
     const char* Kind() const override;
+    bool Recordable() const override { return true; }
+    const Input::TickInput* LastHanded() const override { return m_handed == 0 ? nullptr : &m_last; }
 
     size_t Queued() const { return m_queued.size(); }
     // Ticks fed so far; pushes refused; ticks asked for that were not there.
@@ -110,10 +122,32 @@ private:
     void AdvanceFloor(uint64_t floor);
 
     std::map<uint64_t, Input::TickInput> m_queued;
+    Input::TickInput m_last;   // the last tick fed
     uint64_t m_floor{0};   // the lowest tick that can still be queued: the run's tick as last asked for, and one past the last handed
     uint64_t m_handed{0};
     uint64_t m_refused{0};
     uint64_t m_missed{0};
+};
+
+// A RECORDING OF A RUN WHOSE INPUT COMES FROM A PROVIDER (a lockstep queue): the provider hands the tick, and what it handed is what is written (not what the devices made of it, so a name
+// nothing binds on this machine, a network's "P0", is in the file, and a replay needs no provider and no network). A tick the provider refuses is not written, and the checkpoint the session
+// has just taken for it is taken back, since the tick is asked again. The file format carries an axis's level until a tick writes it again, and a captured tick names every bound axis; a fed
+// tick need not, and reads 0 for a name it does not hold, so an axis the file has named and this tick does not is written as 0.
+class RecordedInputProvider final : public TickInputProvider {
+public:
+    // `inner` must be Recordable; `recording` is borrowed, and the axes it already names are the ones kept at 0 where a fed tick is silent.
+    RecordedInputProvider(InputRecording& recording, std::unique_ptr<TickInputProvider> inner);
+
+    bool BeginTick(entt::registry& registry, uint64_t runTick) override;
+    const char* Kind() const override { return m_kind.c_str(); }
+    // The provider inside, given back when the recording stops taking ticks and the run goes on with it. This object is not to be asked for a tick again.
+    std::unique_ptr<TickInputProvider> Release() { return std::move(m_inner); }
+
+private:
+    InputRecording& m_recording;
+    std::unique_ptr<TickInputProvider> m_inner;
+    std::string m_kind;
+    std::set<std::string> m_axes;
 };
 
 } // namespace Supersonic

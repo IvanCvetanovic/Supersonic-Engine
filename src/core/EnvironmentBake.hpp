@@ -22,6 +22,14 @@ struct Sizes {
     uint32_t levels{0};        // specular levels
 };
 
+// The sizes a scene's environment and a reflection probe are baked at (EnvironmentProbe::BakeSizes, renderer). Here so that a bake made ahead of the renderer
+// (AssetPrefetch, for SceneManager::Prepare) is made at the sizes it will be asked for.
+inline constexpr Sizes kProbeSizes{/*source*/ 256, /*irradiance*/ 16, /*prefiltered*/ 256, /*levels*/ 5};
+
+// How many reflection probes the renderer gives a slot, beside the scene's environment (VulkanPipeline::kMaxEnvironmentProbes - 1; the renderer holds the two
+// together). SceneManager::Prepare bakes as many ahead.
+inline constexpr uint32_t kProbeSlots = 1;
+
 struct Baked {
     bool ok{false};
     bool cancelled{false};

@@ -19,6 +19,7 @@
 #include "core/CameraRig3DSystem.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
+#include "core/UINavigationNeighbours.hpp"
 #include "core/EffectsWorld.hpp"
 #include "core/WeaponEffects.hpp"
 #include "core/EventQueue.hpp"
@@ -553,6 +554,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(VisionComponent, "Vision", Carry::Scene, ""),
         SS_STORAGE(VisionBlockerComponent, "VisionBlocker", Carry::Scene, ""),
         SS_STORAGE(BoneAttachComponent, "BoneAttach", Carry::Scene, ""),
+        SS_STORAGE(UINavigationNeighboursComponent, "UINavigationNeighbours", Carry::Scene, ""),
         SS_STORAGE(CameraFollowComponent, "CameraFollow", Carry::Scene, ""),
         SS_STORAGE(ParallaxComponent, "Parallax", Carry::Scene, ""),
         SS_STORAGE(ScriptComponent, "Script", Carry::Scene, ""),

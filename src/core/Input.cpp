@@ -235,6 +235,7 @@ ListenState g_listen;
 
 // Focus navigation holds the game's input (S14, stage 4): see Input::SetNavigationCaptureActive.
 bool g_navCaptureActive = false;
+bool g_navStickCapture = false;
 
 
 bool keyInRange(int key) { return key >= 0 && key <= Key::Last; }
@@ -312,7 +313,7 @@ void forEachPad(const RawInputState& state, int pad, Visit&& visit) {
     }
 }
 
-bool evaluateBinding(const SourceList& sources, const RawInputState& state, bool navigationHolds) {
+bool evaluateBinding(const SourceList& sources, const RawInputState& state, bool navigationHolds, bool stickHeld) {
     // Any source satisfies the action, which is what lets a keyboard and a
     // gamepad drive the same game without either knowing about the other.
     //
@@ -322,7 +323,8 @@ bool evaluateBinding(const SourceList& sources, const RawInputState& state, bool
     // gated, because nobody types with a thumbstick.
     //
     // Focus navigation holds the keys AND the pad buttons of every action but its own while its ring shows (`navigationHolds`, S14): the arrow keys and the D-pad that move
-    // focus must not also walk the player. The mouse buttons are the pointer's and are not held; a stick is an axis, and moves no focus, so it is not held either.
+    // focus must not also walk the player. The mouse buttons are the pointer's and are not held. A stick is held only where it moves the focus (`stickHeld`: the left one,
+    // under UINavigationSettings::leftStick).
     for (const InputSource& source : sources) {
         switch (source.kind) {
             case InputSource::Kind::Key:
@@ -341,6 +343,7 @@ bool evaluateBinding(const SourceList& sources, const RawInputState& state, bool
                 break;
             }
             case InputSource::Kind::PadAxis: {
+                if (stickHeld && (source.a == Pad::LeftX || source.a == Pad::LeftY)) break;
                 bool down = false;
                 forEachPad(state, source.pad, [&](const RawPadState& pad) {
                     if (source.a < 0 || source.a >= Pad::AxisCount) return;
@@ -410,7 +413,8 @@ bool maskClaimedPointer() {
 
 void evaluateDevices() {
     for (const auto& [name, binding] : g_actions) {
-        g_deviceCurrent[name] = evaluateBinding(binding, g_current, g_navCaptureActive && !Input::IsNavigationAction(name));
+        const bool other = !Input::IsNavigationAction(name);
+        g_deviceCurrent[name] = evaluateBinding(binding, g_current, g_navCaptureActive && other, g_navStickCapture && other);
     }
 }
 
@@ -637,6 +641,7 @@ void Input::SetTextCaptureActive(bool active) { g_textCaptureActive = active; }
 bool Input::TextCaptureActive() { return g_textCaptureActive; }
 
 void Input::SetNavigationCaptureActive(bool active) { g_navCaptureActive = active; }
+void Input::SetNavigationStickCapture(bool active) { g_navStickCapture = active; }
 bool Input::NavigationCaptureActive() { return g_navCaptureActive; }
 
 bool Input::IsNavigationAction(const std::string& action) {
@@ -1359,6 +1364,7 @@ float Input::GetAxis(const std::string& axis) {
                 });
                 break;
             case InputSource::Kind::PadAxis:
+                if (g_navStickCapture && (source.a == Pad::LeftX || source.a == Pad::LeftY)) break;   // the stick that moves focus does not also steer
                 forEachPad(g_current, source.pad, [&](const RawPadState& pad) {
                     if (source.a < 0 || source.a >= Pad::AxisCount) return;
                     const float value = processedPadAxis(pad, source.a) * source.value;

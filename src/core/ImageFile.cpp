@@ -32,4 +32,25 @@ unsigned char* Load(const std::string& path, int* width, int* height, int* chann
     return pixels;
 }
 
+bool Size(const std::string& path, int* width, int* height) {
+    int w = 0, h = 0, channels = 0, known = 0;
+    std::string reason;
+    std::vector<std::uint8_t> bytes;
+    switch (AssetIO::ReadMounted(path, bytes, reason)) {
+        case AssetIO::MountedRead::Failed:
+            return false;
+        case AssetIO::MountedRead::Ok:
+            if (bytes.empty() || bytes.size() > static_cast<std::size_t>(INT_MAX)) return false;
+            known = stbi_info_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &channels);
+            break;
+        case AssetIO::MountedRead::NotMounted:
+            known = stbi_info(path.c_str(), &w, &h, &channels);
+            break;
+    }
+    if (known == 0 || w <= 0 || h <= 0) return false;
+    *width = w;
+    *height = h;
+    return true;
+}
+
 } // namespace Supersonic::ImageFile

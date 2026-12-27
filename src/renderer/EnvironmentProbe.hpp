@@ -48,7 +48,12 @@ public:
     EnvironmentProbe(VulkanDevice& device, vk::CommandPool commandPool);
 
     // The sizes a bake for a probe is made with: the three face sizes and the level count above.
-    static EnvironmentBake::Sizes BakeSizes() { return {kPrefilteredSize, kIrradianceSize, kPrefilteredSize, kPrefilteredLevels}; }
+    static EnvironmentBake::Sizes BakeSizes() {
+        static_assert(EnvironmentBake::kProbeSizes.source == kPrefilteredSize && EnvironmentBake::kProbeSizes.irradiance == kIrradianceSize &&
+                          EnvironmentBake::kProbeSizes.prefiltered == kPrefilteredSize && EnvironmentBake::kProbeSizes.levels == kPrefilteredLevels,
+                      "a bake made ahead of the renderer (core/AssetPrefetch.hpp) is made at the sizes the probe uploads");
+        return EnvironmentBake::kProbeSizes;
+    }
 
     // Reads a Radiance .hdr, convolves it, and uploads both maps: EnvironmentBake::Bake on this thread, then Adopt.
     //

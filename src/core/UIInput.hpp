@@ -257,7 +257,12 @@ const UIPointerOwnership& PointerOwner(const entt::registry& registry);
 // locked), and stores it in the registry's context for the next Update to consume, as the editor and the app assemble UIKeyboard. Does nothing and clears any input
 // left over when navigation is not enabled in the registry's UINavigationSettings, or when `active` is false (the editor's viewport does not have the keyboard, a
 // game that is not playing). When enabled it first calls Input::EnsureNavigationBindings, so the first frame it is on registers the six actions.
+// With UINavigationSettings::leftStick or repeatDelay set it also adds the left stick's push and the auto-repeat (UICanvas::ApplyHeldNavigation).
 void PublishNavigationInput(entt::registry& registry, bool active);
+
+// The frame's time, which the auto-repeat counts: the frame owner says it before each PublishNavigationInput, which spends it. A frame owner that never says it
+// never repeats.
+void SetNavigationFrameTime(entt::registry& registry, float seconds);
 
 // Forgets the focus and the ring, and any input waiting. For the moments the handle could name another entity or nothing at all: a scene load and Play and Stop (a
 // context object survives registry.clear(), and the slot may be recycled). Update validates the handle every frame as well; this is the belt to that brace.
@@ -266,6 +271,10 @@ void ResetNavigation(entt::registry& registry);
 // Whether the game's own input is held back this frame: navigation enabled, captureGameInput set, the ring visible and the focus naming a live element. The frame
 // owner hands it to Input::SetNavigationCaptureActive, as it hands AnyTextFieldFocused to the text capture.
 bool NavigationCapturesGameInput(const entt::registry& registry);
+
+// Whether the left stick is held back as well: the above, in a game whose navigation the stick drives (UINavigationSettings::leftStick). The frame owner hands it to
+// Input::SetNavigationStickCapture.
+bool NavigationCapturesStick(const entt::registry& registry);
 
 } // namespace UIInput
 
