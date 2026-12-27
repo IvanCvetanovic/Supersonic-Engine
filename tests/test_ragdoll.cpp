@@ -32,6 +32,8 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/SaveGame.hpp"
 #include "core/SceneSwitch.hpp"
+#include "core/PrefabSerializer.hpp"
+#include "core/ScriptEngine.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/TransformSystem.hpp"
 #include "editor/InspectorPanel.hpp"
@@ -44,6 +46,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <map>
 #include <set>
@@ -3056,6 +3059,179 @@ void testTheTickAnswersAlikeWithAndWithoutTheFrameAnimator() {
     CHECK(late.registry.get<AnimatorComponent>(character).playing);
 }
 
+// ---- a script's ragdolls (ABI 14.19) ---------------------------------------------------------------------------------------------
+
+SupersonicRagdollActivation shoveAtTheChest() {
+    SupersonicRagdollActivation how{};
+    how.flags = SUPERSONIC_RAGDOLL_HAS_IMPULSE_POINT;
+    how.impulse[0] = 30.0f;
+    how.impulsePoint[1] = 1.3f;
+    return how;
+}
+
+void testAScriptMakesARagdollAtTheEndOfTheTick() {
+    // The script's activate, applied in the commands step, and the same C++ call made at the same point: one world. A third with no impulse is the control, so that
+    // "the same" cannot be both doing nothing with it.
+    const auto hashAfter = [](int mode) {
+        Town town;
+        found(town);
+        const entt::entity character = person(town, glm::vec3(0.0f, 0.01f, 0.0f));
+        run(town, 3);
+        const SupersonicEntity token = ScriptEngine::TokenOf(town.registry, character);
+        if (mode != 2) {
+            const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(town.registry);
+            const SupersonicRagdollActivation how = shoveAtTheChest();
+            CHECK_EQ(blocks.ragdoll.activate(blocks.ragdoll.opaque, token, mode == 0 ? &how : nullptr, nullptr), 1);
+            CHECK_EQ(blocks.ragdoll.isRagdoll(blocks.ragdoll.opaque, token), 0);   // queued: nothing yet
+            CHECK_EQ(allBones(town), 0u);
+            ScriptEngine::ApplyPendingCommands(town.registry);
+            CHECK_EQ(blocks.ragdoll.isRagdoll(blocks.ragdoll.opaque, token), 1);
+            CHECK_EQ(blocks.ragdoll.isPartial(blocks.ragdoll.opaque, token), 0);
+        } else {
+            RagdollActivation activation;
+            activation.impulse = glm::vec3(30.0f, 0.0f, 0.0f);
+            activation.impulsePoint = glm::vec3(0.0f, 1.3f, 0.0f);
+            CHECK(RagdollSystem::Activate(town.registry, character, activation));
+        }
+        CHECK_EQ(allBones(town), 15u);
+        run(town, 60);
+        return StateHash::Compute(town.registry);
+    };
+    CHECK_EQ(hashAfter(0), hashAfter(2));
+    CHECK_MSG(hashAfter(1) != hashAfter(2), "CONTROL: without the impulse the world goes another way");
+}
+
+void testAScriptTakesARagdollAwayAgainAndTheOrderStands() {
+    Town town;
+    found(town);
+    const entt::entity character = person(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    const SupersonicEntity token = ScriptEngine::TokenOf(town.registry, character);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(town.registry);
+    const auto& rag = blocks.ragdoll;
+    CHECK_EQ(rag.activate(rag.opaque, token, nullptr, nullptr), 1);
+    CHECK_EQ(rag.deactivate(rag.opaque, token), 1);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_MSG(rag.isRagdoll(rag.opaque, token) == 0, "activate then deactivate, in that order: not one");
+    CHECK_EQ(allBones(town), 0u);
+
+    CHECK(RagdollSystem::Activate(town.registry, character));
+    CHECK_EQ(rag.deactivate(rag.opaque, token), 1);
+    CHECK_EQ(rag.activate(rag.opaque, token, nullptr, nullptr), 1);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_MSG(rag.isRagdoll(rag.opaque, token) == 1, "and the other way round: one");
+    CHECK_EQ(allBones(town), 15u);
+
+    // Deactivate on an entity that is no ragdoll is queued and does nothing.
+    CHECK_EQ(rag.deactivate(rag.opaque, token), 1);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(rag.deactivate(rag.opaque, token), 1);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(allBones(town), 0u);
+}
+
+void testAScriptRagdollOfASpawnMadeThisTick() {
+    const fs::path folder = scratch("script_spawn");
+    const fs::path prefab = folder / "body.prefab";
+    {
+        entt::registry authored;
+        const entt::entity body = authored.create();
+        authored.emplace<TransformComponent>(body);
+        authored.emplace<MeshComponent>(body).filePath = "test://humanoid";
+        authored.emplace<AnimatorComponent>(body).clipName = "Droop";
+        CHECK(PrefabSerializer::SavePrefab(authored, body, prefab.string()).ok);
+    }
+    Town town;
+    found(town);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(town.registry);
+    const float at[3] = {0.0f, 0.01f, 0.0f};
+    const SupersonicEntity token = blocks.world.spawnPrefabEx(blocks.world.opaque, prefab.string().c_str(), at);
+    CHECK(token != 0);
+    CHECK_EQ(blocks.ragdoll.activate(blocks.ragdoll.opaque, token, nullptr, nullptr), 1);
+    CHECK_EQ(allBones(town), 0u);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(blocks.ragdoll.isRagdoll(blocks.ragdoll.opaque, token), 1);
+    CHECK_EQ(allBones(town), 15u);
+}
+
+void testAScriptRagdollOfACharacterThatGoesAtTheSameBoundaryLeavesNoBodies() {
+    for (const bool destroyFirst : {false, true}) {
+        Town town;
+        found(town);
+        const entt::entity character = person(town, glm::vec3(0.0f, 0.01f, 0.0f));
+        const SupersonicEntity token = ScriptEngine::TokenOf(town.registry, character);
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(town.registry);
+        if (destroyFirst) blocks.world.destroyEntity(blocks.world.opaque, token);
+        CHECK_EQ(blocks.ragdoll.activate(blocks.ragdoll.opaque, token, nullptr, nullptr), 1);
+        if (!destroyFirst) blocks.world.destroyEntity(blocks.world.opaque, token);
+        ScriptEngine::ApplyPendingCommands(town.registry);
+        CHECK(!town.registry.valid(character));
+        CHECK_MSG(allBones(town) == 0u, destroyFirst ? "destroy asked first" : "activate asked first");
+    }
+    // The character goes because its parent does.
+    Town town;
+    found(town);
+    const entt::entity parent = town.registry.create();
+    town.registry.emplace<TransformComponent>(parent);
+    const entt::entity character = person(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    town.registry.emplace<HierarchyComponent>(character, parent);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(town.registry);
+    CHECK_EQ(blocks.ragdoll.activate(blocks.ragdoll.opaque, ScriptEngine::TokenOf(town.registry, character), nullptr, nullptr), 1);
+    blocks.world.destroyEntity(blocks.world.opaque, ScriptEngine::TokenOf(town.registry, parent));
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(allBones(town), 0u);
+}
+
+void testAScriptRagdollCanBePartialAndRefusesBadInput() {
+    Town town;
+    found(town);
+    const entt::entity character = person(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    town.registry.get<AnimatorComponent>(character).simulated = true;
+    const SupersonicEntity token = ScriptEngine::TokenOf(town.registry, character);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(town.registry);
+    const auto& rag = blocks.ragdoll;
+
+    // Nothing queued for any of these, so nothing made.
+    const entt::entity gone = town.registry.create();
+    const SupersonicEntity dead = ScriptEngine::TokenOf(town.registry, gone);
+    town.registry.destroy(gone);
+    CHECK_EQ(rag.activate(rag.opaque, dead, nullptr, nullptr), 0);
+    CHECK_EQ(rag.activate(rag.opaque, 0, nullptr, nullptr), 0);
+    CHECK_EQ(rag.activate(nullptr, token, nullptr, nullptr), 0);
+    CHECK_EQ(rag.deactivate(rag.opaque, dead), 0);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float infinity = std::numeric_limits<float>::infinity();
+    for (int field = 0; field < 6; ++field) {
+        SupersonicRagdollActivation how{};
+        if (field == 0) how.velocity[1] = nan;   // ignored without its flag, and refused all the same
+        if (field == 1) how.impulse[2] = infinity;
+        if (field == 2) how.impulsePoint[0] = nan;
+        if (field == 3) how.blendSeconds = nan;
+        if (field == 4) how.blendSeconds = -0.5f;
+        if (field == 5) how.flags = 4u;
+        CHECK_MSG(rag.activate(rag.opaque, token, &how, nullptr) == 0, "bad field " + std::to_string(field));
+    }
+    const std::string longName(257, 'a');
+    CHECK_EQ(rag.activate(rag.opaque, token, nullptr, longName.c_str()), 0);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(allBones(town), 0u);
+
+    // A limb: partial, and only the bones at and below it.
+    CHECK_EQ(rag.activate(rag.opaque, token, nullptr, "arm.L"), 1);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(rag.isRagdoll(rag.opaque, token), 1);
+    CHECK_EQ(rag.isPartial(rag.opaque, token), 1);
+    CHECK_MSG(allBones(town) > 0u && allBones(town) < 15u, "a limb, not the body: " + std::to_string(allBones(town)));
+    CHECK_EQ(rag.deactivate(rag.opaque, token), 1);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(allBones(town), 0u);
+
+    // The queue is 256 of the two calls together: the rest are refused.
+    int accepted = 0;
+    for (int i = 0; i < 300; ++i) accepted += rag.deactivate(rag.opaque, token);
+    CHECK_EQ(accepted, 256);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+}
+
 } // namespace
 
 static void runTests() {
@@ -3118,6 +3294,11 @@ static void runTests() {
     testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll();
     testADeadCharactersColliderStaysUntilTheGameSwitchesItOff();
     testTheTickAnswersAlikeWithAndWithoutTheFrameAnimator();
+    testAScriptMakesARagdollAtTheEndOfTheTick();
+    testAScriptTakesARagdollAwayAgainAndTheOrderStands();
+    testAScriptRagdollOfASpawnMadeThisTick();
+    testAScriptRagdollOfACharacterThatGoesAtTheSameBoundaryLeavesNoBodies();
+    testAScriptRagdollCanBePartialAndRefusesBadInput();
 }
 
 TEST_MAIN("test_ragdoll", 720)

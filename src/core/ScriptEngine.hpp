@@ -10,6 +10,7 @@
 
 #include "core/EntityIds.hpp"
 #include "core/Effects.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/ScriptPluginApi.h"
 
 namespace Supersonic {
@@ -52,6 +53,7 @@ public:
         SupersonicScriptAnimationGraph animGraph;   // 14.18
         SupersonicScriptProjectiles projectiles;   // 14.19
         SupersonicScriptAim aim;   // 14.19
+        SupersonicScriptRagdoll ragdoll;   // 14.19
     };
 
     // What the random block draws through (ScriptPluginApi.h, SupersonicScriptRandom): the world and the entity
@@ -125,6 +127,10 @@ public:
     // path, the cap and ids that have run out. The vectors are the caller's to check.
     static SupersonicEntity QueueProjectile(entt::registry& registry, const char* prefabPath, const glm::vec3& position, const glm::vec3& velocity, SupersonicEntity owner);
 
+    // 14.19, the ragdoll block's two queued calls: `how` is what activate was asked for (deactivate ignores it). 1 when queued, 0 for a token that names nothing and is reserved for nothing and for a full queue
+    // (the spawn cap's number, both together).
+    static int QueueRagdoll(entt::registry& registry, SupersonicEntity token, bool activate, const RagdollActivation& how);
+
     // Deferred entity commands.
     //
     // spawn and destroy both mutate the registry, and scripts run inside a view
@@ -186,30 +192,39 @@ public:
             bool active{true};
         };
 
+        // A ragdoll's activate or deactivate, queued (14.19). Applied in the order queued, after the groups and switches of the tick: the character is resolved by id when the op is applied, so a token a spawn
+        // of this tick returned is found, and one that the tick is about to destroy is skipped.
+        struct RagdollOp {
+            EntityIds::Id id{EntityIds::kNone};
+            bool activate{true};
+            RagdollActivation how{};
+        };
+
         std::vector<Spawn> spawns;
         std::vector<entt::entity> destroys;
         std::vector<PositionOp> positionOps;
         std::vector<GroupOp> groupOps;
         std::vector<ActivationOp> activations;
         std::vector<StopEffectOp> stopEffects;
+        std::vector<RagdollOp> ragdolls;
 
-        // positionOps, groupOps and stopEffects are listed here and in Clear: a tick whose only change is a
-        // setPosition, an addToGroup or a stopEffect must not return at the early exit as though nothing had been asked.
+        // Every list is named here and in Clear: a tick whose only change is a setPosition, an addToGroup, a stopEffect or a ragdoll must not return at the early exit as though nothing had been asked.
         bool Empty() const {
-            return spawns.empty() && destroys.empty() && positionOps.empty() && groupOps.empty() && activations.empty() && stopEffects.empty();
+            return spawns.empty() && destroys.empty() && positionOps.empty() && groupOps.empty() && activations.empty() && stopEffects.empty() && ragdolls.empty();
         }
-        void Clear() { spawns.clear(); destroys.clear(); positionOps.clear(); groupOps.clear(); activations.clear(); stopEffects.clear(); }
+        void Clear() { spawns.clear(); destroys.clear(); positionOps.clear(); groupOps.clear(); activations.clear(); stopEffects.clear(); ragdolls.clear(); }
     };
 
     // Applies whatever the frame's scripts asked for, and clears the queue.
     // Returns how many entities were created and destroyed.
     //
-    // In this order: spawns, then setPosition (skipping entities that are gone, ordered by the
+    // In this order: spawns, stopEffects, then setPosition (skipping entities that are gone, ordered by the
     // target's id and then the bit patterns of the position, so the greatest pattern is applied
     // last and wins), then group changes (every add, by the target's id and then the name, and then
     // every remove likewise, so an add and a remove of one name on one entity leave it out whichever
     // script asked first), then activation changes (every switch-on and then every switch-off, each by
-    // the target's id: two scripts that disagree leave the entity inactive), then destroys. A destroy
+    // the target's id: two scripts that disagree leave the entity inactive), then ragdolls (in the order asked, not for a character that
+    // is about to be destroyed), then destroys. A destroy
     // takes the entity AND EVERYTHING UNDER IT, children first, each entity once (TransformSystem::
     // DestroySubtrees); the count returned is of entities destroyed, descendants included.
     //

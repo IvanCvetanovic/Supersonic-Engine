@@ -35,6 +35,7 @@
 #include "core/ScriptGlobalsBlock.hpp"
 #include "core/ScriptAimBlock.hpp"
 #include "core/ScriptProjectilesBlock.hpp"
+#include "core/ScriptRagdollBlock.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/ScriptRegistry.hpp"
@@ -1926,6 +1927,20 @@ int ScriptEngine::QueueEffectStop(entt::registry& registry, SupersonicEntity tok
     return 1;
 }
 
+int ScriptEngine::QueueRagdoll(entt::registry& registry, SupersonicEntity token, bool activate, const RagdollActivation& how) {
+    const EntityIds::Id id = QueuedIdOf(registry, token);
+    if (id == EntityIds::kNone) return 0;
+
+    ScriptEngine::PendingCommands& queue = commandsFor(registry);
+    if (queue.ragdolls.size() >= kMaxSpawnsPerFrame) return 0;
+    ScriptEngine::PendingCommands::RagdollOp op;
+    op.id = id;
+    op.activate = activate;
+    op.how = how;
+    queue.ragdolls.push_back(std::move(op));
+    return 1;
+}
+
 EntityIds::Id ScriptEngine::QueuedIdOf(const entt::registry& registry, SupersonicEntity token) {
     const EntityIds::Id id = IdFromToken(registry, token);
     if (id == EntityIds::kNone) return EntityIds::kNone;
@@ -2016,6 +2031,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
         ScriptAnimationGraphBlock::Make(registry),   // 14.18
         ScriptProjectilesBlock::Make(registry),   // 14.19
         ScriptAimBlock::Make(registry),   // 14.19
+        ScriptRagdollBlock::Make(registry),   // 14.19
     };
 }
 
@@ -2219,6 +2235,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.animGraph = &blocks.animGraph;
         ctx.projectiles = &blocks.projectiles;
         ctx.aim = &blocks.aim;
+        ctx.ragdoll = &blocks.ragdoll;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {
@@ -2426,6 +2443,20 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
     // destroy of the tick, as the per-destroy walk it replaced was, and none at all when nothing in the registry has a parent.
     std::vector<entt::entity> doomed;
     TransformSystem::CollectSubtrees(registry, work.destroys, doomed);
+
+    // The ragdoll activations and deactivations the scripts of this tick asked for (14.19), in the order asked: after the spawns (a token a spawn returned names an entity by now), and after the walk
+    // above so that nothing is made limp that is going at the end of this boundary (a ragdoll's bodies are entities of their own, not under the character, and would be left behind until the next tick's
+    // cleanup). A target that is gone is skipped; RagdollSystem refuses, with its own line, what it refuses from C++.
+    if (!work.ragdolls.empty()) {
+        std::vector<entt::entity> going = doomed;
+        std::sort(going.begin(), going.end());
+        for (const PendingCommands::RagdollOp& op : work.ragdolls) {
+            const entt::entity target = EntityIds::Find(registry, op.id);
+            if (target == entt::null || !registry.valid(target) || std::binary_search(going.begin(), going.end(), target)) continue;
+            if (op.activate) RagdollSystem::Activate(registry, target, op.how);
+            else RagdollSystem::Deactivate(registry, target);
+        }
+    }
 
     // Only INSIDE a tick: this is the engine emitting from tick code, which is legal, and a call from
     // anywhere else (a suite, a game driving its own loop) is not an author's refused emit and must not

@@ -97,12 +97,14 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
- *  14.19 (HP14, HP7, HP1, HP10) - surfaces, hit zones, projectiles and aim for a script. Seven calls appended to the physics block after shapeCast, and two new BLOCKS after the last pointer of
- *       the context, SupersonicScriptProjectiles (`projectiles`) and SupersonicScriptAim (`aim`).
+ *  14.19 (HP14, HP7, HP1, HP10, HP8) - surfaces, hit zones, projectiles, aim and ragdolls for a script. Seven calls appended to the physics block after shapeCast, and three new BLOCKS after the last
+ *       pointer of the context, SupersonicScriptProjectiles (`projectiles`), SupersonicScriptAim (`aim`) and SupersonicScriptRagdoll (`ragdoll`).
  *       Physics: surfaceOf, surfaceId, contactSurface, raycastSurface and shapeCastSurface say what a collider is made of (HP14); raycastHitboxes and overlapHitboxes find the hit zones of a skinned
  *       character (HP7), which are not colliders, so no raycast or overlap reports them. The new record SupersonicScriptHitboxHit. All read only, on the tick; nothing of them is in the state hash.
  *       projectiles (HP1): spawn (QUEUED, as spawnPrefabEx: the projectile is made at the end of the tick and first moves in the next), and hitCount and hitAt, this tick's hits, each with who fired.
  *       aim (HP10): angles, look, kick, fire, direction and spread on an entity with a PlayerAimComponent, IMMEDIATE, on simulation state.
+ *       ragdoll (HP8): activate and deactivate (QUEUED, made at the end of the tick after the spawns, in the order asked, never for a character destroyed at that boundary), isRagdoll and isPartial, and the
+ *       record SupersonicRagdollActivation. A ragdoll's bodies are simulation state, so what a script does here is in the state hash as a C++ game's is.
  *       A plugin built against an earlier minor loads in an engine of 14.19 and has none of them; one built against 14.19 is refused by an older engine.
  *  14.18 (HP13; after HU4's 14.17) - the animation graph block: one new BLOCK, SupersonicScriptAnimationGraph, after the last pointer of the context (`animGraph`), four calls on an entity whose animator an
  *       animation graph drives (an AnimationGraphComponent with a graph asset, core/AnimationGraphSystem.hpp). IMMEDIATE (scope: tick): a parameter set in a tick is what this tick's animation step reads.
@@ -1835,6 +1837,42 @@ typedef struct SupersonicScriptAim {
     int (*spread)(void* opaque, SupersonicEntity entity, float halfAngle, float outDirection[3]);
 } SupersonicScriptAim;
 
+/* Ragdolls (14.19, HP8): a skinned character whose joints are moved by bodies (core/RagdollSystem.hpp). */
+
+/* SupersonicRagdollActivation::flags. */
+#define SUPERSONIC_RAGDOLL_HAS_VELOCITY      1u   /* velocity[] is every body's; without it, the character's own rigid body's */
+#define SUPERSONIC_RAGDOLL_HAS_IMPULSE_POINT 2u   /* impulsePoint[] is where the impulse lands, on the bone nearest it; without it, the first bone, at its centre */
+
+/* How a character goes limp. 44 bytes on every ABI, no padding. Every float must be finite, the ones the flags do not read too. */
+typedef struct SupersonicRagdollActivation {
+    unsigned int flags;       /* offset 0:  SUPERSONIC_RAGDOLL_*; any other bit is refused */
+    float velocity[3];        /* offset 4:  metres per second */
+    float impulse[3];         /* offset 16: newton seconds, added on top; zeros for none */
+    float impulsePoint[3];    /* offset 28: in the world */
+    float blendSeconds;       /* offset 40: the picture turns from the animation into the fall over this long (a simulated animator only); 0 at once; not negative */
+} SupersonicRagdollActivation;
+
+typedef struct SupersonicScriptRagdoll {
+    void* opaque;
+
+    /* Makes the character a ragdoll (RagdollSystem::Activate). QUEUED: made at the end of this tick, so isRagdoll answers 0 until the next. `how` null is all defaults. `fromJoint` null or empty makes the whole
+     * body a ragdoll, else a PARTIAL one: bodies for the bones at and below that joint only. `character` may be a token of an entity spawned earlier in this tick; the string is copied. Returns 1 when queued,
+     * 0 for a token that names nothing and is reserved for nothing, a non-finite field, a negative blendSeconds, an unknown flag, a joint name over 256 bytes and a full queue (256 activations and
+     * deactivations a tick in all). 1 does not promise a ragdoll: the engine refuses at the end of the tick, with a line in the log, what it would refuse from C++ (no rig, a definition that does not load, a
+     * character that is one already, a partial one of a character whose animator is not simulated). The C++ pose (RagdollActivation::pose) is not exposed: it starts in the animator's or the rest pose. */
+    int (*activate)(void* opaque, SupersonicEntity character, const SupersonicRagdollActivation* how, const char* fromJoint);
+
+    /* Takes a ragdoll's bodies away and gives the animation back (RagdollSystem::Deactivate). QUEUED, with the activations, in the order asked; the same returns. Does nothing at the end of the tick for an
+     * entity that is not a ragdoll. */
+    int (*deactivate)(void* opaque, SupersonicEntity character);
+
+    /* 1 when the character is a ragdoll (whole, partial or frozen), 0 otherwise and for a token that names nothing. Scope: tick. */
+    int (*isRagdoll)(void* opaque, SupersonicEntity character);
+
+    /* 1 when the ragdoll is partial (only a limb or the upper body is limp), 0 otherwise. Scope: tick. */
+    int (*isPartial)(void* opaque, SupersonicEntity character);
+} SupersonicScriptRagdoll;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -1885,6 +1923,7 @@ typedef struct SupersonicScriptContext {
     const SupersonicScriptAnimationGraph* animGraph;   /* appended in 14.18 */
     const SupersonicScriptProjectiles* projectiles;   /* appended in 14.19 */
     const SupersonicScriptAim* aim;   /* appended in 14.19 */
+    const SupersonicScriptRagdoll* ragdoll;   /* appended in 14.19 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -2022,6 +2061,10 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptGlobals) == 8 * sizeof(void*),
     "SupersonicScriptGlobals changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAnimationGraph) == 5 * sizeof(void*),
     "SupersonicScriptAnimationGraph changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptRagdoll) == 5 * sizeof(void*),
+    "SupersonicScriptRagdoll changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicRagdollActivation) == 44,
+    "SupersonicRagdollActivation changed; it is 44 bytes on every ABI");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
     "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
@@ -2256,11 +2299,20 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAim, direction) == 5 * sizeof(voi
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAim, spread) == 6 * sizeof(void*), "14.19 aim layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, projectiles) == 56 + 20 * sizeof(void*), "14.19 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, aim) == 56 + 21 * sizeof(void*), "14.19 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptRagdoll, activate) == 1 * sizeof(void*), "14.19 ragdoll layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptRagdoll, deactivate) == 2 * sizeof(void*), "14.19 ragdoll layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptRagdoll, isRagdoll) == 3 * sizeof(void*), "14.19 ragdoll layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptRagdoll, isPartial) == 4 * sizeof(void*), "14.19 ragdoll layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicRagdollActivation, flags) == 0 && offsetof(SupersonicRagdollActivation, velocity) == 4 &&
+                      offsetof(SupersonicRagdollActivation, impulse) == 16 && offsetof(SupersonicRagdollActivation, impulsePoint) == 28 &&
+                      offsetof(SupersonicRagdollActivation, blendSeconds) == 40, "14.19 ragdoll activation layout changed");
+SUPERSONIC_ABI_ASSERT(SUPERSONIC_RAGDOLL_HAS_VELOCITY == 1u && SUPERSONIC_RAGDOLL_HAS_IMPULSE_POINT == 2u, "14.19 numbers changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, ragdoll) == 56 + 22 * sizeof(void*), "14.19 context layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 22 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 23 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus
