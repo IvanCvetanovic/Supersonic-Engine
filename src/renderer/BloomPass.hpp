@@ -173,6 +173,7 @@ private:
     void describeStages(vk::ImageView sceneView, vk::Sampler sceneSampler);
     void createDescriptors();
     void createPipelines();
+    void destroy(); // the destructor's work, and a constructor's that throws
 
     vk::Pipeline buildPipeline(const std::string& fragmentPath, vk::RenderPass pass,
                                vk::PipelineLayout layout) const;

@@ -679,6 +679,34 @@ void testAVerticalRayWithNoEndReturns() {
     CHECK_NEAR(distance, 3.5f);
 }
 
+// Places no int holds: a body that has become NaN, or one 1e30 away. Turning such a grid coordinate into a cell index is undefined behaviour in C++, so every path
+// that does it clamps or rejects first, and answers what x86 always answered (nothing is touched). The check that the conversions are defined is UBSan's
+// (float-cast-overflow): without it this case passes either way.
+void testAPlaceNoIntHoldsTouchesNothing() {
+    const Heightfield field = flatField(8, 8, 1.5f);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    float distance = 0.0f;
+    glm::vec3 normal(0.0f);
+    float height = 0.0f;
+    glm::vec3 corners[3];
+    for (const float where : {nan, 1.0e30f, -1.0e30f}) {
+        const glm::vec3 at(where, 1.5f, 0.0f);
+        CHECK(field.CollideSphere(at, 0.5f).count == 0);
+        CHECK(field.CollideCapsule(at, at + glm::vec3(0.0f, 1.0f, 0.0f), 0.5f).count == 0);
+        CollisionSAT::Obb box;
+        box.centre = at;
+        box.halfExtent = glm::vec3(0.5f);
+        CHECK(field.CollideObb(box).count == 0);
+        CHECK(field.CollideHull(CollisionHull::InstanceFromObb(box)).count == 0);
+        CHECK(!field.Raycast(at, glm::vec3(1.0f, 0.0f, 0.0f), 10.0f, distance, normal));
+        // Only that they return: a NaN point passes the bounds test these two make and reads the first cell, as it did.
+        (void)field.HeightAt(where, 0.0f, height);
+        (void)field.TriangleAt(0.0f, where, corners, normal);
+    }
+    // A ray from far away back towards the grid: where it enters is rounding noise, which may be a number no int holds.
+    (void)field.Raycast(glm::vec3(1.0e30f, 1.0f, 0.0f), glm::vec3(-0.6f, 0.8f, 0.0f), std::numeric_limits<float>::infinity(), distance, normal);
+}
+
 // --- the triangle query the contact model is built on ---------------------
 
 void testClosestPointOnTriangle() {
@@ -1024,6 +1052,7 @@ void runTests() {
     testARayFindsTheSurfaceBelowIt();
     testAShallowRayCannotStepOverARidge();
     testAVerticalRayWithNoEndReturns();
+    testAPlaceNoIntHoldsTouchesNothing();
 
     testClosestPointOnTriangle();
     testACubeHullOnTerrainIsTheBoxPath();
@@ -1037,5 +1066,5 @@ void runTests() {
 } // namespace
 
 // S25 step 1: the pinned height table, the six pinned grids and the refusal of a height that is not finite add 54 checks (168 to 222). The vertical rays with no end add
-// 18 (240). Nothing in this suite depends on the machine, the layers or a device.
-TEST_MAIN("test_heightfield", 240)
+// 18 (240), the places no int holds 15 (255). Nothing in this suite depends on the machine, the layers or a device.
+TEST_MAIN("test_heightfield", 255)

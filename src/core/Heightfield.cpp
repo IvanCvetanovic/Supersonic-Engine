@@ -233,8 +233,9 @@ void Heightfield::CellAt(const glm::vec2& grid, uint32_t& outX, uint32_t& outZ,
     const float cellX = std::clamp(std::floor(grid.x), 0.0f, lastX);
     const float cellZ = std::clamp(std::floor(grid.y), 0.0f, lastZ);
 
-    outX = static_cast<uint32_t>(cellX);
-    outZ = static_cast<uint32_t>(cellZ);
+    // The clamp passes a NaN through, and HeightAt and TriangleAt let one through their bounds test: cell 0, which is what x86's conversion gave.
+    outX = cellX >= 0.0f ? static_cast<uint32_t>(cellX) : 0u;
+    outZ = cellZ >= 0.0f ? static_cast<uint32_t>(cellZ) : 0u;
     outU = grid.x - cellX;
     outV = grid.y - cellZ;
 }
@@ -263,6 +264,14 @@ void Heightfield::CellTriangles(uint32_t cellX, uint32_t cellZ, glm::vec3 out[2]
 namespace {
 int clampedIndex(float value, int lowest, int highest) {
     return static_cast<int>(std::clamp(value, static_cast<float>(lowest), static_cast<float>(highest)));
+}
+
+// A floored or ceiled grid coordinate as an int, for the paths that bound it AFTERWARDS. A coordinate no int holds (a NaN body, a collider 1e30 away) converts
+// to nothing defined; INT_MIN is what x86 made of it and what the bounds after each use reject or clamp, so no answer moves there, and arm64, whose conversion
+// saturates and makes 0 of a NaN, now gives the same.
+int unboundedIndex(float value) {
+    if (!(value >= -2147483648.0f && value < 2147483648.0f)) return std::numeric_limits<int>::min();
+    return static_cast<int>(value);
 }
 } // namespace
 
@@ -421,10 +430,10 @@ void Heightfield::CollectSphere(const glm::vec3& centre, float radius, float mar
     const int lastCellZ = static_cast<int>(m_depth) - 2;
 
     const glm::vec2 grid = ToGrid(centre.x, centre.z);
-    int minX = static_cast<int>(std::floor(grid.x - reach));
-    int maxX = static_cast<int>(std::floor(grid.x + reach));
-    int minZ = static_cast<int>(std::floor(grid.y - reach));
-    int maxZ = static_cast<int>(std::floor(grid.y + reach));
+    int minX = unboundedIndex(std::floor(grid.x - reach));
+    int maxX = unboundedIndex(std::floor(grid.x + reach));
+    int minZ = unboundedIndex(std::floor(grid.y - reach));
+    int maxZ = unboundedIndex(std::floor(grid.y + reach));
     if (maxX < 0 || minX > lastCellX || maxZ < 0 || minZ > lastCellZ) return;
 
     // Clamped rather than rejected: a sphere hanging over the edge is still
@@ -550,10 +559,10 @@ Heightfield::Manifold Heightfield::CollideObb(const CollisionSAT::Obb& box,
 
     const int lastVertexX = static_cast<int>(m_width) - 1;
     const int lastVertexZ = static_cast<int>(m_depth) - 1;
-    const int minX = std::max(static_cast<int>(std::ceil(minGrid.x)), 0);
-    const int maxX = std::min(static_cast<int>(std::floor(maxGrid.x)), lastVertexX);
-    const int minZ = std::max(static_cast<int>(std::ceil(minGrid.y)), 0);
-    const int maxZ = std::min(static_cast<int>(std::floor(maxGrid.y)), lastVertexZ);
+    const int minX = std::max(unboundedIndex(std::ceil(minGrid.x)), 0);
+    const int maxX = std::min(unboundedIndex(std::floor(maxGrid.x)), lastVertexX);
+    const int minZ = std::max(unboundedIndex(std::ceil(minGrid.y)), 0);
+    const int maxZ = std::min(unboundedIndex(std::floor(maxGrid.y)), lastVertexZ);
 
     // The box's axes are orthonormal, so its transpose is its inverse and
     // taking a point into its frame is three dot products.
@@ -624,10 +633,10 @@ Heightfield::Manifold Heightfield::CollideHull(const CollisionHull::Instance& hu
 
     const int lastVertexX = static_cast<int>(m_width) - 1;
     const int lastVertexZ = static_cast<int>(m_depth) - 1;
-    const int minX = std::max(static_cast<int>(std::ceil(minGrid.x)), 0);
-    const int maxX = std::min(static_cast<int>(std::floor(maxGrid.x)), lastVertexX);
-    const int minZ = std::max(static_cast<int>(std::ceil(minGrid.y)), 0);
-    const int maxZ = std::min(static_cast<int>(std::floor(maxGrid.y)), lastVertexZ);
+    const int minX = std::max(unboundedIndex(std::ceil(minGrid.x)), 0);
+    const int maxX = std::min(unboundedIndex(std::floor(maxGrid.x)), lastVertexX);
+    const int minZ = std::max(unboundedIndex(std::ceil(minGrid.y)), 0);
+    const int maxZ = std::min(unboundedIndex(std::floor(maxGrid.y)), lastVertexZ);
 
     for (int z = minZ; z <= maxZ; ++z) {
         for (int x = minX; x <= maxX; ++x) {
@@ -699,8 +708,8 @@ bool Heightfield::Raycast(const glm::vec3& origin, const glm::vec3& direction, f
     if (enter > exit) return false;
 
     const glm::vec2 entry = gridOrigin + gridDirection * enter;
-    int cellX = std::clamp(static_cast<int>(std::floor(entry.x)), 0, static_cast<int>(m_width) - 2);
-    int cellZ = std::clamp(static_cast<int>(std::floor(entry.y)), 0, static_cast<int>(m_depth) - 2);
+    int cellX = std::clamp(unboundedIndex(std::floor(entry.x)), 0, static_cast<int>(m_width) - 2);
+    int cellZ = std::clamp(unboundedIndex(std::floor(entry.y)), 0, static_cast<int>(m_depth) - 2);
 
     const int stepX = gridDirection.x > 0.0f ? 1 : (gridDirection.x < 0.0f ? -1 : 0);
     const int stepZ = gridDirection.y > 0.0f ? 1 : (gridDirection.y < 0.0f ? -1 : 0);

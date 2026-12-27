@@ -783,8 +783,10 @@ check_asan() {
     # readable report, and -O0 across this tree is what exhausts a small machine.
     configure_and_build "$BUILD_ROOT/asan" "" \
         -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-        -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -D_GLIBCXX_ASSERTIONS" \
-        -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+        -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer -D_GLIBCXX_ASSERTIONS" \
+        -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined,float-cast-overflow"
+    # float-cast-overflow is named because GCC leaves it out of "undefined" (Clang does not): a NaN or 1e30 turned into an
+    # integer is reported only with it, and test_heightfield's and test_audio's cases for that hold nothing without it.
     # -D_GLIBCXX_ASSERTIONS turns an out-of-range vector subscript into an abort, as MSVC's
     # debug STL does. A test that indexed past a vector was silent on GCC and a modal dialog
     # on MSVC; this is how Linux sees it too.

@@ -6037,7 +6037,10 @@ static drflac_bool32 drflac__seek_to_pcm_frame__binary_search_internal(drflac* p
                             byteRangeHi = byteRangeLo;
                         }
 
-                        targetByte = lastSuccessfulSeekOffset + (drflac_uint64)(((drflac_int64)((pcmFrameIndex-pcmRangeLo) * pFlac->channels * pFlac->bitsPerSample)/8.0) * approxCompressionRatio);
+                        /* SUPERSONIC PATCH (listed in THIRD_PARTY_LICENSES.md): still on the first frame (pcmRangeLo 0, a truncated file) the ratio is
+                           0/0 and converting the product to an integer was undefined. Not a number (x86 ended there) or too far (GCC's x86 did not): the far end. */
+                        const double approxBytesAhead = ((drflac_int64)((pcmFrameIndex-pcmRangeLo) * pFlac->channels * pFlac->bitsPerSample)/8.0) * approxCompressionRatio;
+                        targetByte = (approxBytesAhead >= 0.0 && approxBytesAhead < 9.2e18) ? lastSuccessfulSeekOffset + (drflac_uint64)approxBytesAhead : byteRangeHi;
                         if (targetByte > byteRangeHi) {
                             targetByte = byteRangeHi;
                         }

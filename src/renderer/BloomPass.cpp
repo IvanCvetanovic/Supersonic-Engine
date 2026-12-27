@@ -157,15 +157,26 @@ BloomPass::BloomPass(VulkanDevice& device, uint32_t width, uint32_t height,
 
     m_pipelineCache = cache;
 
-    createRenderPasses();
-    createImages();
-    createFramebuffers();
-    describeStages(sceneView, sceneSampler);
-    createDescriptors();
-    createPipelines();
+    // A shader that will not load throws from the last of these, and a constructor that throws never runs its destructor: what was made is taken down here, before
+    // the unwinding reaches the device it was made on.
+    try {
+        createRenderPasses();
+        createImages();
+        createFramebuffers();
+        describeStages(sceneView, sceneSampler);
+        createDescriptors();
+        createPipelines();
+    } catch (...) {
+        destroy();
+        throw;
+    }
 }
 
 BloomPass::~BloomPass() {
+    destroy();
+}
+
+void BloomPass::destroy() {
     vk::Device device = m_deviceRef.GetDevice();
 
     for (vk::Pipeline pipeline : m_pipelines) device.destroyPipeline(pipeline);
