@@ -93,6 +93,30 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Undo just after an edit takes back that edit (X2)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (the editor only)
+Changed:    The editor looks for a new edit every eight frames, and `EditorLayer::Undo` and `Redo` did not look first: Ctrl+Z within a few frames of letting go of a drag (or of any
+            other edit) took back the step before it and left the drag with no redo, and Ctrl+Y wrote over a new edit. Both now record the pending edit first: an undo takes it
+            back, and a redo after a new edit has nothing to redo.
+Affects:    None outside the editor.
+To do:      nothing
+Fallout:    none expected.
+Migrator:   none
+Switch:     none
+Verified:   not run against a game; `test_undo`'s two cases (7 of their checks failed before). Not run on Windows or MSVC.
+
+### A mark typed after LRM or RLM stays on its letter in an edited field (HU5)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (only a `bidiEditing` text field)
+Changed:    A harakah or other combining mark typed after a mark of direction (LRM, RLM), or after anything else that splits it from its letter in the reorder, took a direction of its own and
+            was drawn on another letter, leaving its letter in two places: the arrows went back and forth between them and never passed. It is now drawn right after its letter, and an arrow
+            only ever moves the caret its own way on the screen (`UIFieldText::Move` never returns to where it has been).
+Affects:    Nobody until a field sets `bidiEditing`. A field holding such text draws that mark on its letter where it drew it elsewhere; other fields and labels are unchanged.
+To do:      Nothing.
+Fallout:    None: no scene, picture, hash or replay changes.
+Migrator:   none
+Switch:     none
+Verified:   not run against a game; `test_textlayout` (20 of its checks failed before the fix), `test_uiinput`, `test_uilayer`, `test_textshaping`, `test_uinav`. Not run on Windows or MSVC.
+
 ### Script ABI 14.19: surfaces, hit zones, projectiles, first-person aim, ragdolls, decals, debug lines, navigation settings and whose an effect is, for a script    the commit that carries this entry, 27 December 2026
 Level:      Additive (seven calls appended to the physics block after `shapeCast`, one each to the widgets and effects blocks; five new blocks after the context's last pointer, `projectiles`, `aim`, `ragdoll`, `decals` and `debug`); a plugin rebuilt against it is refused by an older engine
 Changed:    The physics block grows from 10 to 17 slots: `surfaceOf`, `surfaceId`, `contactSurface`, `raycastSurface`, `shapeCastSurface`, `raycastHitboxes`, `overlapHitboxes`. `projectiles` has `spawn`, `hitCount`, `hitAt`; `aim` has `angles`, `look`, `kick`, `fire`, `direction`, `spread`; `ragdoll` has `activate`, `deactivate`, `isRagdoll`, `isPartial`; `decals` has `place`, `setMaxDistance`; `debug` has `line`, `circle`, `box`, `sphere`, `capsule`, `setDepthTested`; `widgets` gains `setNavigationOptions`; `effects` gains `setOwner`. New records `SupersonicScriptHitboxHit` (56 bytes), `SupersonicScriptProjectileHit` (88 bytes), `SupersonicRagdollActivation` (44 bytes) and `SupersonicDecal` (64 bytes). The context grows from 216 to 256 bytes (64-bit). The editor's Stop now also puts the decal pool's `maxDistance` back to what Play found. New in C++: `Effects::SetOwner` and the runtime component `FogOwnerComponent`; a game's `FogHider` now also hides an effect (and everything under it) whose owner is unseen, and goes on by the last answer once the owner is gone. The sample plugin gains `ToolboxScript`, which fires the new `assets/prefabs/ToolboxBullet.prefab`; its `SettingsMenuScript` now walks its menu with the left stick and a held direction too, and `EffectDemoScript` gives each burst its own entity as owner. A save slot's default `EngineVersion` reads `14.19`, and two turn-based peers, one of them 14.18, disagree on the terms and refuse each other.

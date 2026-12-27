@@ -1991,6 +1991,7 @@ void EditorLayer::handleUndoRedo(entt::registry& registry) {
 
 bool EditorLayer::Undo(entt::registry& registry) {
     if ((m_playMode && !m_playMode->IsEditing()) || buttonHeld()) return false;
+    recordPendingEdit(registry);
     const EntityIds::Id selected = selectedId(registry);
     if (!m_history.Undo(registry)) return false;
     afterHistoryJump(registry, selected, "Undone.");
@@ -1999,10 +2000,17 @@ bool EditorLayer::Undo(entt::registry& registry) {
 
 bool EditorLayer::Redo(entt::registry& registry) {
     if ((m_playMode && !m_playMode->IsEditing()) || buttonHeld()) return false;
+    recordPendingEdit(registry);
     const EntityIds::Id selected = selectedId(registry);
     if (!m_history.Redo(registry)) return false;
     afterHistoryJump(registry, selected, "Redone.");
     return true;
+}
+
+void EditorLayer::recordPendingEdit(entt::registry& registry) {
+    // handleUndoRedo looks once in kFramesBetweenUndoChecks frames, so an edit made a moment ago may be in no step yet. A step of the history taken then went past
+    // it: Undo took back the one before it, and the edit was lost with no redo; Redo wrote over it.
+    if (m_history.CommitIfChanged(registry) && m_sceneManager) m_sceneManager->MarkDirty();
 }
 
 bool EditorLayer::buttonHeld() {

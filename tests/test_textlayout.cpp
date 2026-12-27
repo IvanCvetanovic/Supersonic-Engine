@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cstdio>
 #include <functional>
 #include <random>
 #include <set>
@@ -1213,6 +1214,189 @@ static void testTheArrowsPassAnyMixOfLamAlefAndMarks() {
               std::to_string(split) + " split, " + std::to_string(stuck) + " stuck, " + std::to_string(misplaced) + " misplaced; the first: " + first);
 }
 
+namespace {
+
+// Every boundary a caret may stand at, on either side of it.
+std::vector<UIFieldText::Caret> everyCaret(const std::string& value) {
+    std::vector<uint32_t> offsets;
+    TextShaping::DecodeUtf8(value, &offsets);
+    offsets.push_back(static_cast<uint32_t>(value.size()));
+    std::vector<UIFieldText::Caret> out;
+    for (const uint32_t byte : offsets) {
+        out.push_back({static_cast<int>(byte), false});
+        out.push_back({static_cast<int>(byte), true});
+    }
+    return out;
+}
+
+// What the arrows do, from every place the caret can stand: at most one move for each cell, never back, and they end at that end of the line.
+bool arrowsPass(const UIFieldText::Line& line, const std::string& value) {
+    for (const UIFieldText::Caret& start : everyCaret(value)) {
+        for (const int step : {-1, 1}) {
+            const std::vector<int> stops = walk(line, start, step);
+            if (stops.empty() || stops.size() > line.cells.size() + 1) return false;   // empty: it cycled
+            if (line.cells.empty()) continue;
+            if (step > 0 && !(std::is_sorted(stops.begin(), stops.end()) && stops.back() == static_cast<int>(line.width))) return false;
+            if (step < 0 && !(std::is_sorted(stops.rbegin(), stops.rend()) && stops.back() == 0)) return false;
+        }
+    }
+    return true;
+}
+
+// The arrow KEYS, as a field is given them: one press at a time, from either end of the text.
+bool keysPass(const std::string& value, const UIText::Style& s) {
+    const auto layout = [&s](const std::string& text) { return UIFieldText::Layout(text, s, fixedMetrics()); };
+    const UIFieldText::Line line = layout(value);
+    for (const int step : {-1, 1}) {
+        std::string held = value;
+        UIFieldText::Edit state;
+        UICanvas::UIKeyboard home;
+        home.active = true;
+        home.caretHome = step > 0 ? true : false;
+        home.caretEnd = step < 0 ? true : false;
+        state = UIFieldText::Apply(state, held, 0, home, layout);
+        std::set<std::pair<int, bool>> seen{{state.caret, state.after}};
+        UICanvas::UIKeyboard arrow;
+        arrow.active = true;
+        (step < 0 ? arrow.caretLeft : arrow.caretRight) = true;
+        bool stopped = false;
+        for (size_t press = 0; press < line.cells.size() + 2 && !stopped; ++press) {
+            const UIFieldText::Edit next = UIFieldText::Apply(state, held, 0, arrow, layout);
+            stopped = next.caret == state.caret && next.after == state.after;
+            if (!stopped && !seen.insert({next.caret, next.after}).second) return false;   // it has been here: a cycle
+            state = next;
+        }
+        if (!stopped) return false;
+    }
+    return true;
+}
+
+// Each letter of the value in one cell: the cells part the value's bytes between them.
+bool oneCellEach(const UIFieldText::Line& line, const std::string& value) {
+    std::vector<std::pair<int, int>> ranges;
+    for (const UIFieldText::Cell& cell : line.cells) ranges.emplace_back(cell.begin, cell.end);
+    std::sort(ranges.begin(), ranges.end());
+    int at = 0;
+    for (const auto& [begin, end] : ranges) {
+        if (begin != at || end <= begin) return false;
+        at = end;
+    }
+    return line.cells.empty() || at == static_cast<int>(value.size());
+}
+
+// Each cell as wide as its own letter: nothing of a letter is drawn somewhere else and its room given to another. (Not for a lam-alef, whose halves are one glyph.)
+bool cellsAsWideAsTheirLetters(const UIFieldText::Line& line, const std::string& value) {
+    const UIText::Metrics metrics = fixedMetrics();
+    for (const UIFieldText::Cell& cell : line.cells) {
+        float room = 0.0f;
+        for (const char32_t c : TextShaping::DecodeUtf8(value.substr(static_cast<size_t>(cell.begin), static_cast<size_t>(cell.end - cell.begin)))) {
+            if (!TextShaping::DirectsOthers(c)) room += metrics.advance(c, 20.0f);
+        }
+        if (cell.width != room) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+// A mark typed after a mark of direction (LRM, RLM) takes that one's direction in the algorithm, and the reorder could then draw it on another letter, or put its
+// letter in two cells that are not side by side: the arrows went back and forth between them and never passed. It stays on its letter.
+static void testAMarkTypedAfterAMarkOfDirectionStaysOnItsLetter() {
+    // 'a', RLM, fatha, alef (Hebrew): the fatha belongs to the 'a' and was drawn on the alef.
+    const UIFieldText::Line latin = fieldLine(U"a\u200F\u064E\u05D0", Direction::LeftToRight);
+    EXPECT_TEXT(cellsOf(latin), "[0,6 0+15][6,8 15+10 r]");
+    CHECK(latin.visual == utf8(U"a\u064E\u05D0"));
+
+    // The same after an LRM in a right-to-left line: the patah stays on its alef and does not go to the bet.
+    const UIFieldText::Line hebrew = fieldLine(U"\u05D0\u200E\u05B7\u05D1", Direction::RightToLeft);
+    CHECK(hebrew.visual == utf8(U"\u05D1\u05D0\u05B7"));
+    EXPECT_TEXT(cellsOf(hebrew), "[7,9 0+10 r][0,7 10+15 r]");
+
+    // The mark of direction still does its own work between two letters: the alef and the bet are two runs, left to right.
+    CHECK(fieldLine(U"\u05D0\u05B7\u200E\u05D1", Direction::LeftToRight).visual == utf8(U"\u05D0\u05B7\u05D1"));
+
+    // b, a, RLM, fatha in a right-to-left line: the 'a' was in two cells with the 'b' between them.
+    const UIFieldText::Line split = fieldLine(U"ba\u200F\u064E", Direction::RightToLeft);
+    EXPECT_TEXT(cellsOf(split), "[0,1 0+10][1,7 10+15]");
+
+    // The string that was found: RLM, '1', an Arabic digit, RLM, ZWJ, LRM, fathatan.
+    const std::u32string found = U"\u200F1\u0661\u200F\u200D\u200E\u064B";
+    for (const Direction direction : {Direction::Auto, Direction::LeftToRight, Direction::RightToLeft}) {
+        for (const bool canvas : {false, true}) {
+            const std::string value = utf8(found);
+            const UIFieldText::Line line = fieldLine(found, direction, canvas);
+            UIText::Style s = style();
+            s.direction = direction;
+            s.canvasRightToLeft = canvas;
+            CHECK_MSG(line.cells.size() == 2 && oneCellEach(line, value) && cellsAsWideAsTheirLetters(line, value) && arrowsPass(line, value) && keysPass(value, s),
+                      cellsOf(line));
+        }
+    }
+}
+
+// Seeded random strings of the characters that direct and are directed: every letter in one cell, and neither arrow can go round, from anywhere.
+static void testNeitherArrowGoesRoundInAnyString() {
+    // Without the lam-alef ligature, each cell is also exactly as wide as its own letter; with it, the ligature's two halves are one glyph.
+    const std::u32string plain = U"\u200E\u200F\u200D\u200C\u061C\u064B\u064E\u05B7\u05D0\u0628\u06441 a\u0661(),\u001F\u00AD";
+    const std::u32string ligating = U"\u200E\u200F\u200D\u064B\u064E\u0644\u0627\u0623\u05D0" U"1 a\u0661";
+    std::mt19937 random(20261228u);
+    int strings = 0, split = 0, wide = 0, round = 0;
+    std::string first;
+    for (int trial = 0; trial < 6000; ++trial) {
+        const bool ligatures = trial % 2 == 1;
+        const std::u32string& alphabet = ligatures ? ligating : plain;
+        const uint32_t length = random();
+        std::u32string text;
+        for (uint32_t i = 0; i < 1u + length % 9u; ++i) {
+            const uint32_t pick = random();
+            text += alphabet[pick % alphabet.size()];
+        }
+        const std::string value = utf8(text);
+        ++strings;
+        for (const Direction direction : {Direction::Auto, Direction::LeftToRight, Direction::RightToLeft}) {
+            const bool canvas = trial % 4 >= 2;
+            const UIFieldText::Line line = fieldLine(text, direction, canvas);
+            UIText::Style s = style();
+            s.direction = direction;
+            s.canvasRightToLeft = canvas;
+            const bool whole = oneCellEach(line, value);
+            const bool fits = ligatures || cellsAsWideAsTheirLetters(line, value);
+            const bool passes = arrowsPass(line, value) && keysPass(value, s);
+            split += whole ? 0 : 1;
+            wide += fits ? 0 : 1;
+            round += passes ? 0 : 1;
+            if (first.empty() && !(whole && fits && passes)) {
+                for (const char32_t c : text) {
+                    char code[10];
+                    std::snprintf(code, sizeof(code), "%04X ", static_cast<unsigned>(c));
+                    first += code;
+                }
+                first += cellsOf(line);
+            }
+        }
+    }
+    CHECK_EQ(strings, 6000);
+    CHECK_MSG(split == 0 && wide == 0 && round == 0,
+              std::to_string(split) + " split, " + std::to_string(wide) + " not their letter's width, " + std::to_string(round) + " the arrows go round; the first: " + first);
+}
+
+// Even over a line that could not be (one letter in two places), a move only ever goes the way of its arrow, so no presses can go round.
+static void testAMoveNeverGoesBack() {
+    UIFieldText::Line line;
+    line.cells = {{0, 2, 0.0f, 10.0f, false}, {2, 4, 10.0f, 10.0f, false}, {0, 2, 20.0f, 10.0f, false}};
+    line.width = 30.0f;
+    for (const int step : {-1, 1}) {
+        for (const int byte : {0, 1, 2, 3, 4}) {
+            for (const bool after : {false, true}) {
+                const std::vector<int> stops = walk(line, {byte, after}, step);
+                CHECK_MSG(!stops.empty() && stops.size() <= line.cells.size() + 1 &&
+                              (step > 0 ? std::is_sorted(stops.begin(), stops.end()) : std::is_sorted(stops.rbegin(), stops.rend())),
+                          "from " + std::to_string(byte) + (after ? "a" : "b") + " by " + std::to_string(step) + ": " + numbers(stops));
+            }
+        }
+    }
+}
+
 static void testEditingAFieldOnTheScreen() {
     const auto layout = [](const std::string& value) { return UIFieldText::Layout(value, style(), fixedMetrics()); };
     std::string value;
@@ -1440,6 +1624,9 @@ static void runTests() {
     testTheArrowsMoveOnTheScreen();
     testAMarkOnTheAlefOfALamAlefLeavesTheLetterInOnePlace();
     testTheArrowsPassAnyMixOfLamAlefAndMarks();
+    testAMarkTypedAfterAMarkOfDirectionStaysOnItsLetter();
+    testNeitherArrowGoesRoundInAnyString();
+    testAMoveNeverGoesBack();
     testEditingAFieldOnTheScreen();
     testARightToLeftFieldStartsAtTheRight();
     testTheMouseChoosesAndSelectsOnTheScreen();

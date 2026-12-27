@@ -19,7 +19,8 @@ namespace Supersonic::UIFieldText {
 inline constexpr float kPadding = 10.0f;
 
 // One letter as it is drawn: a character with the marks on it (a harakah) and the directing characters after it (ZWJ, RLM), and the bytes of the value it stands for.
-// A lam and an alef drawn as one ligature are two cells, each half of it.
+// A lam and an alef drawn as one ligature are two cells, each half of it. A letter's marks are drawn right after it whatever direction they would take on their own
+// (one typed after an LRM takes the LRM's), so that a letter is never in two places.
 struct Cell {
     int begin{0};
     int end{0};                 // [begin, end) in the value's bytes
@@ -47,7 +48,7 @@ Line Layout(std::string_view utf8, const UIText::Style& style, const UIText::Met
 
 // The caret's x, from the line's left.
 float CaretX(const Line& line, const Caret& caret);
-// One letter to the left (step < 0) or to the right (step > 0) ON THE SCREEN; where there is none, the caret as it was.
+// One letter to the left (step < 0) or to the right (step > 0) ON THE SCREEN; where there is none, the caret as it was. Never the other way.
 Caret Move(const Line& line, const Caret& caret, int step);
 // The place nearest x (from the line's left): what a click there gives.
 Caret At(const Line& line, float x);

@@ -13,6 +13,7 @@
 #       differ at tick 201: a comparison that could not see a difference would pass the legs above.
 #   (4) A PLAYER THAT VANISHES: at real time, the joiner is killed (kill -9, by its own process id) once the host has passed tick 60; a host that gives up after 1 s of silence must drop
 #       it, finish its ticks and exit 0 with `dropped=1`.
+#   (5) INPUT THAT STAYS OPEN: a pair whose stdin is a fifo that never ends, as a person's terminal does; both must still end after their `done` line (NOT CHECKED with no fifo).
 #   Controls of the judge itself, run FIRST and each of which must find a problem in fake logs: a short log, a differing hash, hashes that never change, differing command lists, a
 #   missing done line, an exit status of 1; and a good pair that must pass.
 #
@@ -23,6 +24,7 @@ set -uo pipefail
 
 EXE=""
 TICKS=600
+INPUT=""   # a pair's stdin (leg 5 sets it): not a variable of the caller's shell that happens to have this name
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --exe) EXE="${2:?--exe needs a path}"; shift 2 ;;
@@ -131,7 +133,7 @@ start_pair() {
     shift
     join_env=("$@")
     local hlog="$WORK/$name.host.log" jlog="$WORK/$name.join.log" port="$WORK/$name.port"
-    ${STOPPER[@]+"${STOPPER[@]}"} "${CLEAN[@]}" SUPERSONIC_TURN_ROLE=host SUPERSONIC_TURN_TICKS="$TICKS" SUPERSONIC_TURN_PORT_FILE="$port" ${host_env[@]+"${host_env[@]}"} "$EXE" > "$hlog" 2>&1 < /dev/null &
+    ${STOPPER[@]+"${STOPPER[@]}"} "${CLEAN[@]}" SUPERSONIC_TURN_ROLE=host SUPERSONIC_TURN_TICKS="$TICKS" SUPERSONIC_TURN_PORT_FILE="$port" ${host_env[@]+"${host_env[@]}"} "$EXE" > "$hlog" 2>&1 < "${INPUT:-/dev/null}" &
     local hp=$!
     PIDS+=("$hp")
     local waited=0
@@ -141,7 +143,7 @@ start_pair() {
         [ "$HOST_EXIT" -eq 77 ] && NOTCHECKED="$NOTCHECKED $name" || { fail "$name: the host never wrote its port: $(tail -n 3 "$hlog")"; }
         return 1
     fi
-    ${STOPPER[@]+"${STOPPER[@]}"} "${CLEAN[@]}" SUPERSONIC_TURN_ROLE=join SUPERSONIC_TURN_TICKS="$TICKS" SUPERSONIC_TURN_PEER="$(head -n 1 "$port")" ${join_env[@]+"${join_env[@]}"} "$EXE" > "$jlog" 2>&1 < /dev/null &
+    ${STOPPER[@]+"${STOPPER[@]}"} "${CLEAN[@]}" SUPERSONIC_TURN_ROLE=join SUPERSONIC_TURN_TICKS="$TICKS" SUPERSONIC_TURN_PEER="$(head -n 1 "$port")" ${join_env[@]+"${join_env[@]}"} "$EXE" > "$jlog" 2>&1 < "${INPUT:-/dev/null}" &
     local jp=$!
     PIDS+=("$jp")
     wait "$jp"; JOIN_EXIT=$?
@@ -206,6 +208,18 @@ drop_leg() {
     else echo "ok   drop: the host gave up on the killed player and finished its ticks"; fi
 }
 drop_leg
+
+# (5) INPUT THAT STAYS OPEN, as a person's terminal does: both must end after their `done` line. A fifo held open for writing never ends.
+if mkfifo "$WORK/held" 2>/dev/null; then
+    exec 9<> "$WORK/held"
+    if INPUT="$WORK/held" start_pair open SUPERSONIC_TURN_PACE=0 -- SUPERSONIC_TURN_PACE=0; then
+        out="$(judge "$WORK/open.host.log" "$WORK/open.join.log" "$HOST_EXIT" "$JOIN_EXIT")"
+        if [ -n "$out" ]; then fail "open: $out"; else echo "ok   open: both end with their input still open"; fi
+    fi
+    exec 9>&-
+else
+    NOTCHECKED="$NOTCHECKED open(no-fifo)"
+fi
 
 if [ "$BROKEN" -ne 0 ] || [ "$FAILED" -ne 0 ]; then
     echo "turn-udp: FAILED" >&2
