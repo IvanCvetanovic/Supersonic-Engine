@@ -383,14 +383,15 @@ eq("the same through an #include" "${_crlfInc}" "${_lfInc}")
 # The definition of the digest, computed here a different way: the canonical text written to a file and hashed with
 # file(SHA256), which has no string handling in it to go wrong.
 file(READ "${hz_lf_ROOT}/assets/shaders/hazard.frag" _src)
-file(WRITE "${WORK}/canonical.txt" "shader-input-v1\nargs: \nfile: hazard.frag\n${_src}\n")
+# NEWLINE_STYLE UNIX: file(WRITE) writes CRLF on Windows, and the digest is of the LF text.
+file(CONFIGURE OUTPUT "${WORK}/canonical.txt" CONTENT "shader-input-v1\nargs: \nfile: hazard.frag\n${_src}\n" @ONLY NEWLINE_STYLE UNIX)
 file(SHA256 "${WORK}/canonical.txt" _viaFile)
 eq("the digest is the sha256 of the canonical text, hashed by file(SHA256)" "${_lfDigest}" "${_viaFile}")
 
 file(READ "${hz_lf_ROOT}/assets/shaders/inc.frag" _incSrc)
 file(READ "${hz_lf_ROOT}/assets/shaders/shared.glsl" _sharedSrc)
-file(WRITE "${WORK}/canonical2.txt"
-    "shader-input-v1\nargs: -DX=1\nfile: inc.frag\n${_incSrc}\nfile: shared.glsl\n${_sharedSrc}\n")
+file(CONFIGURE OUTPUT "${WORK}/canonical2.txt"
+    CONTENT "shader-input-v1\nargs: -DX=1\nfile: inc.frag\n${_incSrc}\nfile: shared.glsl\n${_sharedSrc}\n" @ONLY NEWLINE_STYLE UNIX)
 file(SHA256 "${WORK}/canonical2.txt" _viaFile2)
 eq("the same for a source and its include closure, with arguments" "${_lfInc}" "${_viaFile2}")
 

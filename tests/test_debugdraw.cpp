@@ -141,11 +141,14 @@ void testEveryOtherPipelineKeepsTheDepthTestItHad() {
     CHECK_MSG(screen.depthTest, "the screen overlay's options keep the default");
 }
 
+// A source file of the checkout, read as text: without the CRs a Windows checkout with core.autocrlf=true holds it with, because the searches span lines.
 std::string readFile(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     std::ostringstream text;
     text << in.rdbuf();
-    return text.str();
+    std::string source = text.str();
+    source.erase(std::remove(source.begin(), source.end(), '\r'), source.end());
+    return source;
 }
 
 void testTheRendererBuildsBothShapePipelinesFromThatFunctionAndNothingElse() {

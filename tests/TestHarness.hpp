@@ -160,6 +160,21 @@ private:
     bool m_had{false};
 };
 
+// The bytes a text-mode stream writes for `text`: on Windows every '\n' becomes "\r\n". For a suite that compares, byte for byte, a file the engine
+// wrote in text mode.
+inline std::string textModeBytes(const std::string& text) {
+#if defined(_WIN32)
+    std::string out;
+    for (const char c : text) {
+        if (c == '\n') out += '\r';
+        out += c;
+    }
+    return out;
+#else
+    return text;
+#endif
+}
+
 inline bool nearly(float a, float b, float eps = 1e-4f) {
     return std::fabs(a - b) <= eps;
 }
