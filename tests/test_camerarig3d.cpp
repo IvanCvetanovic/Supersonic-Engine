@@ -836,6 +836,9 @@ void testAnUnriggedCameraKeepsItsBits() {
     CameraComponent again = w.cam();
     cr::SetBasis(again);
     CHECK_MSG(sameBits(w.cam().front, again.front), "what a layer reads at the start of a tick is DetMath's");
+    // The rig's own write, with no frame drawn after it: the reads above are of bases the interpolation built.
+    w.tick();
+    CHECK_MSG(bits(w.cam().yaw) == bits(yaw) && sameBits(w.cam().front, detMathFront(w.cam())), "and the tick itself writes DetMath's, at the same angles");
     checkSameCamera(w.registry.get<CameraComponent>(other), authored);
 }
 
