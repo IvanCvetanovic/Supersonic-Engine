@@ -186,7 +186,8 @@ private:
 }  // namespace
 
 int main() {
-    setvbuf(stdout, nullptr, _IOLBF, 0);
+    // Every line out as it is printed. Unbuffered and not _IOLBF: the Windows CRT refuses a line-buffer size of 0 (it ends the program) and buffers a larger one as _IOFBF does.
+    setvbuf(stdout, nullptr, _IONBF, 0);
     const std::string role = envText("SUPERSONIC_TURN_ROLE");
     if (role != "host" && role != "join") {
         std::fprintf(stderr, "[TurnPeer] SUPERSONIC_TURN_ROLE must be host or join (the top of tests/turn_peer_host.cpp says the rest)\n");

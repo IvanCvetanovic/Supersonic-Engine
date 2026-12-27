@@ -313,7 +313,8 @@ void attachPeer(PeerState& s, SimulationHost& host) {
 } // namespace
 
 int main(int argc, char** argv) {
-    setvbuf(stdout, nullptr, _IOLBF, 0);
+    // Every line out as it is printed. Unbuffered and not _IOLBF: the Windows CRT refuses a line-buffer size of 0 (it ends the program) and buffers a larger one as _IOFBF does.
+    setvbuf(stdout, nullptr, _IONBF, 0);
     PeerState s;
     s.role = envText("SUPERSONIC_NET_ROLE");
     if (s.role != "host" && s.role != "join") {
