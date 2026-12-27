@@ -1352,6 +1352,7 @@ static void testTheTableAndTheHeadersAgree() {
         "src/core/VisionSystem.hpp",      // HS12: a watcher and a blocker, no path
         "src/core/RagdollSystem.hpp",         // HP8: a definition's path
         "src/core/TouchControls.hpp",     // HU14: a stick and a touch button, no path (the font is a face's name)
+        "src/core/UINavigationNeighbours.hpp",  // S14: the neighbours of a focusable element, entity names and no path
     };
     std::vector<AssetRefs::HeaderText> headers;
     for (const char* path : kScanned) headers.push_back({path, readHeader(path)});
