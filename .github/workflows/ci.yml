@@ -47,11 +47,14 @@ on:
           whether the pinned determinism hash holds off x86 (it has never been
           run there). Not part of "all": it needs a runner label the account may
           not have, and a job that waits for one forever should not hold the rest.
+          "windows" is the Windows job of "all" and nothing else: the MSVC build
+          and every suite, without paying for the Linux jobs beside it.
         type: choice
         default: all
         options:
           - all
           - quick
+          - windows
           - arm64
 
 # Nothing here writes to the repository or to anything it hosts.
@@ -71,32 +74,28 @@ jobs:
     # known to cost, so a slow day is not a red one; tighten after real runs.
     if: ${{ inputs.legs != 'quick' && inputs.legs != 'arm64' }}
     timeout-minutes: 90
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.name == 'Windows (MSVC)' && 'windows-latest' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows (MSVC)
-            os: windows-latest
-            # No -G: the runner image moves to a newer Visual Studio over time,
-            # and pinning "Visual Studio 17 2022" fails outright the moment it
-            # does - which is what happened. CMake's default generator on
-            # Windows is the newest Visual Studio actually installed, so letting
-            # it choose is both correct today and correct after the next bump.
-            preset_args: -A x64
-            config: Debug
-            jobs: 4
-          - name: Linux (GCC)
-            os: ubuntu-latest
-            # Release, unlike the Windows job, for two reasons. Debug's -O0 -g
-            # debug info is a large share of each cc1plus's peak memory, and
-            # this runner has already been killed by the OOM reaper once - and
-            # a matrix that builds Debug on one platform and Release on the
-            # other covers more than one that builds Debug twice.
-            preset_args: -DCMAKE_BUILD_TYPE=Release
-            config: Release
-            # Deliberately 2, not "as many as possible" - see the Build step.
-            jobs: 2
+        # The list is chosen here because a job-level `if` cannot read the matrix:
+        # legs = windows runs the first entry alone, on the one runner it needs.
+        name: ${{ fromJSON(inputs.legs == 'windows' && '["Windows (MSVC)"]' || '["Windows (MSVC)", "Linux (GCC)"]') }}
+    env:
+      # Linux is Release, unlike the Windows job, for two reasons. Debug's -O0 -g
+      # debug info is a large share of each cc1plus's peak memory, and this runner
+      # has already been killed by the OOM reaper once - and a matrix that builds
+      # Debug on one platform and Release on the other covers more than one that
+      # builds Debug twice.
+      BUILD_CONFIG: ${{ matrix.name == 'Windows (MSVC)' && 'Debug' || 'Release' }}
+      # No -G on Windows: the runner image moves to a newer Visual Studio over
+      # time, and pinning "Visual Studio 17 2022" fails outright the moment it
+      # does - which is what happened. CMake's default generator on Windows is the
+      # newest Visual Studio actually installed, so letting it choose is both
+      # correct today and correct after the next bump.
+      PRESET_ARGS: ${{ matrix.name == 'Windows (MSVC)' && '-A x64' || '-DCMAKE_BUILD_TYPE=Release' }}
+      # Deliberately 2 on Linux, not "as many as possible" - see the Build step.
+      BUILD_JOBS: ${{ matrix.name == 'Windows (MSVC)' && '4' || '2' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -129,7 +128,7 @@ jobs:
       # FATAL_ERROR "Failed to find wayland-scanner" unless the full Wayland
       # toolchain is present. X11 is enough for CI.
       - name: Configure
-        run: cmake -S . -B build ${{ matrix.preset_args }} ${{ runner.os == 'Linux' && '-DGLFW_BUILD_WAYLAND=OFF' || '' }}
+        run: cmake -S . -B build ${{ env.PRESET_ARGS }} ${{ runner.os == 'Linux' && '-DGLFW_BUILD_WAYLAND=OFF' || '' }}
 
       # --parallel with NO number hands make a bare -j, which means unbounded
       # parallelism. Roughly forty translation units then compile at once, each
@@ -141,10 +140,10 @@ jobs:
       # A concrete job count bounds peak memory. Two matches the Linux runner's
       # core count and leaves headroom for the heaviest translation units.
       - name: Build
-        run: cmake --build build --config ${{ matrix.config }} --parallel ${{ matrix.jobs }}
+        run: cmake --build build --config ${{ env.BUILD_CONFIG }} --parallel ${{ env.BUILD_JOBS }}
 
       - name: Test
-        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure
+        run: ctest --test-dir build -C ${{ env.BUILD_CONFIG }} --output-on-failure
 
       # A headless runner has no GPU, so the engine itself cannot be launched.
       # Confirming the binary and its assets exist still catches packaging slips.
@@ -181,7 +180,7 @@ jobs:
 
   shader-check:
     name: Shaders compile from source
-    if: ${{ inputs.legs != 'arm64' }}
+    if: ${{ inputs.legs != 'windows' && inputs.legs != 'arm64' }}
     timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
@@ -230,7 +229,7 @@ jobs:
   # author cannot fix gets deleted, which is worse.
   validation:
     name: Validation layers (lavapipe)
-    if: ${{ inputs.legs != 'quick' && inputs.legs != 'arm64' }}
+    if: ${{ inputs.legs != 'quick' && inputs.legs != 'windows' && inputs.legs != 'arm64' }}
     timeout-minutes: 45
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -316,7 +315,7 @@ jobs:
   # `tools/check.sh package` a person runs.
   package:
     name: Command-line export (Linux)
-    if: ${{ inputs.legs != 'quick' && inputs.legs != 'arm64' }}
+    if: ${{ inputs.legs != 'quick' && inputs.legs != 'windows' && inputs.legs != 'arm64' }}
     timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
@@ -357,7 +356,7 @@ jobs:
   # through a hand-written JSON parser with no depth limit.
   sanitizers:
     name: ASan + UBSan (Linux)
-    if: ${{ inputs.legs != 'quick' && inputs.legs != 'arm64' }}
+    if: ${{ inputs.legs != 'quick' && inputs.legs != 'windows' && inputs.legs != 'arm64' }}
     timeout-minutes: 90
     runs-on: ubuntu-latest
     steps:
@@ -419,7 +418,7 @@ jobs:
   # it does not.
   options-off:
     name: Configure with tests and plugin OFF
-    if: ${{ inputs.legs != 'quick' && inputs.legs != 'arm64' }}
+    if: ${{ inputs.legs != 'quick' && inputs.legs != 'windows' && inputs.legs != 'arm64' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
@@ -511,7 +510,7 @@ jobs:
   # rots; this makes the build the only place the number lives.
   doc-facts:
     name: Documented counts match the build
-    if: ${{ inputs.legs != 'arm64' }}
+    if: ${{ inputs.legs != 'windows' && inputs.legs != 'arm64' }}
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
