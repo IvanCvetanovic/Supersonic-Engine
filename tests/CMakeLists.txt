@@ -1028,7 +1028,10 @@ set_tests_properties(test_assetio PROPERTIES SKIP_RETURN_CODE 77)
 add_engine_test(test_packedassets)
 set_tests_properties(test_packedassets PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 
+# SKIP_RETURN_CODE 77: with no switch the order of contact Exit events is the C++ library's (std::unordered_set), so the digest recorded with libstdc++ that holds that order says NOT CHECKED
+# on any other library; the same digest with the Exit events sorted is checked everywhere (tests/TestHarness.hpp notChecked).
 add_engine_test(test_orderindependence)
+set_tests_properties(test_orderindependence PROPERTIES SKIP_RETURN_CODE 77)
 
 # HS2: the grid over collider bounds and the query index on it, against the walk over every collider.
 add_engine_test(test_queryindex)

@@ -490,7 +490,11 @@ void note(std::string& seen, const entt::registry& registry, entt::entity entity
     seen += std::to_string(entity == entt::null ? 0 : EntityIds::Of(registry, entity)) + " ";
 }
 
-// The contact events of every entity with an id, in id order, each entity's in the order the tracker lists them.
+// Set for a run by testNoSwitchIsTheEngineAsItWas: an entity's Exit events are written down in the order of what they say, not in the order the tracker lists them. With no switch on
+// that is the order the tracker's std::unordered_set walks its pairs, which is the C++ library's (PhysicsSettings::sortedContactExits).
+bool g_exitsInAnyOrder = false;
+
+// The contact events of every entity with an id, in id order, each entity's in the order the tracker lists them (but see g_exitsInAnyOrder).
 void noteContacts(entt::registry& registry, std::string& seen, std::set<std::string>& witnessed) {
     auto* const* tracker = registry.ctx().find<ContactTracker*>();
     if (tracker == nullptr) return;
@@ -500,15 +504,21 @@ void noteContacts(entt::registry& registry, std::string& seen, std::set<std::str
         const auto* events = (*tracker)->For(entity);
         if (events == nullptr) continue;
         seen += "C" + std::to_string(id) + ":";
+        std::vector<std::string> exits;
         for (const ContactTracker::Event& event : *events) {
             witnessed.insert(event.isTrigger ? "trigger" : "contact");
             if (event.phase == ContactTracker::Phase::Exit) witnessed.insert("exit");
-            note(seen, registry, event.other);
-            seen += std::to_string(static_cast<int>(event.phase)) + (event.isTrigger ? "t" : "s");
-            note(seen, event.impulse);
-            note(seen, event.point.x);
-            note(seen, event.normal.y);
+            std::string one;
+            note(one, registry, event.other);
+            one += std::to_string(static_cast<int>(event.phase)) + (event.isTrigger ? "t" : "s");
+            note(one, event.impulse);
+            note(one, event.point.x);
+            note(one, event.normal.y);
+            if (g_exitsInAnyOrder && event.phase == ContactTracker::Phase::Exit) exits.push_back(std::move(one));
+            else seen += one;
         }
+        std::sort(exits.begin(), exits.end());
+        for (const std::string& one : exits) seen += one;
         seen += ";";
     }
 }
@@ -995,9 +1005,34 @@ constexpr uint64_t kYardDigest = 1371850271917778958ull;
 constexpr uint64_t kScriptDigest = 16612825895341731706ull;
 constexpr uint64_t kAgentDigest = 12888704638601139221ull;
 
+// The same trails with each entity's Exit events written down in an order that does not depend on the C++ library (g_exitsInAnyOrder). The order the tracker lists them in is the one
+// thing in the digests above that does: it is the order its std::unordered_set walks the last tick's pairs, so a Windows (MSVC) build of this engine gives other digests for the yard
+// and the scripts than a Linux (libstdc++) one with every state hash and every other observation equal. These two were recorded on 27 December 2026 (GCC 13.3, Linux x64) by the runs
+// that reproduce the digests above, so they are what the engine before HS18 computed too. The agents' world has no contact events.
+constexpr uint64_t kYardDigestAnyExitOrder = 3731128382937227306ull;
+constexpr uint64_t kScriptDigestAnyExitOrder = 1207600024279214202ull;
+
 void testNoSwitchIsTheEngineAsItWas() {
-    const std::pair<Scenario, uint64_t> pinned[] = {{yardScenario(), kYardDigest}, {scriptScenario(), kScriptDigest}, {agentScenario(), kAgentDigest}};
-    for (const auto& [scenario, digest] : pinned) {
+    struct Pinned {
+        Scenario scenario;
+        uint64_t digest;         // as the tracker lists the events
+        uint64_t anyExitOrder;   // with each entity's Exit events sorted
+    };
+    const Pinned pinned[] = {{yardScenario(), kYardDigest, kYardDigestAnyExitOrder},
+                             {scriptScenario(), kScriptDigest, kScriptDigestAnyExitOrder},
+                             {agentScenario(), kAgentDigest, kAgentDigest}};
+    for (const auto& [scenario, digest, anyExitOrder] : pinned) {
+        g_exitsInAnyOrder = true;
+        const uint64_t sorted = digestOf(run(scenario, History::Natural, {}));
+        g_exitsInAnyOrder = false;
+        CHECK_MSG(sorted == anyExitOrder, scenario.name + " with no switch, its Exit events sorted, hashed to " + std::to_string(sorted) + " and the engine before HS18 gave " + std::to_string(anyExitOrder));
+#if !defined(__GLIBCXX__)
+        // Where the world has contact events, the digest with the tracker's own order is libstdc++'s order of an unordered_set, which no other library walks in.
+        if (digest != anyExitOrder) {
+            ::test::notChecked(scenario.name + " with no switch, in the order the tracker lists Exit events: that order is the C++ library's (std::unordered_set), and the pinned digest is libstdc++'s");
+            continue;
+        }
+#endif
         const uint64_t got = digestOf(run(scenario, History::Natural, {}));
         CHECK_MSG(got == digest, scenario.name + " with no switch hashed to " + std::to_string(got) + " and the engine before HS18 gave " + std::to_string(digest));
     }
