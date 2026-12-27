@@ -29,9 +29,19 @@
 
 namespace {
 
+// getenv is what MSVC calls unsafe (C4996, an error under /WX), so the Windows branch asks the other way.
 long envNumber(const char* name, long fallback) {
+#ifdef _WIN32
+    char* text = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&text, &length, name) != 0) return fallback;
+    const long number = text != nullptr && *text != '\0' ? std::atol(text) : fallback;
+    std::free(text);
+    return number;
+#else
     const char* text = std::getenv(name);
     return text != nullptr && *text != '\0' ? std::atol(text) : fallback;
+#endif
 }
 
 // A store's Create with a chain where the store offers one; a template, so that the check is dependent and the file still compiles where it does not.

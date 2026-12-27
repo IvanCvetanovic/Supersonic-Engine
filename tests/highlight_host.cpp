@@ -27,6 +27,21 @@
 
 namespace {
 
+// getenv is what MSVC calls unsafe (C4996, an error under /WX), so the Windows branch asks the other way.
+std::string envText(const char* name) {
+#ifdef _WIN32
+    std::string out;
+    char* text = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&text, &length, name) == 0 && text != nullptr) out = text;
+    std::free(text);
+    return out;
+#else
+    const char* text = std::getenv(name);
+    return text != nullptr ? text : "";
+#endif
+}
+
 class HighlightHostLayer final : public Supersonic::EngineLayer {
 public:
     explicit HighlightHostLayer(bool off) : m_off(off) {}
@@ -129,9 +144,9 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
     try {
-        const char* off = std::getenv("SUPERSONIC_HIGHLIGHT_HOST_OFF");
+        const bool off = envText("SUPERSONIC_HIGHLIGHT_HOST_OFF") == "1";
         SupersonicApp app(options);
-        app.PushLayer(std::make_unique<HighlightHostLayer>(off != nullptr && std::string(off) == "1"));
+        app.PushLayer(std::make_unique<HighlightHostLayer>(off));
         app.Run();
     } catch (const std::exception& e) {
         std::cerr << "[Host] " << e.what() << std::endl;

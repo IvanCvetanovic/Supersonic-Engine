@@ -32,9 +32,19 @@
 
 namespace {
 
+// getenv is what MSVC calls unsafe (C4996, an error under /WX), so the Windows branch asks the other way.
 std::string envText(const char* name, const char* fallback) {
+#ifdef _WIN32
+    std::string out;
+    char* text = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&text, &length, name) == 0 && text != nullptr) out = text;
+    std::free(text);
+#else
     const char* text = std::getenv(name);
-    return text != nullptr && *text != '\0' ? std::string(text) : std::string(fallback);
+    const std::string out = text != nullptr ? text : "";
+#endif
+    return !out.empty() ? out : std::string(fallback);
 }
 
 const char* pathName(Supersonic::CursorPath path) {
