@@ -197,6 +197,19 @@ void folderSourceNonAscii() {
     CHECK(AssetIO::Stamp(fileName, stamp));
 }
 
+// The engine's strings are UTF-8, and a narrow path the C runtime opens is read in the process's ANSI code page on Windows: AssetIO::Open hands one to
+// std::ifstream, as stb_image does to fopen. The programs carry a manifest that makes that code page UTF-8 (SUPERSONIC_UTF8_MANIFEST).
+void narrowPathsOutsideAscii() {
+    const Scratch scratch;
+    const std::string relative = "assets/\xc3\xa9t\xc3\xa9/\xe6\x97\xa5.txt";
+    scratch.write(relative, "summer");
+    const InFolder in(scratch.root);
+    CHECK_TEXT(readText(relative), std::string("summer"));
+    CHECK_TEXT(streamText(relative), std::string("summer"));
+    std::ifstream direct(relative, std::ios::binary);
+    CHECK_MSG(direct.is_open(), "a narrow UTF-8 path opens the file it names");
+}
+
 void nothingMounted() {
     const Scratch scratch;
     scratch.write("data/one.txt", "first line\r\nsecond\n");
@@ -304,7 +317,13 @@ void listings() {
     scratch.write("disk/list/a.txt", "1");
     scratch.write("disk/list/c.txt", "disk");
     scratch.write("disk/list/sub/d.txt", "1");
-    scratch.write("mount/list/b.txt", "1");
+    // Windows and macOS name "B.txt" and "b.txt" the same file, so there the lower-case one is another name.
+#if defined(_WIN32) || defined(__APPLE__)
+    const std::string lower = "bb.txt";
+#else
+    const std::string lower = "b.txt";
+#endif
+    scratch.write("mount/list/" + lower, "1");
     scratch.write("mount/list/c.txt", "mount");
     scratch.write("mount/list/B.txt", "1");
     scratch.write("mount/list/_e.txt", "1");
@@ -313,12 +332,12 @@ void listings() {
     const AssetIO::ScopedMount mount(std::make_shared<AssetIO::FolderSource>(scratch.root / "mount"));
 
     // Byte order: 'B' (0x42) before '_' (0x5F) before 'a' (0x61); a folder's files under "sub/" sort by their whole path.
-    const std::vector<std::string> direct = {"list/B.txt", "list/_e.txt", "list/a.txt", "list/b.txt", "list/c.txt"};
+    const std::vector<std::string> direct = {"list/B.txt", "list/_e.txt", "list/a.txt", "list/" + lower, "list/c.txt"};
     CHECK(AssetIO::ListFiles("list", false) == direct);
     CHECK(AssetIO::ListFiles("./list/", false) == direct);
-    const std::vector<std::string> all = {"list/B.txt", "list/_e.txt", "list/a.txt", "list/b.txt", "list/c.txt", "list/sub/a.txt", "list/sub/d.txt"};
+    const std::vector<std::string> all = {"list/B.txt", "list/_e.txt", "list/a.txt", "list/" + lower, "list/c.txt", "list/sub/a.txt", "list/sub/d.txt"};
     CHECK(AssetIO::ListFiles("list", true) == all);
-    CHECK((AssetIO::MountedFiles("list", false) == std::vector<std::string>{"list/B.txt", "list/_e.txt", "list/b.txt", "list/c.txt"}));
+    CHECK((AssetIO::MountedFiles("list", false) == std::vector<std::string>{"list/B.txt", "list/_e.txt", "list/" + lower, "list/c.txt"}));
     CHECK(AssetIO::MountedFolder("list/sub"));
     CHECK(!AssetIO::MountedFolder("list/nothing"));
     CHECK(AssetIO::ListFiles("nothing", true).empty());
@@ -952,6 +971,7 @@ void runTests() {
     folderSource();
     folderSourceNonAscii();
     folderSourceRelativeRoot();
+    narrowPathsOutsideAscii();
     nothingMounted();
     overlayOrder();
     listings();

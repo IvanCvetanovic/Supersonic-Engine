@@ -861,7 +861,7 @@ static void testSaveAndLoadRoundTripThroughAFile() {
 
     const std::string path = (folder / "deeper" / "controls.inputmap").string();
     CHECK_MSG(InputMap::Save(map, path, error), error);   // makes the folder
-    CHECK_MSG(readFile(path) == InputMap::Serialize(map), "the file is the serialized text");
+    CHECK_MSG(readFile(path) == ::test::textModeBytes(InputMap::Serialize(map)), "the file is the serialized text");
     InputMap back;
     CHECK_MSG(InputMap::Load(path, back, error) && back == map, error);
 

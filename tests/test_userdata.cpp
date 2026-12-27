@@ -1012,6 +1012,30 @@ void testACopyAsideTakesTheSameNamesAndLeavesTheFileWhereItWas() {
     CHECK_MSG(slurp(scratch / "c.json.bad-1") == "copy 17" && slurp(scratch / "c.json.bad-16") == "copy 16" && slurp(crowded) == "copy 17", "the seventeenth copy replaced the first: " + slurp(scratch / "c.json.bad-1"));
 }
 
+// Windows refuses to rename over a file while another handle holds it without FILE_SHARE_DELETE, which is every ordinary reader: an indexer, a virus
+// scanner, a sync client, an editor, this engine's own loader. The player's files waited that moment out (WriteAtomic); the files a person authors did
+// not, so a scene save failed on it. On POSIX a rename over an open file succeeds at once, so this holds there either way.
+void testAnAtomicFileReplacesATargetSomebodyHasOpenForAMoment() {
+    Scratch scratch("held");
+    const fs::path target = scratch / "level.scene";
+    put(target, "old");
+    std::atomic<bool> holding{false};
+    std::thread holder([&] {
+        std::ifstream reader(target, std::ios::binary);
+        holding = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    });
+    while (!holding) std::this_thread::yield();
+    AtomicFile file(target, /*binary*/ true);
+    CHECK(file.IsOpen());
+    file.Stream() << "new";
+    const bool committed = file.Commit();
+    holder.join();
+    CHECK_MSG(committed, "a reader that holds the target for 60 ms does not fail the save");
+    CHECK_MSG(slurp(target) == "new", "and the save is there: " + slurp(target));
+    CHECK_MSG(listing(scratch.dir) == std::vector<std::string>{"level.scene"}, joined(listing(scratch.dir)));
+}
+
 void testAStaleTempIsSweptWhetherItsClockWasRightOrNot() {
     Scratch scratch("sweep");
     const fs::path target = scratch / "settings.json";
@@ -1263,6 +1287,7 @@ static void runTests() {
     testAFileTooLargeToReadIsNeverMovedCutOrReplaced();
     testTheCopyThatIsReplacedWhenAllSixteenAreTakenIsTheOneMovedAsideFirst();
     testACopyAsideTakesTheSameNamesAndLeavesTheFileWhereItWas();
+    testAnAtomicFileReplacesATargetSomebodyHasOpenForAMoment();
     testAStaleTempIsSweptWhetherItsClockWasRightOrNot();
     testAnEditorsFileLeavesNoStaleTempBehindItEither();
 

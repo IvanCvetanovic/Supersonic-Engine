@@ -579,9 +579,11 @@ void testTheDumpFile() {
     const std::string path = (folder / "trace.txt").string();
     const std::string text = "# Supersonic AI trace 1\nworld w\n";
     CHECK(AiDebug::WriteDump(path, text));
-    std::ifstream in(path, std::ios::binary);
-    const std::string read((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    CHECK_TEXT(read, text);   // as written, newlines and all
+    {   // closed before the folder is removed: Windows will not delete an open file
+        std::ifstream in(path, std::ios::binary);
+        const std::string read((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK_TEXT(read, text);   // as written, newlines and all
+    }
     // Control: nowhere to write it. Refused, and the log says so under Ai.
     const std::string nowhere = (folder / "no-such-folder" / "trace.txt").string();
     CHECK(!AiDebug::WriteDump(nowhere, text));
@@ -980,8 +982,10 @@ void testThePanelReadsAndWatches() {
     const std::string path = (folder / "t.txt").string();
     const std::string said = panel.WriteTrace(s.registry, path, isError);
     CHECK_MSG(!isError && said.find(path) != std::string::npos, said);
-    std::ifstream in(path, std::ios::binary);
-    CHECK_TEXT(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), AiDebug::Dump(s.registry));
+    {
+        std::ifstream in(path, std::ios::binary);
+        CHECK_TEXT(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), AiDebug::Dump(s.registry));
+    }
     CHECK(!panel.WriteTrace(s.registry, (folder / "no" / "t.txt").string(), isError).empty() && isError);
     std::filesystem::remove_all(folder);
 

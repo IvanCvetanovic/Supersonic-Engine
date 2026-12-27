@@ -239,7 +239,8 @@ run_package() {
 hash_of() {
     run_package "$1" --headless --frames "$2"
     [ "$status" -eq 0 ] || return 0
-    sed -n 's/^\[Headless\] .* hash=\([0-9a-f]*\) result=ok$/\1/p' "$WORK/run.out"
+    # A Windows build writes CR LF to a redirected stream, and this pattern ends at the end of a line.
+    tr -d '\r' < "$WORK/run.out" | sed -n 's/^\[Headless\] .* hash=\([0-9a-f]*\) result=ok$/\1/p'
 }
 loose_hash="$(hash_of "$first" 60)"
 packed_hash="$(hash_of "$packed" 60)"

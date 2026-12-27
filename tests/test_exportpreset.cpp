@@ -582,7 +582,7 @@ static void testTheModelRunsAPresetFromTheFile() {
     expected.title = "game";
     expected.startupScene = "assets/scenes/Main.scene";
     expected.inputMap = "assets/input/default.inputmap";
-    CHECK_MSG(readAll(root / "dist" / "Release" / GameRuntime::kManifestFilename) == GameRuntime::Serialize(expected),
+    CHECK_MSG(readAll(root / "dist" / "Release" / GameRuntime::kManifestFilename) == ::test::textModeBytes(GameRuntime::Serialize(expected)),
               readAll(root / "dist" / "Release" / GameRuntime::kManifestFilename));
 
     CHECK_MSG(model.Run(7, "").status == PackageReport::Status::Refused, "an index that is not there is refused");
@@ -766,7 +766,7 @@ static void testTheCommandPackages() {
     expected.title = "a";
     expected.startupScene = "assets/scenes/Main.scene";
     expected.inputMap = "assets/input/default.inputmap";
-    CHECK_MSG(readAll(root / "dist" / "a" / GameRuntime::kManifestFilename) == GameRuntime::Serialize(expected),
+    CHECK_MSG(readAll(root / "dist" / "a" / GameRuntime::kManifestFilename) == ::test::textModeBytes(GameRuntime::Serialize(expected)),
               readAll(root / "dist" / "a" / GameRuntime::kManifestFilename));
     CHECK(readAll(root / "dist" / "a" / "game") == "program");
 
@@ -777,7 +777,7 @@ static void testTheCommandPackages() {
     outcome = ExportCommand::Run(whole, root, program);
     CHECK_MSG(outcome.exitCode == 0, outcome.json);
     expected.title = "w";
-    CHECK_MSG(readAll(root / "dist" / "w" / GameRuntime::kManifestFilename) == GameRuntime::Serialize(expected),
+    CHECK_MSG(readAll(root / "dist" / "w" / GameRuntime::kManifestFilename) == ::test::textModeBytes(GameRuntime::Serialize(expected)),
               readAll(root / "dist" / "w" / GameRuntime::kManifestFilename));
 
     // Partial: the licence texts missing is exit 1, something written, ok false, the reason first.

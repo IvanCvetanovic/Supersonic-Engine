@@ -104,9 +104,9 @@ bool AtomicFile::Commit() {
     // filesystem that refuses a sync (some network shares) saved before and saves still; the player's files (UserFile::WriteAtomic) make a failed sync a warning of their own.
     UserFile::SyncFile(m_temp);
 
-    ec.clear();
-    fs::rename(m_temp, m_target, ec);
-    if (ec) {
+    // Waited out on Windows, where a reader that has the target open for a moment refuses the rename.
+    std::string renameError;
+    if (!UserFile::RenameOver(m_temp, m_target, renameError)) {
         std::error_code ignored;
         fs::remove(m_temp, ignored);
         return false;

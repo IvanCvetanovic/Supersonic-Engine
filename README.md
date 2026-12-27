@@ -546,6 +546,7 @@ Built that way, the engine contributes these and nothing else:
 | `supersonic_add_surface_shader(target source.frag dir)` | Compiles a game's own surface shader into `dir/<name>.spv` and makes `target` depend on it (below; `cmake/SupersonicSurfaceShaders.cmake`) |
 | `SUPERSONIC_ENGINE_DIR` | The engine checkout's root |
 | `SUPERSONIC_ASSET_ROOT` | Where the game finds the engine's runtime files when run from anywhere else — below |
+| `SUPERSONIC_UTF8_MANIFEST` | Windows only, ON by default: every program that links `SupersonicCore` carries a manifest that makes its ANSI code page UTF-8, as the engine's strings are (Windows 10 1903 and later). Turn it off for a game with its own manifest that declares another code page |
 | `SUPERSONIC_BUILD_EDITOR`, `SUPERSONIC_BUILD_SCRIPT_PLUGIN`, `SUPERSONIC_BUILD_TESTS`, `SUPERSONIC_BUILD_HEADLESS` | ON only when the engine is the top-level project. The last builds `SupersonicHeadless`, the engine's run with no window, device or audio (`--headless`); a game that builds the engine as a subproject gets neither the option nor the target unless it asks, and calls `RunHeadless` (`core/HeadlessRun.hpp`) from its own `main` where it wants a headless run of its own world |
 
 **A game runs from anywhere.** A game opens the engine's files — every shader

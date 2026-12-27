@@ -71,7 +71,8 @@ head -1 "$DIR/run.replay" | grep -qx 'SUPERSONICREPLAY 3' || { echo "A claimed s
 SEEDLINE="$(grep '^seed ' "$DIR/run.replay" || true)"
 [ -n "$SEEDLINE" ] || { echo "The recording has no seed line although the game claimed one." >&2; exit 1; }
 RECORDED_HEX="${SEEDLINE#seed }"
-CLAIMED="$(sed -n 's/^\[SeedProbe\] claimed \([0-9]*\), in force \([0-9]*\)$/\1 \2/p' "$DIR/record.log" | head -1)"
+# A Windows build writes CR LF to a redirected stream, and the two patterns below end at the end of a line.
+CLAIMED="$(sed -n 's/^\[SeedProbe\] claimed \([0-9]*\), in force \([0-9]*\)$/\1 \2/p' <(tr -d '\r' < "$DIR/record.log") | head -1)"
 [ -n "$CLAIMED" ] || { echo "The layer did not report its claim." >&2; exit 1; }
 ENTROPY="${CLAIMED% *}"; INFORCE="${CLAIMED#* }"
 [ "$ENTROPY" = "$INFORCE" ] || { echo "While recording, the layer's own claim must be in force (claimed $ENTROPY, in force $INFORCE)." >&2; exit 1; }
@@ -85,7 +86,7 @@ host --replay "$DIR/run.replay" > "$DIR/replay.log" 2>&1
 CODE=$?
 set -e
 grep -E '^\[SeedProbe\]|Replay reproduced|diverged' "$DIR/replay.log" || true
-REPLAYED="$(sed -n 's/^\[SeedProbe\] claimed \([0-9]*\), in force \([0-9]*\)$/\1 \2/p' "$DIR/replay.log" | head -1)"
+REPLAYED="$(sed -n 's/^\[SeedProbe\] claimed \([0-9]*\), in force \([0-9]*\)$/\1 \2/p' <(tr -d '\r' < "$DIR/replay.log") | head -1)"
 [ -n "$REPLAYED" ] || { cat "$DIR/replay.log"; echo "The replay run did not report the layer's claim." >&2; exit 1; }
 [ "${REPLAYED% *}" != "$ENTROPY" ] || { echo "The replay's entropy was the recording's by chance; run it again." >&2; exit 1; }
 [ "${REPLAYED#* }" = "$ENTROPY" ] || { echo "The replay's layer was given ${REPLAYED#* }, not the recorded seed $ENTROPY." >&2; exit 1; }

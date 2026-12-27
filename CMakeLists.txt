@@ -363,6 +363,27 @@ list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/pack_main.cpp")
 # switch to OBJECT if that day comes.
 add_library(SupersonicCore STATIC ${ENGINE_SOURCES} ${IMGUI_SOURCES})
 
+# WINDOWS: THE ENGINE'S STRINGS ARE UTF-8 (scene files, JSON, ImGui, the names AssetIO lists), and a narrow path handed to the C runtime (std::ifstream,
+# fopen, stb_image) or to a Win32 "A" call is read in the process's ANSI code page, which on most machines is not UTF-8: a file named with a letter
+# outside ASCII would not be found, and std::filesystem::path::string() throws for a folder the code page cannot spell. So every program that links
+# SupersonicCore gets a manifest that makes the code page UTF-8 (Windows 10 1903 and later; an older one ignores it). MSVC merges the .manifest with its
+# own; a MinGW link takes it as a resource, in a build of the engine itself only (a parent project would have to enable RC too).
+option(SUPERSONIC_UTF8_MANIFEST "Windows: give programs that link SupersonicCore a UTF-8 ANSI code page" ON)
+if (WIN32 AND SUPERSONIC_UTF8_MANIFEST)
+    set(SUPERSONIC_UTF8_MANIFEST_FILE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/windows/supersonic-utf8.manifest")
+    set(_supersonic_utf8 "")
+    if (MSVC)
+        set(_supersonic_utf8 "${SUPERSONIC_UTF8_MANIFEST_FILE}")
+    elseif (MINGW AND SUPERSONIC_IS_TOP_LEVEL)
+        enable_language(RC)
+        set(_supersonic_utf8 "${CMAKE_CURRENT_BINARY_DIR}/supersonic-utf8.rc")
+        configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/windows/supersonic-utf8.rc.in ${_supersonic_utf8} @ONLY)
+    endif()
+    if (_supersonic_utf8)
+        target_sources(SupersonicCore INTERFACE "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:${_supersonic_utf8}>")
+    endif()
+endif()
+
 # The editor is the engine's own application, not something a game linking the
 # library needs - see SUPERSONIC_IS_TOP_LEVEL above.
 option(SUPERSONIC_BUILD_EDITOR "Build the editor executable, SupersonicEngine" ${SUPERSONIC_IS_TOP_LEVEL})

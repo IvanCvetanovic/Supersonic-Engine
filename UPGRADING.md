@@ -93,6 +93,54 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Windows: every program that links the engine runs with UTF-8 as its ANSI code page    the commit that carries this entry, 27 December 2026
+Level:      Behaviour, Build (Windows only)
+Changed:    A new option `SUPERSONIC_UTF8_MANIFEST`, ON by default, adds `cmake/windows/supersonic-utf8.manifest` (`activeCodePage` UTF-8) to every
+            executable that links `SupersonicCore`, the suites and a game included. The engine's strings are UTF-8 (scene and JSON files, ImGui, the names
+            `AssetIO` lists), and Windows read a narrow path in the machine's code page: a file named with a letter outside ASCII was not found, and
+            `std::filesystem::path::string()` threw for a folder the code page could not spell (a player's user folder, or the install folder, where the
+            editor and a game built on `main.cpp`'s pattern would stop at startup).
+Affects:    A game on Windows 10 1903 or later: its own narrow paths, `argv`, `getenv` and "A" calls are UTF-8 too. Older Windows ignores the manifest.
+            A file that an earlier build created under a name with such a letter through a narrow path has that name in the old code page's reading
+            (`é` as `Ã©`), and is now asked for by its right name.
+            The other way round too: a scene, prefab or material that an earlier Windows build saved with such a name holds it as the old code page's
+            bytes, which are not UTF-8. The reference is no longer found, and where the engine makes a `std::filesystem::path` of it, MSVC's library
+            throws (read in its source, not run). Before this change the same machine found that file.
+To do:      A game with its own manifest that declares a different code page sets `SUPERSONIC_UTF8_MANIFEST=OFF`. A game whose executable reaches
+            `SupersonicCore` only through a `PRIVATE` link of a library of its own does not get the manifest: link `SupersonicCore` to the executable.
+            A scene, prefab or material saved on Windows that names a file with a letter outside ASCII: before the first run, re-save the text file
+            as UTF-8 in an editor that reads the old code page, or rename the asset to ASCII and fix the name in the file.
+Fallout:    none on Linux, macOS or Android: the option does nothing there
+Migrator:   none
+Switch:     `SUPERSONIC_UTF8_MANIFEST=OFF`
+Verified:   A new case in `test_assetio` (a narrow UTF-8 path outside ASCII) failed under Wine without the manifest and passes with it. MinGW gets
+            it as a resource, in a build of the engine itself only. The MSVC merge of the manifest was NOT run: there is no MSVC here. No game suite.
+
+### Windows: saving a file that another program has open waits a moment instead of failing    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (Windows only)
+Changed:    `AtomicFile::Commit` (scenes, prefabs, materials, the input map, export presets and every other authored file) now replaces the target through
+            `UserFile::RenameOver`, which on Windows tries the rename six times, waiting 20 ms longer each time, as the player's files already did. Before,
+            one try: a scanner, an indexer or a reader that held the file for a moment made the save fail. `UserFile::RenameOver` is new in the header.
+Affects:    A save on Windows that used to fail now succeeds, and a save that cannot succeed takes about 420 ms longer to say so. POSIX is unchanged.
+To do:      Nothing.
+Fallout:    none
+Migrator:   none
+Switch:     none
+Verified:   A new case in `test_userdata` (a reader holds the target for 60 ms) failed under Wine before and passes after; Wine enforces Windows's
+            sharing rules. No MSVC, no Windows. No game suite was run.
+
+### Windows: an MP3 that fails to load leaves the clip empty    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (Windows only)
+Changed:    `AudioClip::Load` of an `.mp3` through Media Foundation now empties the clip it was given on every refusal, as the other loaders already did.
+            Before, the previous sound stayed in it.
+Affects:    A game that loads into a clip it reuses and does not check the return value would have played the old sound; it now gets an empty clip.
+To do:      Nothing.
+Fallout:    none
+Migrator:   none
+Switch:     none
+Verified:   `test_audio` built with MinGW and run under Wine (its Media Foundation is GStreamer's): the refusal cases failed before and pass after. No MSVC, no
+            Windows. No game suite was run.
+
 ### MSVC builds the engine's own files with `/utf-8` and `/bigobj`    the commit that carries this entry, 27 December 2026
 Level:      Build (MSVC only)
 Changed:    The top `CMakeLists.txt` adds `/utf-8` (the sources are read as UTF-8 whatever the machine's code page is) and `/bigobj` (the largest

@@ -172,7 +172,7 @@ static void testTheOneClickShipsEveryProjectFileAndNothingElse() {
     for (const char* name : {"GameScripts.so", "GameScripts.dll", "GameScripts.dylib"})
         expected.scriptPlugin = expected.scriptPlugin || fs::exists(fs::path(ExecutablePath()).parent_path() / name, beside);
     const std::string written = readFile(out / GameRuntime::kManifestFilename);
-    CHECK_MSG(written == GameRuntime::Serialize(expected), "the manifest is what Serialize makes of those keys:\n" + written);
+    CHECK_MSG(written == ::test::textModeBytes(GameRuntime::Serialize(expected)), "the manifest is what Serialize makes of those keys:\n" + written);
 
     // The licence texts (S33), from this checkout: the one-click ships them too.
     CHECK_MSG(readFile(out / "licenses" / "LICENSE") == readFile("LICENSE"), "licenses/LICENSE is the engine's");
@@ -930,7 +930,7 @@ static void testAnExportWritesTheManifestItWasAskedFor() {
     expected.fullscreen = true;
     expected.inputMap = "assets/input/default.inputmap";
     const std::string written = readFile(root / "out" / GameRuntime::kManifestFilename);
-    CHECK_MSG(written == GameRuntime::Serialize(expected), written);
+    CHECK_MSG(written == ::test::textModeBytes(GameRuntime::Serialize(expected)), written);
     CHECK_MSG(readFile(root / "out" / "assets" / "input" / "default.inputmap") == "map", "and the map it names is in the package");
 
     // A map in a folder of assets/ that is not one of the trees is copied by itself.
@@ -962,7 +962,7 @@ static void testAPackageCarriesTheProjectsPaletteSize() {
     expected.startupScene = "assets/scenes/Main.scene";
     expected.skinPaletteMatrices = 20000;
     std::string written = readFile(root / "out" / GameRuntime::kManifestFilename);
-    CHECK_MSG(written == GameRuntime::Serialize(expected), "the export carries the palette size and nothing else from the project's manifest: " + written);
+    CHECK_MSG(written == ::test::textModeBytes(GameRuntime::Serialize(expected)), "the export carries the palette size and nothing else from the project's manifest: " + written);
     CHECK_MSG(written.find("\"SkinPaletteMatrices\": 20000") != std::string::npos, written);
 
     // A file that is not a game manifest says nothing, and the package is the one it always was.
@@ -1053,7 +1053,8 @@ static void testAMissingTreeIsSkippedOrRefused() {
     CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
     CHECK_MSG(std::find(report.skipped.begin(), report.skipped.end(), "assets/audio") != report.skipped.end(),
               "a tree that is not there is said to be skipped");
-    CHECK_MSG(report.message.find("(skipped missing assets/audio)") != std::string::npos, report.message);
+    // The message names the folder as the system writes it (the skipped list above is in the manifest's form).
+    CHECK_MSG(report.message.find("(skipped missing " + (fs::path("assets") / "audio").string() + ")") != std::string::npos, report.message);
 
     PackageOptions strictTrees = optionsFor(root);
     strictTrees.outputFolder = "out2";

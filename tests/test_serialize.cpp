@@ -2975,7 +2975,7 @@ static void testTheShadowSettingsAreWrittenOnlyWhenChosenAndAnOldFileReadsTheDef
     const std::string stored =
         "  \"Rendering\": { \"BloomThreshold\": 1, \"BloomSoftKnee\": 0.5, \"BloomIntensity\": 0.55, \"Exposure\": 1, "
         "\"FogDensity\": 0, \"FogColor\": [0.55, 0.6, 0.68], \"Background\": \"Sky\", \"BackgroundColor\": [0.086, 0.102, 0.133] },\n";
-    CHECK_MSG(write(RenderSettings{}).find(stored) != std::string::npos, "a scene at the defaults writes the same bytes as before");
+    CHECK_MSG(write(RenderSettings{}).find(::test::textModeBytes(stored)) != std::string::npos, "a scene at the defaults writes the same bytes as before");
 
     RenderSettings look;
     look.shadowDistance = 200.0f;
@@ -4491,7 +4491,7 @@ static void testFlatPrefabFileBytesAreUnchangedByTreePrefabs() {
     file.close();
     std::remove(path.c_str());
 
-    const std::string expected = kCharFlatPrefabText;
+    const std::string expected = ::test::textModeBytes(kCharFlatPrefabText);
     CHECK_MSG(text.str() == expected, "the flat prefab's bytes moved:\n" + text.str());
 }
 

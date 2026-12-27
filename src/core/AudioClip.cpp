@@ -703,6 +703,9 @@ bool AudioClip::LoadMp3(const std::string& path, AudioClip& out, std::string& er
     // what Windows games have always been given.
     return LoadMp3Portable(path, out, error);
 #else
+    // Every refusal leaves the clip empty, as LoadWav and LoadMp3Portable do. Most of the refusals below never reached `out`, so a failed load into a
+    // clip that already held a sound left that sound in place, and a caller could play it under the new name.
+    out = AudioClip{};
     // Media Foundation opens a path of the disk, so an MP3 a mounted source holds is decoded by dr_mp3 here too (HU12).
     if (AssetIO::Mounted(path)) return LoadMp3Portable(path, out, error);
     using Microsoft::WRL::ComPtr;

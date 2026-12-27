@@ -1615,8 +1615,13 @@ static void testUserDataFlagIsMadeAbsoluteAndAppliedWithoutClearing() {
     // directory), accepted beside --headless, and handed on by ApplyUserDataRoot - which never clears what somebody else set.
     const auto none = parse({"--frames", "2"});
     CHECK(none.ok && none.userDataRoot.empty());
-    const auto absolute = parse({"--user-data", "/tmp/ss_player"});
-    CHECK_MSG(absolute.ok && absolute.userDataRoot == "/tmp/ss_player", "an absolute path is kept as written: " + absolute.error + " " + absolute.userDataRoot);
+#if defined(_WIN32)
+    const char* const whole = "C:\\ss_player";   // "/tmp/..." names no drive there, so it is not absolute
+#else
+    const char* const whole = "/tmp/ss_player";
+#endif
+    const auto absolute = parse({"--user-data", whole});
+    CHECK_MSG(absolute.ok && absolute.userDataRoot == whole, "an absolute path is kept as written: " + absolute.error + " " + absolute.userDataRoot);
     const auto relative = parse({"--user-data", "profile_two"});
     CHECK_MSG(relative.ok && std::filesystem::path(relative.userDataRoot).is_absolute(), "a relative one is made absolute: " + relative.userDataRoot);
     CHECK_MSG(std::filesystem::path(relative.userDataRoot).filename() == "profile_two", "against the working directory: " + relative.userDataRoot);
@@ -1626,8 +1631,8 @@ static void testUserDataFlagIsMadeAbsoluteAndAppliedWithoutClearing() {
     const auto empty = parse({"--user-data", ""});
     CHECK_MSG(!empty.ok && empty.error.find("--user-data needs a folder") != std::string::npos, "so is an empty one: " + empty.error);
 
-    const auto headless = parse({"--headless", "--frames", "3", "--user-data", "/tmp/ss_player"});
-    CHECK_MSG(headless.ok && headless.userDataRoot == "/tmp/ss_player", "a headless run takes it: " + headless.error);
+    const auto headless = parse({"--headless", "--frames", "3", "--user-data", whole});
+    CHECK_MSG(headless.ok && headless.userDataRoot == whole, "a headless run takes it: " + headless.error);
     CHECK_MSG(std::string(LaunchOptions::Usage()).find("--user-data <dir>") != std::string::npos, "the usage text names the flag");
 
     SetUserDataRoot({});
@@ -1637,9 +1642,9 @@ static void testUserDataFlagIsMadeAbsoluteAndAppliedWithoutClearing() {
     none.ApplyUserDataRoot();
     CHECK_MSG(UserDataRoot() == "/tmp/ss_other", "and what another caller set is not cleared");
     absolute.ApplyUserDataRoot();
-    CHECK_MSG(UserDataRoot() == "/tmp/ss_player", "given, it is the one in force");
+    CHECK_MSG(UserDataRoot() == whole, "given, it is the one in force");
     absolute.ApplyUserDataRoot();
-    CHECK(UserDataRoot() == "/tmp/ss_player");
+    CHECK(UserDataRoot() == whole);
     SetUserDataRoot({});
 }
 

@@ -71,6 +71,11 @@ broken() { echo "CONTROL BROKEN: $*" >&2; BROKEN=1; }
 
 MIN=$((FRAMES - 20))
 
+# A Windows build writes CR LF to a redirected stream, and the patterns below end at the end of a line, so every log is made LF as soon as its process has ended.
+lf_only() { tr -d '\r' < "$1" > "$1.lf" && mv "$1.lf" "$1"; }
+printf 'result=ok\r\n' > "$WORK/crlf.log"; lf_only "$WORK/crlf.log"
+grep -q '^result=ok$' "$WORK/crlf.log" || broken "a log with CR LF line ends was not made LF"
+
 # ---- The judge: pure functions of two logs and two exit statuses.
 
 # ticks_of <log>: "tick hash" lines, in the order printed.
@@ -295,7 +300,7 @@ START_PID=0
 start() {
     local name="$1" assignments="$2"; shift 2
     # shellcheck disable=SC2086
-    ( env "${UNSET[@]}" $assignments ${STOPPER[@]+"${STOPPER[@]}"} "$EXE" "$@" > "$WORK/$name.log" 2>&1; echo $? > "$WORK/$name.code" ) &
+    ( env "${UNSET[@]}" $assignments ${STOPPER[@]+"${STOPPER[@]}"} "$EXE" "$@" > "$WORK/$name.log" 2>&1; code=$?; lf_only "$WORK/$name.log"; echo "$code" > "$WORK/$name.code" ) &
     START_PID=$!
     PIDS+=("$START_PID")
 }
