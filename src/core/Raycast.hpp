@@ -22,6 +22,10 @@ struct PickOptions {
     // box, the sphere or the capsule the solver collides as (each part of a compound). Off by default, so selection by click is what it always was; the editor
     // turns it on while it shows colliders (Debug Draw > Colliders), so that a volume is selectable exactly when it is visible.
     bool includeColliderOnly{false};
+
+    // With the above, only the collider-only entities that are this one or under it in the hierarchy; null, all of them. The editor's
+    // "selected only" debug view shows one selection's colliders, and a volume it does not show is not picked.
+    entt::entity colliderOnlyWithin{entt::null};
 };
 
 class Raycast {

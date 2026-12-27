@@ -3424,7 +3424,7 @@ because a character's visual mesh and its collider are routinely different sizes
 | Iterates | entities with a world transform and a visible, switched-on `RenderableComponent`; with `PickOptions::includeColliderOnly` also the switched-on ones with a Box, Capsule or Sphere collider and NO `RenderableComponent` (an invisible trigger volume) | entities with a collider; a switched-off one (S5) is not in the world and no query sees it |
 | Shape | local-space AABB — the collider if there is one (Box, then Capsule, then Sphere, the solver's order; at its `center` offset, which the test used to leave at the origin; a capsule by its local bounding box, a sphere by its cube), otherwise the mesh bounds. A collider-only entity: the oriented box, the exact sphere (the longest scale's radius) and the exact capsule the solver collides as | the shape the solver collides: an oriented box, a true capsule, a sphere, a hull's faces, terrain's surface |
 | Rotation | exact; the ray is transformed into local space | exact; the ray is taken into each shape's own frame |
-| Triggers | no distinction (a collider-only trigger is picked only on request: the editor asks while Debug Draw > Colliders is on) | skipped unless asked for |
+| Triggers | no distinction (a collider-only trigger is picked only on request: the editor asks while Debug Draw > Colliders is on, and with Selected only for the selection) | skipped unless asked for |
 | For | editor picking | gameplay |
 
 **The shapes are the solver's.** Until S3 the queries kept a cruder model of the
@@ -3901,6 +3901,13 @@ field (read by `StateHash`: the hash must not see a view option). The context su
 registry, draws no random number and reads no clock, and 120 steps with it running after every one leave the same state hash and
 the same bits as without it (`test_debugdraw`). Off, nothing is drawn, nothing is printed and no list is copied.
 
+**Selected only.** `DebugDrawSettings::selectedOnly` (View > Debug Draw > Selected only, off by default, and no `--debug-draw` word,
+since a command line has no selection) draws the entity in `selected` and what is under it in the hierarchy, and nothing else
+(`DebugDrawSettings::Shows`): colliders and tile maps, a joint when either end is, a contact when either side is, hit zones by their
+skeleton, AI lines and labels by their unit. A `selected` that is null or destroyed draws nothing. The editor writes `selected` at the
+end of the frame's UI, after the panels that change the selection and before the emission, so it follows a click on the same frame; a
+game without the editor sets both itself. `EmitColliderOf` (the Collider tool's one entity) ignores it.
+
 **Two lists, one pipeline family.** `WorldShapes` keeps a depth-tested list (what it always was) and an OVERLAY list, drawn after
 it by a second pipeline with the depth test off. A collider outline is wanted exactly where geometry hides it, inside an opaque
 mesh or tile or at the depth of the surface it is the shape of, so the view draws into the overlay by default
@@ -4016,7 +4023,8 @@ bounds, in the entity's space), and with `PickOptions::includeColliderOnly` also
 draw: the oriented box, the exact sphere and capsule, nearest first, a switched-off one never. A hull and a heightfield are outline-only
 (no handles, no collider-only pick). `PickOptions` is a struct of its own at namespace scope: a default argument `= {}` for a struct
 nested in its own class fails on GCC and Clang. The editor turns collider-only picking on while Debug Draw > Colliders is on, so that a
-volume is selectable exactly when it is visible.
+volume is selectable exactly when it is visible: with Selected only on as well, `PickOptions::colliderOnlyWithin` keeps it to the
+selection and what is under it.
 
 ### 7p. The character controller (S2)
 
@@ -6179,10 +6187,10 @@ A game keeps its tables of numbers (a unit's health, a weapon's damage) in files
 | Cached | `core/DataAssetRegistry.hpp`, one a world in the EnTT context. A file is parsed on its first `Get` and the same record is handed out after; a failure is cached too and said once. The record's address does not move when the file is read again, and neither does a field's `DataValue` while the type keeps its fields (after a change of shape the old pointer reads what it last had) |
 | Hot reload | The editor watches what the registry has read and reloads it in place (`AssetReload::Targets::ReloadData`); a file that no longer parses keeps the old values and says why |
 | Determinism | A recorded or replayed run freezes the registry: a change on disk is refused with a warning. The recording names each file the run read with a hash of the values (`data <16 hex> <path>`, sorted; only then is it version 3, so a run with no data asset records what it always did). A replay compares each file as it is first read and diverges in words if it differs; a listed file it cannot read fails at the end. The hash is over the values by field name (`DataContentHash`), so formatting and field order do not change it, and a number is hashed by its bits |
-| Editor | The content browser opens a `.dataasset` in a Data Asset window (`editor/DataAssetPanel.hpp` over `DataAssetDocument`): a widget a field, undo, redo, save, revert. It edits only types the running program registered |
+| Editor | The content browser opens a `.dataasset` in a Data Asset window (`editor/DataAssetPanel.hpp` over `DataAssetDocument`): a widget a field, undo, redo, save, revert. It edits only types the running program registered. Where one is registered the browser also has **New Data Asset**: pick the type and `<type>_N.dataasset` is written in the current folder, every field at its default, never over a file, and opened |
 | Packaging | Every `*.dataasset` and its sidecar anywhere under `assets/` is packaged (section 9) |
 | Held by | `test_dataasset`; `test_componentfields` and `test_undo` for the field; `test_packaging` for the package |
-| Not built | Arrays and nested tables, references checked against a type, a "New data asset" button, the script ABI, script-defined components (HU1), a type registry the engine's own editor knows |
+| Not built | Arrays and nested tables, references checked against a type, the script ABI, script-defined components (HU1), a type registry the engine's own editor knows |
 
 ### 8ab. Unloading unused assets and the memory figures (HU13)
 
@@ -7526,8 +7534,11 @@ block at the next line that is not indented).
   (a region may span command buffers), so that every region nests, and in order, is counted by `test_gpupass` through the label
   functions and not proved by a validated run. The passes carry names (`Shadow cascade i`, `Shadow point slot s face f`, `Shadow spot slot s`,
   `Scene` with `World shapes`, `Bloom and composite`, `Screen overlay`, `ImGui`); the sky, opaque and blended regions inside
-  the scene pass need a hook in `RenderSystem::Render` and are left for a second pass, and object names stay with the
-  roadmap's F1.
+  the scene pass need a hook in `RenderSystem::Render` and are left for a second pass. Where the instance has the extension,
+  images and buffers are named as they are made (`VulkanDevice::Name`): the render targets and shadow maps by what they are, a
+  texture by its path, a mesh's buffers by its key, the per-frame buffers with their frame slot. Short-lived staging buffers,
+  swapchain images, pipelines and descriptor sets are not named. `test_gpupass` records the names through the device's
+  naming function.
 
 **The speed suite** is the smoke alarm built from the first of them: `tests/SpeedScenes.hpp` builds four scenes from a fixed
 seed (10,000 cubes, 1,000 bodies in stacks on a floor slab, 300 animated characters, a 2D level of 2,048 lit sprites with 48

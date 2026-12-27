@@ -1,6 +1,8 @@
 #include "editor/ContentBrowserPanel.hpp"
 
 #include "core/AssetDatabase.hpp"
+#include "core/AtomicFile.hpp"
+#include "core/DataAsset.hpp"
 #include "editor/EditorIcons.hpp"
 
 #include <algorithm>
@@ -11,6 +13,7 @@
 #include "core/MaterialLibrary.hpp"
 #include "imgui.h"
 
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -153,6 +156,31 @@ std::string ContentBrowserPanel::createMaterial() {
     return "Too many materials in this directory.";
 }
 
+std::string ContentBrowserPanel::CreateDataAsset(const std::string& type) {
+    const DataSchema* schema = DataTypes::Find(type);
+    if (schema == nullptr) return "No data type is called '" + type + "'.";
+
+    std::string stem = type;
+    for (char& c : stem) {
+        if (static_cast<unsigned char>(c) < 0x20 || std::string_view("<>:\"/\\|?*").find(c) != std::string_view::npos) c = '_';
+    }
+
+    std::error_code ec;
+    std::filesystem::create_directories(m_currentDirectory, ec);
+    for (int index = 0; index < 1000; ++index) {
+        const std::filesystem::path candidate = m_currentDirectory / (stem + "_" + std::to_string(index) + ".dataasset");
+        // The link itself, so that one that points at nothing is not replaced.
+        if (std::filesystem::exists(std::filesystem::symlink_status(candidate, ec))) continue;
+
+        AtomicFile file(candidate, true);
+        if (file.IsOpen()) file.Stream() << WriteDataAsset(DefaultDataAsset(*schema));
+        if (!file.IsOpen() || !file.Commit()) return "Could not create " + candidate.string();
+        m_clickedDataAsset = candidate.string();
+        return {};
+    }
+    return "Too many data assets of this type in this directory.";
+}
+
 std::string ContentBrowserPanel::OnImGuiRender() {
     std::string status;
 
@@ -171,6 +199,18 @@ std::string ContentBrowserPanel::OnImGuiRender() {
         ImGui::SameLine();
         if (ImGui::Button(ICON_FA_PLUS "  New Material")) {
             status = createMaterial();
+        }
+    }
+
+    // Only where the program has registered a data type: the stock editor registers none and could not edit the file. On a line of
+    // its own, since a docked browser is narrow.
+    if (const std::vector<std::string> types = DataTypes::Names(); !types.empty()) {
+        if (ImGui::Button(ICON_FA_PLUS "  New Data Asset")) ImGui::OpenPopup("##newdataasset");
+        if (ImGui::BeginPopup("##newdataasset")) {
+            for (const std::string& type : types) {
+                if (ImGui::MenuItem(type.c_str())) status = CreateDataAsset(type);
+            }
+            ImGui::EndPopup();
         }
     }
 

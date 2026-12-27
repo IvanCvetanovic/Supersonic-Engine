@@ -93,6 +93,56 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Undo and redo wait while the left button is held (X2 review)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (the editor only)
+Changed:    `EditorLayer::Undo` and `Redo` (Ctrl+Z, Ctrl+Y) return false and change nothing while the left mouse button is held: a transform gizmo drag, a brush stroke or a collider or path handle is an edit being made. With the selection now kept, a step taken in the middle of a gizmo drag was written over on the next frame and the redo stack was lost. The Edit menu is unchanged.
+Affects:    None outside the editor.
+To do:      nothing
+Fallout:    none expected.
+Migrator:   none
+Switch:     none
+Verified:   not run against a game; `test_undo`'s held-button case (seen to fail before).
+
+### Names for images and buffers in a GPU capture (S28)    the commit that carries this entry, 27 December 2026
+Level:      New
+Changed:    Where the Vulkan instance has `VK_EXT_debug_utils` (`--debug-labels`, `GameManifest::debugLabels`, or the validation layers), the engine names its images and buffers as it makes them; a texture written again in place (`ReplaceRGBA`) keeps its key as its name. `VulkanDevice::Name(handle, name)` is public for a game's own resources; `ShadowMap`'s constructor takes a name with a default.
+Affects:    A validation message about an engine image or buffer now carries its name. No pixel changes.
+To do:      nothing
+Fallout:    none expected.
+Migrator:   none
+Switch:     the extension's: off unless labels or validation are asked for
+Verified:   not run against a game; `test_gpupass` (the names, recorded) and `test_device` with the validation layer forced on, on lavapipe.
+
+### "New Data Asset" in the content browser (HU16)    the commit that carries this entry, 27 December 2026
+Level:      New (the editor only)
+Changed:    Where the program has registered a data type, the content browser has a "New Data Asset" button that lists the types and makes `<type>_N.dataasset` in the current folder, every field at its default, and opens it. `ContentBrowserPanel::CreateDataAsset(type)` is public. With no registered type nothing changes.
+Affects:    A game that hosts the editor and registers data types sees one more row in the content browser.
+To do:      nothing
+Fallout:    none expected.
+Migrator:   none
+Switch:     none (no button without a registered type)
+Verified:   not run against a game; `test_dataasset` (seen to fail before), and a screenshot of the editor under Xvfb with a type registered.
+
+### The editor keeps the selection across undo and redo (X2)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (the editor only)
+Changed:    Undo and redo leave the selected entity selected, found by its stable id, where they cleared the selection; it is cleared when that entity is not in the restored scene. `EditorLayer` has public `Undo(registry)` and `Redo(registry)`, the calls Ctrl+Z, Ctrl+Y and the Edit menu make. Stop still clears the selection.
+Affects:    None outside the editor.
+To do:      nothing
+Fallout:    none expected.
+Migrator:   none
+Switch:     none
+Verified:   not run against a game; `test_undo`'s selection case (seen to fail before).
+
+### "Selected only" for the physics debug view (S22a)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (opt-in, off by default)
+Changed:    `DebugDrawSettings` gains `selectedOnly` and `selected` (appended) and `Shows(registry, entity)`: on, the view draws only that entity and what is under it (colliders, joints by either end, contacts by either side, hit zones, AI lines and labels). The editor has View > Debug Draw > Selected only and writes `selected` every frame it builds its UI. With it and Colliders on, an invisible volume is click-selectable only while it is under the selection (`PickOptions::colliderOnlyWithin`, appended). There is no `--debug-draw` word for it.
+Affects:    None until switched on. A game without the editor that wants it sets both fields itself.
+To do:      nothing
+Fallout:    none expected: a view option, in no scene and no hash.
+Migrator:   none
+Switch:     `selectedOnly` false (the default)
+Verified:   not run against a game; `test_debugdraw`, `test_aidebug`, `test_hitboxes`, `test_raycast`, `test_collideredit`.
+
 ### The caret passes a lam-alef that has a mark on its alef (HU5)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (only a `bidiEditing` text field)
 Changed:    A lam and an alef with a mark on the alef (a tanween, as in many common Arabic words) left the alef in two places on the screen, and the arrows went back and forth

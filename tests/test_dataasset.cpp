@@ -24,6 +24,7 @@
 #include "editor/ContentBrowserPanel.hpp"
 #include "editor/DataAssetDocument.hpp"
 #include "editor/DataAssetPanel.hpp"
+#include "editor/EditorIcons.hpp"
 
 #include <entt/entt.hpp>
 #include <imgui.h>
@@ -35,6 +36,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -691,6 +693,114 @@ void testTheWindowDrawsTheOpenAssetAndChangesNothing() {
     ImGui::DestroyContext();
 }
 
+// ---- the content browser's "New Data Asset"
+
+// The browser works in "assets" under the working directory, so a case runs from a folder of its own.
+struct InScratch {
+    fs::path before{fs::current_path()};
+    InScratch() { fs::current_path(scratch()); }
+    ~InScratch() { fs::current_path(before); }
+};
+
+void testTheBrowserMakesANewDataAssetAndNeverWritesOverOne() {
+    DataTypes::Clear();
+    CHECK(registerUnit());
+    CHECK(DataTypes::Register(DataSchema{"wave/boss", {DataField{"hp", 5}}}));
+    const InScratch here;
+    ContentBrowserPanel browser;
+    const auto made = [&browser] { return fs::path(browser.ConsumeDataAssetClick()).generic_string(); };
+
+    CHECK_MSG(browser.CreateDataAsset("unit").empty(), "a registered type");
+    CHECK_MSG(made() == "assets/unit_0.dataasset", "made in the browser's folder, and named for the editor to open");
+    CHECK_MSG(fileText("assets/unit_0.dataasset") == WriteDataAsset(DefaultDataAsset(*DataTypes::Find("unit"))), "every field at its default");
+    CHECK(browser.ConsumeDataAssetClick().empty());
+
+    writeText("assets/unit_0.dataasset", unitFile(7));
+    CHECK(browser.CreateDataAsset("unit").empty());
+    CHECK(made() == "assets/unit_1.dataasset");
+    CHECK_MSG(fileText("assets/unit_0.dataasset") == unitFile(7), "a file that is there is never written over");
+
+    // A type name is not a path.
+    CHECK(browser.CreateDataAsset("wave/boss").empty());
+    CHECK(made() == "assets/wave_boss_0.dataasset");
+    DataAsset read;
+    CHECK(ParseDataAsset(fileText("assets/wave_boss_0.dataasset"), read).ok && read.type == "wave/boss" && read.Get<int>("hp") == 5);
+
+    CHECK_MSG(!browser.CreateDataAsset("nobody").empty(), "a type nobody registered is said");
+    CHECK(browser.ConsumeDataAssetClick().empty() && !fs::exists("assets/nobody_0.dataasset"));
+}
+
+void testTheNewDataAssetButtonAsksForTheTypeAndIsNotThereWithoutOne() {
+    DataTypes::Clear();
+    const InScratch here;
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 720.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.IniFilename = nullptr;
+    ContentBrowserPanel browser;
+    std::string said;
+    const auto frame = [&browser, &said] {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f));
+        ImGui::SetNextWindowSize(ImVec2(360.0f, 400.0f));
+        said += browser.OnImGuiRender();
+        ImGui::Render();
+    };
+    // Where the pointer is over the widget `id` names, inside `window`.
+    const auto find = [&frame](const ImGuiWindow* window, ImGuiID id) -> std::optional<ImVec2> {
+        for (float y = 4.0f; y < 130.0f; y += 6.0f) {
+            for (float x = 8.0f; x < 240.0f; x += 24.0f) {
+                const ImVec2 at(window->Pos.x + x, window->Pos.y + y);
+                ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+                frame();
+                if (ImGui::GetCurrentContext()->HoveredId == id) return at;
+            }
+        }
+        return std::nullopt;
+    };
+    const auto click = [&frame](const ImVec2& at) {
+        ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+        frame();
+        ImGui::GetIO().AddMouseButtonEvent(0, true);
+        frame();
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        frame();
+        frame();
+    };
+
+    frame();
+    frame();
+    ImGuiWindow* window = ImGui::FindWindowByName("Content Browser");
+    CHECK(window != nullptr);
+    if (window == nullptr) { ImGui::DestroyContext(); return; }
+    const ImGuiID button = window->GetID(ICON_FA_PLUS "  New Data Asset");
+    CHECK_MSG(!find(window, button), "no data type is registered, as in the stock editor: no button");
+
+    CHECK(registerUnit());
+    frame();
+    const std::optional<ImVec2> at = find(window, button);
+    CHECK_MSG(at.has_value(), "a registered type: the button");
+    if (at) {
+        click(*at);
+        const ImGuiContext& context = *ImGui::GetCurrentContext();
+        const ImGuiWindow* popup = context.OpenPopupStack.empty() ? nullptr : context.OpenPopupStack.back().Window;
+        CHECK_MSG(popup != nullptr, "the button asks which type");
+        CHECK_MSG(!fs::exists("assets/unit_0.dataasset"), "and makes nothing until one is chosen");
+        if (popup != nullptr) {
+            const std::optional<ImVec2> entry = find(popup, const_cast<ImGuiWindow*>(popup)->GetID("unit"));
+            CHECK_MSG(entry.has_value(), "the registered type is listed");
+            if (entry) {
+                click(*entry);
+                CHECK(said.empty() && context.OpenPopupStack.empty() && fs::exists("assets/unit_0.dataasset"));
+                CHECK(fs::path(browser.ConsumeDataAssetClick()).generic_string() == "assets/unit_0.dataasset");
+            }
+        }
+    }
+    ImGui::DestroyContext();
+}
+
 // ---- a recording of a run that computed with data
 
 void testARecordingNamesWhatItsRunComputedWith() {
@@ -875,6 +985,8 @@ void runTests() {
     testAnEditIsUndoneRedoneAndSaved();
     testTheCopyFollowsTheFileUnlessItHasEditsOfItsOwn();
     testTheWindowDrawsTheOpenAssetAndChangesNothing();
+    testTheBrowserMakesANewDataAssetAndNeverWritesOverOne();
+    testTheNewDataAssetButtonAsksForTheTypeAndIsNotThereWithoutOne();
     testARecordingNamesWhatItsRunComputedWith();
     testAReplayIsHeldToTheDataItsRecordingComputedWith();
     DataTypes::Clear();

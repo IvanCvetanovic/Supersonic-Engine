@@ -399,6 +399,31 @@ static void testPickCanSeeAColliderOnlyTrigger() {
     CHECK_MSG(Raycast::PickEntity(shapes, downZAt(2.9f, 0.0f), withVolumes) == ball, "and so reaches 3 along X, past the 1 the entity's own X scale gives");
 }
 
+// "Selected only" (card S22a) shows one selection's colliders: an invisible volume outside it is not on screen, so a click does not reach it.
+static void testColliderOnlyCanBeKeptToOneEntityAndWhatIsUnderIt() {
+    entt::registry registry;
+    const auto volume = [&](float x) {
+        const auto entity = registry.create();
+        registry.emplace<TransformComponent>(entity, glm::vec3(x, 0.0f, 0.0f));
+        registry.emplace<BoxColliderComponent>(entity).size = glm::vec3(2.0f);
+        return entity;
+    };
+    const auto parent = volume(0.0f);
+    const auto child = volume(5.0f);
+    registry.emplace<HierarchyComponent>(child).parent = parent;
+    const auto other = volume(10.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    PickOptions within;
+    within.includeColliderOnly = true;
+    within.colliderOnlyWithin = parent;
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(0.0f), within) == parent, "the entity itself");
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(5.0f), within) == child, "and what is under it");
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(10.0f), within) == entt::null, "and nothing else");
+    within.colliderOnlyWithin = entt::null;
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(10.0f), within) == other, "no restriction: every volume, as before");
+}
+
 static void testColliderOnlyCompetesByDistanceAndSkipsWhatIsSwitchedOff() {
     entt::registry registry;
     // A visible crate at z = -5 and an invisible trigger in front of it, at z = 5, on the same line of sight.
@@ -592,6 +617,7 @@ static void runTests() {
     testPickHonoursAColliderCentreOffset();
     testPickCoversCapsuleColliders();
     testPickCanSeeAColliderOnlyTrigger();
+    testColliderOnlyCanBeKeptToOneEntityAndWhatIsUnderIt();
     testColliderOnlyCompetesByDistanceAndSkipsWhatIsSwitchedOff();
     testTheNearestEntryWinsWhenOneVolumeContainsAnother();
     testRaySphereAndCapsuleAreExact();

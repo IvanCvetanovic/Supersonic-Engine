@@ -289,6 +289,7 @@ entt::entity Raycast::PickEntity(entt::registry& registry, const Ray& ray, const
             const bool compound = kind == ColliderGeometry::Kind::Compound;
             if (kind != ColliderGeometry::Kind::Box && kind != ColliderGeometry::Kind::Capsule && kind != ColliderGeometry::Kind::Sphere && !compound) continue;
             if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+            if (options.colliderOnlyWithin != entt::null && !TransformSystem::IsDescendantOf(registry, entity, options.colliderOnlyWithin)) continue;
 
             const glm::mat4& model = volumes.get<WorldTransformComponent>(entity).matrix;
             if (compound) {

@@ -21,7 +21,14 @@ bool ClickPicks(bool brushOwnsClick, bool toolOwnsPointer, bool imageClicked, Vi
 
 PickOptions PickOptionsFor(const entt::registry& registry) {
     PickOptions options;
-    if (const auto* debugView = registry.ctx().find<DebugDrawSettings>()) options.includeColliderOnly = debugView->colliders;
+    if (const auto* debugView = registry.ctx().find<DebugDrawSettings>()) {
+        options.includeColliderOnly = debugView->colliders;
+        if (debugView->selectedOnly) {
+            // Only the selection's volumes are on screen (DebugDrawSettings::Shows), so only those are pickable.
+            options.includeColliderOnly = debugView->colliders && debugView->selected != entt::null && registry.valid(debugView->selected);
+            options.colliderOnlyWithin = debugView->selected;
+        }
+    }
     return options;
 }
 

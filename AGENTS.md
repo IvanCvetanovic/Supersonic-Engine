@@ -375,7 +375,7 @@ segment before its suffix, and the editor's statistics panel a GPU section, each
 marked as not the frame's time. A device whose graphics queue cannot stamp says so in one log line and prints a `[Gpu]` block
 that says it read nothing. On lavapipe the numbers are a software rasteriser's time: the plumbing is checked, nothing else.
 `--debug-labels` (or `GameManifest::debugLabels`) names every pass with a `VK_EXT_debug_utils` label for RenderDoc, Nsight
-and AGI, and asks the instance for the extension only if the loader offers it; it is off by default because the extension
+and AGI, gives the engine's images and buffers names (`VulkanDevice::Name`), and asks the instance for the extension only if the loader offers it; it is off by default because the extension
 reaches a shipped phone's instance creation, and it is on whenever the validation layers are (they want the extension), so a
 validated run labels every pass. The layers flag an end with no begin and do not call a region left open an error, so that the
 regions nest is counted by `test_gpupass`, not by a validated run. Neither changes a pixel.

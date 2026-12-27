@@ -141,6 +141,8 @@ size_t DrawAiLabels(const entt::registry& registry, const glm::mat4& viewProj, c
     size_t drawn = 0;
     list.PushClipRect(ImVec2(screen.min.x, screen.min.y), ImVec2(screen.max.x, screen.max.y), true);
     for (const AiDebug::Label& label : AiDebug::CollectLabels(registry)) {
+        // A label's id is its agent's stable id (core/EntityIds.hpp): "selected only" keeps the selection's, as it keeps its lines.
+        if (settings->selectedOnly && !settings->Shows(registry, EntityIds::Find(registry, label.id))) continue;
         glm::vec3 at(0.0f);
         if (!UICanvas::ProjectToScreen(viewProj, label.position, screen, at)) continue;
         const ImVec2 size = ImGui::CalcTextSize(label.text.c_str());

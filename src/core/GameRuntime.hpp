@@ -205,7 +205,8 @@ struct GameManifest {
     // game.manifest's text.
     bool gpuTimers{false};
 
-    // Capture labels: every pass of a frame is named with a VK_EXT_debug_utils label for RenderDoc, Nsight and AGI, and the
+    // Capture labels: every pass of a frame is named with a VK_EXT_debug_utils label for RenderDoc, Nsight and AGI, images and
+    // buffers are named (VulkanDevice::Name), and the
     // instance asks for the extension if the loader offers it. Off, the default, because the extension reaches the instance of a
     // shipped phone build, where an older loader or a driver may mishandle the label calls and no planned run covers a phone: a
     // game's capture or perf-diagnostic build sets it. (The validation layers want the extension too, and labels are then on

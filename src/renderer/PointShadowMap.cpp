@@ -134,6 +134,7 @@ PointShadowMap::Images PointShadowMap::Build(uint32_t resolution, uint32_t caste
             PointShadow::kFaceCount,
             vk::SampleCountFlagBits::e1,
             /*cubeCompatible=*/true);
+        m_deviceRef.Name(images.cubes[caster]->GetImage(), "Shadow point cube " + std::to_string(caster));
 
         // Clamp: a direction that lands exactly on a face edge must not wrap to
         // the opposite side of the cube and shadow the fragment with geometry

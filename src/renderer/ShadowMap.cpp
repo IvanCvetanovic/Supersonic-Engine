@@ -24,8 +24,8 @@ ShadowMap::Images& ShadowMap::Images::operator=(Images&& other) noexcept {
     return *this;
 }
 
-ShadowMap::ShadowMap(VulkanDevice& device, uint32_t resolution, uint32_t layerCount)
-    : m_deviceRef(device) {
+ShadowMap::ShadowMap(VulkanDevice& device, uint32_t resolution, uint32_t layerCount, const char* name)
+    : m_deviceRef(device), m_name(name) {
 
     // This image is SAMPLED, not just used as an attachment, so the generic
     // FindDepthFormat is not sufficient: it can return a depth/stencil format,
@@ -138,6 +138,7 @@ ShadowMap::Images ShadowMap::Build(uint32_t resolution, uint32_t layerCount) con
         vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eSampled,
         vk::ImageAspectFlagBits::eDepth,
         layerCount, vk::SampleCountFlagBits::e1, false, false, 0, /*arrayView=*/true);
+    m_deviceRef.Name(images.depth->GetImage(), m_name);
 
     // Clamp to edge: fragments outside the light frustum sample the border
     // depth rather than wrapping and producing phantom shadows on the far side

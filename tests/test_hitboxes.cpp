@@ -933,6 +933,34 @@ void testTheDebugViewDrawsTheZones() {
     CHECK(DebugDraw::FormatDebugDrawBlock({sample}, colliders).find("Hitbox") == std::string::npos);
 }
 
+// "Selected only" (DebugDrawSettings): the zones of the selected skeleton, or of one under the selection, and no other's.
+void testTheDebugViewDrawsOnlyTheSelectedZones() {
+    Rig rig;
+    const entt::entity hero = rig.walker("Hero", glm::vec3(0.0f), {sphereOn("j2", glm::vec3(0.0f, 0.5f, 0.0f), 0.2f)});
+    const entt::entity rival = rig.walker("Rival", glm::vec3(10.0f, 0.0f, 0.0f), {sphereOn("j2", glm::vec3(0.0f, 0.5f, 0.0f), 0.2f)});
+    DebugDrawSettings settings;
+    settings.hitboxes = true;
+    const auto lines = [&](WorldShapes& shapes) { return DebugDraw::Emit(rig.registry, shapes, settings, nullptr).hitboxLines; };
+    WorldShapes both;
+    const uint32_t all = lines(both);
+    CHECK(all > 0);
+    settings.selectedOnly = true;
+    settings.selected = rival;
+    WorldShapes one;
+    CHECK_EQ(lines(one) * 2u, all);
+    bool near10 = true;
+    for (const auto* list : {&one.Vertices(), &one.OverlayVertices()}) {
+        for (const auto& vertex : *list) near10 = near10 && std::abs(vertex.position.x - 10.0f) < 0.3f;
+    }
+    CHECK_MSG(near10, "the rival's zone, not the hero's");
+    settings.selected = entt::null;
+    WorldShapes none;
+    CHECK_EQ(lines(none), 0u);
+    settings.selected = hero;
+    WorldShapes heroOnly;
+    CHECK_EQ(lines(heroOnly) * 2u, all);
+}
+
 // ---- the inspector ---------------------------------------------------------------------------------------------------------------------
 
 // The inspector's sections, drawn by the real panel with a pointer fed to ImGui by hand (no window, no device; the way test_projectiles does it). A widget is
@@ -1371,6 +1399,7 @@ void runTests() {
     testTheSwitchIsWrittenOnlyWhenSet();
     testCapsulesGeneratedFromASkeleton();
     testTheDebugViewDrawsTheZones();
+    testTheDebugViewDrawsOnlyTheSelectedZones();
     testTheInspectorEditsTheZones();
 }
 

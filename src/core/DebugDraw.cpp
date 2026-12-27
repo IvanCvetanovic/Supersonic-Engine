@@ -18,6 +18,16 @@
 #include "core/HeightfieldCache.hpp"
 #include "core/MeshColliderCache.hpp"
 #include "core/Joints.hpp"
+#include "core/TransformSystem.hpp"
+
+namespace Supersonic {
+
+bool DebugDrawSettings::Shows(const entt::registry& registry, entt::entity entity) const {
+    if (!selectedOnly) return true;
+    return selected != entt::null && registry.valid(selected) && TransformSystem::IsDescendantOf(registry, entity, selected);
+}
+
+} // namespace Supersonic
 
 namespace Supersonic::DebugDraw {
 
@@ -564,12 +574,14 @@ uint32_t EmitColliders(entt::registry& registry, WorldShapes& shapes, const Debu
         const Kind kind = kindOf(registry, entity);
         if (kind == Kind::None) continue;
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        if (!settings.Shows(registry, entity)) continue;
         emitColliderLines(registry, shapes, entity, kind, settings, palette);
     }
     // The tile maps (S35), which have no Kind: the entities that carry a map's collider and no other.
     for (const entt::entity entity : registry.view<TilemapColliderComponent, WorldTransformComponent>()) {
         if (!isTileMapCollider(registry, entity)) continue;
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        if (!settings.Shows(registry, entity)) continue;
         const auto& collider = registry.get<TilemapColliderComponent>(entity);
         drawTileMap(shapes, registry.get<TilemapComponent>(entity), collider, registry.get<WorldTransformComponent>(entity).matrix,
                     classColour(registry, entity, collider.isTrigger, palette), passOf(settings));
@@ -612,6 +624,8 @@ uint32_t EmitJoints(entt::registry& registry, WorldShapes& shapes, const DebugDr
                              !Activation::IsActive(registry, joint.connectedBody)))) {
             continue;
         }
+        // A joint belongs to both of its ends: selecting either shows it.
+        if (!settings.Shows(registry, entity) && !settings.Shows(registry, joint.connectedBody)) continue;
         glm::vec3 anchorA(0.0f);
         glm::vec3 anchorB(0.0f);
         bool hasB = false;
@@ -667,6 +681,7 @@ uint32_t EmitContacts(entt::registry& registry, WorldShapes& shapes, const Debug
     for (const PhysicsSystem::Contact& contact : contacts) {
         // A contact whose partner has gone (destroyed by a script or the editor since the tick, or its handle recycled)
         // draws nothing, and the others still do.
+        if (!settings.Shows(registry, contact.a) && !settings.Shows(registry, contact.b)) continue;
         glm::vec3 point(0.0f);
         if (!ContactPoint(registry, contact, point)) continue;
 
@@ -686,6 +701,7 @@ uint32_t emitHitboxLines(entt::registry& registry, WorldShapes& shapes, const De
     HitboxSystem::Gather(registry, zones);
     const WorldShapePass pass = passOf(settings);
     for (const HitShape& zone : zones) {
+        if (!settings.Shows(registry, zone.entity)) continue;
         switch (zone.shape) {
         case HitboxShape::Sphere:
             shapes.AddSphere(zone.centre, zone.radius, palette.hitbox, 24, pass);

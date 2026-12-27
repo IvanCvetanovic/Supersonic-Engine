@@ -739,12 +739,12 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             const bool menuEditing = !m_playMode || m_playMode->IsEditing();
             ImGui::BeginDisabled(!menuEditing || !m_history.CanUndo());
             if (ImGui::MenuItem(m_history.UndoLabel().c_str(), "Ctrl+Z")) {
-                if (m_history.Undo(registry)) afterHistoryJump(registry, "Undone.");
+                Undo(registry);
             }
             ImGui::EndDisabled();
             ImGui::BeginDisabled(!menuEditing || !m_history.CanRedo());
             if (ImGui::MenuItem(m_history.RedoLabel().c_str(), "Ctrl+Y")) {
-                if (m_history.Redo(registry)) afterHistoryJump(registry, "Redone.");
+                Redo(registry);
             }
             ImGui::EndDisabled();
             ImGui::Separator();
@@ -820,6 +820,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                     ImGui::MenuItem("AI agents", nullptr, &debugDraw->ai);
                     ImGui::Separator();
                     ImGui::MenuItem("Through geometry", nullptr, &debugDraw->throughGeometry);
+                    ImGui::MenuItem("Selected only", nullptr, &debugDraw->selectedOnly);
                     ImGui::MenuItem("Mesh collider tree leaves", nullptr, &debugDraw->meshBvh);
                     ImGui::EndMenu();
                 }
@@ -1021,17 +1022,15 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // stacks afterwards and the history collapsed for good.
         if (editing && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z)) {
             // Ctrl+Shift+Z is the other half of the same muscle memory.
+            const char* held = "Let go of the mouse button first.";
             if (io.KeyShift) {
-                if (m_history.Redo(registry)) afterHistoryJump(registry, "Redone.");
-                else SetStatus("Nothing to redo.");
+                if (!Redo(registry)) SetStatus(buttonHeld() ? held : "Nothing to redo.");
             } else {
-                if (m_history.Undo(registry)) afterHistoryJump(registry, "Undone.");
-                else SetStatus("Nothing to undo.");
+                if (!Undo(registry)) SetStatus(buttonHeld() ? held : "Nothing to undo.");
             }
         }
         if (editing && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y)) {
-            if (m_history.Redo(registry)) afterHistoryJump(registry, "Redone.");
-            else SetStatus("Nothing to redo.");
+            if (!Redo(registry)) SetStatus(buttonHeld() ? "Let go of the mouse button first." : "Nothing to redo.");
         }
         // Gizmo mode shortcuts only in edit mode. During play they served no
         // purpose and the play camera's own W/A/S/D re-forced TRANSLATE on every
@@ -1830,6 +1829,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         ImGui::ShowDemoWindow(&m_showDemoWindow);
     }
 
+    // What "Selected only" in the debug view draws (View > Debug Draw): written after every panel has had its say, since the view is
+    // emitted after the UI is built (SupersonicApp), so it follows the selection on the frame it changes.
+    if (auto* debugDraw = registry.ctx().find<DebugDrawSettings>()) debugDraw->selected = m_hierarchyPanel.GetSelectedEntity();
+
     // Recorded last, after every panel has had its say, so one frame of
     // editing is one undo step.
     handleUndoRedo(registry);
@@ -1986,12 +1989,44 @@ void EditorLayer::handleUndoRedo(entt::registry& registry) {
     }
 }
 
-void EditorLayer::afterHistoryJump(entt::registry& registry, const std::string& what) {
-    // Deserialisation rebuilds the registry from scratch, so the selected
-    // handle refers to an entity that no longer exists - and picking a stale
-    // handle out of EnTT is how you get a crash rather than a wrong selection.
+bool EditorLayer::Undo(entt::registry& registry) {
+    if ((m_playMode && !m_playMode->IsEditing()) || buttonHeld()) return false;
+    const EntityIds::Id selected = selectedId(registry);
+    if (!m_history.Undo(registry)) return false;
+    afterHistoryJump(registry, selected, "Undone.");
+    return true;
+}
+
+bool EditorLayer::Redo(entt::registry& registry) {
+    if ((m_playMode && !m_playMode->IsEditing()) || buttonHeld()) return false;
+    const EntityIds::Id selected = selectedId(registry);
+    if (!m_history.Redo(registry)) return false;
+    afterHistoryJump(registry, selected, "Redone.");
+    return true;
+}
+
+bool EditorLayer::buttonHeld() {
+    // With no ImGui context there is no pointer.
+    return ImGui::GetCurrentContext() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+}
+
+EntityIds::Id EditorLayer::selectedId(const entt::registry& registry) {
     const entt::entity selected = m_hierarchyPanel.GetSelectedEntity();
-    if (selected != entt::null && !registry.valid(selected)) {
+    return selected != entt::null && registry.valid(selected) ? EntityIds::Of(registry, selected) : EntityIds::kNone;
+}
+
+void EditorLayer::afterHistoryJump(entt::registry& registry, EntityIds::Id selected, const std::string& what) {
+    // Deserialisation rebuilds the registry from scratch, so the selected
+    // handle means nothing any more - and picking a stale handle out of EnTT is
+    // how you get a crash, or another entity, rather than the selection. The
+    // entity is found by the stable id the snapshot carries; one that is not in
+    // the restored scene is no longer selected. Without an id (a registry that
+    // is not in use, or an entity made since the last snapshot) only a handle
+    // that is gone is cleared.
+    const entt::entity handle = m_hierarchyPanel.GetSelectedEntity();
+    if (selected != EntityIds::kNone) {
+        m_hierarchyPanel.SetSelectedEntity(EntityIds::Find(registry, selected));
+    } else if (handle != entt::null && !registry.valid(handle)) {
         m_hierarchyPanel.SetSelectedEntity(entt::null);
     }
     // The scene is a step away from what it was, which may or may not be what

@@ -119,7 +119,7 @@ VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain,
     m_pointShadowMap = std::make_unique<PointShadowMap>(m_deviceRef, ShadowSettings::MapSide(m_shadowSizes.point, m_shadowRoom.point),
                                                         ShadowSettings::MapCount(m_shadowRoom.point));
     m_spotShadowMap = std::make_unique<ShadowMap>(m_deviceRef, ShadowSettings::MapSide(m_shadowSizes.spot, m_shadowRoom.spot),
-                                                  ShadowSettings::MapCount(m_shadowRoom.spot));
+                                                  ShadowSettings::MapCount(m_shadowRoom.spot), "Shadow spot maps");
 
     // Before the descriptor sets, because they bind it. It starts as a black
     // cube the shader is told to ignore, so a scene that names no environment
@@ -1139,6 +1139,20 @@ void VulkanRenderer::createUniformBuffers() {
     m_shadow2DScratch.reserve(kShadow2DBufferBytes);
     m_shadow2DGather.reserve(kMaxShadows2D);
 
+    // The names a capture tool lists these under.
+    const auto name = [this](const char* what, const std::vector<std::unique_ptr<VulkanBuffer>>& buffers) {
+        for (size_t i = 0; i < buffers.size(); ++i) m_deviceRef.Name(buffers[i]->GetBuffer(), std::string(what) + " " + std::to_string(i));
+    };
+    name("Frame uniforms", m_uniformBuffers);
+    name("Joint palette", m_jointPaletteBuffers);
+    name("Instances", m_instanceBuffers);
+    name("UV transforms", m_uvTransformBuffers);
+    name("Lights", m_lightBuffers);
+    name("Cluster ranges", m_clusterRangeBuffers);
+    name("Light indices", m_lightIndexBuffers);
+    name("2D lights", m_light2DBuffers);
+    name("2D shadows", m_shadow2DBuffers);
+
     SUPERSONIC_LOG_INFO("VulkanRenderer") << "Created " << m_uniformBuffers.size() << " VMA Uniform Buffers, "
               << m_jointPaletteBuffers.size() << " joint palettes ("
               << m_paletteCapacity << " matrices each) and "
@@ -2116,6 +2130,9 @@ vk::DescriptorSet VulkanRenderer::prepareOverlayView(std::size_t view, const Uni
         own.uniform = make(sizeof(UniformBufferObject), vk::BufferUsageFlagBits::eUniformBuffer);
         own.clusterRanges = make(sizeof(uint32_t) * 2 * ClusterGrid::kClusterCount, vk::BufferUsageFlagBits::eStorageBuffer);
         own.lightIndices = make(sizeof(uint32_t) * ClusterGrid::kMaxLightIndices, vk::BufferUsageFlagBits::eStorageBuffer);
+        m_deviceRef.Name(own.uniform->GetBuffer(), "Overlay view uniforms");
+        m_deviceRef.Name(own.clusterRanges->GetBuffer(), "Overlay view cluster ranges");
+        m_deviceRef.Name(own.lightIndices->GetBuffer(), "Overlay view light indices");
         const vk::DescriptorSetLayout layout = m_pipeline->GetSceneSetLayout();
         vk::DescriptorSetAllocateInfo allocate{};
         allocate.descriptorPool = m_overlayPool;
@@ -3090,6 +3107,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
                     vk::BufferUsageFlagBits::eVertexBuffer,
                     VMA_MEMORY_USAGE_CPU_TO_GPU,
                     VMA_ALLOCATION_CREATE_MAPPED_BIT);
+                m_deviceRef.Name(m_worldShapeBuffers[m_currentFrame]->GetBuffer(), "World shape vertices " + std::to_string(m_currentFrame));
             }
             VulkanBuffer& buffer = *m_worldShapeBuffers[m_currentFrame];
 
@@ -3502,6 +3520,7 @@ void VulkanRenderer::recordSwapchainCapture(vk::CommandBuffer cmd, uint32_t imag
         m_captureBuffer = std::make_unique<VulkanBuffer>(
             m_deviceRef.GetAllocator(), bytes, vk::BufferUsageFlagBits::eTransferDst,
             VMA_MEMORY_USAGE_CPU_ONLY, VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT);
+        m_deviceRef.Name(m_captureBuffer->GetBuffer(), "Window capture");
     }
 
     const vk::Image image = m_swapchainRef.GetImages()[imageIndex];

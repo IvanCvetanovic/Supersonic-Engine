@@ -51,6 +51,11 @@ public:
     // settings, as a click on a material only assigns one, and nothing is changed until Apply.
     std::string ConsumeTextureClick();
 
+    // A new data asset of a registered type (HU16) in the folder the browser is in, `<type>_N.dataasset` with the first free N (a character
+    // of the type's name that a file name cannot hold is written as '_'), every field at its default. Nothing is written over. The next
+    // ConsumeDataAssetClick() names it, so the editor opens it. Returns what went wrong, empty when nothing did.
+    std::string CreateDataAsset(const std::string& type);
+
     // Returns a non-empty status message when something went wrong, so the
     // editor can show it rather than throwing out of the render loop.
     std::string OnImGuiRender();

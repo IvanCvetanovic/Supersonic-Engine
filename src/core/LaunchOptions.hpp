@@ -171,7 +171,7 @@ struct LaunchOptions {
     // the end of a --frames run. Off, a run prints what it always did. Refused beside --headless, which holds nothing resident.
     bool reportResources = false;
 
-    // --debug-labels: name every pass for a capture tool (RenderDoc, Nsight, AGI) with VK_EXT_debug_utils labels, asking the
+    // --debug-labels: name every pass, image and buffer for a capture tool (RenderDoc, Nsight, AGI) with VK_EXT_debug_utils, asking the
     // instance for the extension if the loader offers it. The same as GameManifest::debugLabels. Off, the instance asks for
     // nothing the validation layers do not.
     bool debugLabels = false;

@@ -17,7 +17,9 @@ constexpr vk::ImageUsageFlags kUsage = vk::ImageUsageFlagBits::eDepthStencilAtta
                                        vk::ImageUsageFlagBits::eTransferSrc;   // read back by the suite and a capture tool
 
 std::unique_ptr<VulkanImage> depthImage(VulkanDevice& device, uint32_t width, uint32_t height, vk::Format format) {
-    return std::make_unique<VulkanImage>(device, width, height, format, kUsage, vk::ImageAspectFlagBits::eDepth);
+    auto image = std::make_unique<VulkanImage>(device, width, height, format, kUsage, vk::ImageAspectFlagBits::eDepth);
+    device.Name(image->GetImage(), "Depth prepass");
+    return image;
 }
 
 } // namespace

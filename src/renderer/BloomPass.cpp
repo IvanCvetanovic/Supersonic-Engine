@@ -217,6 +217,9 @@ void BloomPass::createImages() {
                                                 kHdrFormat, kUsage, vk::ImageAspectFlagBits::eColor);
     m_outputImage = std::make_unique<VulkanImage>(m_deviceRef, m_width, m_height,
                                                   kOutputFormat, kUsage, vk::ImageAspectFlagBits::eColor);
+    m_deviceRef.Name(m_brightImage->GetImage(), "Bloom bright");
+    m_deviceRef.Name(m_blurImage->GetImage(), "Bloom blur");
+    m_deviceRef.Name(m_outputImage->GetImage(), "Composite output");
 
     m_sampler = makeClampedSampler(m_deviceRef.GetDevice());
     m_outputSampler = makeClampedSampler(m_deviceRef.GetDevice());

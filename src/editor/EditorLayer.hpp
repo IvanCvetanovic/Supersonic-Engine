@@ -8,6 +8,7 @@
 #include "imgui.h"
 
 #include "core/AudioTypes.hpp"
+#include "core/EntityIds.hpp"
 #include "core/PlayMode.hpp"
 #include "core/ScriptBuild.hpp"
 #include "core/SceneManager.hpp"
@@ -135,6 +136,13 @@ public:
     // the answer decides something. Needs no ImGui context (without one nothing is in flight).
     bool HasUnsavedEdits(entt::registry& registry);
 
+    // One step of the history, as Ctrl+Z, Ctrl+Y and the Edit menu take it: false, changing nothing, when there is none to take, in
+    // Play, and while the left button is held (a gizmo drag, a brush stroke or a handle would write over the restored scene). The
+    // selection stays on the same entity, by its stable id (core/EntityIds.hpp), while that entity is in the restored scene, and is
+    // cleared when it is not.
+    bool Undo(entt::registry& registry);
+    bool Redo(entt::registry& registry);
+
     VulkanOffscreen& GetOffscreen() { return *m_offscreenPass; }
     SceneHierarchyPanel& GetHierarchyPanel() { return m_hierarchyPanel; }
     InspectorPanel& GetInspectorPanel() { return m_inspectorPanel; }
@@ -231,8 +239,10 @@ private:
     void handleUndoRedo(entt::registry& registry);
 
     // An undo swaps the whole registry, so every entity handle the panels are
-    // holding is stale.
-    void afterHistoryJump(entt::registry& registry, const std::string& what);
+    // holding is stale. `selected` is the selection's stable id from before it.
+    void afterHistoryJump(entt::registry& registry, EntityIds::Id selected, const std::string& what);
+    EntityIds::Id selectedId(const entt::registry& registry);
+    static bool buttonHeld();
 
     // Actions that throw away unsaved edits - a new scene, a reload, a load, an
     // exit - go through requestGuarded, which performs them at once while the

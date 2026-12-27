@@ -44,8 +44,9 @@ public:
     // it borrows the same render pass, format selection and per-layer
     // framebuffers rather than duplicating them. The view over them is a
     // 2D_ARRAY view even of one layer, which is what a sampler2DArray asks for.
+    // `name`: what a capture tool calls its image (VulkanDevice::Name).
     explicit ShadowMap(VulkanDevice& device, uint32_t resolution = 2048,
-                       uint32_t layerCount = kShadowCascadeCount);
+                       uint32_t layerCount = kShadowCascadeCount, const char* name = "Shadow cascades");
     ~ShadowMap();
 
     ShadowMap(const ShadowMap&) = delete;
@@ -75,6 +76,7 @@ private:
     void createRenderPass();
 
     VulkanDevice& m_deviceRef;
+    const char* m_name;
 
     // Chosen at construction: must be both a depth attachment and sampleable,
     // which the generic depth-format query does not guarantee.

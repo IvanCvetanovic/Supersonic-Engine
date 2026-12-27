@@ -4412,3 +4412,15 @@ Card: [HS20.md](2026-11-27-plan/cards/HS20.md). A tint and glow over selected an
 |---|---|---|---|---|
 | [ ] | PC | agent | BK.HS20.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_highlight`, `test_selection`, `test_checkpoint` | No warning, 0 failures; `test_highlight` 160 checks |
 | [ ] | both laptops | person | BK.HS20.02: `highlight_host` as a packaged game (a copy beside a `game.manifest` saying `"Game": true`), `--scene assets/scenes/MainScene.scene --frames 1800 --window 1280x720`; once more with `SUPERSONIC_HIGHLIGHT_HOST_OFF=1` | Of the four boxes in front, two have a steady green glow, a ring and a bar, one pulses yellow with a ring and a bar, the fourth and the rest of the scene look as they do with the variable set. Say whether the three read at a glance under the real exposure and bloom |
+
+#### Editor leftovers (branch `cloud/r3-editor`)
+
+Pieces that rows marked built had left out: Debug Draw's "Selected only" (S22a), keeping the selection across undo (X2), a "New data asset" button (HU16) and names for a GPU capture (S28).
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | person | BK.S22a.01: in the editor, `assets/scenes/MainScene.scene`, View > Debug Draw > Colliders and Selected only; click entities in the viewport and the hierarchy, parent one under another | Only the selected entity's outline and its children's; it changes the same frame as the selection; with nothing selected, no outline |
+| [ ] | PC | person | BK.X2.01: in the editor, select an entity, drag it, press Ctrl+Z and then Ctrl+Y; then duplicate it and undo | The same entity stays selected (gizmo and Inspector) through undo and redo; after undoing the duplicate nothing is selected |
+| [ ] | PC | person | BK.X2.02: in the editor, move an entity, then drag the gizmo again with Ctrl held and, without letting go, press Z; let go and press Ctrl+Z, then Ctrl+Y; then Edit > Undo from the menu | Nothing is undone mid-drag and the status line says to let go of the button; after letting go Ctrl+Z undoes that drag and Ctrl+Y brings it back; the menu's Undo works |
+| [ ] | PC | person | BK.HU16.05: in an editor that registers a data type (a game's own host): press "New Data Asset" in the content browser, pick the type, change a field, save | The list has the registered types; a new file appears in the folder shown, opens in the Data Asset window and keeps the change; the button is not cut off at your usual panel width |
+| [ ] | both | eyes | BK.S28.01: capture a frame of `SupersonicEngine --frames 60 --fixed-step --debug-labels --scene assets/scenes/MainScene.scene` in RenderDoc (or Nsight) and open the resource list | The targets read "Scene color", "Scene depth", "Composite output", "Shadow cascades"; textures carry their paths; mesh buffers "<key> vertices" and "<key> indices"; no crash or layer message from the naming |

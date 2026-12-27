@@ -2129,6 +2129,159 @@ static void testATileMapIsDrawnAsItsExposedEdges() {
     CHECK_MSG(glm::length(where - glm::vec3(10.5f, 5.0f, 0.0f)) < 0.02f, "from the middle of the overlap, which is (10.5, 5, 0): (" + std::to_string(where.x) + ", " + std::to_string(where.y) + ", " + std::to_string(where.z) + ")");
 }
 
+// ---- "Selected only" ----
+
+// A scene with something of every class that a selection can pick out: a parent box with a child and a grandchild under it (5 units apart on x), a
+// box on its own at y 20, a tile map at y -20, and a jointed pair of its own.
+struct SelectionScene {
+    entt::registry registry;
+    entt::entity parent{entt::null};
+    entt::entity child{entt::null};
+    entt::entity grandchild{entt::null};
+    entt::entity other{entt::null};
+    entt::entity map{entt::null};
+    entt::entity jointed{entt::null};   // carries the joint
+    entt::entity partner{entt::null};   // the joint's connected body
+
+    SelectionScene() {
+        parent = box(glm::vec3(0.0f));
+        child = box(glm::vec3(5.0f, 0.0f, 0.0f));
+        registry.emplace<HierarchyComponent>(child).parent = parent;
+        grandchild = box(glm::vec3(5.0f, 0.0f, 0.0f));
+        registry.emplace<HierarchyComponent>(grandchild).parent = child;
+        other = box(glm::vec3(0.0f, 20.0f, 0.0f));
+
+        map = registry.create();
+        registry.emplace<TransformComponent>(map).position = glm::vec3(0.0f, -20.0f, 0.0f);
+        auto& tiles = registry.emplace<TilemapComponent>(map);
+        tiles.atlasColumns = 1;
+        tiles.Resize(1, 1);
+        tiles.Set(0, 0, TilemapComponent::MakeCell(0));
+        registry.emplace<TilemapColliderComponent>(map).shapes = {static_cast<uint8_t>(TileShape::Solid)};
+
+        jointed = box(glm::vec3(30.0f, 0.0f, 0.0f));
+        partner = box(glm::vec3(34.0f, 0.0f, 0.0f));
+        JointComponent& joint = registry.emplace<JointComponent>(jointed);
+        joint.type = JointComponent::Type::Point;
+        joint.connectedBody = partner;
+        TransformSystem::UpdateWorldTransforms(registry);
+    }
+
+    entt::entity box(const glm::vec3& at) {
+        const entt::entity entity = addTransformed(registry, at);
+        registry.emplace<BoxColliderComponent>(entity);
+        return entity;
+    }
+};
+
+DebugDrawSettings selectionOf(entt::entity selected) {
+    DebugDrawSettings settings = collidersOnly();
+    settings.selectedOnly = true;
+    settings.selected = selected;
+    return settings;
+}
+
+void testSelectedOnlyIsOffByDefaultAndTheSelectionIsNotReadWhileItIsOff() {
+    const DebugDrawSettings defaults;
+    CHECK_MSG(!defaults.selectedOnly && defaults.selected == entt::null, "off by default: nothing a game or a scene did before draws less");
+
+    SelectionScene scene;
+    DebugDrawSettings everything = collidersOnly();
+    everything.selected = scene.other;
+    WorldShapes shapes;
+    // Six boxes (parent, child, grandchild, other, jointed, partner) of 12 lines and the tile map's four edges.
+    CHECK_EQ(static_cast<int>(DebugDraw::Emit(scene.registry, shapes, everything, nullptr).colliderLines), 6 * 12 + 4);
+}
+
+void testSelectedOnlyDrawsTheSelectionAndEverythingUnderIt() {
+    SelectionScene scene;
+    const auto drawn = [&](entt::entity selected, WorldShapes& shapes) {
+        return static_cast<int>(DebugDraw::Emit(scene.registry, shapes, selectionOf(selected), nullptr).colliderLines);
+    };
+    const auto within = [](const WorldShapes& shapes, float lowX, float highX, float lowY, float highY) {
+        for (const glm::vec3& p : pointsOf(shapes)) {
+            if (p.x < lowX || p.x > highX || p.y < lowY || p.y > highY) return false;
+        }
+        return true;
+    };
+    {
+        WorldShapes shapes;
+        CHECK_EQ(drawn(scene.parent, shapes), 3 * 12);   // the parent, the child and the grandchild
+        CHECK_MSG(within(shapes, -0.6f, 10.6f, -0.6f, 0.6f), "and nothing that is not under it");
+    }
+    {
+        WorldShapes shapes;
+        CHECK_EQ(drawn(scene.child, shapes), 2 * 12);
+        CHECK_MSG(within(shapes, 4.4f, 10.6f, -0.6f, 0.6f), "not the parent of the selection");
+    }
+    {
+        WorldShapes shapes;
+        CHECK_EQ(drawn(scene.grandchild, shapes), 12);
+        CHECK_MSG(within(shapes, 9.4f, 10.6f, -0.6f, 0.6f), "a leaf is itself alone");
+    }
+    {
+        WorldShapes shapes;
+        CHECK_EQ(drawn(scene.other, shapes), 12);
+        CHECK_MSG(within(shapes, -0.6f, 0.6f, 19.4f, 20.6f), "the box that was selected");
+    }
+    {
+        WorldShapes shapes;
+        CHECK_EQ(drawn(scene.map, shapes), 4);   // a tile map has no Kind and is filtered as any collider
+    }
+    {
+        WorldShapes shapes;
+        CHECK_MSG(drawn(entt::null, shapes) == 0 && shapes.Empty(), "nothing selected: nothing drawn");
+    }
+    {
+        const entt::entity gone = scene.registry.create();
+        scene.registry.destroy(gone);
+        WorldShapes shapes;
+        CHECK_MSG(drawn(gone, shapes) == 0 && shapes.Empty(), "a selection that has been destroyed draws nothing");
+    }
+}
+
+void testSelectedOnlyFiltersJointsAndContacts() {
+    SelectionScene scene;
+    DebugDrawSettings settings = selectionOf(scene.jointed);
+    settings.colliders = false;
+    settings.joints = true;
+    const auto joints = [&](entt::entity selected) {
+        settings.selected = selected;
+        WorldShapes shapes;
+        return static_cast<int>(DebugDraw::Emit(scene.registry, shapes, settings, nullptr).jointLines);
+    };
+    const int whole = joints(scene.jointed);
+    CHECK_MSG(whole > 0, "the body that carries the joint");
+    CHECK_MSG(joints(scene.partner) == whole, "and the body it is connected to");
+    CHECK_EQ(joints(scene.other), 0);
+    CHECK_EQ(joints(entt::null), 0);
+
+    PhysicsSystem::Contact contact;
+    contact.a = scene.parent;
+    contact.b = scene.other;
+    contact.normal = glm::vec3(0.0f, 1.0f, 0.0f);
+    const std::vector<PhysicsSystem::Contact> held{contact};
+    settings.joints = false;
+    settings.contacts = true;
+    const auto arrows = [&](entt::entity selected) {
+        settings.selected = selected;
+        WorldShapes shapes;
+        return static_cast<int>(DebugDraw::Emit(scene.registry, shapes, settings, &held).contactLines);
+    };
+    const int one = arrows(scene.parent);
+    CHECK_MSG(one > 0, "a contact of the selection");
+    CHECK_MSG(arrows(scene.other) == one, "from either side");
+    CHECK_EQ(arrows(scene.child), 0);   // the contact is with the parent, which is not under the child
+    CHECK_EQ(arrows(scene.jointed), 0);
+
+    // A contact of something under the selection is the selection's.
+    contact.a = scene.grandchild;
+    const std::vector<PhysicsSystem::Contact> deeper{contact};
+    settings.selected = scene.parent;
+    WorldShapes shapes;
+    CHECK_EQ(static_cast<int>(DebugDraw::Emit(scene.registry, shapes, settings, &deeper).contactLines), one);
+}
+
 static void runTests() {
     testTheTwoShapePipelinesDifferInTheDepthTestAlone();
     testEveryOtherPipelineKeepsTheDepthTestItHad();
@@ -2170,6 +2323,9 @@ static void runTests() {
     testTheDebugViewKeepsThePicturesSomebodyStillAsksFor();
     testTheDebugViewAndTheCollidersToolTogetherBuildNothingTwice();
     testTheDebugViewsGridsAreBoundedInBytes();
+    testSelectedOnlyIsOffByDefaultAndTheSelectionIsNotReadWhileItIsOff();
+    testSelectedOnlyDrawsTheSelectionAndEverythingUnderIt();
+    testSelectedOnlyFiltersJointsAndContacts();
 }
 
 TEST_MAIN("test_debugdraw", 360)

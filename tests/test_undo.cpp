@@ -25,6 +25,9 @@
 #include "core/SocketSystem.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/TweenSystem.hpp"
+#include "editor/EditorLayer.hpp"
+
+#include <imgui.h>
 
 #include <functional>
 #include <string>
@@ -47,6 +50,180 @@ static entt::entity addEntity(entt::registry& registry, const std::string& name,
     auto& transform = registry.emplace<TransformComponent>(entity);
     transform.position = position;
     return entity;
+}
+
+// X2: an undo and a redo rebuild the registry, so every handle the editor held is new; the selection is an entity by its stable id
+// (core/EntityIds.hpp) and stays on it. Through the editor's own Undo and Redo, which Ctrl+Z, Ctrl+Y and the Edit menu call.
+static void testTheSelectionStaysOnItsEntityAcrossUndoAndRedo() {
+    entt::registry registry;
+    EntityIds::Attach(registry);   // as the app does, so that its entities have ids
+    const auto a = addEntity(registry, "a");
+    const auto b = addEntity(registry, "b");
+    (void)a;
+
+    EditorLayer layer;
+    SerializationResult loaded;
+    loaded.ok = true;
+    layer.OnSceneLoaded(registry, loaded);   // the history's present is this scene
+    const auto selected = [&] { return layer.GetHierarchyPanel().GetSelectedEntity(); };
+    const auto tagOfSelection = [&] {
+        const entt::entity entity = selected();
+        return entity != entt::null && registry.valid(entity) ? registry.get<TagComponent>(entity).tag : std::string("<none>");
+    };
+    const auto xOfSelection = [&] {
+        const entt::entity entity = selected();
+        return entity != entt::null && registry.valid(entity) ? registry.get<TransformComponent>(entity).position.x : -1.0f;
+    };
+
+    registry.get<TransformComponent>(b).position.x = 5.0f;
+    CHECK(layer.HasUnsavedEdits(registry));   // records the step, as the editor's own check does
+    layer.GetHierarchyPanel().SetSelectedEntity(b);
+    const EntityIds::Id id = EntityIds::Of(registry, b);
+    CHECK(id != EntityIds::kNone);
+
+    CHECK(layer.Undo(registry));
+    CHECK_MSG(tagOfSelection() == "b" && selected() != entt::null && EntityIds::Of(registry, selected()) == id, "after the undo: " + tagOfSelection());
+    CHECK_EQ(xOfSelection(), 0.0f);
+    CHECK(layer.Redo(registry));
+    CHECK_MSG(tagOfSelection() == "b" && selected() != entt::null && EntityIds::Of(registry, selected()) == id, "after the redo: " + tagOfSelection());
+    CHECK_EQ(xOfSelection(), 5.0f);
+    CHECK_MSG(!layer.Redo(registry) && tagOfSelection() == "b", "nothing to redo leaves the selection where it is");
+
+    // The selected entity is the one an undo takes away: nothing is selected, and the redo that brings it back does not select it again.
+    const auto c = addEntity(registry, "c");
+    CHECK(layer.HasUnsavedEdits(registry));
+    layer.GetHierarchyPanel().SetSelectedEntity(c);
+    CHECK(layer.Undo(registry));
+    CHECK_MSG(selected() == entt::null, "the creation was undone: " + tagOfSelection());
+    CHECK(layer.Redo(registry));
+    CHECK(selected() == entt::null);
+
+    // A deletion undone: the entity comes back, and a selection of another one is still that other one.
+    entt::entity bNow = entt::null;
+    for (const auto entity : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(entity).tag == "b") bNow = entity;
+    }
+    registry.destroy(bNow);
+    CHECK(layer.HasUnsavedEdits(registry));
+    for (const auto entity : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(entity).tag == "c") layer.GetHierarchyPanel().SetSelectedEntity(entity);
+    }
+    CHECK(layer.Undo(registry));
+    CHECK_MSG(tagOfSelection() == "c", "after undoing the deletion of another: " + tagOfSelection());
+
+    // Nothing selected stays nothing.
+    layer.GetHierarchyPanel().SetSelectedEntity(entt::null);
+    CHECK(layer.Redo(registry));
+    CHECK(selected() == entt::null);
+}
+
+// X2: Ctrl+Z is read while the left button is still down on the transform gizmo (Ctrl is its snap key). The selection stays on its entity
+// across an undo, so a drag that is still going would write the dragged position back over the restored scene on the next frame, record it
+// as a new step and lose the redo stack. A step of the history is therefore refused while the button is held, as the history's own check
+// waits for it (EditorLayer::HasUnsavedEdits). Real ImGui and ImGuizmo frames through InspectorPanel::RenderGizmo, with no window or device.
+static void testUndoAndRedoWaitForTheHeldButtonOfADrag() {
+    const ImVec2 viewPos(100.0f, 50.0f);
+    const ImVec2 viewSize(800.0f, 600.0f);
+    const ImVec2 centre(viewPos.x + viewSize.x * 0.5f, viewPos.y + viewSize.y * 0.5f);
+
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 720.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.IniFilename = nullptr;
+    io.ConfigInputTrickleEventQueue = false;   // a press and the move before it are one frame's input
+    io.AddFocusEvent(true);
+    {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const auto box = addEntity(registry, "box");
+        EditorLayer layer;
+        SerializationResult loaded;
+        loaded.ok = true;
+        layer.OnSceneLoaded(registry, loaded);
+        const EntityIds::Id id = EntityIds::Of(registry, box);   // given by the history's first snapshot
+        CHECK(id != EntityIds::kNone);
+        // One earlier edit, so there is a step to undo while the drag is going.
+        registry.get<TransformComponent>(box).position.y = 1.0f;
+        CHECK(layer.HasUnsavedEdits(registry));
+        layer.GetHierarchyPanel().SetSelectedEntity(box);
+
+        CameraComponent camera;   // looks at the box, which is in the middle of the viewport
+        camera.position = glm::vec3(0.0f, 1.0f, 10.0f);
+        camera.aspect = viewSize.x / viewSize.y;
+
+        const auto frame = [&] {
+            ImGui::NewFrame();
+            ImGuizmo::BeginFrame();
+            ImGui::SetNextWindowPos(viewPos);
+            ImGui::SetNextWindowSize(viewSize);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            ImGui::Begin("Viewport", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
+            layer.GetInspectorPanel().RenderGizmo(registry, layer.GetHierarchyPanel().GetSelectedEntity(), camera, viewPos, viewSize);
+            ImGui::End();
+            ImGui::PopStyleVar();
+            ImGui::Render();
+        };
+        const auto position = [&] {
+            const entt::entity entity = EntityIds::Find(registry, id);
+            return entity != entt::null ? registry.get<TransformComponent>(entity).position : glm::vec3(-99.0f);
+        };
+        const auto at = [](const glm::vec3& p) {
+            return "(" + std::to_string(p.x) + ", " + std::to_string(p.y) + ", " + std::to_string(p.z) + ")";
+        };
+
+        io.AddMousePosEvent(centre.x, centre.y);
+        for (int i = 0; i < 3; ++i) frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMousePosEvent(centre.x + 60.0f, centre.y);
+        frame();
+        frame();
+        const glm::vec3 dragged = position();
+        CHECK_MSG(ImGuizmo::IsUsing() && dragged.x > 0.3f, "the drag is on the gizmo, or the case proves nothing: " + at(dragged));
+
+        CHECK_MSG(!layer.Undo(registry), "Ctrl+Z in the middle of the drag takes no step");
+        CHECK_MSG(position() == dragged, "and changes nothing: " + at(position()));
+        frame();
+        CHECK_MSG(position() == dragged, "nor on the frame after: " + at(position()));
+        CHECK_MSG(!layer.Redo(registry), "Ctrl+Y in the middle of the drag takes no step either");
+        io.AddMousePosEvent(centre.x + 90.0f, centre.y);
+        frame();
+        frame();
+        const glm::vec3 released = position();
+        CHECK_MSG(released.x > dragged.x, "the drag goes on: " + at(released));
+
+        io.AddMouseButtonEvent(0, false);
+        frame();
+        frame();
+        CHECK_MSG(position() == released, "let go: " + at(position()));
+        CHECK(layer.HasUnsavedEdits(registry));   // the drag is one step, as the editor's own check records it
+        CHECK(layer.Undo(registry));
+        frame();
+        CHECK_MSG(position() == glm::vec3(0.0f, 1.0f, 0.0f), "the undo of the drag holds: " + at(position()));
+        CHECK_MSG(layer.Redo(registry), "and the redo stack is there");
+        frame();
+        CHECK_MSG(position() == released, "redone: " + at(position()));
+
+        // The same wait for a button held anywhere, not only on the gizmo: a brush stroke and a collider or path handle are edits being
+        // made too, and each would write over the restored scene.
+        io.AddMousePosEvent(viewPos.x + 5.0f, viewPos.y + 5.0f);
+        frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        CHECK_MSG(!ImGuizmo::IsUsing(), "the press is on empty viewport, not on a handle");
+        CHECK_MSG(!layer.Undo(registry), "no step while any left button is held");
+        CHECK_MSG(position() == released, at(position()));
+        io.AddMouseButtonEvent(0, false);
+        frame();
+        CHECK(layer.Undo(registry));
+        frame();
+        CHECK(position() == glm::vec3(0.0f, 1.0f, 0.0f));
+        CHECK(!ImGuizmo::IsUsing());   // ImGuizmo's state is the process's: nothing left for a later case
+    }
+    ImGui::DestroyContext();
 }
 
 static void testFreshHistoryHasNothingToUndo() {
@@ -1992,6 +2169,8 @@ static void runTests() {
     // S13.
     testUiComponentsSurviveUndoAndPlayStop();
     testAReferenceToADataAssetSurvivesUndoAndRedo();
+    testTheSelectionStaysOnItsEntityAcrossUndoAndRedo();
+    testUndoAndRedoWaitForTheHeldButtonOfADrag();
     // S15.
     testTheSortingLayerYSortAndANineSliceSurviveAnUndoAndPlayStop();
     // S16.
@@ -2012,4 +2191,5 @@ static void runTests() {
 // HK2 step 1: the start phase case adds fourteen, 596 to 610.
 // (Wave 6 integration: the three lanes counted 621, 632 and 610 on their own trees, so together 595 + 26 + 37 + 15 = 673.)
 // HP12: the compound collider's case adds fifteen (the suite made 678 before it).
-TEST_MAIN("test_undo", 693)
+// X2: raised to the count, 738, with the selection's case, the held button's case and those since HP12 that had not raised it.
+TEST_MAIN("test_undo", 738)

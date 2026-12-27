@@ -276,6 +276,7 @@ void VulkanOffscreen::createResources() {
         1,
         m_samples
     );
+    m_deviceRef.Name(m_colorImage->GetImage(), "Scene color");
 
     vk::Format depthFormat = m_deviceRef.FindDepthFormat();
     m_depthImage = std::make_unique<VulkanImage>(
@@ -288,6 +289,7 @@ void VulkanOffscreen::createResources() {
         1,
         m_samples
     );
+    m_deviceRef.Name(m_depthImage->GetImage(), "Scene depth");
 
     if (multisampled) {
         m_resolveImage = std::make_unique<VulkanImage>(
@@ -298,6 +300,7 @@ void VulkanOffscreen::createResources() {
             vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled | readable,
             vk::ImageAspectFlagBits::eColor
         );
+        m_deviceRef.Name(m_resolveImage->GetImage(), "Scene resolve");
     }
 }
 
