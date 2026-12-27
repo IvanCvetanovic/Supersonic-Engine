@@ -88,7 +88,9 @@ static void testRotationStaysAUnitQuaternion() {
     const std::vector<JointPose> from{ poseAt(glm::vec3(0.0f), aboutY(0.0f)) };
     const std::vector<JointPose> to{ poseAt(glm::vec3(0.0f), aboutY(170.0f)) };
 
-    for (float t = 0.0f; t <= 1.0f; t += 0.1f) {
+    // Counted in tenths: a float that steps by 0.1 passes 1 after its tenth step, so the far end was never blended.
+    for (int tenth = 0; tenth <= 10; ++tenth) {
+        const float t = static_cast<float>(tenth) / 10.0f;
         std::vector<JointPose> out;
         AnimationSystem::BlendPoses(from, to, t, out);
         CHECK_MSG(test::nearly(glm::length(out[0].rotation), 1.0f, 1e-3f),

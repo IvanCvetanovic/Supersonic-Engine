@@ -379,7 +379,7 @@ void testAWriteIsWholeAndReplacesTheOldOneLeavingNothingElse() {
     // Any bytes: NULs, CRLF, a long run. 3 MiB goes through the two halves and the flush as one file.
     std::string bytes;
     for (int i = 0; i < 3 * 1024 * 1024; ++i) bytes += static_cast<char>((i * 31 + (i >> 8)) & 0xFF);
-    bytes += "\r\n\0tail";
+    bytes.append("\r\n\0tail", 7);   // by length: a plain += stops at the NUL and the tail is never written
     bytes.push_back('\0');
     CHECK(uf::WriteAtomic(target, bytes).ok);
     CHECK_MSG(slurp(target) == bytes, "the bytes come back as written, a NUL and a CRLF included");
