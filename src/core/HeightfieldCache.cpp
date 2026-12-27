@@ -12,11 +12,11 @@ namespace Supersonic {
 // numbers, and this is where that is enforced rather than hoped for. A collider
 // built for a 64 x 64 grid against a mesh generated at 32 x 32 is a surface
 // half the size of the one you can see, and nothing at runtime would say so.
-static_assert(HeightfieldColliderComponent{}.width == TerrainGenerator::kPrimitiveWidth,
+static_assert(HeightfieldColliderComponent::kDefaultWidth == TerrainGenerator::kPrimitiveWidth,
               "the default collider width must be the width the mesh primitive generates");
-static_assert(HeightfieldColliderComponent{}.depth == TerrainGenerator::kPrimitiveDepth,
+static_assert(HeightfieldColliderComponent::kDefaultDepth == TerrainGenerator::kPrimitiveDepth,
               "the default collider depth must be the depth the mesh primitive generates");
-static_assert(HeightfieldColliderComponent{}.heightScale == TerrainGenerator::kPrimitiveHeightScale,
+static_assert(HeightfieldColliderComponent::kDefaultHeightScale == TerrainGenerator::kPrimitiveHeightScale,
               "the default collider height scale must be the mesh primitive's");
 
 namespace {

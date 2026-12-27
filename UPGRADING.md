@@ -93,6 +93,20 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The engine compiles with GCC 11 again    the commit that carries this entry, 27 December 2026
+Level:      Build (GCC 11 only)
+Changed:    `src/core/HeightfieldCache.cpp` asked for the collider's defaults from a `HeightfieldColliderComponent{}` in a `static_assert`, which GCC 11's library
+            cannot do (the component holds a `std::string`, `sourcePath`, since heightmaps), so the engine's own library did not compile. The defaults are now
+            the constants `HeightfieldColliderComponent::kDefaultWidth`, `kDefaultDepth` and `kDefaultHeightScale`, which the members are initialised from; the values
+            are the same (64, 64, 0.6).
+Affects:    A game built with GCC 11 against an engine that has heightmaps. No other toolchain, and no value, picture, hash or file.
+To do:      Nothing.
+Fallout:    none
+Migrator:   none
+Switch:     none
+Verified:   GCC 11.5.0 with CMake 3.20.2, Release, benchmarks on, precompiled headers off: every target builds (also with `SUPERSONIC_WERROR=ON`) and `ctest` runs
+            155 entries, 154 passed, `test_hotreload` Skipped (the run is as root), none failed. No game suite was run.
+
 ### Windows: every program that links the engine runs with UTF-8 as its ANSI code page    the commit that carries this entry, 27 December 2026
 Level:      Behaviour, Build (Windows only)
 Changed:    A new option `SUPERSONIC_UTF8_MANIFEST`, ON by default, adds `cmake/windows/supersonic-utf8.manifest` (`activeCodePage` UTF-8) to every
