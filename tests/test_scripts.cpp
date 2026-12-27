@@ -42,6 +42,10 @@
 #include "core/AnimationLibrary.hpp"
 #include "core/AnimationGraphSystem.hpp"
 #include "core/TweenSystem.hpp"
+#include "core/PlayerAim.hpp"
+#include "core/ProjectileSystem.hpp"
+#include "core/ScriptDebugBlock.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -2640,6 +2644,73 @@ static void testTheSampleLevelSwitchScriptDoesNothingWithAContextThatHasNoGlobal
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// The sample ToolboxScript (ABI 14.19), loaded for real: an aiming shooter fires one projectile at a box in front of it, the shot stops there, leaves a decal on the box and adds its damage to the
+// globals, the shot and the blast are drawn into the tick's debug layer, and a context with no blocks at all is returned from.
+static void testTheSampleToolboxShootsABoxAndMarksIt() {
+    ScriptEngine::RegisterBuiltInScripts();   // the SparkBurst prefab's own TimedDestroyScript
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("ToolboxScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the toolbox script");
+        return;
+    }
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    registry.ctx().emplace<DebugTickLayer>();   // as the windowed app publishes it
+    const entt::entity shooter = registry.create();
+    registry.emplace<TagComponent>(shooter, "Shooter");
+    registry.emplace<TransformComponent>(shooter);
+    registry.emplace<PlayerAimComponent>(shooter);
+    EntityIds::Assign(registry, shooter);
+    ScriptComponent& script = registry.emplace<ScriptComponent>(shooter);
+    script.scriptName = "ToolboxScript";
+    script.isEnabled = true;
+    script.parameters = {{"interval", 1000.0f}, {"spread", 0.0f}, {"speed", 30.0f}, {"blastAt", 2.0f}, {"radius", 3.0f}};
+
+    glm::vec3 direction(0.0f);
+    CHECK(PlayerAimSystem::Direction(registry, shooter, direction));
+    const entt::entity box = registry.create();
+    registry.emplace<TagComponent>(box, "Box");
+    registry.emplace<TransformComponent>(box).position = glm::vec3(0.0f, 1.6f, 0.0f) + direction * 5.0f;
+    registry.emplace<BoxColliderComponent>(box).size = glm::vec3(2.0f);
+    EntityIds::Assign(registry, box);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    size_t lines = 0;
+    bool blastDrawn = false;
+    for (int t = 0; t < 30; ++t) {
+        ProjectileSystem::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        const size_t drawn = registry.ctx().get<DebugTickLayer>().shapes.OverlayVertices().size();
+        lines += t == 0 ? drawn : 0;
+        blastDrawn = blastDrawn || (t == 2 && drawn > 2);
+        ScriptEngine::ApplyPendingCommands(registry);
+    }
+    const auto state = [&](const char* name) {
+        for (const auto& [key, value] : registry.get<ScriptComponent>(shooter).state) {
+            if (key == name) return value;
+        }
+        return 0.0f;
+    };
+    CHECK_EQ(state("ticks"), 30.0f);
+    CHECK_EQ(state("shots"), 1.0f);
+    CHECK_EQ(state("marks"), 1.0f);
+    int decals = 0;
+    for (const entt::entity decal : registry.view<DecalComponent>()) {
+        (void)decal;
+        ++decals;
+    }
+    CHECK_EQ(decals, 1);
+    const GlobalState* store = GlobalState::Find(registry);
+    CHECK(store != nullptr && store->GetFloat("damage", 0.0f) == 1.0f);
+    CHECK_MSG(lines == 2 && blastDrawn, "the shot is a line on its tick and the blast a sphere on its tick");
+
+    const auto* entry = ScriptRegistry::Get().Find("ToolboxScript");
+    SupersonicScriptContext empty{};
+    entry->update(&empty);
+    CHECK_MSG(empty.data == nullptr, "a context with no blocks is returned from without a crash");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 #else
 static void testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnded() {}
 static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
@@ -2661,6 +2732,7 @@ static void testTheSampleEmitterDemoDoesNothingWithAContextThatHasNoEmitterBlock
 static void testTheSampleCameraDemoScriptShakesZoomsAndCutsThroughTheCameraBlock() {}
 static void testTheSampleEffectDemoPlaysAndStopsEffectsThroughTheEffectsBlock() {}
 static void testTheSampleEffectDemoDoesNothingWithAContextThatHasNoEffectsBlock() {}
+static void testTheSampleToolboxShootsABoxAndMarksIt() {}
 static void testTheSampleLevelSwitchScriptCarriesItsGlobalsAcrossAReplaceAndASwitch() {}
 static void testTheSampleLevelSwitchScriptDoesNothingWithAContextThatHasNoGlobalsBlock() {}
 #endif
@@ -2774,6 +2846,7 @@ static void runTests() {
     testLoadSceneWithoutAManagerIsHarmless();
     // Last: it registers the built-in scripts for the rest of the process, which the registry-state cases above count.
     testTheSampleEffectDemoDoesNothingWithAContextThatHasNoEffectsBlock();
+    testTheSampleToolboxShootsABoxAndMarksIt();
     testTheSampleEffectDemoPlaysAndStopsEffectsThroughTheEffectsBlock();
     testTheSampleLevelSwitchScriptDoesNothingWithAContextThatHasNoGlobalsBlock();
     testTheSampleLevelSwitchScriptCarriesItsGlobalsAcrossAReplaceAndASwitch();
