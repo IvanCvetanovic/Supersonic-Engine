@@ -67,10 +67,26 @@ void FogHider::Apply(entt::registry& registry, uint32_t viewTeam) {
         return false;
     };
 
+    // An effect that belongs to a unit (FogOwnerComponent) is hidden while the unit is: asked again while the owner is there, kept once it is gone. Ascending by handle, for the walk below.
+    std::vector<entt::entity> ownedUnseen;
+    for (auto [entity, owned] : registry.view<FogOwnerComponent>().each()) {
+        if (registry.valid(owned.owner)) owned.unseen = unseen(owned.owner) || underUnseen(owned.owner);
+        if (owned.unseen) ownedUnseen.push_back(entity);
+    }
+    std::sort(ownedUnseen.begin(), ownedUnseen.end(), handleBefore);
+    const auto underOwned = [&](entt::entity entity) {
+        if (ownedUnseen.empty()) return false;
+        for (int depth = 0; depth <= kMaxDepth && entity != entt::null && registry.valid(entity); ++depth) {
+            if (std::binary_search(ownedUnseen.begin(), ownedUnseen.end(), entity, handleBefore)) return true;
+            entity = above(registry, entity);
+        }
+        return false;
+    };
+
     std::vector<Hidden> hidden;
     for (auto [entity, renderable] : registry.view<RenderableComponent>().each()) {
         const bool unit = registry.all_of<VisionComponent>(entity);
-        const bool hide = underUnseen(entity) || (unit && unseen(entity));
+        const bool hide = underOwned(entity) || underUnseen(entity) || (unit && unseen(entity));
         const auto was = std::lower_bound(m_hidden.begin(), m_hidden.end(), entity,
                                           [](const Hidden& one, entt::entity e) { return entt::to_integral(one.entity) < entt::to_integral(e); });
         const bool mine = was != m_hidden.end() && was->entity == entity && was->key == SpatialKey(registry, entity);
@@ -90,7 +106,9 @@ void FogHider::Apply(entt::registry& registry, uint32_t viewTeam) {
     for (const entt::entity entity : registry.view<VisionComponent>()) {
         if (unseen(entity)) units.units.push_back(entity);
     }
+    units.units.insert(units.units.end(), ownedUnseen.begin(), ownedUnseen.end());
     std::sort(units.units.begin(), units.units.end(), handleBefore);
+    units.units.erase(std::unique(units.units.begin(), units.units.end()), units.units.end());
     registry.ctx().insert_or_assign<HiddenUnits>(std::move(units));
 }
 

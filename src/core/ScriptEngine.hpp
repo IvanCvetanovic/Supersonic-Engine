@@ -120,6 +120,9 @@ public:
     // in this scene.
     static SupersonicEntity QueueEffect(entt::registry& registry, const char* prefabPath, const glm::vec3& position, const Effects::Parameters* parameters);
     static int QueueEffectStop(entt::registry& registry, SupersonicEntity token);
+    // 14.19, the effects block's setOwner: whose unit an effect is for the fog of war (Effects::SetOwner), queued. `effect` and `owner` are tokens of live entities or of spawns queued earlier in this
+    // tick, `owner` also 0 (nobody's). 1 when queued, 0 for a token of nothing and for a full queue (the spawn cap's number).
+    static int QueueEffectOwner(entt::registry& registry, SupersonicEntity effect, SupersonicEntity owner);
     static EntityIds::Id IdFromToken(const entt::registry& registry, SupersonicEntity token);
 
     // 14.19. The id a queued call keeps for `token`: that of a live entity, or one that a spawn queued earlier in this tick will have (so what a script made a moment ago can be named), kNone for
@@ -167,6 +170,12 @@ public:
         // tick is found), in id order, each once.
         struct StopEffectOp {
             EntityIds::Id id{EntityIds::kNone};
+        };
+
+        // An effect's setOwner, queued (14.19), by stable id, applied after the tick's stops in the order asked: an owner that has gone by then changes nothing, kNone takes the effect from its owner.
+        struct EffectOwnerOp {
+            EntityIds::Id effect{EntityIds::kNone};
+            EntityIds::Id owner{EntityIds::kNone};
         };
 
         // A setPosition, queued. Applied in a canonical order (see ApplyPendingCommands), so
@@ -221,20 +230,23 @@ public:
         std::vector<GroupOp> groupOps;
         std::vector<ActivationOp> activations;
         std::vector<StopEffectOp> stopEffects;
+        std::vector<EffectOwnerOp> effectOwners;
         std::vector<RagdollOp> ragdolls;
         std::vector<DecalOp> decals;
 
         // Every list is named here and in Clear: a tick whose only change is a setPosition, an addToGroup, a stopEffect or a ragdoll must not return at the early exit as though nothing had been asked.
         bool Empty() const {
-            return spawns.empty() && destroys.empty() && positionOps.empty() && groupOps.empty() && activations.empty() && stopEffects.empty() && ragdolls.empty() && decals.empty();
+            return spawns.empty() && destroys.empty() && positionOps.empty() && groupOps.empty() && activations.empty() && stopEffects.empty() && effectOwners.empty() && ragdolls.empty() && decals.empty();
         }
-        void Clear() { spawns.clear(); destroys.clear(); positionOps.clear(); groupOps.clear(); activations.clear(); stopEffects.clear(); ragdolls.clear(); decals.clear(); }
+        void Clear() {
+            spawns.clear(); destroys.clear(); positionOps.clear(); groupOps.clear(); activations.clear(); stopEffects.clear(); effectOwners.clear(); ragdolls.clear(); decals.clear();
+        }
     };
 
     // Applies whatever the frame's scripts asked for, and clears the queue.
     // Returns how many entities were created and destroyed.
     //
-    // In this order: spawns, stopEffects, then setPosition (skipping entities that are gone, ordered by the
+    // In this order: spawns, stopEffects, effect owners (in the order asked), then setPosition (skipping entities that are gone, ordered by the
     // target's id and then the bit patterns of the position, so the greatest pattern is applied
     // last and wins), then group changes (every add, by the target's id and then the name, and then
     // every remove likewise, so an add and a remove of one name on one entity leave it out whichever

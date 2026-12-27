@@ -7,6 +7,7 @@
 
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
+#include "core/Effects.hpp"
 #include "core/EffectsWorld.hpp"
 #include "core/Light2D.hpp"
 #include "core/LightSelection.hpp"
@@ -14,6 +15,7 @@
 #include "core/RagdollSystem.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/ScreenOverlay.hpp"
+#include "core/ScriptEngine.hpp"
 #include "core/SelectionDraw.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UISystem.hpp"
@@ -1939,6 +1941,126 @@ static void testTheFogHidesSelectionRingsAndUnitHealthBars() {
     CHECK(!bar(scene.child));
 }
 
+// ---- an effect that belongs to a unit (script ABI 14.19, effects->setOwner; Effects::SetOwner) --------------------------------------------------------------------------------
+
+static void testAnEffectThatBelongsToAUnitIsHiddenWithIt() {
+    FogScene scene;
+    entt::registry& registry = scene.registry;
+    const entt::entity effect = drawn(registry, registry.create());
+    const entt::entity spark = drawn(registry, registry.create(), effect);
+    const entt::entity ofMine = drawn(registry, registry.create());
+    const entt::entity ofTurret = drawn(registry, registry.create());
+    addOneParticle(registry, effect);
+
+    const uint64_t before = StateHash::Compute(registry);
+    CHECK(Effects::SetOwner(registry, effect, scene.far));
+    CHECK(Effects::SetOwner(registry, ofMine, scene.mine));
+    CHECK(Effects::SetOwner(registry, ofTurret, scene.child));   // a unit's child goes with its unit
+    CHECK_MSG(StateHash::Compute(registry) == before, "who an effect belongs to is presentation");
+
+    // Renderables are always hidden with the unit; particles only when the game asks that of its FogHider.
+    scene.apply(FogExtras{});
+    CHECK(!shown(registry, effect) && !shown(registry, spark) && !shown(registry, ofTurret) && shown(registry, ofMine));
+    CHECK(FogHides(registry, effect) && FogHides(registry, spark) && !FogHides(registry, ofMine));
+    CHECK(!FogHidesPart(registry, effect, &FogExtras::particles));
+    FogExtras extras;
+    extras.particles = true;
+    scene.apply(extras);
+    CHECK(FogHidesPart(registry, effect, &FogExtras::particles) && !FogHidesPart(registry, ofMine, &FogExtras::particles));
+    CHECK_EQ(scene.hider.HiddenCount(), size_t{5});   // far, its child, and the three renderables of the two effects of the hidden unit
+
+    // Seen again: all of it is back.
+    registry.get<TransformComponent>(scene.far).position = at(6, 6);
+    VisionSystem::Update(registry);
+    scene.apply(extras);
+    CHECK(shown(registry, effect) && shown(registry, spark) && shown(registry, ofTurret) && !FogHidesPart(registry, effect, &FogExtras::particles));
+
+    // Hidden again, then taken from its owner: seen.
+    registry.get<TransformComponent>(scene.far).position = at(24, 16);
+    VisionSystem::Update(registry);
+    scene.apply(extras);
+    CHECK(!shown(registry, effect));
+    CHECK(Effects::SetOwner(registry, effect, entt::null));
+    CHECK(!registry.all_of<FogOwnerComponent>(effect));
+    scene.apply(extras);
+    CHECK(shown(registry, effect) && shown(registry, spark) && !shown(registry, ofTurret));
+
+    // Restore (before a save) shows it too, and a spectator sees everything.
+    scene.hider.Restore(registry);
+    CHECK(shown(registry, ofTurret));
+    scene.apply(extras);
+    scene.hider.Apply(registry, 9);
+    CHECK(shown(registry, ofTurret) && !FogHides(registry, ofTurret));
+
+    // Refused: a gone effect, and an owner that is named and gone. Neither changes what is there.
+    const entt::entity gone = registry.create();
+    registry.destroy(gone);
+    CHECK(!Effects::SetOwner(registry, gone, scene.far));
+    CHECK(!Effects::SetOwner(registry, effect, gone));
+    CHECK(!registry.all_of<FogOwnerComponent>(effect));
+    CHECK(!Effects::SetOwner(registry, entt::null, scene.far));
+}
+
+// The answer is taken when the owner is set and kept once the owner is gone: a unit's death effect is unseen when the unit was.
+static void testAnEffectKeepsTheFogsAnswerAfterItsOwnerDies() {
+    FogScene scene;
+    entt::registry& registry = scene.registry;
+    scene.apply(FogExtras{});
+    const entt::entity dying = drawn(registry, registry.create());
+    const entt::entity dyingMine = drawn(registry, registry.create());
+    CHECK(Effects::SetOwner(registry, dying, scene.far));        // unseen: taken at once
+    CHECK(Effects::SetOwner(registry, dyingMine, scene.mine));   // seen
+    CHECK(registry.get<FogOwnerComponent>(dying).unseen && !registry.get<FogOwnerComponent>(dyingMine).unseen);
+    registry.destroy(scene.child);
+    registry.destroy(scene.far);
+    registry.destroy(scene.mine);
+    VisionSystem::Update(registry);
+    scene.apply(FogExtras{});
+    CHECK(!shown(registry, dying) && shown(registry, dyingMine));
+    scene.apply(FogExtras{});
+    CHECK(!shown(registry, dying) && shown(registry, dyingMine));
+}
+
+// A script's playEffect and setOwner in one tick (effects->setOwner, ABI 14.19): applied after the spawns, before the destroys, so an effect of the unit that dies in the same tick is unseen with it.
+static void testAScriptGivesAnEffectItsOwner() {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "supersonic_test_vision";
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path path = folder / "puff.prefab";
+    {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << "{\n \"Version\": 2, \"Tag\": \"puff\",\n"
+            << " \"Transform\": {\"Position\": [0,0,0], \"Rotation\": [0,0,0], \"Scale\": [1,1,1]},\n"
+            << " \"HasRenderable\": false\n}\n";
+    }
+    const auto run = [&](bool own, bool dies) {
+        FogScene scene;
+        entt::registry& registry = scene.registry;
+        scene.apply(FogExtras{});
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+        const float where[3] = {0.0f, 1.0f, 0.0f};
+        const SupersonicEntity effect = blocks.effects.playEffect(blocks.effects.opaque, path.generic_string().c_str(), where, nullptr);
+        CHECK(effect != SUPERSONIC_ENTITY_NONE);
+        const SupersonicEntity owner = ScriptEngine::TokenOf(registry, scene.far);
+        if (own) CHECK_EQ(blocks.effects.setOwner(blocks.effects.opaque, effect, owner), 1);
+        if (dies) blocks.world.destroyEntity(blocks.world.opaque, owner);
+        ScriptEngine::ApplyPendingCommands(registry);
+        const entt::entity made = ScriptEngine::EntityOf(registry, effect);
+        CHECK(made != entt::null);
+        if (made == entt::null) return uint64_t{0};
+        drawn(registry, made);
+        VisionSystem::Update(registry);
+        scene.apply(FogExtras{});
+        CHECK_EQ(registry.valid(scene.far), !dies);
+        CHECK_MSG(shown(registry, made) == !own, "an effect of a unit that is not seen is not seen");
+        return StateHash::Compute(registry);
+    };
+    for (const bool dies : {false, true}) {
+        const uint64_t owned = run(true, dies);
+        const uint64_t unowned = run(false, dies);
+        CHECK_MSG(owned != 0 && owned == unowned, "and the simulation is the same with and without the call");
+    }
+}
+
 static void testTheOverlayMesh() {
     for (const bool flat2d : {false, true}) {
         entt::registry registry;
@@ -2024,6 +2146,9 @@ void runTests() {
     testAHitOnARagdollLimbOfAHiddenUnitIsHidden();
     testTheFogHidesWorldUi();
     testTheFogHidesSelectionRingsAndUnitHealthBars();
+    testAnEffectThatBelongsToAUnitIsHiddenWithIt();
+    testAnEffectKeepsTheFogsAnswerAfterItsOwnerDies();
+    testAScriptGivesAnEffectItsOwner();
     testTheFogPicture();
     testTheOverlayMesh();
     testTheInspectorShowsVisionAndBlocker();

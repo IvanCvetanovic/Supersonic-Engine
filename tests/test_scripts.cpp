@@ -318,8 +318,8 @@ static void testApiVersionIsPinned() {
     CHECK_EQ(sizeof(SupersonicScriptEmitter), 6 * sizeof(void*));
     // The camera block (14.14, S16): the opaque and four calls (shake, setTarget, setZoom, cut), a block of its own after the emitter block.
     CHECK_EQ(sizeof(SupersonicScriptCamera), 5 * sizeof(void*));
-    // The effects block (14.15, S27): the opaque and two calls (playEffect, stopEffect), a block of its own after the camera block, and the 32-byte record playEffect reads.
-    CHECK_EQ(sizeof(SupersonicScriptEffects), 3 * sizeof(void*));
+    // The effects block (14.15, S27): the opaque and two calls (playEffect, stopEffect), and 14.19's setOwner, a block of its own after the camera block, and the 32-byte record playEffect reads.
+    CHECK_EQ(sizeof(SupersonicScriptEffects), 4 * sizeof(void*));
     CHECK_EQ(sizeof(SupersonicEffectParams), size_t{32});
     // The ragdoll block (14.19, HP8): the opaque and four calls, and the 44-byte record activate reads.
     CHECK_EQ(sizeof(SupersonicScriptRagdoll), 5 * sizeof(void*));

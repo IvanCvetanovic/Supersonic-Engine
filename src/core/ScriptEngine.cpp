@@ -1947,6 +1947,22 @@ int ScriptEngine::QueueEffectStop(entt::registry& registry, SupersonicEntity tok
     return 1;
 }
 
+int ScriptEngine::QueueEffectOwner(entt::registry& registry, SupersonicEntity effect, SupersonicEntity owner) {
+    ScriptEngine::PendingCommands::EffectOwnerOp op;
+    op.effect = QueuedIdOf(registry, effect);
+    if (op.effect == EntityIds::kNone) return 0;
+    if (owner != SUPERSONIC_ENTITY_NONE) {
+        // A token that names nothing is a refusal, never a clear: 0 is what takes an effect from its owner.
+        op.owner = QueuedIdOf(registry, owner);
+        if (op.owner == EntityIds::kNone) return 0;
+    }
+
+    ScriptEngine::PendingCommands& queue = commandsFor(registry);
+    if (queue.effectOwners.size() >= kMaxSpawnsPerFrame) return 0;
+    queue.effectOwners.push_back(op);
+    return 1;
+}
+
 int ScriptEngine::QueueDecal(entt::registry& registry, SupersonicEntity on, const DecalSpawn& spawn) {
     ScriptEngine::PendingCommands::DecalOp op;
     if (on != SUPERSONIC_ENTITY_NONE) {
@@ -2391,6 +2407,19 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
             if (root == entt::null || !registry.valid(root)) continue;
             Effects::Stop(registry, root);
         }
+    }
+
+    // Whose unit an effect is, for the fog of war (14.19): after the spawns and the stops and before the destroys, so that an effect played in this tick is found and the fog can still be asked about an
+    // owner this boundary takes away. In the order asked, so the last asked wins; an effect that is gone, or an owner that is named and gone, changes nothing. Presentation: no hash, no event.
+    for (const PendingCommands::EffectOwnerOp& op : work.effectOwners) {
+        const entt::entity effect = EntityIds::Find(registry, op.effect);
+        if (effect == entt::null || !registry.valid(effect)) continue;
+        entt::entity owner = entt::null;
+        if (op.owner != EntityIds::kNone) {
+            owner = EntityIds::Find(registry, op.owner);
+            if (owner == entt::null || !registry.valid(owner)) continue;
+        }
+        Effects::SetOwner(registry, effect, owner);
     }
 
     // setPosition, queued by the scripts of this tick. After every script's own write-back

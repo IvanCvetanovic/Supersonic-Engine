@@ -100,4 +100,10 @@ entt::entity Play(entt::registry& registry, const std::string& prefabPath, const
 // entity that is gone and for a root that has another script (its emitters are stopped all the same, and its own script is left to end it).
 bool Stop(entt::registry& registry, entt::entity root);
 
+// Whose effect the one rooted at `root` is, for the fog of war (FogOwnerComponent; script ABI 14.19's effects->setOwner): a FogHider hides it, and everything under it, whenever it does not show
+// `owner` (or an ancestor of it): its renderables always, its particles, beams, lights and world UI when the game asked those of its FogHider (core/FogExtras.hpp), as for the unit's own. Only a game
+// that runs a FogHider sees any of it. The answer the fog gives about the owner now is taken at once, and kept if the owner is gone before the next Apply (a unit's death effect stays unseen if the
+// unit was). entt::null as `owner` clears. False, and nothing done, for a root that is gone and for an owner that is named and gone. Presentation: in no hash, no file and no checkpoint.
+bool SetOwner(entt::registry& registry, entt::entity root, entt::entity owner);
+
 } // namespace Supersonic::Effects

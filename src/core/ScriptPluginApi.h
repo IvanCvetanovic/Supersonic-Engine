@@ -97,8 +97,8 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
- *  14.19 (HP14, HP7, HP1, HP10, HP8, HP4, S22a) - surfaces, hit zones, projectiles, aim, ragdolls, decals and debug lines for a script. Seven calls appended to the physics block after shapeCast, and five
- *       new BLOCKS after the last pointer of the context, SupersonicScriptProjectiles (`projectiles`), SupersonicScriptAim (`aim`), SupersonicScriptRagdoll (`ragdoll`), SupersonicScriptDecals (`decals`)
+ *  14.19 (HP14, HP7, HP1, HP10, HP8, HP4, S22a, S14, HS12) - surfaces, hit zones, projectiles, aim, ragdolls, decals, debug lines, navigation settings and an effect's fog owner for a script. Seven calls
+ *       appended to the physics block after shapeCast, setNavigationOptions appended to the widgets block, setOwner appended to the effects block, and five new BLOCKS after the last pointer of the context, SupersonicScriptProjectiles (`projectiles`), SupersonicScriptAim (`aim`), SupersonicScriptRagdoll (`ragdoll`), SupersonicScriptDecals (`decals`)
  *       and SupersonicScriptDebug (`debug`).
  *       Physics: surfaceOf, surfaceId, contactSurface, raycastSurface and shapeCastSurface say what a collider is made of (HP14); raycastHitboxes and overlapHitboxes find the hit zones of a skinned
  *       character (HP7), which are not colliders, so no raycast or overlap reports them. The new record SupersonicScriptHitboxHit. All read only, on the tick; nothing of them is in the state hash.
@@ -110,6 +110,7 @@
  *       the record SupersonicDecal.
  *       debug (S22a step 6): line, circle, box, sphere, capsule, setDepthTested, the lines of the last tick in every windowed run; all void, nothing hashed, nothing in a run with no window.
  *       The widgets block gains setNavigationOptions (wrap, the capture, the left stick, text fields and the repeat of a held direction) with the record SupersonicNavigationOptions.
+ *       The effects block gains setOwner (HS12): a unit's one-shot effect is hidden with the unit by the game's FogHider. QUEUED, presentation only.
  *       A plugin built against an earlier minor loads in an engine of 14.19 and has none of them; one built against 14.19 is refused by an older engine.
  *  14.18 (HP13; after HU4's 14.17) - the animation graph block: one new BLOCK, SupersonicScriptAnimationGraph, after the last pointer of the context (`animGraph`), four calls on an entity whose animator an
  *       animation graph drives (an AnimationGraphComponent with a graph asset, core/AnimationGraphSystem.hpp). IMMEDIATE (scope: tick): a parameter set in a tick is what this tick's animation step reads.
@@ -387,7 +388,7 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block), 14.12 (S18's animation block), 14.13 (X6's emitter block), 14.14 (S16's camera block), 14.15 (S27's effects block), 14.16 (S19's globals block), 14.17 (HU4's two ui slots), 14.18 (HP13's animation graph block) and 14.19 (surfaces and hit zones in the physics block, the projectiles block and the aim block); they are filed in the history above, and no further minor
+ * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block), 14.12 (S18's animation block), 14.13 (X6's emitter block), 14.14 (S16's camera block), 14.15 (S27's effects block), 14.16 (S19's globals block), 14.17 (HU4's two ui slots), 14.18 (HP13's animation graph block) and 14.19 (surfaces and hit zones in the physics block, navigation settings in the widgets block, an effect's fog owner in the effects block and the projectiles, aim, ragdoll, decals and debug blocks); they are filed in the history above, and no further minor
  * is assigned. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
@@ -442,12 +443,12 @@
  *                       effects block; see the 14.16 entry above.
  *  14.17 [HU4] LANDED   the ui block's setTextKey and setTextArg (a label, button or field shows a string of the game's tables), appended after wasSubmitted; see the 14.17 entry above.
  *  14.18 [HP13] LANDED  the animation graph block (setParameter, setTrigger, getParameter and isInState on an animator a graph drives), a new block after the globals block; see the 14.18 entry above.
- *  14.19 [HP14, HP7, HP1, HP10] LANDED  surface and hit zone queries appended to the physics block (slots 10 to 16), and the projectiles and aim blocks after the animation graph block; see the 14.19 entry
- *                       above.
+ *  14.19 [HP14, HP7, HP1, HP10, HP8, HP4, S22a, S14, HS12] LANDED  surface and hit zone queries appended to the physics block (slots 10 to 16), setNavigationOptions to the widgets block, setOwner to
+ *                       the effects block, and the projectiles, aim, ragdoll, decals and debug blocks after the animation graph block; see the 14.19 entry above.
  *  [S20] NO MINOR       S20 (save-game and player settings) took none: a slot is written and restored by a game's C++ layer
  *                       (core/SaveGame.hpp). A script-facing save or load waits for a game that needs it, and takes the next free minor then.
- * Later still, as further minors and in no wave of the plan yet: S22a debug draw;
- * S9 window and fullscreen; S24 path queries. */
+ * Later still, as further minors and in no wave of the plan yet: S9 window and fullscreen;
+ * S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
 #define SUPERSONIC_SCRIPT_API_MINOR 19
 
@@ -1729,6 +1730,14 @@ typedef struct SupersonicScriptEffects {
     /* Ends an effect gracefully: its emitters stop emitting, and its root ends on a tick, after the longest particle lifetime. QUEUED, applied after this tick's spawns, so an effect
      * played this tick can be stopped this tick. Answers 1 when queued and 0 for a token that names nothing in this scene, for a null opaque and for a full queue (256 stops and spawns a tick). */
     int (*stopEffect)(void* opaque, SupersonicEntity effect);
+
+    /* Whose effect `effect` is, for the fog of war (14.19, HS12): a game's FogHider (C++, core/VisionPresentation.hpp) then hides it whenever it does not show `owner`, its renderables always and its
+     * particles, beams, lights and world UI when the game asked those of the FogHider (core/FogExtras.hpp), as it hides the unit's own. A game that runs no FogHider sees nothing of it. The fog's answer
+     * about the owner is taken when this is applied and kept if the owner is gone before the next frame, so the effect of a unit that dies unseen stays unseen. `owner` 0 takes the effect from whoever
+     * had it. QUEUED, applied after this tick's spawns and stops and before its destroys, so playEffect and then setOwner in one tick works; the last asked wins. Answers 1 when queued and 0 for an
+     * effect that names nothing and is reserved for nothing, an owner that is neither 0 nor live nor reserved, a null opaque and a full queue (256 a tick). An owner that is gone when it is applied
+     * changes nothing. Presentation: in no recording, no hash and no checkpoint, so a restore or a rewind forgets it. */
+    int (*setOwner)(void* opaque, SupersonicEntity effect, SupersonicEntity owner);
 } SupersonicScriptEffects;
 
 /* The globals block, appended in 14.16, see the history: named numbers and strings the engine keeps across a level change (in the state hash and in the editor's snapshots), and a scene load
@@ -2127,7 +2136,7 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptEmitter) == 6 * sizeof(void*),
     "SupersonicScriptEmitter changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptCamera) == 5 * sizeof(void*),
     "SupersonicScriptCamera changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
-SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptEffects) == 3 * sizeof(void*),
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptEffects) == 4 * sizeof(void*),
     "SupersonicScriptEffects changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicEffectParams) == 32,
     "SupersonicEffectParams changed; it is 32 bytes on every ABI");
@@ -2402,6 +2411,7 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, sphere) == 4 * sizeof(void
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, capsule) == 5 * sizeof(void*), "14.19 debug layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, setDepthTested) == 6 * sizeof(void*), "14.19 debug layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, debug) == 56 + 24 * sizeof(void*), "14.19 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptEffects, setOwner) == 3 * sizeof(void*), "14.19 effects layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setNavigationOptions) == 12 * sizeof(void*), "14.19 widgets layout changed");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicNavigationOptions) == 12 && offsetof(SupersonicNavigationOptions, flags) == 0 && offsetof(SupersonicNavigationOptions, repeatDelay) == 4 &&
                       offsetof(SupersonicNavigationOptions, repeatInterval) == 8, "14.19 navigation options layout changed");

@@ -316,7 +316,7 @@ constexpr SlotCounts kSlotsByMinor[] = {
     /* 14.16 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 0, 0, 0, 0, 0, 0}, // S19: the globals block, a new block after the effects block: opaque, hasGlobal, getGlobal, setGlobal, getGlobalString, setGlobalString, loadSceneMode and lastLoadFailed
     /* 14.17 */ {11, 10, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 0, 0, 0, 0, 0, 0}, // HU4: setTextKey and setTextArg appended to the ui block after wasSubmitted
     /* 14.18 */ {11, 10, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 5, 0, 0, 0, 0, 0}, // HP13: the animation graph block, a new block after the globals block: opaque, setParameter, setTrigger, getParameter and isInState
-    /* 14.19 */ {11, 17, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 13, 12, 6, 5, 3, 8, 5, 4, 7, 5, 3, 7}, // the physics block's seven (surfaces, hit zones), then the projectiles and aim blocks
+    /* 14.19 */ {11, 17, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 13, 12, 6, 5, 4, 8, 5, 4, 7, 5, 3, 7}, // the physics block's seven (surfaces, hit zones), setNavigationOptions, setOwner and the five new blocks
 };
 
 std::string readFile(const char* path) {
@@ -601,6 +601,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     // 14.15's (S27): the effects block, a block of its own after the camera block, and the parameter record a plugin fills by offset (32 bytes on every ABI).
     CHECK_EQ(offsetof(SupersonicScriptEffects, playEffect), size_t{1} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptEffects, stopEffect), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEffects, setOwner), size_t{3} * kPointer);
     CHECK_EQ(sizeof(SupersonicEffectParams), size_t{32});
     CHECK_EQ(offsetof(SupersonicEffectParams, flags), size_t{0});
     CHECK_EQ(offsetof(SupersonicEffectParams, colour), size_t{4});
@@ -1839,6 +1840,22 @@ static void testEveryEntityTakingSlotResolvesItsTokenAndRefusesOneThatNamesNothi
         CHECK(!queued->decals[0].world && queued->decals[1].world);
     }
     CHECK_MSG(registry.view<const DecalComponent>().empty(), "queued, not applied");
+
+    // ---- 14.19: an effect's fog owner ----------------------------------------------------------
+    // Both tokens: the effect must name something, and a named owner too (0 is no owner, which is a request of its own). Queued, not applied.
+    const SupersonicScriptEffects& fx = blocks.effects;
+    CHECK_EQ(fx.setOwner(fx.opaque, stale, live), 0);
+    CHECK_EQ(fx.setOwner(fx.opaque, 0, live), 0);
+    CHECK_EQ(fx.setOwner(fx.opaque, live, stale), 0);
+    CHECK(queued != nullptr && queued->effectOwners.empty());
+    CHECK_EQ(fx.setOwner(fx.opaque, live, live), 1);
+    CHECK_EQ(fx.setOwner(fx.opaque, live, 0), 1);
+    CHECK(queued != nullptr && queued->effectOwners.size() == 2);
+    if (queued != nullptr && queued->effectOwners.size() == 2) {
+        CHECK(queued->effectOwners[0].effect == EntityIds::Of(registry, thing) && queued->effectOwners[0].owner == EntityIds::Of(registry, thing));
+        CHECK(queued->effectOwners[1].owner == EntityIds::kNone);
+    }
+    CHECK_MSG(!registry.all_of<FogOwnerComponent>(thing), "queued, not applied");
 }
 
 // --- the rest of the 14.0 surface ----------------------------------------------
@@ -4984,6 +5001,8 @@ static void testTheEffectsBlocksCallsAreRefusedWithAnOpaqueOfNullAndATokenThatNa
     const float where[3] = {0.0f, 0.0f, 0.0f};
     CHECK_MSG(fx.playEffect(nullptr, "x.prefab", where, nullptr) == SUPERSONIC_ENTITY_NONE, "a null opaque plays nothing");
     CHECK_MSG(fx.stopEffect(nullptr, SupersonicEntity{1}) == 0, "and stops nothing");
+    CHECK_MSG(fx.setOwner(nullptr, SupersonicEntity{1}, SupersonicEntity{0}) == 0, "and gives nothing an owner");
+    CHECK_MSG(fx.setOwner(fx.opaque, SUPERSONIC_ENTITY_NONE, SUPERSONIC_ENTITY_NONE) == 0 && fx.setOwner(fx.opaque, SupersonicEntity{0x7777}, SUPERSONIC_ENTITY_NONE) == 0, "nor for a token of nothing");
     CHECK_MSG(fx.playEffect(fx.opaque, nullptr, where, nullptr) == SUPERSONIC_ENTITY_NONE, "a null path plays nothing");
     CHECK_MSG(fx.stopEffect(fx.opaque, SUPERSONIC_ENTITY_NONE) == 0 && fx.stopEffect(fx.opaque, SupersonicEntity{0x7777}) == 0, "a token that names nothing in this scene stops nothing");
     const auto* queue = registry.ctx().find<ScriptEngine::PendingCommands>();
