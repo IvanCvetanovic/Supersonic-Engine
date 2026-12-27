@@ -401,7 +401,7 @@ endif()
 
 # NOT a suite: programs a person on a laptop runs to see what the queue's rows describe (docs/planning/2026-12-05-local-testing-queue.md), one layer each.
 # What they call is held by the suites; these are for eyes and hands. All but turn_peer_host (headless, a match of turns over UDP) open a window.
-foreach (host menu_host)
+foreach (host strategy_view_host menu_host)
     add_executable(${host} ${host}.cpp)
     target_link_libraries(${host} PRIVATE SupersonicCore)
     if (MSVC)
