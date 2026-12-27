@@ -1019,14 +1019,15 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // stacks afterwards and the history collapsed for good.
         if (editing && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z)) {
             // Ctrl+Shift+Z is the other half of the same muscle memory.
+            const char* held = "Let go of the mouse button first.";
             if (io.KeyShift) {
-                if (!Redo(registry)) SetStatus("Nothing to redo.");
+                if (!Redo(registry)) SetStatus(buttonHeld() ? held : "Nothing to redo.");
             } else {
-                if (!Undo(registry)) SetStatus("Nothing to undo.");
+                if (!Undo(registry)) SetStatus(buttonHeld() ? held : "Nothing to undo.");
             }
         }
         if (editing && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y)) {
-            if (!Redo(registry)) SetStatus("Nothing to redo.");
+            if (!Redo(registry)) SetStatus(buttonHeld() ? "Let go of the mouse button first." : "Nothing to redo.");
         }
         // Gizmo mode shortcuts only in edit mode. During play they served no
         // purpose and the play camera's own W/A/S/D re-forced TRANSLATE on every
@@ -1986,7 +1987,7 @@ void EditorLayer::handleUndoRedo(entt::registry& registry) {
 }
 
 bool EditorLayer::Undo(entt::registry& registry) {
-    if (m_playMode && !m_playMode->IsEditing()) return false;
+    if ((m_playMode && !m_playMode->IsEditing()) || buttonHeld()) return false;
     const EntityIds::Id selected = selectedId(registry);
     if (!m_history.Undo(registry)) return false;
     afterHistoryJump(registry, selected, "Undone.");
@@ -1994,11 +1995,16 @@ bool EditorLayer::Undo(entt::registry& registry) {
 }
 
 bool EditorLayer::Redo(entt::registry& registry) {
-    if (m_playMode && !m_playMode->IsEditing()) return false;
+    if ((m_playMode && !m_playMode->IsEditing()) || buttonHeld()) return false;
     const EntityIds::Id selected = selectedId(registry);
     if (!m_history.Redo(registry)) return false;
     afterHistoryJump(registry, selected, "Redone.");
     return true;
+}
+
+bool EditorLayer::buttonHeld() {
+    // With no ImGui context there is no pointer.
+    return ImGui::GetCurrentContext() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
 }
 
 EntityIds::Id EditorLayer::selectedId(const entt::registry& registry) {

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Undo and redo wait while the left button is held (X2 review)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (the editor only)
+Changed:    `EditorLayer::Undo` and `Redo` (Ctrl+Z, Ctrl+Y) return false and change nothing while the left mouse button is held: a transform gizmo drag, a brush stroke or a collider or path handle is an edit being made. With the selection now kept, a step taken in the middle of a gizmo drag was written over on the next frame and the redo stack was lost. The Edit menu is unchanged.
+Affects:    None outside the editor.
+To do:      nothing
+Fallout:    none expected.
+Migrator:   none
+Switch:     none
+Verified:   not run against a game; `test_undo`'s held-button case (seen to fail before).
+
 ### Names for images and buffers in a GPU capture (S28)    the commit that carries this entry, 27 December 2026
 Level:      New
 Changed:    Where the Vulkan instance has `VK_EXT_debug_utils` (`--debug-labels`, `GameManifest::debugLabels`, or the validation layers), the engine names its images and buffers as it makes them. `VulkanDevice::Name(handle, name)` is public for a game's own resources; `ShadowMap`'s constructor takes a name with a default.

@@ -136,9 +136,10 @@ public:
     // the answer decides something. Needs no ImGui context (without one nothing is in flight).
     bool HasUnsavedEdits(entt::registry& registry);
 
-    // One step of the history, as Ctrl+Z, Ctrl+Y and the Edit menu take it: false, changing nothing, when there is none to take (and in
-    // Play). The selection stays on the same entity, by its stable id (core/EntityIds.hpp), while that entity is in the restored scene, and
-    // is cleared when it is not.
+    // One step of the history, as Ctrl+Z, Ctrl+Y and the Edit menu take it: false, changing nothing, when there is none to take, in
+    // Play, and while the left button is held (a gizmo drag, a brush stroke or a handle would write over the restored scene). The
+    // selection stays on the same entity, by its stable id (core/EntityIds.hpp), while that entity is in the restored scene, and is
+    // cleared when it is not.
     bool Undo(entt::registry& registry);
     bool Redo(entt::registry& registry);
 
@@ -241,6 +242,7 @@ private:
     // holding is stale. `selected` is the selection's stable id from before it.
     void afterHistoryJump(entt::registry& registry, EntityIds::Id selected, const std::string& what);
     EntityIds::Id selectedId(const entt::registry& registry);
+    static bool buttonHeld();
 
     // Actions that throw away unsaved edits - a new scene, a reload, a load, an
     // exit - go through requestGuarded, which performs them at once while the
