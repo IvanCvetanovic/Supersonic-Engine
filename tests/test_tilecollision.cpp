@@ -1181,12 +1181,12 @@ static void testWhatTheSolverIsAskedOfAMapThatTheFirstCasesDidNot() {
     }
 }
 
-// The order a hull's contacts are made in is a setting (stableContactOrder); a hull body on tiles gets it as it does on boxes. Measured, not assumed: the same wedge on the same tiles with
+// The order a hull's contacts are made in is a setting (stableContactOrder); a hull body on tiles gets it as it does on boxes. Measured, not assumed: the same hull on the same tiles with
 // the setting off and on, to see whether the order changes what is kept.
 // PhysicsSettings::stableContactOrder reaches CollideHullHull, where it decides the order of EQUALLY DEEP clipped points. Where that can be seen depends on the C++ library, because
-// std::sort says nothing about equal elements. libstdc++'s moves them above sixteen; MSVC's keeps their order up to thirty-two of them, and both MSVC's and libc++'s leave them where they
-// were when EVERY depth is the same, at any count. A wedge's manifold never shows it, and a cylinder of 24 sides standing flat, the first shape of this case, showed it on libstdc++
-// only. So the shape is a cone of 44 sides standing on its base, tipped a thousandth of a radian about x: its base clipped against a cell's top is 44 points (more than MSVC's
+// std::sort says nothing about equal elements. libstdc++'s moves them above sixteen; MSVC's keeps their order up to thirty-two of them. When EVERY depth is the same, MSVC's leaves
+// them where they were at any count, and libc++ 18's up to 128 of them. A wedge's manifold never shows it, and a cylinder of 24 sides standing flat, the first shape of this case,
+// showed it on libstdc++ only. So the shape is a cone of 44 sides standing on its base, tipped a thousandth of a radian about x: its base clipped against a cell's top is 44 points (more than MSVC's
 // thirty-two) whose depths fall across z in exact pairs (a vertex and its mirror in x share a z), so there are ties and there are unequal depths, and which four points the solver is
 // handed, and in what order, differs with the setting on all three libraries, from the first tick.
 // What is compared is the POSE tick by tick (its bits), not StateHash, which folds the setting itself in and differs whether or not the setting reached anything (the review pass: the
