@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### "New Data Asset" in the content browser (HU16)    the commit that carries this entry, 27 December 2026
+Level:      New (the editor only)
+Changed:    Where the program has registered a data type, the content browser has a "New Data Asset" button that lists the types and makes `<type>_N.dataasset` in the current folder, every field at its default, and opens it. `ContentBrowserPanel::CreateDataAsset(type)` is public. With no registered type nothing changes.
+Affects:    A game that hosts the editor and registers data types sees one more row in the content browser.
+To do:      nothing
+Fallout:    none expected.
+Migrator:   none
+Switch:     none (no button without a registered type)
+Verified:   not run against a game; `test_dataasset` (seen to fail before), and a screenshot of the editor under Xvfb with a type registered.
+
 ### The editor keeps the selection across undo and redo (X2)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (the editor only)
 Changed:    Undo and redo leave the selected entity selected, found by its stable id, where they cleared the selection; it is cleared when that entity is not in the restored scene. `EditorLayer` has public `Undo(registry)` and `Redo(registry)`, the calls Ctrl+Z, Ctrl+Y and the Edit menu make. Stop still clears the selection.

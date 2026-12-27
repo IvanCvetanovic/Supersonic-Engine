@@ -6183,10 +6183,10 @@ A game keeps its tables of numbers (a unit's health, a weapon's damage) in files
 | Cached | `core/DataAssetRegistry.hpp`, one a world in the EnTT context. A file is parsed on its first `Get` and the same record is handed out after; a failure is cached too and said once. The record's address does not move when the file is read again, and neither does a field's `DataValue` while the type keeps its fields (after a change of shape the old pointer reads what it last had) |
 | Hot reload | The editor watches what the registry has read and reloads it in place (`AssetReload::Targets::ReloadData`); a file that no longer parses keeps the old values and says why |
 | Determinism | A recorded or replayed run freezes the registry: a change on disk is refused with a warning. The recording names each file the run read with a hash of the values (`data <16 hex> <path>`, sorted; only then is it version 3, so a run with no data asset records what it always did). A replay compares each file as it is first read and diverges in words if it differs; a listed file it cannot read fails at the end. The hash is over the values by field name (`DataContentHash`), so formatting and field order do not change it, and a number is hashed by its bits |
-| Editor | The content browser opens a `.dataasset` in a Data Asset window (`editor/DataAssetPanel.hpp` over `DataAssetDocument`): a widget a field, undo, redo, save, revert. It edits only types the running program registered |
+| Editor | The content browser opens a `.dataasset` in a Data Asset window (`editor/DataAssetPanel.hpp` over `DataAssetDocument`): a widget a field, undo, redo, save, revert. It edits only types the running program registered. Where one is registered the browser also has **New Data Asset**: pick the type and `<type>_N.dataasset` is written in the current folder, every field at its default, never over a file, and opened |
 | Packaging | Every `*.dataasset` and its sidecar anywhere under `assets/` is packaged (section 9) |
 | Held by | `test_dataasset`; `test_componentfields` and `test_undo` for the field; `test_packaging` for the package |
-| Not built | Arrays and nested tables, references checked against a type, a "New data asset" button, the script ABI, script-defined components (HU1), a type registry the engine's own editor knows |
+| Not built | Arrays and nested tables, references checked against a type, the script ABI, script-defined components (HU1), a type registry the engine's own editor knows |
 
 ### 8ab. Unloading unused assets and the memory figures (HU13)
 
