@@ -4576,6 +4576,15 @@ static std::string streamFile(const ProbeCase& c) {
     return path;
 }
 
+// What a failing check of an MP3 case is told on Windows, where the two sides are two decoders: an MP3 played whole from a loose file is Media
+// Foundation's clip and a streamed one dr_mp3's (card S11 step 8 is the change that would make them one, and is not built). Empty everywhere else.
+static std::string knownMp3Difference(const ProbeCase& c) {
+    if constexpr (kDecodedByMediaFoundation) {
+        if (std::strcmp(c.extension, ".mp3") == 0) return " [Windows: the whole clip is Media Foundation's, the stream dr_mp3's; card S11 step 8]";
+    }
+    return {};
+}
+
 // A headless engine at the clip's own rate, with a ring of `chunk` frames and as few places as there can be when `chunk` is not zero.
 static AudioEngineOptions streamEngine(uint32_t rate, uint32_t chunk = 0) {
     AudioEngineOptions options = headlessEngine(rate);
@@ -4650,9 +4659,10 @@ static void testAStreamedVoiceIsTheWholeClipSampleForSample() {
                 const auto a = heard(path, true, params, rate, chunk, script, &streamedEvents, &stats);
                 const auto b = heard(path, false, params, rate, chunk, script, &wholeEvents);
                 const std::string what = c.what + (loop ? " looped" : " once") + " chunk " + std::to_string(chunk);
-                sameBits(a, b, what);
+                sameBits(a, b, what + knownMp3Difference(c));
                 CHECK_MSG(loudest(b) > 0.01f, what + ": there is something to hear");
-                CHECK_MSG(streamedEvents.size() == wholeEvents.size(), what + ": " + std::to_string(streamedEvents.size()) + " events");
+                CHECK_MSG(streamedEvents.size() == wholeEvents.size(), what + ": " + std::to_string(streamedEvents.size()) + " events streamed, " +
+                                                                           std::to_string(wholeEvents.size()) + " whole" + knownMp3Difference(c));
                 for (size_t i = 0; i < std::min(streamedEvents.size(), wholeEvents.size()); ++i) CHECK(streamedEvents[i].kind == wholeEvents[i].kind);
                 CHECK_EQ(stats.streamUnderruns, uint64_t{0});
                 CHECK_EQ(stats.clipCount, uint32_t{0});
@@ -4728,12 +4738,13 @@ static void testAStreamedVoiceIsMovedToTheFrameAskedFor() {
                 pump(engine, out, 900);
                 engine.SetVoiceMode(voice, false, AudioGroups::Music, 10);
                 pump(engine, out, static_cast<size_t>(n) + 100);
-                CHECK(!engine.IsVoicePlaying(voice));
+                CHECK_MSG(!engine.IsVoicePlaying(voice),
+                          c.what + ": the " + (engine.HasClip(path) ? "whole" : "streamed") + " voice is still playing" + knownMp3Difference(c));
             };
             AudioStats stats;
             const auto a = heard(path, true, params, rate, chunk, script, nullptr, &stats);
             const auto b = heard(path, false, params, rate, chunk, script);
-            sameBits(a, b, c.what + " moved, chunk " + std::to_string(chunk));
+            sameBits(a, b, c.what + " moved, chunk " + std::to_string(chunk) + knownMp3Difference(c));
             CHECK_EQ(stats.streamUnderruns, uint64_t{0});
         }
         std::remove(path.c_str());
@@ -4765,7 +4776,7 @@ static void testAStreamedVoiceFollowsTheLoopFlagItsSourceSets() {
             };
             const auto a = heard(path, true, AudioPlayParams{}, rate, chunk, script);
             const auto b = heard(path, false, AudioPlayParams{}, rate, chunk, script);
-            sameBits(a, b, c.what + " loop flag set by its source, chunk " + std::to_string(chunk));
+            sameBits(a, b, c.what + " loop flag set by its source, chunk " + std::to_string(chunk) + knownMp3Difference(c));
         }
         std::remove(path.c_str());
     }
@@ -5022,7 +5033,7 @@ static void testAStreamTheWorkerFillsIsTheWholeClipToo() {
             CHECK_EQ(engine.GetStats().streamUnderruns, uint64_t{0});
             return out;
         };
-        sameBits(run(true), run(false), c.what + " with the worker");
+        sameBits(run(true), run(false), c.what + " with the worker" + knownMp3Difference(c));
         std::remove(path.c_str());
     }
 }
