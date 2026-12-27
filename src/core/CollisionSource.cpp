@@ -99,6 +99,7 @@ bool LoadCollisionPoints(const char* who, const std::string& primitive, const st
 
     if (!ok) return false;
     take(mesh);
+    settle();
     return !out.empty();
 }
 

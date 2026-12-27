@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A primitive mesh collider names no material (HP14 review fix)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour
+Changed:    `TriangleMesh::materials()` of a mesh collider built from a primitive (`Cube`, `Box`, `Sphere`, `Plane`) is empty; it was a list of one empty name, so the inspector showed "Surfaces by material" with an "Add the asset's materials" button that added nothing.
+Affects:    Code that reads `materials()` of a primitive mesh collider (none known). Queries, surfaces, hashes and saves are as before.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none
+Switch:     none
+Verified:   `test_surfaces` (seen to fail first); no game suite run.
+
 ### A mesh collider can say a surface for each material of its asset (HP14)    the commit that carries this entry, 26 December 2026
 Level:      Data (an optional new key) and Compile (a new member at the end of `MeshColliderComponent`)
 Changed:    `MeshColliderComponent::surfaces` (scene key `"Surfaces"` of `MeshCollider`, a list of `[name, id]`) says what each material of the collider's asset (a glTF material name, an OBJ `usemtl`) is made of. A ray, ray-all, overlap, shape cast and cast hook on such a collider, and so a projectile hit, then report the surface of the TRIANGLE they met. A triangle whose material is not listed, and every triangle of a collider with an empty list, reports the entity's surface as before. Also `TriangleMesh::materials()` and `material(triangle)`, `TriangleMesh::Triangle::source`, and an optional `triangleMaterials` output of `ModelLoader::LoadOBJ` and `materials` output of `LoadCollisionPoints`.

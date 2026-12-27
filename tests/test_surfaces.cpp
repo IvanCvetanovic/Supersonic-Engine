@@ -8,6 +8,7 @@
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
 #include "core/ExportPreset.hpp"
+#include "core/MeshColliderCache.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/ProjectileSystem.hpp"
@@ -1197,6 +1198,20 @@ static void testAMeshColliderSaysTheSurfaceOfTheTriangleHit() {
     CHECK(StateHash::Compute(registry) == StateHash::Compute(plain));
 }
 
+// A primitive names no material, and neither does a file without one: materials() is empty, so the inspector offers nothing to add.
+static void testAMeshColliderWithoutMaterialsNamesNone() {
+    entt::registry registry;
+    for (const char* primitive : {"Cube", "Box", "Sphere", "Plane"}) {
+        const TriangleMesh* mesh = MeshColliderCache::For(registry).Get(primitive, "");
+        CHECK_MSG(mesh != nullptr && mesh->materials().empty(), primitive);
+    }
+    const TriangleMesh* bare = MeshColliderCache::For(registry).Get("", fixture("bare.obj", "v 0 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n"));
+    CHECK(bare != nullptr && bare->materials().empty());
+    // The control: a file that names materials has them.
+    const TriangleMesh* named = MeshColliderCache::For(registry).Get("", fixture("floor.obj", kFloorObj));
+    CHECK(named != nullptr && !named->materials().empty());
+}
+
 static void testTheMeshSurfacesAreWrittenOnlyWhenThereAreSome() {
     entt::registry registry;
     const entt::entity floor = meshFloor(registry, "assets/models/none.obj", {});
@@ -1240,6 +1255,7 @@ static void testTheMeshSurfacesAreWrittenOnlyWhenThereAreSome() {
 void runTests() {
     testAMeshColliderSaysTheSurfaceOfTheTriangleHit();
     testTheMeshSurfacesAreWrittenOnlyWhenThereAreSome();
+    testAMeshColliderWithoutMaterialsNamesNone();
     testEveryQueryCarriesTheSurface();
     testTheHooksSeeTheSurface();
     testTheSurfaceIsWrittenOnlyWhenItIsNotTheDefault();
