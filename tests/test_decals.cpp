@@ -1392,10 +1392,7 @@ std::size_t decalsIn(entt::registry& registry) {
     return static_cast<std::size_t>(std::distance(view.begin(), view.end()));
 }
 
-entt::entity onlyDecal(entt::registry& registry) {
-    for (const entt::entity entity : registry.view<const DecalComponent>()) return entity;
-    return entt::null;
-}
+entt::entity onlyDecal(entt::registry& registry) { return registry.view<const DecalComponent>().front(); }
 
 // What the two worlds are compared by: the state hash (the decal's place, parent and order), and the component itself for its look, which is presentation and outside the hash.
 struct Placed {

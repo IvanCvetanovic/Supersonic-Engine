@@ -16,7 +16,7 @@ size_t radixBucket(uint32_t key, uint32_t last) {
     return static_cast<size_t>(32 - std::countl_zero(key ^ last));
 }
 
-int signOf(int64_t v) { return (v > 0) - (v < 0); }
+int signOf(int64_t v) { return v > 0 ? 1 : (v < 0 ? -1 : 0); }
 
 // What FlowDirectionAt asks of the arrays, about any cell and any step from it.
 struct FlowView {
