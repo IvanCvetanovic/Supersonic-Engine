@@ -354,6 +354,17 @@ std::vector<Probe> probes() {
     return out;
 }
 
+// What a Windows run is told beside the one probe that differs there by design of the loaders: a loose MP3 is Media Foundation's and a packed one dr_mp3's
+// (card S11 step 8 is the change that would make them one, and is not built). Empty everywhere else.
+std::string knownWindowsDifference(const std::string& probe) {
+#if defined(_WIN32)
+    if (probe == "audio clip tone.mp3") return " [Windows: the loose MP3 is decoded by Media Foundation, the packed one by dr_mp3; card S11 step 8]";
+#else
+    (void)probe;
+#endif
+    return {};
+}
+
 void everyLoader() {
     const Scratch temp("supersonic_packed");
     const fs::path loose = temp.path / "loose";
@@ -393,7 +404,7 @@ void everyLoader() {
         }
         CHECK_MSG(fromPack == fromFolder,
                   probe.name + ": out of the pack it answers as out of the folder. Folder: " + fromFolder.substr(0, 200) +
-                      " | pack: " + fromPack.substr(0, 200));
+                      " | pack: " + fromPack.substr(0, 200) + knownWindowsDifference(probe.name));
     }
 }
 
