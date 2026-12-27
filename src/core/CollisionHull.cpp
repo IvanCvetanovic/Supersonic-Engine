@@ -257,8 +257,9 @@ void SortContactCandidates(ContactCandidate* candidates, int count, bool stable)
         // depth), which of the tied points are kept and in what order the solver
         // applies them is simulation state, and std::sort leaves the order of equal
         // elements to the implementation: libstdc++ partitions above sixteen
-        // candidates, MSVC above thirty-two, so a manifold with a 17- to 64-sided
-        // cap pair can come out differently on Windows and on Linux. A stable sort
+        // candidates; MSVC's sorts by insertion up to thirty-two, and above that
+        // moves nothing when every depth ties. So a manifold of more than sixteen
+        // tied points can come out differently on Windows and on Linux. A stable sort
         // would make them agree and would change the kept points for some of those
         // manifolds on every platform, which is a re-recording of every baseline
         // that holds one. So it is a switch (`stable`), off by default, and a game

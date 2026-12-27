@@ -1705,8 +1705,9 @@ HUSK's nineteen animated models. What is left is here.
   depths tie.** A hull resting flat on another gives every clipped candidate the
   same depth, the solver keeps the deepest four, and `std::sort` orders equal
   elements however the implementation likes: libstdc++ reorders them above
-  sixteen candidates and MSVC above thirty-two. A 17-sided cap on a 17-sided cap
-  therefore keeps different points, and applies them in a different order, in a
+  sixteen candidates, MSVC's leaves them alone when every one ties (and reorders
+  ties among unequal depths only above thirty-two). A 17-sided cap on a 17-sided
+  cap therefore keeps different points, and applies them in a different order, in a
   Windows build and in a Linux one of the same game, and `kCanonical` does not
   cover a manifold that large. A stable sort would make the two agree and would
   change which points are kept - on every platform, for some manifolds - so every
