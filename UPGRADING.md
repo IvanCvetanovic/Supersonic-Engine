@@ -93,6 +93,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### MSVC builds the engine's own files with `/utf-8` and `/bigobj`    the commit that carries this entry, 27 December 2026
+Level:      Build (MSVC only)
+Changed:    The top `CMakeLists.txt` adds `/utf-8` (the sources are read as UTF-8 whatever the machine's code page is) and `/bigobj` (the largest
+            suite has more sections than a plain object file holds) to everything built from the engine's directory.
+Affects:    A game built with MSVC sees nothing in its own targets: the two options are directory-scoped, so a game's sources compile as before.
+To do:      Nothing. A game whose own translation unit stops with `C1128` adds `/bigobj` to that target itself.
+Fallout:    none
+Migrator:   none
+Switch:     none
+Verified:   Not run: there is no MSVC here. No game suite was run.
+
 ### The engine compiles past `<windows.h>`'s `min` and `max` again    the commit that carries this entry, 27 December 2026
 Level:      Build (MSVC only)
 Changed:    Six files that include `<windows.h>` now define `NOMINMAX` first. Without it `min` and `max` are macros, and `src/core/AudioClip.cpp`
