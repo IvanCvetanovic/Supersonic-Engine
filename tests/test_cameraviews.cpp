@@ -342,10 +342,7 @@ void testAnEditOfAViewIsUndone() {
     CHECK(history.CommitIfChanged(registry));
 
     // The one camera of the registry, whatever entity it is in after a restore.
-    const auto theCamera = [&registry]() {
-        for (const entt::entity found : registry.view<CameraComponent, RenderableComponent>()) return found;
-        return entt::entity{entt::null};
-    };
+    const auto theCamera = [&registry]() -> entt::entity { return registry.view<CameraComponent, RenderableComponent>().front(); };
     CHECK(history.Undo(registry));
     CHECK(theCamera() != entt::null);
     if (theCamera() != entt::null) {

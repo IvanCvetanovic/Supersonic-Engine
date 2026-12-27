@@ -9261,8 +9261,8 @@ void testTheAnimationAbiIsAbsentHeadless() {
     }
     const GameManifest manifest = editorManifest();
     const auto positionX = [](SimulationHost& host) {
-        for (const auto entity : host.Registry().view<ScriptComponent>()) return host.Registry().get<TransformComponent>(entity).position.x;
-        return -1.0f;
+        const entt::entity scripted = host.Registry().view<ScriptComponent>().front();
+        return scripted == entt::null ? -1.0f : host.Registry().get<TransformComponent>(scripted).position.x;
     };
     const auto animators = [](SimulationHost& host) {
         size_t count = 0;

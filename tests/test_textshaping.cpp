@@ -35,6 +35,8 @@ const std::vector<std::pair<char32_t, char32_t>> kAddedSinceUnicode14 = {
     {0x2EBF0, 0x2EE5F}, {0x31350, 0x323AF},
 };
 
+// The helpers for the comparisons with FriBidi, which are made where the library is loaded, not on Windows: there they would be unused (MSVC C4505).
+#if !defined(_WIN32)
 // The code points both Unicode 15.1 and an older library assign.
 bool comparable(char32_t c) {
     bool assigned = false;
@@ -50,6 +52,7 @@ bool comparable(char32_t c) {
     }
     return true;
 }
+#endif
 
 std::string hex(const std::u32string& text) {
     std::string out;
@@ -66,9 +69,9 @@ void checkShaped(const std::u32string& in, const std::u32string& want, const cha
     CHECK_MSG(got == want, std::string(what) + ": " + hex(in) + "gives " + hex(got) + "and not " + hex(want));
 }
 
+#if !defined(_WIN32)
 bool isMark(char32_t c) { return JoiningTypeOf(c) == JoiningType::T; }
 
-#if !defined(_WIN32)
 // The parts of FriBidi's interface the oracle uses, declared here: the library is loaded, never linked, and its headers are not needed.
 struct FriBidi {
     using BidiTypes = void (*)(const uint32_t*, int, uint32_t*);
@@ -172,6 +175,7 @@ const FriBidi* fribidi() {
 }
 #endif
 
+#if !defined(_WIN32)
 // A lam, then marks, then an alef: the one place the engine shapes differently on purpose (it ligates, as Unicode requires; FriBidi does not).
 bool hasMarkedLamAlef(const std::u32string& text) {
     for (size_t i = 0; i + 2 < text.size(); ++i) {
@@ -182,17 +186,20 @@ bool hasMarkedLamAlef(const std::u32string& text) {
     }
     return false;
 }
+#endif
 
 const std::vector<char32_t> kShapingAlphabet = {0x0621, 0x0622, 0x0623, 0x0625, 0x0627, 0x0628, 0x0629, 0x062A, 0x062F, 0x0631, 0x0633, 0x0640, 0x0644, 0x0645,
                                                 0x0646, 0x0647, 0x0648, 0x0649, 0x064A, 0x067E, 0x0688, 0x06A9, 0x06AF, 0x06BA, 0x06C1, 0x06CC, 0x06D2, 0x06D5,
                                                 0x064B, 0x064E, 0x0651, 0x0670, 0x200C, 0x200D, 0x0020, 'a', '1', 0x0660};
 
+#if !defined(_WIN32)
 std::u32string randomString(std::mt19937& rng, const std::vector<char32_t>& alphabet, size_t longest) {
     std::u32string out;
     const size_t length = 1 + rng() % longest;
     for (size_t i = 0; i < length; ++i) out.push_back(alphabet[rng() % alphabet.size()]);
     return out;
 }
+#endif
 
 } // namespace
 

@@ -781,8 +781,9 @@ std::vector<glm::vec3> effectPositions(const entt::registry& simulation) {
 
 glm::vec3 upOfOnlyEffect(const entt::registry& simulation) {
     const EffectsWorld* world = EffectsWorld::Find(simulation);
-    for (auto [entity, transform] : world->Registry().view<TransformComponent>().each()) return glm::normalize(glm::vec3(transform.getModelMatrix()[1]));
-    return glm::vec3(0.0f);
+    const auto placed = world->Registry().view<TransformComponent>();
+    const entt::entity entity = placed.front();
+    return entity == entt::null ? glm::vec3(0.0f) : glm::normalize(glm::vec3(placed.get<TransformComponent>(entity).getModelMatrix()[1]));
 }
 
 void testTheRotationStandsPlusYOnTheDirection() {
@@ -1435,8 +1436,7 @@ void testTheOldestCasingIsDroppedPastTheirOwnCap() {
 entt::entity theCasing(const entt::registry& sim) {
     const EffectsWorld* world = EffectsWorld::Find(sim);
     if (world == nullptr) return entt::null;
-    for (auto [entity, beam, transform] : world->Registry().view<BeamComponent, TransformComponent>().each()) return entity;
-    return entt::null;
+    return world->Registry().view<BeamComponent, TransformComponent>().front();
 }
 
 void testAShotThrowsACasingFromItsPort() {
