@@ -497,14 +497,19 @@ SUPERSONIC_TURN_ROLE=join SUPERSONIC_TURN_PEER=127.0.0.1:47000 build/tests/turn_
 # Type a line and press Enter: p pause, r resume, f faster, s slower, m <x> <z> send your units, k <slot> drop a player (the host), q quit. SUPERSONIC_TURN_BIND is the host's and the
 # joiner's LAN address for two machines. The file's header lists the rest (_PLAYERS, _TICKS, _LINK, _DROP_MS, _DROP_AI, _BOT, _CORRUPT and the others).
 
+# A data asset read in a tick (HU16): record on one machine, replay on another; no display. A changed file diverges and is named.
+build/tests/data_tick_host --scene assets/scenes/MainScene.scene --frames 600 --record data.replay
+build/tests/data_tick_host --scene assets/scenes/MainScene.scene --replay data.replay
+
 # The AI debugger in front of the real window (HS9, and the HS8 AI it runs on): six walkers with a panel open. A --scene is needed, since a layer's ticks run in Play.
 xvfb-run -a -s "-screen 0 1600x900x24" build/tests/ai_debug_host --scene assets/scenes/MainScene.scene --debug-draw ai
 ```
 
-`tests/strategy_view_host.cpp`, `tests/player_view_host.cpp`, `tests/menu_host.cpp`, `tests/turn_peer_host.cpp` and `tests/ai_debug_host.cpp` are built with the suites and are not ones, and
+`tests/strategy_view_host.cpp`, `tests/player_view_host.cpp`, `tests/menu_host.cpp`, `tests/turn_peer_host.cpp`, `tests/data_tick_host.cpp` and `tests/ai_debug_host.cpp` are built with the suites and are not ones, and
 assert no time: the suites hold what the calls they make compute; these are for a person's eyes and hands, and the [local testing queue](docs/planning/2026-12-05-local-testing-queue.md)
 names them in the rows they show. `level_change_host` also takes `SUPERSONIC_LEVEL_HOST_SKY=1` (BK.S21.02): the first level is given an HDRI and the next one another, with a reflection
-probe (run it packaged, as `tools/verify-prefetch-host.sh` does, to see it as a game).
+probe (run it packaged, as `tools/verify-prefetch-host.sh` does, to see it as a game), and `_ROUNDS=<n>` with `_BUDGET_MB=<n>` (BK.HU13.04): the two levels by turns under a scene load budget,
+with the longest frame at each change.
 
 ```bash
 tools/verify-turn-udp.sh --exe build-check/release/tests/turn_peer_host [--ticks 600]   # two processes over 127.0.0.1: equal hashes plain and behind a wifi simulator, a corrupted one found at tick 201, a killed joiner dropped

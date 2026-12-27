@@ -400,8 +400,8 @@ if (SUPERSONIC_WERROR)
 endif()
 
 # NOT a suite: programs a person on a laptop runs to see what the queue's rows describe (docs/planning/2026-12-05-local-testing-queue.md), one layer each.
-# What they call is held by the suites; these are for eyes and hands. All but turn_peer_host (headless, a match of turns over UDP) open a window.
-foreach (host strategy_view_host player_view_host turn_peer_host menu_host)
+# What they call is held by the suites; these are for eyes and hands. All but turn_peer_host and data_tick_host (headless: a match of turns over UDP, a data asset read in a tick) open a window.
+foreach (host strategy_view_host player_view_host turn_peer_host menu_host data_tick_host)
     add_executable(${host} ${host}.cpp)
     target_link_libraries(${host} PRIVATE SupersonicCore)
     if (MSVC)
