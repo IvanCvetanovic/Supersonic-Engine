@@ -4,9 +4,17 @@
 #include "TestHarness.hpp"
 
 #include "core/Activation.hpp"
+#include "core/Application.hpp"
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
+#include "core/GlobalState.hpp"
+#include "core/HeadlessRun.hpp"
+#include "core/Input.hpp"
+#include "core/LaunchOptions.hpp"
+#include "core/PrefabSerializer.hpp"
+#include "core/ScriptRegistry.hpp"
+#include "core/SimulationHost.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/ProjectileSystem.hpp"
@@ -20,7 +28,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -989,7 +1000,266 @@ static void testTheInspectorShowsAProjectile() {
     }
 }
 
+// ---- a script fires and reads the hits (14.19) --------------------------------------------------------------------------------------
+
+namespace fs = std::filesystem;
+
+fs::path scratch(const char* name) {
+    const fs::path folder = fs::temp_directory_path() / (std::string("ss_abi_projectiles_") + name);
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    return folder;
+}
+
+// A prefab of one bare entity: a name and a transform, and with `tuned` a ProjectileComponent that flies straight.
+std::string bulletPrefab(const fs::path& folder, const char* name, bool tuned, unsigned int pierce = 0) {
+    entt::registry maker;
+    const entt::entity bullet = maker.create();
+    maker.emplace<TagComponent>(bullet, TagComponent{"Bullet"});
+    maker.emplace<TransformComponent>(bullet);
+    if (tuned) {
+        auto& p = maker.emplace<ProjectileComponent>(bullet);
+        p.gravityScale = 0.0f;
+        p.radius = 0.02f;
+        p.pierceCount = pierce;
+    }
+    const std::string path = (folder / name).generic_string();
+    CHECK(PrefabSerializer::SavePrefab(maker, bullet, path).ok);
+    return path;
+}
+
+static void testAScriptFiresAProjectileAndReadsItsHit() {
+    const fs::path folder = scratch("fire");
+    const std::string path = bulletPrefab(folder, "bullet.prefab", true);
+    const float origin[3] = {0.0f, 0.0f, 0.0f};
+    const float velocity[3] = {400.0f, 0.0f, 0.0f};
+
+    for (const bool owned : {true, false}) {
+        World w;
+        const entt::entity wall = w.box("Wall", glm::vec3(3.0f, 0.0f, 0.0f), glm::vec3(0.02f, 4.0f, 4.0f));
+        w.registry.emplace<PhysicsMaterialComponent>(wall).surface = 4;
+        const entt::entity gun = makeNamed(w.registry, "Gun", glm::vec3(0.0f));
+        w.registry.emplace<SphereColliderComponent>(gun).radius = 0.5f;
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(w.registry);
+        const SupersonicScriptProjectiles& projectiles = blocks.projectiles;
+        const SupersonicEntity gunToken = ScriptEngine::TokenOf(w.registry, gun);
+
+        const SupersonicEntity bullet = projectiles.spawn(projectiles.opaque, path.c_str(), origin, velocity, owned ? gunToken : 0);
+        CHECK(bullet != 0);
+        CHECK_MSG(ScriptEngine::EntityOf(w.registry, bullet) == entt::null, "queued: it does not exist yet");
+        ScriptEngine::ApplyPendingCommands(w.registry);
+        const entt::entity shot = ScriptEngine::EntityOf(w.registry, bullet);
+        CHECK(shot != entt::null);
+        if (shot == entt::null) return;
+        const auto& p = w.registry.get<ProjectileComponent>(shot);
+        CHECK(sameBits(p.velocity, glm::vec3(400.0f, 0.0f, 0.0f)) && p.radius == 0.02f);
+        CHECK(p.owner.id == (owned ? EntityIds::Of(w.registry, gun) : EntityIds::kNone));
+        CHECK_MSG(w.position(shot).x == 0.0f, "it first moves in the next tick");
+
+        ProjectileSystem::Update(w.registry, kDt);
+        CHECK_EQ(projectiles.hitCount(projectiles.opaque), 1);
+        SupersonicScriptProjectileHit hit{};
+        hit.reserved = 123u;
+        CHECK_EQ(projectiles.hitAt(projectiles.opaque, 0, &hit), 1);
+        const ProjectileHit expected = w.hits().front();
+        CHECK(hit.projectile == bullet);
+        CHECK_MSG(hit.other == ScriptEngine::TokenOf(w.registry, owned ? wall : gun), owned ? "the wall: the owner is not hit" : "the control, no owner: the gun");
+        CHECK(hit.owner == (owned ? gunToken : 0));
+        CHECK(sameBits(glm::vec3(hit.point[0], hit.point[1], hit.point[2]), expected.point));
+        CHECK(sameBits(glm::vec3(hit.normal[0], hit.normal[1], hit.normal[2]), expected.normal));
+        CHECK(bits(hit.fraction) == bits(expected.fraction) && bits(hit.approachSpeed) == bits(expected.approachSpeed) && hit.part == expected.part);
+        CHECK(hit.outcome == SUPERSONIC_PROJECTILE_STOPPED && hit.hitbox == SUPERSONIC_NO_HITBOX && hit.group == 0u && hit.damage == 1.0f && hit.reserved == 0u);
+        CHECK(hit.surface == (owned ? 4u : 0u));
+        CHECK(hit.flags == (owned ? 0u : SUPERSONIC_PROJECTILE_STARTS_OVERLAPPING));
+
+        SupersonicScriptProjectileHit kept{};
+        kept.damage = 7.0f;
+        CHECK_EQ(projectiles.hitAt(projectiles.opaque, -1, &kept), 0);
+        CHECK_EQ(projectiles.hitAt(projectiles.opaque, 1, &kept), 0);
+        CHECK(kept.damage == 7.0f);
+        CHECK_EQ(projectiles.hitAt(projectiles.opaque, 0, nullptr), 0);
+
+        // The shooter dies and the credit is still its token.
+        if (owned) {
+            w.registry.destroy(gun);
+            CHECK_EQ(projectiles.hitAt(projectiles.opaque, 0, &hit), 1);
+            CHECK(hit.owner == gunToken);
+            CHECK_EQ(blocks.world.entityValid(blocks.world.opaque, hit.owner), 0);
+        }
+    }
+
+    // A prefab with no ProjectileComponent is given one; one that pierces reports it, then stops.
+    World w;
+    w.box("First", glm::vec3(3.0f, 0.0f, 0.0f), glm::vec3(0.02f, 4.0f, 4.0f));
+    w.box("Second", glm::vec3(4.0f, 0.0f, 0.0f), glm::vec3(0.02f, 4.0f, 4.0f));
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(w.registry);
+    const SupersonicScriptProjectiles& projectiles = blocks.projectiles;
+    const std::string bare = bulletPrefab(folder, "bare.prefab", false);
+    const std::string piercing = bulletPrefab(folder, "piercing.prefab", true, 1);
+    const SupersonicEntity plain = projectiles.spawn(projectiles.opaque, bare.c_str(), origin, velocity, 0);
+    ScriptEngine::ApplyPendingCommands(w.registry);
+    const entt::entity made = ScriptEngine::EntityOf(w.registry, plain);
+    CHECK(made != entt::null && w.registry.all_of<ProjectileComponent>(made));
+    if (made != entt::null) w.registry.destroy(made);
+    const SupersonicEntity through = projectiles.spawn(projectiles.opaque, piercing.c_str(), origin, velocity, 0);
+    CHECK(through != 0);
+    ScriptEngine::ApplyPendingCommands(w.registry);
+    ProjectileSystem::Update(w.registry, kDt);
+    CHECK_EQ(projectiles.hitCount(projectiles.opaque), 2);
+    SupersonicScriptProjectileHit first{};
+    SupersonicScriptProjectileHit second{};
+    CHECK_EQ(projectiles.hitAt(projectiles.opaque, 0, &first), 1);
+    CHECK_EQ(projectiles.hitAt(projectiles.opaque, 1, &second), 1);
+    CHECK(first.outcome == SUPERSONIC_PROJECTILE_PIERCED && second.outcome == SUPERSONIC_PROJECTILE_STOPPED);
+
+    // Refused, queuing nothing.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float bad[3] = {0.0f, nan, 0.0f};
+    CHECK_EQ(projectiles.spawn(projectiles.opaque, nullptr, origin, velocity, 0), 0u);
+    CHECK_EQ(projectiles.spawn(projectiles.opaque, "", origin, velocity, 0), 0u);
+    CHECK_EQ(projectiles.spawn(projectiles.opaque, path.c_str(), nullptr, velocity, 0), 0u);
+    CHECK_EQ(projectiles.spawn(projectiles.opaque, path.c_str(), origin, nullptr, 0), 0u);
+    CHECK_EQ(projectiles.spawn(projectiles.opaque, path.c_str(), bad, velocity, 0), 0u);
+    CHECK_EQ(projectiles.spawn(projectiles.opaque, path.c_str(), origin, bad, 0), 0u);
+    const auto* queue = w.registry.ctx().find<ScriptEngine::PendingCommands>();
+    CHECK(queue == nullptr || queue->spawns.empty());
+
+    // The spawns' cap is one: 256 a tick.
+    int fired = 0;
+    for (int i = 0; i < 300; ++i) fired += projectiles.spawn(projectiles.opaque, path.c_str(), origin, velocity, 0) != 0 ? 1 : 0;
+    CHECK_EQ(fired, 256);
+    PrefabSerializer::ClearCache();
+}
+
+// An owner spawned a moment before, in the same tick, is kept: the gun is not made yet when its bullet is queued.
+static void testTheOwnerMayBeSpawnedInTheSameTick() {
+    const fs::path folder = scratch("owner");
+    entt::registry maker;
+    const entt::entity body = maker.create();
+    maker.emplace<TagComponent>(body, TagComponent{"Turret"});
+    maker.emplace<TransformComponent>(body);
+    maker.emplace<SphereColliderComponent>(body).radius = 0.5f;
+    const std::string turretPath = (folder / "turret.prefab").generic_string();
+    CHECK(PrefabSerializer::SavePrefab(maker, body, turretPath).ok);
+    const std::string bulletPath = bulletPrefab(folder, "bullet.prefab", true);
+
+    World w;
+    w.box("Wall", glm::vec3(3.0f, 0.0f, 0.0f), glm::vec3(0.02f, 4.0f, 4.0f));
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(w.registry);
+    const float origin[3] = {0.0f, 0.0f, 0.0f};
+    const float velocity[3] = {400.0f, 0.0f, 0.0f};
+    const SupersonicEntity turret = blocks.world.spawnPrefabEx(blocks.world.opaque, turretPath.c_str(), origin);
+    const SupersonicEntity bullet = blocks.projectiles.spawn(blocks.projectiles.opaque, bulletPath.c_str(), origin, velocity, turret);
+    CHECK(turret != 0 && bullet != 0);
+    ScriptEngine::ApplyPendingCommands(w.registry);
+    ProjectileSystem::Update(w.registry, kDt);
+    CHECK_EQ(blocks.projectiles.hitCount(blocks.projectiles.opaque), 1);
+    SupersonicScriptProjectileHit hit{};
+    CHECK_EQ(blocks.projectiles.hitAt(blocks.projectiles.opaque, 0, &hit), 1);
+    CHECK_MSG(hit.owner == turret && hit.other != turret, "the turret is the owner and is not hit");
+    PrefabSerializer::ClearCache();
+}
+
+// What the gunner script reads in place of a game: the bullet it fires.
+std::string g_bulletPath;
+
+// Fires at +X every tenth tick and adds what its own hits are worth into the global "damage".
+void gunnerScript(SupersonicScriptContext* ctx) {
+    const SupersonicScriptData* data = ctx->data;
+    const float tick = data->getState(data->opaque, ctx->entityId, "tick", 0.0f);
+    data->setState(data->opaque, ctx->entityId, "tick", tick + 1.0f);
+    if (static_cast<int>(tick) % 10 == 0) {
+        const float velocity[3] = {60.0f, 0.0f, 0.0f};
+        ctx->projectiles->spawn(ctx->projectiles->opaque, g_bulletPath.c_str(), ctx->position, velocity, ctx->entityId);
+    }
+    const SupersonicScriptGlobals* globals = ctx->globals;
+    const int hits = ctx->projectiles->hitCount(ctx->projectiles->opaque);
+    for (int i = 0; i < hits; ++i) {
+        SupersonicScriptProjectileHit hit{};
+        if (ctx->projectiles->hitAt(ctx->projectiles->opaque, i, &hit) == 0 || hit.owner != ctx->entityId) continue;
+        const float total = globals->getGlobal(globals->opaque, "damage", 0.0f);
+        globals->setGlobal(globals->opaque, "damage", total + 10.0f * hit.damage);
+    }
+}
+
+static void restProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+static std::string gunnerScene(const fs::path& folder, const char* name, float wallAt) {
+    entt::registry scene;
+    EntityIds::Attach(scene);
+    const entt::entity gun = makeNamed(scene, "Gun", glm::vec3(0.0f));
+    scene.emplace<SphereColliderComponent>(gun).radius = 0.5f;
+    scene.emplace<ScriptComponent>(gun).scriptName = "AbiGunner";
+    const entt::entity wall = makeNamed(scene, "Wall", glm::vec3(wallAt, 0.0f, 0.0f));
+    scene.emplace<BoxColliderComponent>(wall).size = glm::vec3(0.2f, 4.0f, 4.0f);
+    const fs::path path = folder / name;
+    std::ofstream(path, std::ios::binary) << SceneSerializer::SerializeToString(scene);
+    return path.generic_string();
+}
+
+static void testADamageSumByScriptReplays() {
+    const fs::path folder = scratch("replay");
+    g_bulletPath = bulletPrefab(folder, "bullet.prefab", true);
+    ScriptRegistry::Get().Register("AbiGunner", &gunnerScript, ScriptRegistry::Origin::BuiltIn);
+    const std::string scene = gunnerScene(folder, "range.scene", 6.0f);
+
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene;
+    options.maxFrames = 100000;
+    options.fixedDelta = 1.0f / 60.0f;
+
+    // Sixty ticks: a shot every ten (six of them), each a metre a tick to a wall 5.9 m off, so all six land. The gun's own collider is its owner's and is not hit.
+    restProcess();
+    {
+        SimulationHost host(options);
+        host.RunFrames(60);
+        const GlobalState* globals = host.Registry().ctx().find<GlobalState>();
+        CHECK_MSG(globals != nullptr, "the script summed something");
+        if (globals != nullptr) CHECK_EQ(globals->GetFloat("damage", 0.0f), 60.0f);
+    }
+    restProcess();
+
+    // Recorded and replayed, and the same recording does not replay against a wall elsewhere.
+    LaunchOptions record = options;
+    record.maxFrames = 60;
+    record.recordPath = (folder / "range.replay").string();
+    std::ostringstream printed;
+    std::ostringstream errors;
+    CHECK_MSG(RunHeadless(record, nullptr, {}, {&printed, &errors}) == 0, printed.str() + errors.str());
+    restProcess();
+    LaunchOptions replay = record;
+    replay.recordPath.clear();
+    replay.replayPath = (folder / "range.replay").string();
+    std::ostringstream again;
+    std::ostringstream againErrors;
+    const int replayed = RunHeadless(replay, nullptr, {}, {&again, &againErrors});
+    CHECK_MSG(replayed == 0 && again.str().find("result=ok") != std::string::npos, again.str() + againErrors.str());
+    restProcess();
+    replay.scenePath = gunnerScene(folder, "moved.scene", 7.0f);
+    std::ostringstream wrong;
+    std::ostringstream wrongErrors;
+    CHECK_MSG(RunHeadless(replay, nullptr, {}, {&wrong, &wrongErrors}) != 0, "the control: " + wrong.str() + wrongErrors.str());
+    restProcess();
+    PrefabSerializer::ClearCache();
+}
+
 void runTests() {
+    testAScriptFiresAProjectileAndReadsItsHit();
+    testTheOwnerMayBeSpawnedInTheSameTick();
+    testADamageSumByScriptReplays();
     testTheAuthoredFieldsRoundTripAndTheRunningStateDoesNot();
     testAuthoredCountsSaturate();
     testTheRunningStateIsHashedAndAuthoredTuningIsNot();

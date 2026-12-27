@@ -22,6 +22,7 @@
 #include "core/RuntimeState.hpp"
 #include "core/SaveGame.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/ScriptEngine.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
@@ -1255,7 +1256,101 @@ static void testARuntimeSlotResumesTheShooter() {
     CHECK(resumed(1.0e-4f) != original);
 }
 
+// ---- a script aims (14.19) -----------------------------------------------------------------------------------------------------------
+
+// Two worlds that start alike, one driven through the ABI and one through C++: what a script does is what the game's C++ would do.
+static void testAScriptAimsAsTheCppDoes() {
+    AimWorld a;
+    AimWorld b;
+    for (AimWorld* w : {&a, &b}) {
+        auto& recoil = w->registry.emplace<RecoilComponent>(w->eye);
+        recoil.recovery = 0.0f;
+        recoil.pattern = {{0.01f, 0.02f}, {-0.02f, 0.03f}};   // right, up
+    }
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(a.registry);
+    const SupersonicScriptAim& aim = blocks.aim;
+    const SupersonicEntity eye = ScriptEngine::TokenOf(a.registry, a.eye);
+
+    float yaw = 9.0f;
+    float pitch = 9.0f;
+    CHECK_EQ(aim.angles(aim.opaque, eye, &yaw, &pitch), 1);
+    CHECK(bits(yaw) == bits(a.aim().yaw) && bits(pitch) == bits(a.aim().pitch));
+    CHECK_EQ(aim.angles(aim.opaque, eye, nullptr, nullptr), 1);
+    pitch = 9.0f;
+    CHECK_EQ(aim.angles(aim.opaque, eye, nullptr, &pitch), 1);
+    CHECK(bits(pitch) == bits(a.aim().pitch));
+
+    CHECK_EQ(aim.look(aim.opaque, eye, 0.25f, 0.1f), 1);
+    PlayerAimSystem::Look(b.aim(), 0.25f, 0.1f);
+    PlayerAimSystem::MirrorCamera(b.registry, b.eye);
+    CHECK(bits(a.aim().yaw) == bits(b.aim().yaw) && bits(a.aim().pitch) == bits(b.aim().pitch));
+    CHECK_MSG(bits(a.camera().yaw) == bits(b.camera().yaw) && sameBits(a.camera().front, b.camera().front), "the camera is moved with it");
+
+    CHECK_EQ(aim.kick(aim.opaque, eye, 0.05f, -0.01f), 1);
+    CHECK(PlayerAimSystem::Kick(b.registry, b.eye, 0.05f, -0.01f));
+    CHECK_EQ(aim.fire(aim.opaque, eye, 1.0f), 1);
+    CHECK(PlayerAimSystem::Fire(b.registry, b.eye, 1.0f));
+    CHECK_EQ(aim.fire(aim.opaque, eye, 0.5f), 1);
+    CHECK(PlayerAimSystem::Fire(b.registry, b.eye, 0.5f));
+    const auto& left = a.registry.get<RecoilComponent>(a.eye);
+    const auto& right = b.registry.get<RecoilComponent>(b.eye);
+    CHECK(bits(left.pitch) == bits(right.pitch) && bits(left.yaw) == bits(right.yaw) && left.shots == right.shots && left.shots == 3u);
+
+    float out[3] = {9.0f, 9.0f, 9.0f};
+    glm::vec3 expected(0.0f);
+    CHECK_EQ(aim.direction(aim.opaque, eye, out), 1);
+    CHECK(PlayerAimSystem::Direction(b.registry, b.eye, expected));
+    CHECK(sameBits(glm::vec3(out[0], out[1], out[2]), expected));
+    for (int i = 0; i < 4; ++i) {
+        CHECK_EQ(aim.spread(aim.opaque, eye, 0.1f, out), 1);
+        CHECK(PlayerAimSystem::Spread(b.registry, b.eye, 0.1f, expected));
+        CHECK_MSG(sameBits(glm::vec3(out[0], out[1], out[2]), expected), "shot " + std::to_string(i) + " of the same stream");
+    }
+    CHECK_EQ(StateHash::Compute(a.registry), StateHash::Compute(b.registry));
+
+    // A number that is not finite refuses the whole call and changes nothing, the stream included.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const uint64_t before = StateHash::Compute(a.registry);
+    CHECK_EQ(aim.look(aim.opaque, eye, nan, 0.1f), 0);
+    CHECK_EQ(aim.look(aim.opaque, eye, 0.1f, inf), 0);
+    CHECK_EQ(aim.kick(aim.opaque, eye, nan, 0.1f), 0);
+    CHECK_EQ(aim.kick(aim.opaque, eye, 0.1f, inf), 0);
+    CHECK_EQ(aim.fire(aim.opaque, eye, nan), 0);
+    CHECK_EQ(aim.fire(aim.opaque, eye, inf), 0);
+    out[0] = out[1] = out[2] = 9.0f;
+    CHECK_EQ(aim.spread(aim.opaque, eye, nan, out), 0);
+    CHECK_EQ(aim.spread(aim.opaque, eye, inf, out), 0);
+    CHECK(out[0] == 9.0f && out[1] == 9.0f && out[2] == 9.0f);
+    CHECK_EQ(aim.spread(aim.opaque, eye, 0.1f, nullptr), 0);
+    CHECK_EQ(aim.direction(aim.opaque, eye, nullptr), 0);
+    CHECK_EQ(StateHash::Compute(a.registry), before);
+
+    // Without a RecoilComponent nothing kicks; without an aim nothing answers.
+    AimWorld bare;
+    const ScriptEngine::Blocks plain = ScriptEngine::MakeBlocks(bare.registry);
+    const SupersonicEntity other = ScriptEngine::TokenOf(bare.registry, bare.eye);
+    CHECK_EQ(plain.aim.kick(plain.aim.opaque, other, 0.1f, 0.0f), 0);
+    CHECK_EQ(plain.aim.fire(plain.aim.opaque, other, 1.0f), 0);
+    CHECK_EQ(plain.aim.direction(plain.aim.opaque, other, out), 1);
+    bare.registry.remove<PlayerAimComponent>(bare.eye);
+    out[0] = 9.0f;
+    CHECK_EQ(plain.aim.angles(plain.aim.opaque, other, &yaw, &pitch), 0);
+    CHECK_EQ(plain.aim.look(plain.aim.opaque, other, 0.1f, 0.0f), 0);
+    CHECK_EQ(plain.aim.direction(plain.aim.opaque, other, out), 0);
+    CHECK_EQ(plain.aim.spread(plain.aim.opaque, other, 0.1f, out), 0);
+    CHECK(out[0] == 9.0f);
+
+    // A switched-off entity is not refused, as in C++.
+    AimWorld off;
+    const ScriptEngine::Blocks switched = ScriptEngine::MakeBlocks(off.registry);
+    const SupersonicEntity gone = ScriptEngine::TokenOf(off.registry, off.eye);
+    Activation::SetActive(off.registry, off.eye, false);
+    CHECK_EQ(switched.aim.look(switched.aim.opaque, gone, 0.1f, 0.0f), 1);
+}
+
 static void runTests() {
+    testAScriptAimsAsTheCppDoes();
     testTheForwardTableIsReproducedBitForBit();
     testForwardIsTheCamerasConvention();
     testTheSpreadTableIsReproducedBitForBit();
