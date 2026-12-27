@@ -36,9 +36,9 @@ done
 [ -n "$exe" ] || { echo "verify-skin-bench: --exe <skin_bench> is required" >&2; exit 2; }
 [ -x "$exe" ] || { echo "verify-skin-bench: $exe is not an executable (build the skin_bench target with -DSUPERSONIC_BUILD_BENCHMARKS=ON)" >&2; exit 2; }
 
-# field <text> <name>: the hex value of the line "<name> checksum <16 hex digits>", empty when there is none.
+# field <text> <name>: the hex value of the line "<name> checksum <16 hex digits>", empty when there is none. A Windows build ends the line with CR LF.
 field() {
-    printf '%s\n' "$1" | sed -n "s/^$2 checksum \([0-9a-f]\{16\}\)$/\1/p" | head -n 1
+    printf '%s\n' "$1" | tr -d '\r' | sed -n "s/^$2 checksum \([0-9a-f]\{16\}\)$/\1/p" | head -n 1
 }
 
 # check <program>: runs it three times (twice plain, once varied). Prints what it holds; returns 0 or 1.
@@ -100,6 +100,14 @@ if [ "$selftest" -eq 1 ]; then
         fi
         echo "control '$control': failed as it must"
     done
+    # And one that must PASS: the same three lines as a Windows build writes them, with CR LF.
+    stand_in crlf "case \"\$*\" in *--vary*) t=$real_varied;; *) t=$real_total;; esac; printf 'palette checksum %s\r\ntotal checksum %s\r\n' $EXPECT_PALETTE \"\$t\""
+    if ! check "$scratch/crlf" > "$scratch/crlf.out" 2>&1; then
+        echo "verify-skin-bench: CONTROL BROKEN: the stand-in 'crlf' failed the check, so a Windows build's lines are not read" >&2
+        cat "$scratch/crlf.out" >&2
+        exit 1
+    fi
+    echo "control 'crlf': passed as it must"
 fi
 
 echo "skin_bench: its checksums"
