@@ -1,6 +1,7 @@
 #include "core/PlayMode.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/Captions.hpp"
+#include "core/Decals.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Input.hpp"
 #include "core/Components.hpp"
@@ -11,6 +12,7 @@
 #include "core/UIInput.hpp"
 
 #include <iostream>
+#include <utility>
 
 namespace Supersonic {
 
@@ -78,6 +80,9 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
     m_hudBefore = hud != nullptr ? std::optional<UICanvas::UIHudSettings>(*hud) : std::nullopt;
     const auto* accessibility = registry.ctx().find<AccessibilitySettings>();
     m_accessibilityBefore = accessibility != nullptr ? std::optional<AccessibilitySettings>(*accessibility) : std::nullopt;
+    // The decals block's one setting (14.19), which lives in the pool: the pool's decals are emptied by the restore and its settings are not.
+    const DecalPool* decals = DecalPool::Find(std::as_const(registry));
+    m_decalDistanceBefore = decals != nullptr ? decals->settings.maxDistance : DecalSettings{}.maxDistance;
 
     // The answer of the last load belongs to the run it was made in (see forgetTheLastLoad): this one starts with none.
     forgetTheLastLoad(registry);
@@ -136,6 +141,7 @@ SerializationResult PlayMode::Stop(entt::registry& registry) {
     else registry.ctx().erase<UICanvas::UIHudSettings>();
     if (m_accessibilityBefore) registry.ctx().insert_or_assign(*m_accessibilityBefore);
     else registry.ctx().erase<AccessibilitySettings>();
+    if (DecalPool* decals = DecalPool::Find(registry)) decals->settings.maxDistance = m_decalDistanceBefore;
     m_accessibilityBefore.reset();
     m_navigationBefore.reset();
     m_scaleBefore.reset();

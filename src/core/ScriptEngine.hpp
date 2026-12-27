@@ -8,6 +8,7 @@
 
 #include <entt/entt.hpp>
 
+#include "core/Decals.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Effects.hpp"
 #include "core/RagdollSystem.hpp"
@@ -54,6 +55,7 @@ public:
         SupersonicScriptProjectiles projectiles;   // 14.19
         SupersonicScriptAim aim;   // 14.19
         SupersonicScriptRagdoll ragdoll;   // 14.19
+        SupersonicScriptDecals decals;   // 14.19
     };
 
     // What the random block draws through (ScriptPluginApi.h, SupersonicScriptRandom): the world and the entity
@@ -131,6 +133,10 @@ public:
     // (the spawn cap's number, both together).
     static int QueueRagdoll(entt::registry& registry, SupersonicEntity token, bool activate, const RagdollActivation& how);
 
+    // 14.19, the decals block's place: `on` is 0 for the world, else a token (of a live entity, or of a spawn queued earlier in this tick). 1 when queued, 0 for a token that names nothing and for a full queue
+    // (the spawn cap's number). The spawn's own `on` is filled in when the op is applied.
+    static int QueueDecal(entt::registry& registry, SupersonicEntity on, const DecalSpawn& spawn);
+
     // Deferred entity commands.
     //
     // spawn and destroy both mutate the registry, and scripts run inside a view
@@ -200,6 +206,14 @@ public:
             RagdollActivation how{};
         };
 
+        // A decal placed by a script, queued (14.19) and made by Decals::Place after the switches and before the destroys, so that a surface going at this boundary takes its decal with it. The surface is
+        // resolved by id when the op is applied; one that has gone by then skips the whole op, and never turns it into a decal in the world.
+        struct DecalOp {
+            DecalSpawn spawn{};
+            EntityIds::Id on{EntityIds::kNone};
+            bool world{true};
+        };
+
         std::vector<Spawn> spawns;
         std::vector<entt::entity> destroys;
         std::vector<PositionOp> positionOps;
@@ -207,12 +221,13 @@ public:
         std::vector<ActivationOp> activations;
         std::vector<StopEffectOp> stopEffects;
         std::vector<RagdollOp> ragdolls;
+        std::vector<DecalOp> decals;
 
         // Every list is named here and in Clear: a tick whose only change is a setPosition, an addToGroup, a stopEffect or a ragdoll must not return at the early exit as though nothing had been asked.
         bool Empty() const {
-            return spawns.empty() && destroys.empty() && positionOps.empty() && groupOps.empty() && activations.empty() && stopEffects.empty() && ragdolls.empty();
+            return spawns.empty() && destroys.empty() && positionOps.empty() && groupOps.empty() && activations.empty() && stopEffects.empty() && ragdolls.empty() && decals.empty();
         }
-        void Clear() { spawns.clear(); destroys.clear(); positionOps.clear(); groupOps.clear(); activations.clear(); stopEffects.clear(); ragdolls.clear(); }
+        void Clear() { spawns.clear(); destroys.clear(); positionOps.clear(); groupOps.clear(); activations.clear(); stopEffects.clear(); ragdolls.clear(); decals.clear(); }
     };
 
     // Applies whatever the frame's scripts asked for, and clears the queue.
@@ -223,7 +238,7 @@ public:
     // last and wins), then group changes (every add, by the target's id and then the name, and then
     // every remove likewise, so an add and a remove of one name on one entity leave it out whichever
     // script asked first), then activation changes (every switch-on and then every switch-off, each by
-    // the target's id: two scripts that disagree leave the entity inactive), then ragdolls (in the order asked, not for a character that
+    // the target's id: two scripts that disagree leave the entity inactive), then decals (in the order asked), then ragdolls (in the order asked, not for a character that
     // is about to be destroyed), then destroys. A destroy
     // takes the entity AND EVERYTHING UNDER IT, children first, each entity once (TransformSystem::
     // DestroySubtrees); the count returned is of entities destroyed, descendants included.

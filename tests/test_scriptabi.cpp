@@ -132,7 +132,7 @@ void probeScript(SupersonicScriptContext* ctx) {
     g_seen.entityId = ctx->entityId;
     g_seen.reserved0 = ctx->reserved0;
     g_seen.everyBlockPresent = ctx->input && ctx->physics && ctx->animation && ctx->ui && ctx->data &&
-                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets && ctx->animationEx && ctx->emitter && ctx->camera && ctx->effects && ctx->globals && ctx->animGraph && ctx->projectiles && ctx->aim && ctx->ragdoll;
+                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets && ctx->animationEx && ctx->emitter && ctx->camera && ctx->effects && ctx->globals && ctx->animGraph && ctx->projectiles && ctx->aim && ctx->ragdoll && ctx->decals;
 }
 
 void moverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
@@ -276,6 +276,7 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     checkEverySlotIsWired("projectiles", blocks.projectiles, &registry);
     checkEverySlotIsWired("aim", blocks.aim, &registry);
     checkEverySlotIsWired("ragdoll", blocks.ragdoll, &registry);
+    checkEverySlotIsWired("decals", blocks.decals, &registry);
 
     // And the same blocks are what a script is handed.
     registerProbes();
@@ -293,28 +294,28 @@ namespace {
 
 // How many pointer-sized slots each block has as of one minor. A minor that lands adds its row,
 // and a row may only ever be wider than the one before: blocks are append-only inside a major.
-struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets, animationEx, emitter, camera, effects, globals, animGraph, projectiles, aim, ragdoll; };
+struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets, animationEx, emitter, camera, effects, globals, animGraph, projectiles, aim, ragdoll, decals; };
 constexpr SlotCounts kSlotsByMinor[] = {
-    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
-    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S7: the time block, after the events block
-    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S8: the random block, after the time block
-    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
-    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
-    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
-    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
-    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},  // S2: the character block, a new block after the random block: opaque and five calls
-    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
-    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
-    /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
-    /* 14.12 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 0, 0, 0, 0, 0, 0, 0, 0}, // S18: the animation gameplay block, a new block after the widgets block: opaque and eleven calls (no skeletal read: review pass)
-    /* 14.13 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 0, 0, 0, 0, 0, 0, 0}, // X6: the emitter block, a new block after the animation block: opaque and five calls
-    /* 14.14 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 0, 0, 0, 0, 0, 0}, // S16: the camera block, a new block after the emitter block: opaque and four calls
-    /* 14.15 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 0, 0, 0, 0, 0}, // S27: the effects block, a new block after the camera block: opaque, playEffect and stopEffect
-    /* 14.16 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 0, 0, 0, 0}, // S19: the globals block, a new block after the effects block: opaque, hasGlobal, getGlobal, setGlobal, getGlobalString, setGlobalString, loadSceneMode and lastLoadFailed
-    /* 14.17 */ {11, 10, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 0, 0, 0, 0}, // HU4: setTextKey and setTextArg appended to the ui block after wasSubmitted
-    /* 14.18 */ {11, 10, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 5, 0, 0, 0}, // HP13: the animation graph block, a new block after the globals block: opaque, setParameter, setTrigger, getParameter and isInState
-    /* 14.19 */ {11, 17, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 5, 4, 7, 5}, // the physics block's seven (surfaces, hit zones), then the projectiles and aim blocks
+    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
+    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S7: the time block, after the events block
+    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S8: the random block, after the time block
+    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
+    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
+    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
+    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
+    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},  // S2: the character block, a new block after the random block: opaque and five calls
+    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
+    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
+    /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
+    /* 14.12 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0}, // S18: the animation gameplay block, a new block after the widgets block: opaque and eleven calls (no skeletal read: review pass)
+    /* 14.13 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 0, 0, 0, 0, 0, 0, 0, 0}, // X6: the emitter block, a new block after the animation block: opaque and five calls
+    /* 14.14 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 0, 0, 0, 0, 0, 0, 0}, // S16: the camera block, a new block after the emitter block: opaque and four calls
+    /* 14.15 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 0, 0, 0, 0, 0, 0}, // S27: the effects block, a new block after the camera block: opaque, playEffect and stopEffect
+    /* 14.16 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 0, 0, 0, 0, 0}, // S19: the globals block, a new block after the effects block: opaque, hasGlobal, getGlobal, setGlobal, getGlobalString, setGlobalString, loadSceneMode and lastLoadFailed
+    /* 14.17 */ {11, 10, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 0, 0, 0, 0, 0}, // HU4: setTextKey and setTextArg appended to the ui block after wasSubmitted
+    /* 14.18 */ {11, 10, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 5, 0, 0, 0, 0}, // HP13: the animation graph block, a new block after the globals block: opaque, setParameter, setTrigger, getParameter and isInState
+    /* 14.19 */ {11, 17, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 5, 4, 7, 5, 3}, // the physics block's seven (surfaces, hit zones), then the projectiles and aim blocks
 };
 
 std::string readFile(const char* path) {
@@ -394,7 +395,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
                       before.animation <= after.animation && before.ui <= after.ui &&
                       before.data <= after.data && before.world <= after.world && before.log <= after.log &&
                       before.lookup <= after.lookup && before.events <= after.events && before.time <= after.time &&
-                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets && before.animationEx <= after.animationEx && before.emitter <= after.emitter && before.camera <= after.camera && before.effects <= after.effects && before.globals <= after.globals && before.animGraph <= after.animGraph && before.projectiles <= after.projectiles && before.aim <= after.aim && before.ragdoll <= after.ragdoll,
+                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets && before.animationEx <= after.animationEx && before.emitter <= after.emitter && before.camera <= after.camera && before.effects <= after.effects && before.globals <= after.globals && before.animGraph <= after.animGraph && before.projectiles <= after.projectiles && before.aim <= after.aim && before.ragdoll <= after.ragdoll && before.decals <= after.decals,
                   "a block shrank between minor " + std::to_string(minor - 1) + " and " + std::to_string(minor));
     }
 
@@ -423,6 +424,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(sizeof(SupersonicScriptProjectiles), now.projectiles * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptAim), now.aim * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptRagdoll), now.ragdoll * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptDecals), now.decals * kPointer);
 
     // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
     CHECK_EQ(offsetof(SupersonicScriptInput, cursorMode), size_t{7} * kPointer);
@@ -701,11 +703,24 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicRagdollActivation, impulsePoint), size_t{28});
     CHECK_EQ(offsetof(SupersonicRagdollActivation, blendSeconds), size_t{40});
     CHECK_EQ(offsetof(SupersonicScriptContext, ragdoll), size_t{56} + 22 * kPointer);
+    // 14.19's decals block and the record place reads by offset.
+    CHECK_EQ(offsetof(SupersonicScriptDecals, place), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptDecals, setMaxDistance), size_t{2} * kPointer);
+    CHECK_EQ(sizeof(SupersonicDecal), size_t{64});
+    CHECK_EQ(offsetof(SupersonicDecal, point), size_t{4});
+    CHECK_EQ(offsetof(SupersonicDecal, normal), size_t{16});
+    CHECK_EQ(offsetof(SupersonicDecal, size), size_t{28});
+    CHECK_EQ(offsetof(SupersonicDecal, roll), size_t{32});
+    CHECK_EQ(offsetof(SupersonicDecal, lifetimeTicks), size_t{36});
+    CHECK_EQ(offsetof(SupersonicDecal, fadeTicks), size_t{40});
+    CHECK_EQ(offsetof(SupersonicDecal, color), size_t{44});
+    CHECK_EQ(offsetof(SupersonicDecal, blend), size_t{60});
+    CHECK_EQ(offsetof(SupersonicScriptContext, decals), size_t{56} + 23 * kPointer);
     // 14.19 puts it at 56 plus twenty-two (the projectiles and aim blocks): 232 bytes on a 64-bit build.
     // 14.18 put it at 56 plus twenty pointers (HP13's animation graph block): 216 bytes on a 64-bit build (14.17's two slots grew the ui block, not the context).
     // 14.16 puts it at 56 plus nineteen pointers (the animation block's 14.12, the emitter block's 14.13, the camera block's 14.14, the effects block's 14.15 and the globals block's 14.16), rounded to its own alignment: 208 bytes on a 64-bit
     // build (200 at 14.15, 192 at 14.14, 184 at 14.13, 176 at 14.12, 168 at 14.11, 160 at 14.9 and 14.10, 152 at 14.8, 144 at 14.3), 132 rounded up to 136 on a 32-bit one that aligns a 64-bit integer to 8 (56 + 19 * 4 = 132).
-    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 23 * kPointer + alignof(SupersonicScriptContext) - 1) /
+    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 24 * kPointer + alignof(SupersonicScriptContext) - 1) /
                                                   alignof(SupersonicScriptContext) * alignof(SupersonicScriptContext));
     CHECK_EQ(sizeof(SupersonicEntity), size_t{8});
 
@@ -1796,6 +1811,20 @@ static void testEveryEntityTakingSlotResolvesItsTokenAndRefusesOneThatNamesNothi
     CHECK(queued != nullptr && queued->ragdolls.size() == 2);
     CHECK_MSG(registry.all_of<RagdollStateComponent>(thing), "queued, not applied");
     registry.remove<RagdollStateComponent>(thing);
+
+    // ---- 14.19: decals -----------------------------------------------------------------------
+    SupersonicDecal mark{};
+    mark.normal[1] = 1.0f;
+    CHECK_EQ(blocks.decals.place(blocks.decals.opaque, &mark, nullptr, stale), 0);
+    CHECK(queued != nullptr && queued->decals.empty());
+    CHECK_EQ(blocks.decals.place(blocks.decals.opaque, &mark, nullptr, live), 1);
+    CHECK_EQ(blocks.decals.place(blocks.decals.opaque, &mark, nullptr, 0), 1);
+    CHECK(queued != nullptr && queued->decals.size() == 2);
+    if (queued != nullptr && queued->decals.size() == 2) {
+        CHECK_EQ(queued->decals[0].on, EntityIds::Of(registry, thing));
+        CHECK(!queued->decals[0].world && queued->decals[1].world);
+    }
+    CHECK_MSG(registry.view<const DecalComponent>().empty(), "queued, not applied");
 }
 
 // --- the rest of the 14.0 surface ----------------------------------------------

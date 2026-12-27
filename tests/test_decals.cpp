@@ -11,6 +11,9 @@
 #include "core/DetMath.hpp"
 #include "core/Decals.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EventQueue.hpp"
+#include "core/PlayMode.hpp"
+#include "core/ScriptEngine.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/Json.hpp"
 #include "core/PersistOnLoad.hpp"
@@ -1366,6 +1369,195 @@ void testARiggedModelTakesNoDecalWithOrWithoutTheFrameAnimator() {
     CHECK(!DecalPool::For(bare.registry).Spawn(bare.registry, onModel));
 }
 
+// ---- a script's decals (ABI 14.19) -----------------------------------------------------------------------------------------------
+
+// The record that asks for what plain() does, with a life, a fade, a turn, a colour and the additive, unlit draw.
+SupersonicDecal markRecord(const glm::vec3& point, const glm::vec3& normal) {
+    SupersonicDecal mark{};
+    mark.flags = SUPERSONIC_DECAL_HAS_LIFETIME | SUPERSONIC_DECAL_HAS_FADE | SUPERSONIC_DECAL_UNLIT;
+    for (int i = 0; i < 3; ++i) mark.point[i] = point[i];
+    for (int i = 0; i < 3; ++i) mark.normal[i] = normal[i];
+    mark.size = 0.2f;
+    mark.roll = 0.3f;
+    mark.lifetimeTicks = 300;
+    mark.fadeTicks = 30;
+    const glm::vec4 color(0.5f, 0.25f, 0.125f, 0.75f);
+    for (int i = 0; i < 4; ++i) mark.color[i] = color[i];
+    mark.blend = 1;
+    return mark;
+}
+
+std::size_t decalsIn(entt::registry& registry) {
+    const auto view = registry.view<const DecalComponent>();
+    return static_cast<std::size_t>(std::distance(view.begin(), view.end()));
+}
+
+entt::entity onlyDecal(entt::registry& registry) {
+    for (const entt::entity entity : registry.view<const DecalComponent>()) return entity;
+    return entt::null;
+}
+
+// What the two worlds are compared by: the state hash (the decal's place, parent and order), and the component itself for its look, which is presentation and outside the hash.
+struct Placed {
+    std::uint64_t hash{0};
+    DecalComponent decal{};
+    glm::vec3 position{0.0f};
+};
+
+void testAScriptPlacesTheDecalACppGameWould() {
+    const glm::vec3 point(0.5f, 1.0f, 0.0f);
+    const glm::vec3 normal(0.0f, 3.0f, 0.0f);
+    const auto after = [&](int mode) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        registry.ctx().emplace<SimulationClock>().tick = 7;
+        const entt::entity crate = makeEntity(registry, {0.5f, 0.0f, 0.0f}, 0.4f, {2.0f, 1.0f, 1.0f});
+        const SupersonicEntity token = ScriptEngine::TokenOf(registry, crate);
+        if (mode != 2) {
+            const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+            SupersonicDecal mark = markRecord(point, normal);
+            if (mode == 1) mark.roll = 0.4f;
+            if (mode == 3) mark.point[0] += 0.25f;
+            CHECK_EQ(blocks.decals.place(blocks.decals.opaque, &mark, "assets/materials/bullet_hole_metal.material", token), 1);
+            CHECK_EQ(decalsIn(registry), 0u);   // queued
+            ScriptEngine::ApplyPendingCommands(registry);
+        } else {
+            DecalSpawn spawn = plain(point, normal, 0.2f);
+            spawn.material = "assets/materials/bullet_hole_metal.material";
+            spawn.roll = 0.3f;
+            spawn.lifetimeTicks = 300u;
+            spawn.fadeTicks = 30u;
+            spawn.color = glm::vec4(0.5f, 0.25f, 0.125f, 0.75f);
+            spawn.blend = MaterialComponent::BlendMode::Additive;
+            spawn.unlit = true;
+            spawn.on = crate;
+            CHECK(Decals::Place(registry, spawn) != entt::null);
+        }
+        CHECK_EQ(decalsIn(registry), 1u);
+        const entt::entity decal = onlyDecal(registry);
+        CHECK(registry.all_of<HierarchyComponent>(decal) && registry.get<HierarchyComponent>(decal).parent == crate);
+        return Placed{StateHash::Compute(registry), registry.get<DecalComponent>(decal), registry.get<TransformComponent>(decal).position};
+    };
+    const Placed script = after(0);
+    const Placed cpp = after(2);
+    CHECK_EQ(script.hash, cpp.hash);
+    CHECK(script.position == cpp.position);
+    CHECK(script.decal.materialPath == cpp.decal.materialPath && script.decal.color == cpp.decal.color && script.decal.size == cpp.decal.size);
+    CHECK(script.decal.axisU == cpp.decal.axisU && script.decal.axisV == cpp.decal.axisV && script.decal.mirrored == cpp.decal.mirrored && script.decal.offset == cpp.decal.offset);
+    CHECK(script.decal.lifetimeTicks == 300u && cpp.decal.lifetimeTicks == 300u && script.decal.fadeTicks == 30u && cpp.decal.fadeTicks == 30u);
+    CHECK(script.decal.born == cpp.decal.born && script.decal.placed == cpp.decal.placed && script.decal.blend == cpp.decal.blend && script.decal.unlit == cpp.decal.unlit);
+    CHECK(script.decal.unlit && script.decal.blend == MaterialComponent::BlendMode::Additive);
+    CHECK_MSG(after(1).decal.axisU != cpp.decal.axisU, "CONTROL: the record's roll is what is placed");
+    CHECK_MSG(after(3).hash != cpp.hash, "CONTROL: the record's point is what the hash sees");
+}
+
+void testAScriptsDecalOnTheWorldAndItsDefaults() {
+    entt::registry registry;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    SupersonicDecal mark{};
+    mark.normal[1] = 1.0f;
+    mark.color[0] = mark.color[3] = 1.0f;
+    CHECK_EQ(blocks.decals.place(blocks.decals.opaque, &mark, nullptr, 0), 1);
+    ScriptEngine::ApplyPendingCommands(registry);
+    CHECK_EQ(decalsIn(registry), 1u);
+    if (decalsIn(registry) != 1u) return;
+    const entt::entity entity = onlyDecal(registry);
+    const DecalComponent& decal = registry.get<DecalComponent>(entity);
+    CHECK_MSG(!registry.all_of<HierarchyComponent>(entity), "token 0 is the world");
+    CHECK(decal.materialPath.empty());
+    CHECK_NEAR(decal.size.x, 0.15f);
+    CHECK_EQ(decal.lifetimeTicks, 1800u);
+    CHECK_EQ(decal.fadeTicks, 120u);
+    CHECK(!decal.unlit && decal.blend == MaterialComponent::BlendMode::Alpha);
+}
+
+void testAScriptDecalRefusesBadInputAndNeverFallsBackToTheWorld() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const auto& decals = blocks.decals;
+    const entt::entity gone = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+    const SupersonicEntity dead = ScriptEngine::TokenOf(registry, gone);
+    registry.destroy(gone);
+    const SupersonicDecal good = markRecord({0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
+
+    CHECK_EQ(decals.place(decals.opaque, &good, nullptr, dead), 0);
+    CHECK_EQ(decals.place(decals.opaque, nullptr, nullptr, 0), 0);
+    CHECK_EQ(decals.place(nullptr, &good, nullptr, 0), 0);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (int field = 0; field < 9; ++field) {
+        SupersonicDecal bad = good;
+        if (field == 0) bad.point[2] = nan;
+        if (field == 1) bad.normal[0] = nan;
+        if (field == 2) { bad.normal[0] = bad.normal[1] = bad.normal[2] = 0.0f; }
+        if (field == 3) bad.size = -0.1f;
+        if (field == 4) bad.size = nan;
+        if (field == 5) bad.roll = nan;
+        if (field == 6) bad.color[3] = nan;
+        if (field == 7) bad.blend = 3;
+        if (field == 8) bad.flags = 8u;
+        CHECK_MSG(decals.place(decals.opaque, &bad, nullptr, 0) == 0, "bad field " + std::to_string(field));
+    }
+    ScriptEngine::ApplyPendingCommands(registry);
+    CHECK_EQ(decalsIn(registry), 0u);
+
+    // The surface goes between the call and the boundary (a game's own destroy): the whole op is skipped, never turned into a decal in the world.
+    const entt::entity crate = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+    CHECK_EQ(decals.place(decals.opaque, &good, nullptr, ScriptEngine::TokenOf(registry, crate)), 1);
+    registry.destroy(crate);
+    ScriptEngine::ApplyPendingCommands(registry);
+    CHECK_EQ(decalsIn(registry), 0u);
+
+    int accepted = 0;
+    for (int i = 0; i < 300; ++i) accepted += decals.place(decals.opaque, &good, nullptr, 0);
+    CHECK_EQ(accepted, 256);
+    ScriptEngine::ApplyPendingCommands(registry);
+    CHECK_EQ(decalsIn(registry), 256u);
+}
+
+void testADecalOnASurfaceGoingThisTickGoesWithIt() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity crate = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, crate);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicDecal mark = markRecord({0.0f, 0.5f, 0.0f}, {0.0f, 1.0f, 0.0f});
+    EventQueue::BeginTick(registry);
+    CHECK_EQ(blocks.decals.place(blocks.decals.opaque, &mark, nullptr, token), 1);
+    blocks.world.destroyEntity(blocks.world.opaque, token);
+    ScriptEngine::ApplyPendingCommands(registry);
+    CHECK(!registry.valid(crate));
+    CHECK_EQ(decalsIn(registry), 0u);
+    CHECK_MSG(EventQueue::Pending(registry).size() == 2u, "the surface's and the decal's destroy events");
+    EventQueue::EndTick(registry);
+}
+
+void testAScriptsDecalDistanceAndStopPutsItBack() {
+    // A game's own setting before Play, and a registry with no pool: each is what Stop leaves.
+    for (const bool hadAPool : {true, false}) {
+        entt::registry registry;
+        makeEntity(registry, {0.0f, 0.0f, 0.0f});
+        if (hadAPool) DecalPool::For(registry).settings.maxDistance = 12.0f;
+        PlayMode play;
+        CHECK(play.Play(registry).ok);
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+        const auto& decals = blocks.decals;
+        const std::uint64_t before = StateHash::Compute(registry);
+        CHECK_EQ(decals.setMaxDistance(decals.opaque, 40.0f), 1);
+        CHECK_NEAR(DecalPool::For(registry).settings.maxDistance, 40.0f);
+        CHECK_MSG(StateHash::Compute(registry) == before, "presentation: not in the hash");
+        CHECK_EQ(decals.setMaxDistance(decals.opaque, std::numeric_limits<float>::infinity()), 0);
+        CHECK_EQ(decals.setMaxDistance(decals.opaque, std::numeric_limits<float>::quiet_NaN()), 0);
+        CHECK_EQ(decals.setMaxDistance(nullptr, 5.0f), 0);
+        CHECK_NEAR(DecalPool::For(registry).settings.maxDistance, 40.0f);
+        CHECK_EQ(decals.setMaxDistance(decals.opaque, -3.0f), 1);
+        CHECK_EQ(DecalPool::For(registry).settings.maxDistance, 0.0f);
+        CHECK_EQ(decals.setMaxDistance(decals.opaque, 40.0f), 1);
+        CHECK(play.Stop(registry).ok);
+        CHECK_EQ(DecalPool::For(registry).settings.maxDistance, hadAPool ? 12.0f : 0.0f);
+    }
+}
+
 } // namespace
 
 static void runTests() {
@@ -1407,6 +1599,11 @@ static void runTests() {
     testADecalBeyondTheCullDistanceIsNotDrawn();
     testDecalsAreOutsideTheStateHash();
     testARiggedModelTakesNoDecalWithOrWithoutTheFrameAnimator();
+    testAScriptPlacesTheDecalACppGameWould();
+    testAScriptsDecalOnTheWorldAndItsDefaults();
+    testAScriptDecalRefusesBadInputAndNeverFallsBackToTheWorld();
+    testADecalOnASurfaceGoingThisTickGoesWithIt();
+    testAScriptsDecalDistanceAndStopPutsItBack();
 }
 
 TEST_MAIN("test_decals", 335)

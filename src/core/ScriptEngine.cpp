@@ -36,6 +36,7 @@
 #include "core/ScriptAimBlock.hpp"
 #include "core/ScriptProjectilesBlock.hpp"
 #include "core/ScriptRagdollBlock.hpp"
+#include "core/ScriptDecalsBlock.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/ScriptRegistry.hpp"
@@ -1927,6 +1928,22 @@ int ScriptEngine::QueueEffectStop(entt::registry& registry, SupersonicEntity tok
     return 1;
 }
 
+int ScriptEngine::QueueDecal(entt::registry& registry, SupersonicEntity on, const DecalSpawn& spawn) {
+    ScriptEngine::PendingCommands::DecalOp op;
+    if (on != SUPERSONIC_ENTITY_NONE) {
+        // A token that names nothing is a refusal, never a decal on nothing: entt::null means "the world" to Decals::Place.
+        op.on = QueuedIdOf(registry, on);
+        if (op.on == EntityIds::kNone) return 0;
+        op.world = false;
+    }
+
+    ScriptEngine::PendingCommands& queue = commandsFor(registry);
+    if (queue.decals.size() >= kMaxSpawnsPerFrame) return 0;
+    op.spawn = spawn;
+    queue.decals.push_back(std::move(op));
+    return 1;
+}
+
 int ScriptEngine::QueueRagdoll(entt::registry& registry, SupersonicEntity token, bool activate, const RagdollActivation& how) {
     const EntityIds::Id id = QueuedIdOf(registry, token);
     if (id == EntityIds::kNone) return 0;
@@ -2032,6 +2049,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
         ScriptProjectilesBlock::Make(registry),   // 14.19
         ScriptAimBlock::Make(registry),   // 14.19
         ScriptRagdollBlock::Make(registry),   // 14.19
+        ScriptDecalsBlock::Make(registry),   // 14.19
     };
 }
 
@@ -2236,6 +2254,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.projectiles = &blocks.projectiles;
         ctx.aim = &blocks.aim;
         ctx.ragdoll = &blocks.ragdoll;
+        ctx.decals = &blocks.decals;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {
@@ -2435,6 +2454,17 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
             if (target == entt::null || !registry.valid(target)) continue;
             Activation::SetActive(registry, target, op.active);
         }
+    }
+
+    // The decals the scripts of this tick asked for (14.19), in the order asked: before the walk below, so that one placed on a surface that is going at this boundary is under it and goes with it. A surface that
+    // is gone by now skips the op; Decals::Place refuses, as it does for C++, what it cannot lie on.
+    for (PendingCommands::DecalOp& op : work.decals) {
+        if (!op.world) {
+            const entt::entity surface = EntityIds::Find(registry, op.on);
+            if (surface == entt::null || !registry.valid(surface)) continue;
+            op.spawn.on = surface;
+        }
+        Decals::Place(registry, op.spawn);
     }
 
     // A destroy takes the SUBTREE (14.6): the entity and everything under it, children first, each entity once however the roots
