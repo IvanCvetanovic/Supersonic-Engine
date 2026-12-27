@@ -1248,8 +1248,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                                       "It takes the Overlay Map's slot, and is ignored on a surface with a shader of its\n"
                                       "own and on a mesh with several surfaces (each draws the file's maps).");
                 }
-                if (!material.emissiveTexturePath.empty() && !PushConstantData::kEmissiveMapSampled) {
-                    ImGui::TextDisabled("Not sampled yet (shader batch W6-1): the whole surface glows with the colour and strength.");
+                if constexpr (!PushConstantData::kEmissiveMapSampled) {
+                    if (!material.emissiveTexturePath.empty()) {
+                        ImGui::TextDisabled("Not sampled yet (shader batch W6-1): the whole surface glows with the colour and strength.");
+                    }
                 }
             }
 
