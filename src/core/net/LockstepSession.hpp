@@ -180,7 +180,7 @@ public:
         if (!Dropping(slot) || !m_drops[slot].hasCut) return std::nullopt;
         return m_drops[slot].cut;
     }
-    uint8_t DroppedPolicy(uint8_t slot) const { return Dropping(slot) ? m_drops[slot].policy : 0; }
+    uint8_t DroppedPolicy(uint8_t slot) const { return static_cast<uint8_t>(Dropping(slot) ? m_drops[slot].policy : 0); }
     // The host has dropped this player.
     bool Removed() const { return m_removed; }
 

@@ -498,7 +498,7 @@ struct Knob {
 void registerKnob() {
     CHECK(StateHash::RegisterContributor("hs17.knob", [](const entt::registry& registry, StateHash::Mixer& out) {
         const Knob* knob = registry.ctx().find<const Knob>();
-        const uint8_t value = knob != nullptr ? knob->value : 1;
+        const uint8_t value = static_cast<uint8_t>(knob != nullptr ? knob->value : 1);
         out.Named("knob").Bytes(&value, 1);
     }));
 }

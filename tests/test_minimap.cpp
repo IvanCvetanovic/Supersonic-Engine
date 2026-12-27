@@ -86,7 +86,7 @@ void testTheAreaOfAGrid() {
 void testTheCornersAndWhichWayIsUp() {
     const MinimapMapping mapping(areaXZ(-8.0f, 1.0f, -4.0f, 16.0f, 8.0f), 160, 80);
     CHECK(mapping.Valid());
-    CHECK_NEAR(mapping.Scale(), 10.0);
+    CHECK_NEAR(static_cast<float>(mapping.Scale()), 10.0f);
     CHECK(near2(mapping.Min(), 0.0, 0.0) && near2(mapping.Max(), 160.0, 80.0));
     CHECK(cornersAreRight([&](const glm::vec3& w) { return mapping.ToPicture(w); }));
     // The height off the plane is not part of the map.
@@ -109,7 +109,7 @@ void testTheCornersAndWhichWayIsUp() {
 void testALetterboxAndOffTheMap() {
     // 16 x 8 on a square picture: 8 pixels a unit, 32 rows of nothing above and below.
     const MinimapMapping mapping(areaXZ(-8.0f, 1.0f, -4.0f, 16.0f, 8.0f), 128, 128);
-    CHECK_NEAR(mapping.Scale(), 8.0);
+    CHECK_NEAR(static_cast<float>(mapping.Scale()), 8.0f);
     CHECK(near2(mapping.Min(), 0.0, 32.0) && near2(mapping.Max(), 128.0, 96.0));
     CHECK(!mapping.ToWorld({64.0, 10.0}));
     CHECK(!mapping.ToWorld({64.0, 31.9}));

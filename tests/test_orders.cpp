@@ -497,7 +497,7 @@ void testAQueueWalksItsPointsInOrder() {
         const uint8_t flags = queued ? kCommandQueue : 0;
         const std::vector<glm::vec3> points = {{6.5f, 0, 1.5f}, {6.5f, 0, 6.5f}, {1.5f, 0, 6.5f}};
         std::vector<Command> commands;
-        for (size_t i = 0; i < points.size(); ++i) commands.push_back(moveTo(0, static_cast<uint32_t>(i), one, points[i].x, points[i].z, i == 0 ? 0 : flags));
+        for (size_t i = 0; i < points.size(); ++i) commands.push_back(moveTo(0, static_cast<uint32_t>(i), one, points[i].x, points[i].z, static_cast<uint8_t>(i == 0 ? 0 : flags)));
         arena.tick(registry, commands);
         CHECK_EQ(countOf(registry, unit), queued ? 3u : 1u);
         std::vector<glm::vec3> reached;
