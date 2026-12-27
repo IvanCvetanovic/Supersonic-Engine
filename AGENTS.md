@@ -166,7 +166,7 @@ the script registry, packaged-game manifests and command-line parsing. Disable
 with `-DSUPERSONIC_BUILD_TESTS=OFF`.
 
 **A suite that hangs costs one test, not the job.** Every engine suite has a 300-second
-`TIMEOUT` (`test_netproof` has 600, because its two- and three-player runs go over real sockets, and `test_crowd` 900, because its runs take minutes in a Debug build with checked iterators: 422 s measured with GCC's), and under MSVC Debug the harness (`tests/TestHarness.hpp`, `noModalDialogs`, run
+`TIMEOUT` (`test_netproof` has 600, because its two- and three-player runs go over real sockets, and `test_crowd` and `test_ai` 900, because their runs take minutes in a Debug build with checked iterators: 422 s and 442 s measured with GCC's), and under MSVC Debug the harness (`tests/TestHarness.hpp`, `noModalDialogs`, run
 by `TEST_MAIN`) turns a CRT assertion - including the checked STL's "vector subscript out of
 range" - into a message on stderr and exit code 3. Before that it opened a modal dialog and
 waited for a click, and one such assertion held a CI job for 86 minutes. A program that does

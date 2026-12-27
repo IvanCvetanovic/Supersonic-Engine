@@ -963,7 +963,9 @@ endif()
 # Unit AI: brains, behaviour trees, state machines, the think schedule (HS8, core/AiBrain.hpp and core/AiWorld.hpp). CPU only, no device.
 # WORKING_DIRECTORY: it loads tests/fixtures/ai/guard.aibrain, and its replay and checkpoint cases the built-in input bindings from the repository.
 add_engine_test(test_ai)
-set_tests_properties(test_ai PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# TIMEOUT 900, as test_crowd's: its long run is four runs of 32 units for 50,000 ticks and prints nothing while it goes. In a Release build the suite takes
+# 3.4 s; built -O0 with GCC's _GLIBCXX_DEBUG it took 442 s (every check passed), and MSVC's Debug build on the CI runner passed 300 s.
+set_tests_properties(test_ai PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}" TIMEOUT 900)
 # AI debugging (HS9): the think history, its text, the overlay, the panel and the proof that none of it moves the simulation. CPU only.
 add_engine_test(test_aidebug)
 
