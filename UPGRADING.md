@@ -93,6 +93,33 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Windows: a save near the 259-character path limit no longer fails on its temporary's name    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (Windows only)
+Changed:    A temporary made beside a file is up to seventeen characters longer than a short file's name, so a file that fitted under the limit of 259 characters
+            could fail to save (`could not make a temporary file`). The file layer now names and sweeps such a temporary in the extended `\\?\` form.
+Affects:    A game that writes player files deep in a folder, through `UserFile` or `AtomicFile`. A target that is itself over 259 characters is still refused
+            with a sentence: the engine asks for no long path support.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none
+Switch:     none
+Verified:   Cloud only: `test_userdata` on Linux (GCC 13.3), and a probe of the extended form cross-built with MinGW under Wine. Wine does not enforce the
+            limit, so the failure itself and its fix are not shown; not run on Windows. No game suite run.
+
+### Windows: a script plugin that is not a whole library is refused by the engine before the loader sees it    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (Windows only)
+Changed:    `HotReloadEngine` reads a plugin's PE headers before `LoadLibraryW` and refuses a file that is not an image or is cut short (a text file, a library a
+            linker had written half of), and it loads with the system's error boxes off for that thread. A plugin that cannot be loaded is a log line, not a
+            window waiting for a click. New: `HotReloadEngine::CheckImageFile`.
+Affects:    The status line and the log say, for such a file, `failed to load <path>: it is not a Windows library (no MZ header)` (or `no PE header`, or `it is
+            cut short ...`) where they said `OS error 193`. A file that is a whole image and still does not load says `OS error <n>` as before.
+To do:      Nothing, unless a tool of yours matches the old text.
+Fallout:    None expected.
+Migrator:   none
+Switch:     none
+Verified:   Cloud only: GCC 13.3 (Release, `SUPERSONIC_WERROR=ON`), and `test_hotreload` cross-built with MinGW and run under Wine (its image cases pass; its
+            twelve cases that overwrite a file fail there because MinGW's `copy_file` cannot overwrite). Not run on Windows. No game suite run.
+
 ### The engine compiles with GCC 11    the commit that carries this entry, 27 December 2026
 Level:      Build (GCC 11 only)
 Changed:    `src/core/HeightfieldCache.cpp` asked for the collider's defaults from a `HeightfieldColliderComponent{}` in a `static_assert`, which GCC 11's library

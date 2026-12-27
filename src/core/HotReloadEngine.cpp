@@ -7,7 +7,9 @@
 #include <atomic>
 #include <charconv>
 #include <climits>
+#include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <iostream>
 #include <string_view>
 #include <vector>
@@ -39,11 +41,29 @@ std::string displayPath(const fs::path& path) {
 }
 
 // The path stays a std::filesystem::path all the way to the loader: on Windows it is wide there, so a folder outside the ANSI code page is not lost on the way.
-void* openLibrary(const fs::path& path) {
+// Returns the library, or nullptr with the reason in `why`.
+void* openLibrary(const fs::path& path, std::string& why) {
 #if defined(_WIN32)
-    return reinterpret_cast<void*>(LoadLibraryW(path.c_str()));
+    // A plugin that cannot be loaded is a line in the log, never a box on the screen. A file that is not a whole image is refused before the loader sees it
+    // (CheckImageFile says why), and the loader's own boxes are off for this thread while it loads: a whole image with an import that is not there gets one too.
+    if (std::string reason = HotReloadEngine::CheckImageFile(path); !reason.empty()) {
+        why = std::move(reason);
+        return nullptr;
+    }
+    DWORD before = 0;
+    const bool changed = SetThreadErrorMode(GetThreadErrorMode() | SEM_FAILCRITICALERRORS, &before) != FALSE;
+    const HMODULE module = LoadLibraryW(path.c_str());
+    const DWORD error = module ? ERROR_SUCCESS : GetLastError();
+    if (changed) SetThreadErrorMode(before, nullptr);
+    if (!module) why = "OS error " + std::to_string(static_cast<unsigned long>(error));
+    return reinterpret_cast<void*>(module);
 #else
-    return dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!handle) {
+        const char* err = dlerror();
+        why = err ? std::string(err) : std::string("unknown");
+    }
+    return handle;
 #endif
 }
 
@@ -60,15 +80,6 @@ void* findSymbol(void* handle, const char* name) {
     return reinterpret_cast<void*>(GetProcAddress(reinterpret_cast<HMODULE>(handle), name));
 #else
     return dlsym(handle, name);
-#endif
-}
-
-std::string lastLibraryError() {
-#if defined(_WIN32)
-    return "OS error " + std::to_string(static_cast<unsigned long>(GetLastError()));
-#else
-    const char* err = dlerror();
-    return err ? std::string(err) : std::string("unknown");
 #endif
 }
 
@@ -198,9 +209,10 @@ bool HotReloadEngine::LoadInPlace(const fs::path& pluginPath) {
     m_failureIsPermanent = false;
 
     // From the plugin's own path: no copy, so nothing here is written and there is nothing to delete if it does not load.
-    void* handle = openLibrary(m_pluginPath);
+    std::string why;
+    void* handle = openLibrary(m_pluginPath, why);
     if (!handle) {
-        m_status = "failed to load " + displayPath(m_pluginPath) + ": " + lastLibraryError();
+        m_status = "failed to load " + displayPath(m_pluginPath) + ": " + why;
         SUPERSONIC_LOG_ERROR("HotReload") << m_status << std::endl;
         return false;
     }
@@ -380,9 +392,10 @@ bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
         fs::remove(shadow, removeError);
     };
 
-    void* handle = openLibrary(shadow);
+    std::string why;
+    void* handle = openLibrary(shadow, why);
     if (!handle) {
-        m_status = "failed to load " + displayPath(shadow) + ": " + lastLibraryError();
+        m_status = "failed to load " + displayPath(shadow) + ": " + why;
         discard();
         return false;
     }
@@ -427,6 +440,44 @@ bool HotReloadEngine::checkOpened(void* handle, SupersonicScriptPluginRegisterFn
 
     outRegister = registerFn;
     return true;
+}
+
+std::string HotReloadEngine::CheckImageFile(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return "it cannot be opened";
+    in.seekg(0, std::ios::end);
+    const std::streamoff end = in.tellg();
+    if (end < 0) return "it cannot be read";
+    const uint64_t size = static_cast<uint64_t>(end);
+    const auto read = [&in](uint64_t at, unsigned char* out, size_t count) {
+        in.seekg(static_cast<std::streamoff>(at));
+        return static_cast<bool>(in.read(reinterpret_cast<char*>(out), static_cast<std::streamsize>(count)));
+    };
+    const auto le16 = [](const unsigned char* bytes) { return static_cast<uint32_t>(bytes[0]) | (static_cast<uint32_t>(bytes[1]) << 8); };
+    const auto le32 = [&le16](const unsigned char* bytes) { return le16(bytes) | (le16(bytes + 2) << 16); };
+
+    // The DOS header: "MZ", and at 0x3C where the PE header starts.
+    unsigned char dos[64];
+    if (size < sizeof(dos) || !read(0, dos, sizeof(dos)) || dos[0] != 'M' || dos[1] != 'Z') return "it is not a Windows library (no MZ header)";
+    const uint64_t peAt = le32(dos + 0x3C);
+    // "PE\0\0" and the twenty bytes of the file header after it.
+    unsigned char pe[24];
+    if (peAt + sizeof(pe) > size || !read(peAt, pe, sizeof(pe)) || pe[0] != 'P' || pe[1] != 'E' || pe[2] != 0 || pe[3] != 0) {
+        return "it is not a Windows library (no PE header)";
+    }
+    // The section table follows the optional header, and every section's bytes must be in the file: a linker that has written only the start of one leaves this short.
+    const uint64_t sections = le16(pe + 6);
+    const uint64_t table = peAt + sizeof(pe) + le16(pe + 20);
+    constexpr uint64_t kSectionHeader = 40;
+    if (table + sections * kSectionHeader > size) return "it is cut short (the file ends inside its section table)";
+    for (uint64_t index = 0; index < sections; ++index) {
+        unsigned char header[kSectionHeader];
+        if (!read(table + index * kSectionHeader, header, sizeof(header))) return "it cannot be read";
+        const uint64_t bytes = le32(header + 16);
+        const uint64_t at = le32(header + 20);
+        if (bytes != 0 && at + bytes > size) return "it is cut short (the file ends before one of its sections does)";
+    }
+    return {};
 }
 
 bool HotReloadEngine::ParseShadowName(const std::string& filename, const std::string& stem, const std::string& ext, unsigned long long& pid,

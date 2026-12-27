@@ -633,7 +633,17 @@ void testADirectoryWhereTheFileShouldBeIsAnErrorAndCanBeMovedAside() {
 
 void testALongNameIsWrittenThroughATempWithABoundedName() {
     Scratch scratch("long");
-    const std::string name = std::string(240, 'n') + ".json";
+    size_t stem = 240;
+#if defined(_WIN32)
+    // A path on Windows is 259 characters at most (the engine asks for no long path support), so the name is what the folder leaves of that; 240 would make a path of about 310.
+    const size_t folderLength = scratch.dir.native().size() + 1 + 5;   // the separator and ".json"
+    stem = std::min<size_t>(stem, folderLength < 259 ? 259 - folderLength : 0);
+    if (stem <= 100) {
+        ::test::notChecked("a long name through a bounded temp: the temporary folder's own path leaves no room for a name longer than 100 characters");
+        return;
+    }
+#endif
+    const std::string name = std::string(stem, 'n') + ".json";
     const fs::path target = scratch / name;
     size_t tempNameLength = 0;
     uf::WriteOptions spy;
@@ -654,6 +664,59 @@ void testALongNameIsWrittenThroughATempWithABoundedName() {
     CHECK_MSG(uf::WriteAtomic(odd, "{}", spy2).ok, "a long multi-byte name");
     const size_t at = seen.find(".tmp-");
     CHECK_MSG(at != std::string::npos && at % 2 == 0, "the cut falls between two characters: " + std::to_string(at));
+}
+
+// The temporary is made beside the file and its name is longer than a short file's, so near Windows' limit of 259 characters for a path the temporary was past it where the
+// file was not, and the save failed with "could not make a temporary file". The folder here is 244 characters, the file 251 and its temporary at least 268. Elsewhere the
+// lengths mean nothing to the system, and the case is the same code on the same names.
+void testAShortNameDeepDownIsStillSavedThroughATemp() {
+    Scratch scratch("deep");
+    constexpr size_t kFolder = 244;
+    fs::path folder = scratch.dir;
+    while (folder.native().size() + 42 <= kFolder) folder /= std::string(40, 'd');
+    if (folder.native().size() + 2 > kFolder) {
+        ::test::notChecked("a save near the end of Windows' path limit: the temporary folder's own path is already too long for the case");
+        return;
+    }
+    folder /= std::string(kFolder - folder.native().size() - 1, 'd');
+    mkdirs(folder);
+    const fs::path target = folder / "s.json";
+    CHECK_MSG(fs::is_directory(folder) && target.native().size() == kFolder + 7, "the folder was made: " + std::to_string(target.native().size()));
+
+    fs::path temp;
+    uf::WriteOptions spy;
+    spy.afterFirstHalf = [&](const fs::path& made) { temp = made; };
+    spy.keepBackup = true;
+    const uf::WriteResult first = uf::WriteAtomic(target, "{\"n\":1}", spy);
+    CHECK_MSG(first.ok, first.error);
+    CHECK_MSG(temp.native().size() > 259, "the case is about a temporary past the limit: " + std::to_string(temp.native().size()));
+    const uf::WriteResult second = uf::WriteAtomic(target, "{\"n\":2}", spy);
+    CHECK_MSG(second.ok && second.backedUp && second.warning.empty(), second.error + second.warning);
+    CHECK(uf::ReadWhole(target).text == "{\"n\":2}" && uf::ReadWhole(uf::BackupPath(target)).text == "{\"n\":1}");
+    CHECK_MSG(listing(folder) == (std::vector<std::string>{"s.json", "s.json.bak"}), "no temporary is left: " + joined(listing(folder)));
+
+    // The editor's writer makes its temporary the same way. Where it cannot it writes in place, so that a temporary was made is asked for by itself.
+    std::string error;
+    const fs::path left = uf::CreateTemp(target, &error);
+    CHECK_MSG(!left.empty(), error);
+    AtomicFile file(folder / "a.json");
+    file.Stream() << "{}";
+    CHECK(file.Commit() && slurp(folder / "a.json") == "{}");
+
+    // And a temporary a killed save left there is found and removed by the sweep.
+    std::error_code ec;
+    fs::last_write_time(left, fs::file_time_type::clock::now() - std::chrono::hours(48), ec);
+    CHECK_MSG(!ec, ec.message());
+    CHECK_MSG(uf::SweepStaleTemps(target, 24 * 60 * 60) == 1, "the stale temporary is swept");
+    CHECK_MSG(listing(folder) == (std::vector<std::string>{"a.json", "s.json", "s.json.bak"}), joined(listing(folder)));
+
+#if defined(_WIN32)
+    // The file's own name is not helped: past the limit it is refused with a sentence, and nothing is left behind.
+    const fs::path tooLong = folder / std::string(20, 'x');
+    const uf::WriteResult refused = uf::WriteAtomic(tooLong, "{}");
+    CHECK_MSG(!refused.ok && refused.error.find("could not replace") != std::string::npos, refused.error);
+    CHECK_MSG(listing(folder) == (std::vector<std::string>{"a.json", "s.json", "s.json.bak"}), "and leaves nothing: " + joined(listing(folder)));
+#endif
 }
 
 void testAReadSaysWhichOfSixThingsItFound() {
@@ -1279,6 +1342,7 @@ static void runTests() {
     testAFullDiskIsAnErrorAndTheFileIsLeftAlone();
     testADirectoryWhereTheFileShouldBeIsAnErrorAndCanBeMovedAside();
     testALongNameIsWrittenThroughATempWithABoundedName();
+    testAShortNameDeepDownIsStillSavedThroughATemp();
     testAReadSaysWhichOfSixThingsItFound();
     testRecoveryTakesThePrimaryThenTheBackupAndMovesAsideWhatItRefused();
     testAWriteKilledHalfWayLeavesTheOldFileAndALaterWriteSucceeds();
@@ -1301,12 +1365,12 @@ static void runTests() {
 // they leave out 13 checks, and the cases added by the review pass (the retried open, the kept head, the order of the sixteen copies, the sweep, AtomicFile's temp, the guard's rows)
 // need no privilege and make 31 more, and S20's second review pass added 23 (CopyAside, no privilege either), so that configuration is 363 - DERIVED from the per-case counts and not measured, since this box can do either - and the floor is 359: tight
 // enough that a case which falls out of runTests() fails, and under what a Skipped run still makes. The case of the file over the limit (never moved, cut or replaced) makes 97 more than the one
-// it replaced, none of them needing a privilege (473 measured), so the POSIX floor is 359 + 97. WINDOWS: not measured (no MSVC here): the pure cases and the replace-over-a-file
-// cases run and the POSIX-only legs say NOT CHECKED, which ends the suite Skipped (exit 77), never green; the floor stays at the old conservative 120 until the first MSVC run records
-// the real count (docs/planning/2026-12-19-s20-local-handoff.md says to, and to put it here).
+// it replaced, none of them needing a privilege (473 measured), and the case of a short name saved deep down makes 11 more that need none (488 measured with the cases added since), so
+// the POSIX floor is 359 + 97 + 11. WINDOWS: the first MSVC run (the CI job, 27 December 2026) made 449 checks before that case was added; the floor there stays at the old conservative
+// 120 until a run of the suite as it now is records its count (docs/planning/2026-12-19-s20-local-handoff.md says to, and to put it here).
 #if defined(_WIN32)
 constexpr int kMinChecks = 120;
 #else
-constexpr int kMinChecks = 456;
+constexpr int kMinChecks = 467;
 #endif
 TEST_MAIN("test_userdata", kMinChecks)

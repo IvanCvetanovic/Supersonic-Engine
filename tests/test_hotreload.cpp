@@ -735,7 +735,12 @@ static void testLoadInPlaceLoadsFromAFolderNobodyCanWriteInAndTheCopyingPathDoes
     std::error_code removeError;
     fs::remove(folder / "probe", removeError);
     if (writableAnyway) {
-        ::test::notChecked("this process can write into a read-only folder (it is privileged), so the contrast with the copying path was not made: the property a read-only plugin folder loads in place and not through the copy was NOT measured");
+#if defined(_WIN32)
+        const std::string why = "a file can be made in a folder whose read-only attribute is set (Windows does not honour it on a folder)";
+#else
+        const std::string why = "this process can write into a read-only folder (it is privileged)";
+#endif
+        ::test::notChecked(why + ", so the contrast with the copying path was not made: the property a read-only plugin folder loads in place and not through the copy was NOT measured");
     } else {
         HotReloadEngine copying;
         copying.WatchPlugin(plugin);
@@ -839,6 +844,73 @@ static void testLoadInPlaceSaysWhatItDidAndGivesBackWhatItOpened() {
             CHECK_MSG(ScriptRegistry::Get().Find("HotReloadProbeScript") == nullptr, "and its scripts went with it");
         }
     }
+}
+
+namespace {
+
+// The bytes of the smallest thing CheckImageFile takes for an image: a DOS header that points at a PE header, a file header with one section and no optional header, the
+// section's header, and the 32 bytes it names.
+std::string aMinimalImage() {
+    std::string bytes(64 + 24 + 40 + 32, '\0');
+    const auto put = [&bytes](size_t at, uint32_t value, size_t width) {
+        for (size_t i = 0; i < width; ++i) bytes[at + i] = static_cast<char>((value >> (8 * i)) & 0xFFu);
+    };
+    bytes[0] = 'M';
+    bytes[1] = 'Z';
+    put(0x3C, 64, 4);
+    bytes[64] = 'P';
+    bytes[65] = 'E';
+    put(64 + 6, 1, 2);        // one section
+    put(64 + 24 + 16, 32, 4); // SizeOfRawData
+    put(64 + 24 + 20, 128, 4); // PointerToRawData
+    return bytes;
+}
+
+} // namespace
+
+static void testAFileThatIsNotAWholeImageIsNeverHandedToTheWindowsLoader() {
+    // On Windows the loader answers a file that is not an image, or one cut short, with a modal "Bad Image" box, so the engine reads the headers first. The reading is the same
+    // code everywhere and is held here on every platform; that the engine asks it BEFORE the loader can only be seen on Windows, by the refusal's words (below).
+    const fs::path folder = freshFolder("image_check");
+    const auto verdict = [&folder](const std::string& bytes) {
+        const fs::path file = folder / "candidate.dll";
+        { std::ofstream(file, std::ios::binary | std::ios::trunc) << bytes; }
+        return HotReloadEngine::CheckImageFile(file);
+    };
+    const std::string whole = aMinimalImage();
+    CHECK_MSG(verdict(whole).empty(), "a whole image is taken: " + verdict(whole));
+    CHECK_MSG(mentions(verdict(""), "no MZ header"), "an empty file");
+    CHECK_MSG(mentions(verdict("this is not a shared library"), "no MZ header"), "a text file");
+    CHECK_MSG(mentions(verdict(std::string(200, 'x')), "no MZ header"), "a longer one");
+    std::string elsewhere = whole;
+    elsewhere[0x3D] = '\x7f';   // the PE header is said to be far past the end
+    CHECK_MSG(mentions(verdict(elsewhere), "no PE header"), "a DOS header that points past the end: " + verdict(elsewhere));
+    std::string notPe = whole;
+    notPe[64] = 'Q';
+    CHECK_MSG(mentions(verdict(notPe), "no PE header"), "no PE signature where it points");
+    CHECK_MSG(mentions(verdict(whole.substr(0, 64 + 24 + 39)), "section table"), "cut inside the section table");
+    CHECK_MSG(mentions(verdict(whole.substr(0, whole.size() - 1)), "one of its sections"), "cut one byte short of its last section");
+    CHECK_MSG(!HotReloadEngine::CheckImageFile(folder / "there_is_none.dll").empty(), "a file that is not there is not an image");
+
+#if defined(_WIN32)
+    // What the linker really writes is taken, the engine's own plugin among it, and half of it is not.
+    CHECK_MSG(HotReloadEngine::CheckImageFile(SUPERSONIC_TEST_PLUGIN_GOOD).empty(), HotReloadEngine::CheckImageFile(SUPERSONIC_TEST_PLUGIN_GOOD));
+    CHECK_MSG(HotReloadEngine::CheckImageFile(SUPERSONIC_TEST_STUB_LIBRARY).empty(), HotReloadEngine::CheckImageFile(SUPERSONIC_TEST_STUB_LIBRARY));
+    const fs::path half = folder / "half.dll";
+    std::error_code ec;
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, half, ec);
+    fs::resize_file(half, fs::file_size(SUPERSONIC_TEST_PLUGIN_GOOD) / 2, ec);
+    CHECK_MSG(!ec, "the half file was made");
+    CHECK_MSG(mentions(HotReloadEngine::CheckImageFile(half), "cut short"), HotReloadEngine::CheckImageFile(half));
+    // The engine's load answers with the check's words, not with the loader's "OS error": without this an openLibrary that no longer asked passed every case here.
+    HotReloadEngine refusing;
+    CHECK_MSG(!refusing.LoadInPlace(half) && mentions(refusing.GetStatus(), "cut short"), "the half file is refused before the loader: " + refusing.GetStatus());
+    // And loading leaves this thread's error mode as it found it.
+    const DWORD mode = GetThreadErrorMode();
+    HotReloadEngine engine;
+    CHECK(engine.LoadInPlace(SUPERSONIC_TEST_PLUGIN_GOOD));
+    CHECK_MSG(GetThreadErrorMode() == mode, "the error mode is put back");
+#endif
 }
 
 static void testAPluginInAFolderWithLettersOutsideAsciiLoadsAndIsNamedPlainly() {
@@ -997,11 +1069,12 @@ static void runTests() {
     testLoadInPlaceRefusesAWrongPluginWithTheVerdictOfTheCopyingPath();
     testLoadInPlaceLoadsFromAFolderNobodyCanWriteInAndTheCopyingPathDoesNot();
     testLoadInPlaceSaysWhatItDidAndGivesBackWhatItOpened();
+    testAFileThatIsNotAWholeImageIsNeverHandedToTheWindowsLoader();
     testAPluginInAFolderWithLettersOutsideAsciiLoadsAndIsNamedPlainly();
     testOnlyACopyNameOfThisPluginIsReadAsOne();
     testWatchingSweepsTheCopiesADeadProcessLeftAndNothingElse();
 }
 
-// The floor is the count (197, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
-// of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_hotreload", 197)
+// The floor is the count (206, the same whether the read-only-folder case could make its contrast or said NOT CHECKED; Windows makes a few more): it was 8, and the six
+// LoadInPlace cases could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
+TEST_MAIN("test_hotreload", 206)

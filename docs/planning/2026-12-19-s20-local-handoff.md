@@ -203,8 +203,8 @@ $long = "$PWD\scratch\" + ((("d" * 90) + "\") * 3) + "settings.json"; $long.Leng
 $env:SUPERSONIC_SETTINGS_HOST_FILE = $long; .\build\tests\Release\settings_host.exe
 ```
 
-Expect the first write to land in `scratch\Žarko Ćirić\SettingsHost\settings.json`, with the real characters in the listing and no `Zarko` or `?` folder beside it. Expect the long path either to succeed (long paths are
-enabled on this machine) or to fail with a sentence that names a step and the system's reason and leaves nothing half written; write down which, and whether `LongPathsEnabled` is set. A crash, or a file under another
+Expect the first write to land in `scratch\Žarko Ćirić\SettingsHost\settings.json`, with the real characters in the listing and no `Zarko` or `?` folder beside it. Expect the long path to fail
+with a sentence that names a step and the system's reason and leaves nothing half written (the engine asks for no long path support, so `LongPathsEnabled` alone does not change it); write down the sentence and whether it is set. A crash, or a file under another
 name, is a finding. (`--user-data` with the same folder is NOT part of this step: it is read narrow, see the table above.)
 
 ### V6: Two writers at once on MSVC

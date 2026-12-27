@@ -145,6 +145,15 @@ jobs:
       - name: Test
         run: ctest --test-dir build -C ${{ env.BUILD_CONFIG }} --output-on-failure
 
+      # ctest does not show a skipped test's output, and a Skipped suite is one that passed every check it made and did
+      # not make some. ctest's log holds every test's whole output, so the Windows job says which legs were left out and
+      # why without running anything again.
+      - name: Say what was not checked
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          grep -aE "NOT CHECKED|^SKIPPED:" build/Testing/Temporary/LastTest.log || echo "no such line (or ctest wrote no log)"
+
       # A headless runner has no GPU, so the engine itself cannot be launched.
       # Confirming the binary and its assets exist still catches packaging slips.
       - name: Check build outputs
