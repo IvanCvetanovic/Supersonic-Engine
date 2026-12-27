@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "core/Components.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/SpatialIndex.hpp"
 
 namespace Supersonic {
@@ -20,6 +21,13 @@ struct HiddenUnits {
 
 bool handleBefore(entt::entity a, entt::entity b) { return entt::to_integral(a) < entt::to_integral(b); }
 
+// What an entity goes with, one step up: a ragdoll's bone body with the ragdoll's unit (it has no parent of its own, HP8), anything else with its hierarchy parent.
+entt::entity above(const entt::registry& registry, entt::entity entity) {
+    if (const auto* bone = registry.try_get<RagdollBoneComponent>(entity)) return bone->owner;
+    const auto* link = registry.try_get<HierarchyComponent>(entity);
+    return link != nullptr ? link->parent : entt::null;
+}
+
 } // namespace
 
 bool FogHides(const entt::registry& registry, entt::entity entity) {
@@ -27,8 +35,7 @@ bool FogHides(const entt::registry& registry, entt::entity entity) {
     if (hidden == nullptr || hidden->units.empty()) return false;
     for (int depth = 0; depth <= kMaxDepth && entity != entt::null && registry.valid(entity); ++depth) {
         if (std::binary_search(hidden->units.begin(), hidden->units.end(), entity, handleBefore)) return true;
-        const auto* link = registry.try_get<HierarchyComponent>(entity);
-        entity = link != nullptr ? link->parent : entt::null;
+        entity = above(registry, entity);
     }
     return false;
 }
@@ -52,10 +59,10 @@ void FogHider::Apply(entt::registry& registry, uint32_t viewTeam) {
         return registry.all_of<VisionComponent>(entity) && !VisionSystem::Sees(registry, viewTeam, entity);
     };
     const auto underUnseen = [&](entt::entity entity) {
-        const auto* link = registry.try_get<HierarchyComponent>(entity);
-        for (int depth = 0; depth < kMaxDepth && link != nullptr && link->parent != entt::null && registry.valid(link->parent); ++depth) {
-            if (unseen(link->parent)) return true;
-            link = registry.try_get<HierarchyComponent>(link->parent);
+        entt::entity up = above(registry, entity);
+        for (int depth = 0; depth < kMaxDepth && up != entt::null && registry.valid(up); ++depth) {
+            if (unseen(up)) return true;
+            up = above(registry, up);
         }
         return false;
     };

@@ -11,6 +11,7 @@
 #include "core/Light2D.hpp"
 #include "core/LightSelection.hpp"
 #include "core/ProjectileSystem.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/ScreenOverlay.hpp"
 #include "core/SelectionDraw.hpp"
@@ -1781,6 +1782,78 @@ static void testAMuzzleFlashBelongsToItsShooter() {
     CHECK(std::find(left.begin(), left.end(), spared) == left.end());
 }
 
+// A limb of a ragdoll (HP8) is a body of its own with no parent: a shot that strikes it strikes the unit, so what comes of it goes with the unit, hidden or seen, and after the
+// bodies are gone.
+static void testAHitOnARagdollLimbOfAHiddenUnitIsHidden() {
+    FogScene scene;
+    entt::registry& registry = scene.registry;
+    // The bodies as RagdollSystem makes them: a transform, the bone's component with its owner, and no HierarchyComponent.
+    const auto limbOf = [&](entt::entity owner, const glm::vec3& where) {
+        const entt::entity body = registry.create();
+        registry.emplace<TransformComponent>(body).position = where;
+        registry.emplace<RagdollBoneComponent>(body, owner, 0u);
+        return body;
+    };
+    const entt::entity theirs = limbOf(scene.far, at(24, 16));
+    const entt::entity ours = limbOf(scene.mine, at(4, 4));
+    const entt::entity arrow = drawn(registry, registry.create(), theirs);   // stuck in the arm: drawn, and hidden with the unit
+
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "supersonic_test_vision";
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path path = folder / "flash.prefab";
+    {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << "{\n \"Version\": 2, \"Tag\": \"flash\",\n"
+            << " \"Transform\": {\"Position\": [0,0,0], \"Rotation\": [0,0,0], \"Scale\": [1,1,1]},\n"
+            << " \"Script\": {\"Name\": \"TimedDestroyScript\", \"Enabled\": true, \"Parameters\": {\"Lifetime\": 5}},\n"
+            << " \"HasRenderable\": false\n}\n";
+    }
+    const std::filesystem::path table = folder / "hit.surfaces";
+    {
+        std::ofstream out(table, std::ios::binary | std::ios::trunc);
+        out << "{\"Version\": 1, \"Surfaces\": [{\"Id\": 0, \"Name\": \"any\", \"ImpactEffect\": \"" << path.generic_string() << "\"}]}\n";
+    }
+
+    FogExtras extras;
+    extras.particles = true;
+    scene.apply(extras);
+    CHECK_MSG(FogHides(registry, theirs), "a limb of a hidden unit is hidden");
+    CHECK(!FogHides(registry, ours));
+    CHECK_MSG(!shown(registry, arrow), "and so is what hangs from it");
+
+    WeaponEffects::ImpactSite site;
+    site.point = at(24, 16);
+    site.table = table.generic_string();
+    site.on = theirs;
+    const entt::entity onTheirs = WeaponEffects::Impact(registry, site);
+    site.on = ours;
+    const entt::entity onOurs = WeaponEffects::Impact(registry, site);
+    EffectsWorld* effects = EffectsWorld::Find(registry);
+    CHECK(effects != nullptr && onTheirs != entt::null && onOurs != entt::null);
+    if (effects == nullptr) return;
+    const auto hidden = [&](entt::entity effect) {
+        const std::vector<entt::entity> all = effects->HiddenByFog(registry, &FogExtras::particles);
+        return std::find(all.begin(), all.end(), effect) != all.end();
+    };
+    CHECK_MSG(hidden(onTheirs), "a hit on a hidden unit's limb is hidden");
+    CHECK(!hidden(onOurs));
+
+    // The partial ragdoll is let go, and its bodies with it: the effect is the unit's, and follows it out of the fog and into it again.
+    registry.destroy(theirs);
+    registry.destroy(ours);
+    const auto moveFar = [&](int x, int z) {
+        registry.get<TransformComponent>(scene.far).position = at(x, z);
+        VisionSystem::Update(registry);
+        scene.hider.Apply(registry, 0);
+        EffectsWorld::Advance(registry, 0.01f);
+    };
+    moveFar(6, 6);
+    CHECK_MSG(!hidden(onTheirs), "seen now, shown");
+    moveFar(24, 16);
+    CHECK_MSG(hidden(onTheirs), "and hidden again");
+    CHECK(!hidden(onOurs));
+}
+
 static void testTheFogHidesWorldUi() {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -1948,6 +2021,7 @@ void runTests() {
     testAnEffectOfAUnitThatDiesBeforeTheNextAdvanceStaysUnseen();
     testAnEjectedCasingBelongsToItsShooter();
     testAMuzzleFlashBelongsToItsShooter();
+    testAHitOnARagdollLimbOfAHiddenUnitIsHidden();
     testTheFogHidesWorldUi();
     testTheFogHidesSelectionRingsAndUnitHealthBars();
     testTheFogPicture();

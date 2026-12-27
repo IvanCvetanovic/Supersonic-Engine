@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A hit on a ragdoll limb of a fogged unit is hidden with the unit (HP8, HS12 and HP9 together)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (only with the fog of war shown, `FogHider::Apply`)
+Changed:    `FogHides` steps from a ragdoll's bone body (`RagdollBoneComponent`) to the ragdoll's unit, and `FogHider::Apply` does the same for what is parented to a limb. `WeaponEffects::Impact` gives the effect on a limb to the unit (`EffectsWorld::SetOwner`), so it stays hidden or shown with the unit after the limb's body is gone. Before, the effect of a shot at a limb of a hidden unit was drawn and showed where the unit was.
+Affects:    A game that shows the fog of war and has ragdolls (hit reactions or corpses) that can be hit or have things hung from them.
+To do:      nothing
+Fallout:    none expected. Presentation: in no hash or save.
+Migrator:   none
+Switch:     none
+Verified:   `test_vision` (a limb of a hidden and of a seen unit: `FogHides`, a drawn child, the impact effect, and the effect after the limb is destroyed; it failed before the change).
+
 ### A shell casing goes with its fogged shooter (HP9 and HS12 together)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (only with `FogExtras::beams`, off by default)
 Changed:    `WeaponEffects::Eject` gives the casing to the shooter (`EffectsWorld::SetOwner`), so a shooter the fog of war hides takes its casings with its beams. Both features are new in this batch; before this, such a casing was drawn.

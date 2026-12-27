@@ -13,6 +13,7 @@
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/PresentationRandom.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RandomService.hpp"
@@ -124,7 +125,11 @@ entt::entity Impact(entt::registry& simulation, const ImpactSite& site) {
     const glm::vec3 rotation = RotationFromUp(site.normal);
     EffectsWorld& effects = EffectsWorld::For(simulation);
     const entt::entity effect = effects.Play(entry.impactEffect, site.point, &rotation);
-    if (effect != entt::null && site.on != entt::null) effects.SetOwner(simulation, effect, site.on);   // a hit on a unit the fog of war hides is hidden with it
+    if (effect != entt::null && simulation.valid(site.on)) {
+        // A hit on a unit the fog of war hides is hidden with it. A limb of a ragdoll is its unit's, which outlives the limb's body (a partial ragdoll is let go, a corpse frozen).
+        const auto* bone = std::as_const(simulation).try_get<RagdollBoneComponent>(site.on);
+        effects.SetOwner(simulation, effect, bone != nullptr ? bone->owner : site.on);
+    }
     return effect;
 }
 
