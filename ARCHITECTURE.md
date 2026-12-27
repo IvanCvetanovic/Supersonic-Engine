@@ -6695,10 +6695,10 @@ Play is not the editor's afterwards). `plugins/sample_scripts` holds `SettingsMe
 
 #### Text from string tables (HU4)
 
-A `UITextComponent`, a `UIButtonComponent` and a `UITextFieldComponent` carry, beside their literal, a `textKey` and `args` (`core/TextArg.hpp`). With no key, or
+A `UITextComponent`, a `UIButtonComponent`, a `UIToggleComponent`, a `UITouchButtonComponent` and a `UITextFieldComponent` carry, beside their literal, a `textKey` and `args` (`core/TextArg.hpp`). With no key, or
 no `Localisation` in the registry context, the literal is drawn and nothing is allocated; with both, the string of the key is what layout, hit areas and drawing use
 (a field's key translates its placeholder; what a player typed is never looked up). A UI click is recorded in a replay by the button's id and not by a position, and
-the three components are in no `StateHash` domain, so the language of a run changes neither.
+these components are in no `StateHash` domain, so the language of a run changes neither.
 
 The tables are one JSON file per language (`{"language": "de", "strings": {"key": "text", "other": {"one": "...", "other": "..."}}}`, `core/StringTable.hpp`). A key
 is opaque. Lookup follows the tag, its language subtag, `en`, then shows the key itself; `{name}` and `{1}` are placeholders and `{{`, `}}` braces; a plural string

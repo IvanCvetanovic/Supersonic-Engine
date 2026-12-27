@@ -12,6 +12,7 @@
 
 #include "core/Input.hpp"
 #include "core/Json.hpp"
+#include "core/TextArg.hpp"
 #include "core/UICanvas.hpp"
 
 namespace Supersonic {
@@ -53,6 +54,9 @@ struct UITouchButtonComponent {
     // The action it holds while a finger is on it. Empty holds nothing.
     std::string action{"Jump"};
     std::string label;
+    // As UITextComponent::textKey and args (HU4), for the caption: `label` is what draws when the key is empty.
+    std::string textKey;
+    std::vector<TextArg> args;
     UIAnchor anchor{UIAnchor::BottomRight};
     glm::vec2 offset{60.0f, 60.0f};
     float radius{80.0f};

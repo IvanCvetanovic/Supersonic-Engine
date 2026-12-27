@@ -1030,6 +1030,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
     if (const auto* toggle = registry.try_get<UIToggleComponent>(entity)) {
         out << indent << "\"UIToggle\": {\n";
         out << indent << "  \"Label\": \"" << Json::Escape(toggle->label) << "\",\n";
+        writeTextKey(out, indent, toggle->textKey, toggle->args);
         out << indent << "  \"Anchor\": " << static_cast<int>(toggle->anchor) << ",\n";
         out << indent << "  \"Offset\": [" << jsonSafe(toggle->offset.x, "UIToggle") << ", " << jsonSafe(toggle->offset.y, "UIToggle") << "],\n";
         out << indent << "  \"Size\": [" << jsonSafe(toggle->size.x, "UIToggle") << ", " << jsonSafe(toggle->size.y, "UIToggle") << "],\n";
@@ -1105,6 +1106,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Name\": \"" << Json::Escape(button->name) << "\",\n";
         out << indent << "  \"Action\": \"" << Json::Escape(button->action) << "\",\n";
         out << indent << "  \"Label\": \"" << Json::Escape(button->label) << "\",\n";
+        writeTextKey(out, indent, button->textKey, button->args);
         out << indent << "  \"Anchor\": " << static_cast<int>(button->anchor) << ",\n";
         out << indent << "  \"Offset\": [" << jsonSafe(button->offset.x, "UITouchButton") << ", " << jsonSafe(button->offset.y, "UITouchButton") << "],\n";
         out << indent << "  \"Radius\": " << jsonSafe(button->radius, "UITouchButton") << ",\n";
@@ -2500,6 +2502,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         const auto& t = node["UIToggle"];
         auto& toggle = registry.emplace_or_replace<UIToggleComponent>(entity);
         toggle.label = t["Label"].AsString("Option");
+        toggle.textKey = t["TextKey"].AsString("");
+        toggle.args = readArgs(t["Args"]);
         toggle.anchor = readAnchor(t["Anchor"], toggle.anchor);
         toggle.offset = readVec2(t["Offset"], toggle.offset);
         toggle.size = readVec2(t["Size"], toggle.size);
@@ -2565,6 +2569,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         button.name = n["Name"].AsString(button.name);
         button.action = n["Action"].AsString(button.action);
         button.label = n["Label"].AsString("");
+        button.textKey = n["TextKey"].AsString("");
+        button.args = readArgs(n["Args"]);
         button.anchor = readAnchor(n["Anchor"], button.anchor);
         button.offset = readVec2(n["Offset"], button.offset);
         button.radius = n["Radius"].AsFloat(button.radius);

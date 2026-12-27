@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A toggle and a touch button can show a string from the game's tables    the commit that carries this entry, 27 December 2026
+Level:      Data (new optional keys), Behaviour (a script's `setText` reaches two more elements) and Compile (only additions)
+Changed:    `UIToggleComponent` and `UITouchButtonComponent` carry `textKey` and `args`, as a label, a button and a field do: with a key and tables loaded, the caption is the key's string (and a caption with a key draws when `label` is empty). Scenes and prefabs write `TextKey` and `Args` for them only when set, and `--check-strings` sees those keys. The script ABI's `ui->setTextKey` and `ui->setTextArg` reach them too, and `ui->setText` now writes a toggle's and a touch button's caption and takes their key back; before, it did nothing for either. The ABI version is unchanged.
+Affects:    A script that calls `setText` on an entity that has a toggle or a touch button now changes its caption. No saved file without a key on those two moves.
+To do:      Nothing. A script that must write only another element of the same entity puts that element on an entity of its own.
+Fallout:    none expected: nothing here is in the state hash or a recording.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game (no game sources here); `test_localisation`'s drawing and round-trip cases and `test_scriptabi`'s `setText` case (both seen to fail first).
+
 ### A shell casing goes with its fogged shooter (HP9 and HS12 together)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (only with `FogExtras::beams`, off by default)
 Changed:    `WeaponEffects::Eject` gives the casing to the shooter (`EffectsWorld::SetOwner`), so a shooter the fog of war hides takes its casings with its beams. Both features are new in this batch; before this, such a casing was drawn.

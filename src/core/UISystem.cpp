@@ -1207,14 +1207,14 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         }
 
         const float size = toggle.fontSize * scale * textScale;
-        if (!toggle.label.empty() && size >= 1.0f) {
+        if (const std::string& caption = shownText(strings, toggle.label, toggle.textKey, toggle.args, scratch); !caption.empty() && size >= 1.0f) {
             ImFont* face = faceOr(toggle.font, font);
             UIText::Style style = captionStyle(size, flow);
             style.direction = toggle.direction;
-            const FittedText fitted = fitText(face, toggle.label, style);
+            const FittedText fitted = fitText(face, caption, style);
             const float left = stacked.mirrored ? box.min.x - 10.0f * scale - fitted.size.x : box.max.x + 10.0f * scale;
             const glm::vec2 origin(left, (rect.min.y + rect.max.y) * 0.5f - fitted.size.y * 0.5f);
-            drawFitted(draw, face, fitted, toggle.label, origin, toColor(withAlpha(toggle.textColor, dim)));
+            drawFitted(draw, face, fitted, caption, origin, toColor(withAlpha(toggle.textColor, dim)));
         }
     }
 
@@ -1344,10 +1344,11 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         const float dim = button.enabled ? 1.0f : 0.45f;
         draw->AddCircleFilled(centre, widget.radius, toColor(withAlpha(button.contact >= 0 ? button.pressedColor : button.color, dim)), 48);
         const float size = button.fontSize * scale * textScale;
-        if (button.label.empty() || size < 1.0f) continue;
+        const std::string& caption = shownText(strings, button.label, button.textKey, button.args, scratch);
+        if (caption.empty() || size < 1.0f) continue;
         ImFont* face = faceOr(button.font, font);
-        const FittedText fitted = fitText(face, button.label, captionStyle(size, flow));
-        drawFitted(draw, face, fitted, button.label, widget.centre - fitted.size * 0.5f, toColor(withAlpha(button.textColor, dim)));
+        const FittedText fitted = fitText(face, caption, captionStyle(size, flow));
+        drawFitted(draw, face, fitted, caption, widget.centre - fitted.size * 0.5f, toColor(withAlpha(button.textColor, dim)));
     }
 
     for (const entt::entity entity : elements.texts) {

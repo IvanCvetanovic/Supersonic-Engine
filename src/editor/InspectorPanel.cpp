@@ -4001,6 +4001,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (ImGui::InputText("Label##toggle", buffer, sizeof(buffer))) {
                 toggle.label = buffer;
             }
+            drawTextKey(registry, "textKey##toggle", toggle.textKey, toggle.args);
             ImGui::Checkbox("Checked##toggle", &toggle.checked);
             ImGui::DragInt("Group##toggle", &toggle.group, 0.25f, 0, 1000);
             if (ImGui::IsItemHovered()) {
@@ -4116,6 +4117,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             text("Action##touchbutton", button.action);
             textDisabledWrapped("The named action a finger holds. Bind it like a key or a pad's button.");
             text("Label##touchbutton", button.label);
+            drawTextKey(registry, "textKey##touchbutton", button.textKey, button.args);
             drawAnchorCombo("Anchor##touchbutton", button.anchor);
             ImGui::DragFloat2("Offset##touchbutton", glm::value_ptr(button.offset), 1.0f, -4000.0f, 4000.0f);
             ImGui::DragFloat("Radius##touchbutton", &button.radius, 1.0f, 8.0f, 2000.0f);

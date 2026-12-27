@@ -106,8 +106,9 @@
  *       answers 0. isInState's `layer` is the layer's name, null or empty for the first.
  *       A plugin built against an earlier minor loads in an engine of 14.18 and has no animation graph block; one built against 14.18 is refused by an older engine.
  *  14.17 (HU4) - setTextKey and setTextArg, appended to SupersonicScriptUI after wasSubmitted (the block is 10 pointers). A label, a button or a field's
- *       placeholder shows the string of a key in the game's string tables (core/StringTable.hpp) instead of its literal, with {name} and {1} placeholders
- *       filled from its arguments, and a plural string chosen by the argument `count` (else the first). setText takes a label's and a button's key back. Both are presentation: they
+ *       placeholder (and, in an engine that has keys on them, a toggle's and a touch button's caption) shows the string of a key in the game's string tables
+ *       (core/StringTable.hpp) instead of its literal, with {name} and {1} placeholders filled from its arguments, and a plural string chosen by the argument
+ *       `count` (else the first). setText takes their key back (not a field's). Both are presentation: they
  *       change what is drawn and nothing the simulation reads, so a script may call them from a tick. A plugin built against an earlier minor loads in an
  *       engine of 14.17; one built against 14.17 is refused by an older engine.
  *  14.16 (S19; after S27's 14.15, the first of Wave 4) - the globals block (S19): one new BLOCK, SupersonicScriptGlobals, after the last pointer of the context (`globals`): named numbers and named
@@ -809,10 +810,10 @@ typedef struct SupersonicScriptUI {
      * it does is the header's whole job. */
     int (*wasSubmitted)(void* opaque, SupersonicEntity entity);
 
-    /* 14.17 (HU4). Names a key of the game's string tables for a label, a button (its caption) or a text field (its placeholder), which then
+    /* 14.17 (HU4). Names a key of the game's string tables for a label, a button, a toggle, a touch button (their captions) or a text field (its placeholder), which then
      * shows that string in the player's language instead of its literal. A key that differs from the one it has takes the arguments away; the
-     * same key again keeps them, so a script may say both every tick. A null or empty key goes back to the literal. setText does that too for a label
-     * and a button (a field's setText writes what the player typed, and leaves its placeholder's key). */
+     * same key again keeps them, so a script may say both every tick. A null or empty key goes back to the literal. setText does that too for all of them
+     * but a field (a field's setText writes what the player typed, and leaves its placeholder's key). */
     void (*setTextKey)(void* opaque, SupersonicEntity entity, const char* key);
     /* 14.17 (HU4). Puts a value into the {name} placeholder of the key's string (a plural string is chosen by the argument "count", else by the
      * first). A name said again replaces its value and keeps its place; a null value takes the argument away; a null or empty name does nothing.

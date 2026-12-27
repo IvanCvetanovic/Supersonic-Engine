@@ -12,6 +12,7 @@
 #include "core/SimulationClock.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/TimeControl.hpp"
+#include "core/TouchControls.hpp"
 #include "core/TweenSystem.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/PrefabSerializer.hpp"
@@ -449,6 +450,16 @@ void scriptUiSetText(void* opaque, SupersonicEntity entityId, const char* text) 
         button->textKey.clear();
         button->args.clear();
     }
+    if (auto* toggle = registry->try_get<UIToggleComponent>(entity)) {
+        toggle->label = text;
+        toggle->textKey.clear();
+        toggle->args.clear();
+    }
+    if (auto* touch = registry->try_get<UITouchButtonComponent>(entity)) {
+        touch->label = text;
+        touch->textKey.clear();
+        touch->args.clear();
+    }
     if (auto* field = registry->try_get<UITextFieldComponent>(entity)) {
         field->text = text;
         // The caret indexes the string that was just replaced. Left alone it
@@ -463,6 +474,8 @@ void forEachKeyed(entt::registry& registry, entt::entity entity, Fn&& fn) {
     if (auto* label = registry.try_get<UITextComponent>(entity)) fn(*label);
     if (auto* button = registry.try_get<UIButtonComponent>(entity)) fn(*button);
     if (auto* field = registry.try_get<UITextFieldComponent>(entity)) fn(*field);
+    if (auto* toggle = registry.try_get<UIToggleComponent>(entity)) fn(*toggle);
+    if (auto* touch = registry.try_get<UITouchButtonComponent>(entity)) fn(*touch);
 }
 
 void scriptUiSetTextKey(void* opaque, SupersonicEntity entityId, const char* key) {

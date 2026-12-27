@@ -3483,6 +3483,9 @@ struct UITextFieldComponent {
 // script (and a recording, S14 stage 3) hears a change on exactly one tick.
 struct UIToggleComponent {
     std::string label{"Option"};
+    // As UITextComponent::textKey and args (HU4), for the caption: `label` is what draws when the key is empty.
+    std::string textKey;
+    std::vector<TextArg> args;
 
     UIAnchor anchor{UIAnchor::Center};
     glm::vec2 offset{0.0f, 0.0f};
