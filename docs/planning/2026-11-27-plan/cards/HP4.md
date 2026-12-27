@@ -91,3 +91,7 @@ The row's `DecalComponent` route and culling by distance, asked for after the ca
 - **Choices to check:** a destroyed parent hides the decal (it does not destroy the entity, which the presentation never does); an expired authored decal stays an entity, not drawn; a per-surface cap and a gizmo of its own are still not built.
 
 **Tests.** `test_decals` (339 checks, floor 335): drawn where the entity is and scaled with it, hidden with it and with a destroyed parent, life from the first sight or from `born`, material, `Place` riding a turned and unevenly scaled parent exactly, ring reuse (with expired and orphaned first and a smaller capacity), scene round trip and no key without one, the hash term, the cull distance. `test_gpupass`: a decal entity on a wall with and without a picture, and both kinds left out past the distance. `test_assetwatcher`: the new row. Seen to fail first against stubs; the gpupass cases against a gather and a cull switched off.
+
+## Review fixes (27 December 2026)
+
+**Mirrored surfaces.** `Place` writes the axes as `inverse(basis) * world axes`, so their cross product already is the surface's normal; the turn meant for an authored decal on a mirrored parent then inverted it and put the mark 2 mm inside. `DecalComponent::mirrored` (scene key `Mirrored`) records the handedness at `Place` and the draw turns the face only when the basis is mirrored differently now. Seen to fail first: `test_decals`, a wall mirrored before and after placing (no test covered a mirrored parent before).

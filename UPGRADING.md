@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A decal placed on a mirrored surface lies on the outside of it (HP4 review fix)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour, Data (an optional new key) and Compile (a new member at the end of `DecalComponent`)
+Changed:    `Decals::Place` on an entity whose world matrix is mirrored (a negative scale, a 2D character facing left) put the decal 2 mm inside the surface with its normal pointing in, and kept it there when the surface turned back. `DecalComponent::mirrored` (scene key `"Mirrored"`, written only when true) records that the axes were written against a mirrored basis, and the face is turned only when the basis now is mirrored differently.
+Affects:    Only decals placed by `Decals::Place` on a mirrored surface. Authored decals and unmirrored ones are drawn as before. In no hash. Aggregate initialisation of `DecalComponent` that names every member still compiles.
+To do:      nothing.
+Fallout:    none.
+Migrator:   none. A scene saved with a placed decal on a mirrored surface by the earlier build has no `Mirrored` key and stays as it was drawn.
+Switch:     none
+Verified:   `test_decals` (seen to fail first); not looked at on a device; no game suite run.
+
 ### A casing past the cap of 64 costs a casing its place, not a hit its place (HP9 review fix)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour
 Changed:    With the effects world full (256) and 64 casings in it, another `EffectsWorld::Casing` drops the oldest casing and nothing else. Before, it dropped the oldest effect of any kind as well and left 255.

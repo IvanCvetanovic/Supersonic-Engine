@@ -1604,6 +1604,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             out << (decal->blend == MaterialComponent::BlendMode::Additive ? "\"Additive\"" : "\"Premultiplied\"");
         }
         if (decal->unlit != fresh.unlit) { key("Unlit"); out << (decal->unlit ? "true" : "false"); }
+        if (decal->mirrored != fresh.mirrored) { key("Mirrored"); out << (decal->mirrored ? "true" : "false"); }
         if (std::string(separator) != "\n") out << "\n" << indent;
         out << "},\n";
     }
@@ -3047,6 +3048,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
                     : blendWord == "Premultiplied"   ? MaterialComponent::BlendMode::Premultiplied
                                                      : MaterialComponent::BlendMode::Alpha;
         decal.unlit = d["Unlit"].AsBool(fresh.unlit);
+        decal.mirrored = d["Mirrored"].AsBool(fresh.mirrored);
     }
 
     // A projectile (HP1). A count below zero is zero and one past a uint32 is the most it holds (asCount); the mask is read as bits, as a collider's is.

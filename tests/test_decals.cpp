@@ -773,6 +773,67 @@ void testPlaceMakesADecalThatRidesItsParent() {
     CHECK(registry.valid(onNothing) && !registry.all_of<HierarchyComponent>(onNothing));
 }
 
+void testADecalOnAMirroredParentLiesOnTheOutside() {
+    // A wall mirrored by scale.x = -1 (a 2D character facing left) at the time of Place, and mirrored after it: the decal is on the outside of the surface, facing out, either way.
+    const glm::vec3 point(1.0f, 1.0f, 0.0f);
+    const glm::vec3 n(0.0f, 0.0f, 1.0f);
+    const float offset = DecalSettings{}.offset;
+    for (const bool mirroredAtPlacing : {true, false}) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity wall = makeEntity(registry, {0.0f, 0.0f, 0.0f}, 0.0f, {mirroredAtPlacing ? -1.0f : 1.0f, 1.0f, 1.0f});
+        DecalSpawn spawn = plain(point, n, 0.5f);
+        spawn.on = wall;
+        const entt::entity placed = Decals::Place(registry, spawn);
+        CHECK(registry.valid(placed));
+        const auto where = Decals::Placement(point, n, 0.5f, 0.0f, offset);
+        std::vector<DecalDraw> draws = drawn(registry);
+        CHECK(where && draws.size() == 1);
+        if (!where || draws.size() != 1) continue;
+        // Exactly what was asked for, face and picture: nothing of the mirroring at placement is left in it.
+        CHECK_MSG(sameMatrix(draws[0].model, *where, 1e-4f), show(apply(draws[0].model, glm::vec3(0.0f))) + " " + show(axis(draws[0].model, 2)));
+        for (int turns = 0; turns < 2; ++turns) {
+            registry.get<TransformComponent>(wall).scale.x *= -1.0f;
+            draws = drawn(registry);
+            CHECK(draws.size() == 1);
+            if (draws.size() != 1) continue;
+            const float side = turns == 0 ? -1.0f : 1.0f;   // the point goes with the wall's mirroring, the face stays out
+            CHECK_MSG(nearVec(apply(draws[0].model, glm::vec3(0.0f)), {point.x * side, point.y, offset}, 1e-4f), show(apply(draws[0].model, glm::vec3(0.0f))));
+            CHECK_MSG(nearVec(glm::normalize(axis(draws[0].model, 2)), n, 1e-4f), show(axis(draws[0].model, 2)));
+        }
+    }
+    // An authored one on a mirrored parent, mirrored from the start and turned after, lies on the parent's outside too.
+    for (const float scale : {-1.0f, 1.0f}) {
+        entt::registry registry;
+        const entt::entity wall = makeEntity(registry, {0.0f, 0.0f, 0.0f}, 0.0f, {scale, 1.0f, 1.0f});
+        const entt::entity e = makeDecal(registry, {1.0f, 2.0f, 0.0f});
+        registry.emplace<HierarchyComponent>(e, wall);
+        for (int turns = 0; turns < 2; ++turns) {
+            const std::vector<DecalDraw> draws = drawn(registry);
+            CHECK(draws.size() == 1);
+            if (draws.size() != 1) continue;
+            CHECK_MSG(nearVec(glm::normalize(axis(draws[0].model, 2)), {0.0f, 1.0f, 0.0f}, 1e-4f), show(axis(draws[0].model, 2)));
+            CHECK_MSG(apply(draws[0].model, glm::vec3(0.0f)).y > 2.0f, show(apply(draws[0].model, glm::vec3(0.0f))));
+            registry.get<TransformComponent>(wall).scale.x *= -1.0f;
+        }
+    }
+    // The handedness is saved: a mirrored placement read back is still on the outside.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity wall = makeEntity(registry, {0.0f, 0.0f, 0.0f}, 0.0f, {-1.0f, 1.0f, 1.0f});
+    EntityIds::Assign(registry, wall);
+    DecalSpawn spawn = plain(point, n, 0.5f);
+    spawn.on = wall;
+    CHECK(registry.valid(Decals::Place(registry, spawn)));
+    const std::string text = SceneSerializer::SerializeSnapshot(registry);
+    entt::registry loaded;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, text);
+    CHECK_MSG(result.ok, result.message);
+    const std::vector<DecalDraw> draws = drawn(loaded);
+    CHECK(draws.size() == 1 && nearVec(glm::normalize(axis(draws[0].model, 2)), n, 1e-4f));
+    CHECK(text.find("\"Mirrored\": true") != std::string::npos);
+}
+
 void testPlaceRecyclesTheOldestPastTheCapacity() {
     entt::registry registry;
     SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
@@ -943,6 +1004,7 @@ static void runTests() {
     testADecalComponentsLifeCountsFromWhenItIsFirstSeen();
     testADecalComponentShowsItsMaterial();
     testPlaceMakesADecalThatRidesItsParent();
+    testADecalOnAMirroredParentLiesOnTheOutside();
     testPlaceRecyclesTheOldestPastTheCapacity();
     testPlaceOnAnOrphanedDecalTakesItFirst();
     testADecalComponentIsSavedAndLoaded();

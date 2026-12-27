@@ -69,6 +69,7 @@ struct DecalComponent {
     std::uint64_t placed{0};               // 0: authored; above 0: made by Decals::Place, which recycles the lowest
     MaterialComponent::BlendMode blend{MaterialComponent::BlendMode::Alpha};
     bool unlit{false};
+    bool mirrored{false};                  // Decals::Place wrote the axes on a surface whose world basis was mirrored (a negative scale), so their cross product already points out of it
 };
 
 struct DecalSettings {

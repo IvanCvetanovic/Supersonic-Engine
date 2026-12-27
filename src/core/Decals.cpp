@@ -91,7 +91,9 @@ std::optional<glm::mat4> componentPlacement(const glm::mat4& world, const DecalC
     const float length = glm::length(n);
     if (!(length > 0.0f) || !std::isfinite(length)) return std::nullopt;
     n /= length;
-    if (glm::determinant(basis) < 0.0f) n = -n;   // a mirrored parent turns the winding round: the face still looks out of the surface
+    // Mirroring turns the winding round, and the face still looks out of the surface: flip only when the basis is mirrored differently from the one the axes were written in (none, for an
+    // authored decal).
+    if ((glm::determinant(basis) < 0.0f) != decal.mirrored) n = -n;
     glm::mat4 model(1.0f);
     model[0] = glm::vec4(a, 0.0f);
     model[1] = glm::vec4(b, 0.0f);
@@ -315,9 +317,12 @@ entt::entity Place(entt::registry& simulation, const DecalSpawn& spawn, std::siz
     glm::vec3 position = spawn.point;
     glm::vec3 axisU = glm::vec3((*where)[0]);
     glm::vec3 axisV = glm::vec3((*where)[1]);
+    bool mirrored = false;
     if (parent != entt::null) {
-        const glm::mat4 inverse = glm::inverse(TransformSystem::CurrentWorldMatrix(simulation, parent));
+        const glm::mat4 world = TransformSystem::CurrentWorldMatrix(simulation, parent);
+        const glm::mat4 inverse = glm::inverse(world);
         if (finite(inverse)) {
+            mirrored = glm::determinant(glm::mat3(world)) < 0.0f;
             position = glm::vec3(inverse * glm::vec4(position, 1.0f));
             axisU = glm::mat3(inverse) * axisU;
             axisV = glm::mat3(inverse) * axisV;
@@ -372,6 +377,7 @@ entt::entity Place(entt::registry& simulation, const DecalSpawn& spawn, std::siz
     decal.size = glm::vec2(size);
     decal.axisU = axisU;
     decal.axisV = axisV;
+    decal.mirrored = mirrored;
     decal.offset = defaults.offset;
     decal.lifetimeTicks = spawn.lifetimeTicks.value_or(defaults.lifetimeTicks);
     decal.fadeTicks = spawn.fadeTicks.value_or(std::min(defaults.fadeTicks, decal.lifetimeTicks));
