@@ -158,7 +158,8 @@ struct PhysicsSettings {
     // Which contact points a hull keeps when several are equally deep, and in
     // what order the solver applies them, is simulation state; the sort that
     // picks them leaves equal elements to the C++ library, which differs between
-    // them (libstdc++ above sixteen candidates, MSVC above thirty-two). On makes
+    // them (libstdc++ reorders them above sixteen candidates; MSVC's does not when
+    // every one ties, and above thirty-two may when the depths differ). On makes
     // the order the clip's own, the same on every platform. It changes which
     // points are kept for some large manifolds, so turning it on is a
     // re-recording of any baseline that holds one: a decision for a game to make

@@ -763,6 +763,14 @@ void checkSameCamera(const CameraComponent& a, const CameraComponent& b) {
     CHECK(std::memcmp(&va, &vb, sizeof va) == 0 && std::memcmp(&pa, &pb, sizeof pa) == 0);
 }
 
+// The front DetMath gives for a camera's angles, written out here and not taken from the rig's own function.
+glm::vec3 detMathFront(const CameraComponent& camera) {
+    float sinYaw = 0.0f, cosYaw = 1.0f, sinPitch = 0.0f, cosPitch = 1.0f;
+    DetMath::sincos(glm::radians(camera.yaw), sinYaw, cosYaw);
+    DetMath::sincos(glm::radians(camera.pitch), sinPitch, cosPitch);
+    return glm::normalize(glm::vec3(cosYaw * cosPitch, sinPitch, sinYaw * cosPitch));
+}
+
 void testAnUnriggedCameraKeepsItsBits() {
     // A yaw at which libm and DetMath give different bits, so that the difference can be seen at all.
     float yaw = 0.0f;
@@ -796,26 +804,41 @@ void testAnUnriggedCameraKeepsItsBits() {
 
     const entt::entity rig = w.rig("Rig");
     w.get(rig).camera = ref(w.registry, w.camera);
-    // The driven camera looks along whatever the offset says; take the first offset at which libm and DetMath part.
-    for (int k = 1; k < 200; ++k) {
+    // A following camera looks along whatever its offset says.
+    for (int k = 1; k <= 8; ++k) {
         w.get(rig).offset = {static_cast<float>(k) * 0.37f, 2.3f, 6.0f};
         w.tick(0.5f);
         checkSameCamera(w.registry.get<CameraComponent>(other), authored);
-        CameraComponent probe = w.cam();
-        probe.updateCameraVectors();
-        if (k >= 4 && !sameBits(w.cam().front, probe.front)) break;
+        CHECK_MSG(sameBits(w.cam().front, detMathFront(w.cam())), "a following camera's basis is DetMath's");
     }
+    // An orbiting one looks where its angles say, and is given the angles found above, at which the two libraries part. (Not every angle parts them: MSVC's sines agreed with
+    // DetMath's at every one a following camera was made to look along.)
+    CameraRig3DComponent& orbit = w.get(rig);
+    orbit.mode = CameraRigMode::Orbit;
+    orbit.blendTicks = 0;
+    orbit.state.anglesSet = true;
+    orbit.state.yaw = yaw;
+    orbit.state.pitch = -23.7f;
+    orbit.state.distance = 8.0f;
+    for (int k = 0; k < 4; ++k) {
+        w.tick(0.5f);
+        checkSameCamera(w.registry.get<CameraComponent>(other), authored);
+    }
+    CHECK_MSG(bits(w.cam().yaw) == bits(yaw) && bits(w.cam().pitch) == bits(-23.7f), "the orbiting camera looks along the angles it was given");
     // CONTROL: the driven camera is DetMath, at the same angles, and differs from libm's.
     CameraComponent libm = w.cam();
     libm.updateCameraVectors();
     CameraComponent det = w.cam();
     cr::SetBasis(det);
-    CHECK_MSG(sameBits(w.cam().front, det.front), "a driven camera's basis is DetMath's, after an interpolated frame too");
+    CHECK_MSG(sameBits(w.cam().front, det.front) && sameBits(w.cam().front, detMathFront(w.cam())), "a driven camera's basis is DetMath's, after an interpolated frame too");
     CHECK_MSG(!sameBits(w.cam().front, libm.front), "and here libm gives other bits");
     InterpolationSystem::BeginTick(w.registry);
     CameraComponent again = w.cam();
     cr::SetBasis(again);
     CHECK_MSG(sameBits(w.cam().front, again.front), "what a layer reads at the start of a tick is DetMath's");
+    // The rig's own write, with no frame drawn after it: the reads above are of bases the interpolation built.
+    w.tick();
+    CHECK_MSG(bits(w.cam().yaw) == bits(yaw) && sameBits(w.cam().front, detMathFront(w.cam())), "and the tick itself writes DetMath's, at the same angles");
     checkSameCamera(w.registry.get<CameraComponent>(other), authored);
 }
 

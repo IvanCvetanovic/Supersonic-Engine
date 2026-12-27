@@ -1181,38 +1181,47 @@ static void testWhatTheSolverIsAskedOfAMapThatTheFirstCasesDidNot() {
     }
 }
 
-// The order a hull's contacts are made in is a setting (stableContactOrder); a hull body on tiles gets it as it does on boxes. Measured, not assumed: the same wedge on the same tiles with
+// The order a hull's contacts are made in is a setting (stableContactOrder); a hull body on tiles gets it as it does on boxes. Measured, not assumed: the same hull on the same tiles with
 // the setting off and on, to see whether the order changes what is kept.
-// PhysicsSettings::stableContactOrder reaches CollideHullHull, where it decides the order of EQUALLY DEEP clipped points: only a manifold of more than sixteen of them (libstdc++'s
-// std::sort leaves the order of equal elements to its partitioning above sixteen) comes out differently. A wedge's never does, so this case uses a cylinder of 24 sides standing on its
-// cap: its cap clipped against a cell's top is some twenty points at one depth, and which four the solver is handed differs with the setting, and so does the wedge-less world after it.
+// PhysicsSettings::stableContactOrder reaches CollideHullHull, where it decides the order of EQUALLY DEEP clipped points. Where that can be seen depends on the C++ library, because
+// std::sort says nothing about equal elements. libstdc++'s moves them above sixteen; MSVC's keeps their order up to thirty-two of them. When EVERY depth is the same, MSVC's leaves
+// them where they were at any count, and libc++ 18's up to 128 of them. A wedge's manifold never shows it, and a cylinder of 24 sides standing flat, the first shape of this case,
+// showed it on libstdc++ only. So the shape is a cone of 44 sides standing on its base, tipped a thousandth of a radian about x: its base clipped against a cell's top is 44 points (more than MSVC's
+// thirty-two) whose depths fall across z in exact pairs (a vertex and its mirror in x share a z), so there are ties and there are unequal depths, and which four points the solver is
+// handed, and in what order, differs with the setting on all three libraries, from the first tick.
 // What is compared is the POSE tick by tick (its bits), not StateHash, which folds the setting itself in and differs whether or not the setting reached anything (the review pass: the
 // first version of this case compared hashes and could not fail: deleting the line of the solver that passes the setting to the tile branch left it green).
-static std::string cylinderObj() {
-    // Round the y axis, one unit tall, built here: 24 points on a circle of 0.45 at the bottom and at the top (the hull is made from the points).
+constexpr int kConeSides = 44;
+
+static std::string coneObj() {
+    // Round the y axis, one unit tall, built here: 44 points on a circle of 0.45 at the bottom and the apex at the top (the hull is made from the points). Every coordinate is taken from
+    // the first quarter turn and its sign, so that mirrored points are the same numbers to the bit.
+    const auto sine = [](int i) {
+        const int half = i % (kConeSides / 2);
+        const int quarter = half <= kConeSides / 4 ? half : kConeSides / 2 - half;
+        const double value = 0.45 * std::sin(glm::two_pi<double>() * quarter / kConeSides);
+        return i < kConeSides / 2 ? value : -value;
+    };
     std::string obj;
     char line[160];
-    for (const float y : {-0.5f, 0.5f}) {
-        for (int i = 0; i < 24; ++i) {
-            const float angle = glm::two_pi<float>() * static_cast<float>(i) / 24.0f;
-            std::snprintf(line, sizeof line, "v %.6f %.6f %.6f\n", 0.45f * std::cos(angle), y, 0.45f * std::sin(angle));
-            obj += line;
-        }
-    }
-    for (int i = 1; i + 1 < 24; ++i) {
-        std::snprintf(line, sizeof line, "f 1 %d %d\nf 25 %d %d\n", 1 + i, 2 + i, 26 + i, 25 + i);
+    for (int i = 0; i < kConeSides; ++i) {
+        std::snprintf(line, sizeof line, "v %.6f -0.5 %.6f\n", sine((i + kConeSides / 4) % kConeSides), sine(i));
         obj += line;
     }
-    for (int i = 0; i < 24; ++i) {
-        const int j = (i + 1) % 24;
-        std::snprintf(line, sizeof line, "f %d %d %d\nf %d %d %d\n", 1 + i, 25 + j, 1 + j, 1 + i, 25 + i, 25 + j);
+    obj += "v 0 0.5 0\n";
+    for (int i = 1; i + 1 < kConeSides; ++i) {
+        std::snprintf(line, sizeof line, "f 1 %d %d\n", 1 + i, 2 + i);
+        obj += line;
+    }
+    for (int i = 0; i < kConeSides; ++i) {
+        std::snprintf(line, sizeof line, "f %d %d %d\n", 1 + i, kConeSides + 1, 1 + (i + 1) % kConeSides);
         obj += line;
     }
     return obj;
 }
 
 static bool poseTrailsDiffer(bool tiles, int* firstTick) {
-    const ScratchObj cylinder("cylinder", cylinderObj());
+    const ScratchObj cone("cone", coneObj());
     std::vector<uint64_t> trails[2];
     for (int on = 0; on < 2; ++on) {
         entt::registry registry;
@@ -1221,9 +1230,9 @@ static bool poseTrailsDiffer(bool tiles, int* firstTick) {
         registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
         if (tiles) makeMap(registry, {"########"});
         else makeStaticFloor(registry, 0.0f, 8.0f, 0.0f);
-        // Standing on its cap, not turned at all (a turn is a float of sines, and the points of its cap would then differ in the last bits: ties are what the setting is for), a
-        // centimetre into the floor, so that the whole cap is a manifold of points at one depth.
-        const auto hull = makeHull(registry, glm::vec3(3.5f, 0.49f, 0.0f), "", glm::vec3(1.0f), 2.0f, cylinder.path.string());
+        // Standing on its base a centimetre into the floor, tipped about x only: the turn leaves x out of a point's height, so the pairs that share a z stay tied to the bit, and it is
+        // small enough that every point of the base is within the manifold.
+        const auto hull = makeHull(registry, glm::vec3(3.5f, 0.49f, 0.0f), "", glm::vec3(1.0f), 2.0f, cone.path.string(), glm::vec3(-0.001f, 0.0f, 0.0f));
         for (int tick = 0; tick < 120; ++tick) {
             step(registry, 1);
             const auto& transform = registry.get<TransformComponent>(hull);
@@ -1246,13 +1255,13 @@ static bool poseTrailsDiffer(bool tiles, int* firstTick) {
 }
 
 static void testTheStableContactOrderReachesAHullOnATileMap() {
-    // The control: over one static box the setting changes the cylinder's trajectory, which is what shows the case is sensitive to it at all.
+    // The control: over one static box the setting changes the cone's trajectory, which is what shows the case is sensitive to it at all.
     int boxTick = -1, tileTick = -1;
     const bool overBox = poseTrailsDiffer(false, &boxTick);
-    CHECK_MSG(overBox, "the control: a 24-sided cylinder standing on a static box takes another path when the contact order is stable");
+    CHECK_MSG(overBox, "the control: a 44-sided cone standing on a static box takes another path when the contact order is stable");
     // Over tiles it must too: the setting REACHED the hull's contacts in the tile branch.
     const bool overTiles = poseTrailsDiffer(true, &tileTick);
-    std::printf("stableContactOrder on a cylinder of 24 sides: the pose trails first differ at tick %d over one box and at tick %d over tiles\n", boxTick, tileTick);
+    std::printf("stableContactOrder on a cone of 44 sides: the pose trails first differ at tick %d over one box and at tick %d over tiles\n", boxTick, tileTick);
     CHECK_MSG(overTiles, "and over tiles the same setting changes it too: the tile branch hands CollideHullHull the setting (tick " + std::to_string(tileTick) + ")");
 }
 
