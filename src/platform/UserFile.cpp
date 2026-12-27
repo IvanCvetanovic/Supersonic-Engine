@@ -244,7 +244,15 @@ fs::path writeTemp(const fs::path& target, const std::string& bytes, bool sync, 
     return temp;
 }
 
-bool renameOver(const fs::path& from, const fs::path& to, std::string& error) {
+// Whether a modification time is further than `seconds` from now in EITHER direction: a temp made when the clock was wrong is dated ahead, and never becomes old.
+bool farFromNow(fs::file_time_type modified, fs::file_time_type now, std::int64_t seconds) {
+    const auto limit = std::chrono::seconds(seconds);
+    return modified > now ? modified - now > limit : now - modified > limit;
+}
+
+} // namespace
+
+bool RenameOver(const fs::path& from, const fs::path& to, std::string& error) {
     std::error_code ec;
 #if defined(_WIN32)
     // A file a virus scanner or an indexer has open cannot be replaced for the moment it holds it.
@@ -261,14 +269,6 @@ bool renameOver(const fs::path& from, const fs::path& to, std::string& error) {
     error = ec.message();
     return false;
 }
-
-// Whether a modification time is further than `seconds` from now in EITHER direction: a temp made when the clock was wrong is dated ahead, and never becomes old.
-bool farFromNow(fs::file_time_type modified, fs::file_time_type now, std::int64_t seconds) {
-    const auto limit = std::chrono::seconds(seconds);
-    return modified > now ? modified - now > limit : now - modified > limit;
-}
-
-} // namespace
 
 WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, const WriteOptions& options) {
     WriteResult result;
@@ -321,7 +321,7 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
                 const fs::path bakTemp = writeTemp(bak, old.text, options.sync, nullptr, backupError);
                 if (bakTemp.empty()) {
                     result.warning = "no backup was made: " + backupError;
-                } else if (!renameOver(bakTemp, bak, backupError)) {
+                } else if (!RenameOver(bakTemp, bak, backupError)) {
                     removeQuietly(bakTemp);
                     result.warning = describe("no backup was made, could not replace", bak, backupError);
                 } else {
@@ -332,7 +332,7 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
     }
 
     if (options.beforeCommit) options.beforeCommit();
-    if (!renameOver(temp, target, error)) {
+    if (!RenameOver(temp, target, error)) {
         removeQuietly(temp);
         result.error = describe("could not replace", target, error);
         return result;

@@ -76,6 +76,11 @@ struct WriteResult {
 
 WriteResult WriteAtomic(const std::filesystem::path& path, const std::string& bytes, const WriteOptions& options = {});
 
+// std::filesystem::rename, waited out on Windows: there a rename over a file that another handle holds without FILE_SHARE_DELETE (an indexer,
+// a virus scanner, any ordinary reader) is refused for as long as it is held, so a few short tries are made (under half a second in all).
+// The last step of WriteAtomic and of AtomicFile::Commit. False, with the system's reason in `error`, when it could not be done.
+bool RenameOver(const std::filesystem::path& from, const std::filesystem::path& to, std::string& error);
+
 enum class ReadStatus { Ok, Missing, NotAFile, TooLarge, Unreadable, Unstable };
 
 struct ReadOptions {

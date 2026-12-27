@@ -93,6 +93,19 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Windows: saving a file that another program has open waits a moment instead of failing    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (Windows only)
+Changed:    `AtomicFile::Commit` (scenes, prefabs, materials, the input map, export presets and every other authored file) now replaces the target through
+            `UserFile::RenameOver`, which on Windows tries the rename six times, waiting 20 ms longer each time, as the player's files already did. Before,
+            one try: a scanner, an indexer or a reader that held the file for a moment made the save fail. `UserFile::RenameOver` is new in the header.
+Affects:    A save on Windows that used to fail now succeeds, and a save that cannot succeed takes about 420 ms longer to say so. POSIX is unchanged.
+To do:      Nothing.
+Fallout:    none
+Migrator:   none
+Switch:     none
+Verified:   A new case in `test_userdata` (a reader holds the target for 60 ms) failed under Wine before and passes after; Wine enforces Windows's
+            sharing rules. No MSVC, no Windows. No game suite was run.
+
 ### Windows: an MP3 that fails to load leaves the clip empty    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (Windows only)
 Changed:    `AudioClip::Load` of an `.mp3` through Media Foundation now empties the clip it was given on every refusal, as the other loaders already did.
