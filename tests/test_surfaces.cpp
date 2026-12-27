@@ -32,6 +32,7 @@
 #include <functional>
 #include <iterator>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <cstring>
 #include <vector>
@@ -1317,6 +1318,18 @@ static void testAScriptReadsWhatThingsAreMadeOf() {
         CHECK_EQ(physics.shapeCastSurface(physics.opaque, &ball, fall, 0, SUPERSONIC_LAYERS_ALL, 0u, &swept, nullptr), 1);
     }
 
+    // The flags go with the hit too: a ray that starts inside a solid, and one into a trigger volume.
+    const entt::entity zone = makeNamed(row.registry, "Zone", glm::vec3(30.0f, 0.0f, 0.0f));
+    row.registry.emplace<BoxColliderComponent>(zone).size = glm::vec3(1.0f);
+    row.registry.get<BoxColliderComponent>(zone).isTrigger = true;
+    for (const auto& [x, y, flags, wanted] : {std::tuple{0.0f, 0.0f, 0u, SUPERSONIC_HIT_STARTS_INSIDE},
+                                              std::tuple{30.0f, 30.0f, SUPERSONIC_QUERY_TRIGGERS, SUPERSONIC_HIT_TRIGGER}}) {
+        const float origin[3] = {x, y, 0.0f};
+        SupersonicScriptRayHit hit{};
+        CHECK_EQ(physics.raycastSurface(physics.opaque, origin, down, 100.0f, 0, SUPERSONIC_LAYERS_ALL, flags, &hit, nullptr), 1);
+        CHECK_EQ(hit.flags, wanted);
+    }
+
     // A miss writes nothing.
     const float away[3] = {100.0f, 30.0f, 0.0f};
     SupersonicScriptRayHit untouched{};
@@ -1400,6 +1413,36 @@ static void testAScriptReadsTheSurfaceOfTheTriangleAndTheContact() {
     CHECK_MSG(over.world.contactCount(over.world.opaque, boxToken) == 1, "the premise: the box stands on the slab");
     CHECK_EQ(over.physics.surfaceOf(over.physics.opaque, ScriptEngine::TokenOf(stacked, slab)), 2u);
     CHECK_EQ(over.physics.contactSurface(over.physics.opaque, boxToken, 0), 5u);
+
+    // A box across the seam of two floors: two contacts, each with its own surface, in the order contactAt reads them.
+    entt::registry seam;
+    EntityIds::Attach(seam);
+    for (const auto& [name, x, surface] : {std::tuple{"Left", -2.0f, 3}, std::tuple{"Right", 2.0f, 5}}) {
+        const entt::entity half = makeNamed(seam, name, glm::vec3(x, -0.5f, 0.0f));
+        seam.emplace<BoxColliderComponent>(half).size = glm::vec3(4.0f, 1.0f, 4.0f);
+        setSurface(seam, half, static_cast<SurfaceId>(surface));
+    }
+    const entt::entity across = makeNamed(seam, "Across", glm::vec3(0.0f, 0.55f, 0.0f));
+    seam.emplace<BoxColliderComponent>(across).size = glm::vec3(1.0f);
+    seam.emplace<RigidBodyComponent>(across);
+    ContactTracker under;
+    seam.ctx().insert_or_assign<ContactTracker*>(&under);
+    const ScriptEngine::Blocks both = ScriptEngine::MakeBlocks(seam);
+    const SupersonicEntity acrossToken = ScriptEngine::TokenOf(seam, across);
+    for (int i = 0; i < 30; ++i) {
+        PhysicsSystem::Update(seam, kDt, &contacts, &approaching);
+        under.Update(contacts, approaching);
+    }
+    CHECK_MSG(both.world.contactCount(both.world.opaque, acrossToken) == 2, "the premise: the box stands on both halves");
+    unsigned int seen[2] = {0u, 0u};
+    for (int i = 0; i < 2; ++i) {
+        SupersonicEntity other = 0;
+        CHECK_EQ(both.world.contactAt(both.world.opaque, acrossToken, i, &other, nullptr, nullptr, nullptr), 1);
+        seen[i] = both.physics.contactSurface(both.physics.opaque, acrossToken, i);
+        CHECK_EQ(seen[i], both.physics.surfaceOf(both.physics.opaque, other));
+    }
+    CHECK(seen[0] != seen[1]);
+    CHECK_EQ(both.physics.contactSurface(both.physics.opaque, acrossToken, 2), 0u);
 }
 
 void runTests() {

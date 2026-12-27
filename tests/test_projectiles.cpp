@@ -1132,6 +1132,33 @@ static void testAScriptFiresAProjectileAndReadsItsHit() {
     PrefabSerializer::ClearCache();
 }
 
+// The outcome and the flags a script reads: a shot that bounces says bounced, one that meets a trigger volume says trigger.
+static void testAScriptReadsABounceAndATrigger() {
+    {
+        World w;
+        w.box("Floor", glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(100.0f, 1.0f, 4.0f));
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f, 0.05f, 0.0f), glm::vec3(10.0f, -10.0f, 0.0f));
+        w.projectile(shot).bounceCount = 1;
+        ProjectileSystem::Update(w.registry, kDt);
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(w.registry);
+        SupersonicScriptProjectileHit hit{};
+        CHECK_EQ(blocks.projectiles.hitAt(blocks.projectiles.opaque, 0, &hit), 1);
+        CHECK(hit.outcome == SUPERSONIC_PROJECTILE_BOUNCED && hit.flags == 0u);
+    }
+    {
+        World w;
+        const entt::entity volume = w.box("Volume", glm::vec3(3.0f, 0.0f, 0.0f), glm::vec3(0.02f, 4.0f, 4.0f));
+        w.registry.get<BoxColliderComponent>(volume).isTrigger = true;
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(400.0f, 0.0f, 0.0f));
+        w.projectile(shot).hitTriggers = true;
+        ProjectileSystem::Update(w.registry, kDt);
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(w.registry);
+        SupersonicScriptProjectileHit hit{};
+        CHECK_EQ(blocks.projectiles.hitAt(blocks.projectiles.opaque, 0, &hit), 1);
+        CHECK(hit.other == ScriptEngine::TokenOf(w.registry, volume) && hit.flags == SUPERSONIC_PROJECTILE_TRIGGER && hit.outcome == SUPERSONIC_PROJECTILE_STOPPED);
+    }
+}
+
 // An owner spawned a moment before, in the same tick, is kept: the gun is not made yet when its bullet is queued.
 static void testTheOwnerMayBeSpawnedInTheSameTick() {
     const fs::path folder = scratch("owner");
@@ -1258,6 +1285,7 @@ static void testADamageSumByScriptReplays() {
 
 void runTests() {
     testAScriptFiresAProjectileAndReadsItsHit();
+    testAScriptReadsABounceAndATrigger();
     testTheOwnerMayBeSpawnedInTheSameTick();
     testADamageSumByScriptReplays();
     testTheAuthoredFieldsRoundTripAndTheRunningStateDoesNot();

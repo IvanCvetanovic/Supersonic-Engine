@@ -1424,6 +1424,18 @@ void testAScriptAsksForTheZones() {
           found[3].entity == ScriptEngine::TokenOf(blast.registry, far));
     CHECK(std::abs(found[0].distance - 0.8f) < 1e-5f && std::abs(found[3].distance - 2.8f) < 1e-5f && found[0].flags == 0u);
     CHECK(found[4].entity == 0 && found[5].entity == 0);   // only the count was written
+    // Each record is the zone C++'s overlap finds, field for field, the normal too.
+    std::vector<HitboxOverlap> direct;
+    HitboxSystem::OverlapSphereHitboxes(blast.registry, glm::vec3(-1.0f, 0.0f, 0.0f), 5.0f, {}, direct);
+    CHECK_EQ(direct.size(), std::size_t{4});
+    for (std::size_t i = 0; i < direct.size() && i < 4; ++i) {
+        const HitboxOverlap& zone = direct[i];
+        const SupersonicScriptHitboxHit& got = found[i];
+        CHECK(got.entity == ScriptEngine::TokenOf(blast.registry, zone.entity) && got.hitbox == zone.hitbox && got.group == zone.group && got.damage == zone.damage &&
+              got.surface == zone.surface && bits(got.distance) == bits(zone.distance) && sameBits(glm::vec3(got.point[0], got.point[1], got.point[2]), zone.point) &&
+              sameBits(glm::vec3(got.normal[0], got.normal[1], got.normal[2]), zone.normal));
+    }
+    CHECK_MSG(glm::length(direct.front().normal) > 0.9f, "the premise: there is a normal to lose");
 
     std::vector<SupersonicScriptHitboxHit> two(3);
     two[2].group = 99u;

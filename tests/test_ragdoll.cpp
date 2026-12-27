@@ -3181,6 +3181,30 @@ void testAScriptRagdollOfACharacterThatGoesAtTheSameBoundaryLeavesNoBodies() {
     CHECK_EQ(allBones(town), 0u);
 }
 
+// What the record says of the launch: every body starts with its velocity, and the blend lasts as long as it asks.
+void testAScriptRagdollStartsWithItsVelocityAndBlend() {
+    Town town;
+    found(town);
+    const entt::entity character = person(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    town.registry.get<AnimatorComponent>(character).simulated = true;   // a blend leaves a simulated animator
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(town.registry);
+    SupersonicRagdollActivation how{};
+    how.flags = SUPERSONIC_RAGDOLL_HAS_VELOCITY;
+    how.velocity[0] = 2.0f;
+    how.velocity[1] = 0.5f;
+    how.velocity[2] = -1.0f;
+    how.blendSeconds = 0.5f;
+    CHECK_EQ(blocks.ragdoll.activate(blocks.ragdoll.opaque, ScriptEngine::TokenOf(town.registry, character), &how, nullptr), 1);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(town.registry.get<RagdollStateComponent>(character).blendSeconds, 0.5f);
+    std::size_t moving = 0;
+    for (const auto [e, bone, rigid] : town.registry.view<RagdollBoneComponent, RigidBodyComponent>().each()) {
+        CHECK_MSG(rigid.velocity == glm::vec3(2.0f, 0.5f, -1.0f), "joint " + std::to_string(bone.joint));
+        ++moving;
+    }
+    CHECK_EQ(moving, 15u);
+}
+
 void testAScriptRagdollCanBePartialAndRefusesBadInput() {
     Town town;
     found(town);
@@ -3298,6 +3322,7 @@ static void runTests() {
     testAScriptTakesARagdollAwayAgainAndTheOrderStands();
     testAScriptRagdollOfASpawnMadeThisTick();
     testAScriptRagdollOfACharacterThatGoesAtTheSameBoundaryLeavesNoBodies();
+    testAScriptRagdollStartsWithItsVelocityAndBlend();
     testAScriptRagdollCanBePartialAndRefusesBadInput();
 }
 
