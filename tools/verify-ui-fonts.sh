@@ -92,7 +92,8 @@ has_line() { grep -qF -- "$2" "$1"; }
 check_f1() {   # <log> <status> <picture>: the table loaded, nothing was said against it, a picture was written
     local log="$1" code="$2" picture="$3" bad=0
     [ "$code" -eq 0 ] || { echo "exit $code"; bad=1; }
-    grep -qE "UI fonts: 3 face\\(s\\) from (.*/)?tests/fixtures/ui/fonts\\.json\\.\$" "$log" || { echo "no \"UI fonts: 3 face(s) from $TABLE.\" (the game folder's asset root may put its path first)"; bad=1; }
+    # A Windows build writes CR LF to a redirected stream, and this pattern ends at the end of a line.
+    tr -d '\r' < "$log" | grep -qE "UI fonts: 3 face\\(s\\) from (.*/)?tests/fixtures/ui/fonts\\.json\\.\$" || { echo "no \"UI fonts: 3 face(s) from $TABLE.\" (the game folder's asset root may put its path first)"; bad=1; }
     if grep -q '^\[UIFonts\]' "$log"; then echo "a [UIFonts] line: $(grep -m1 '^\[UIFonts\]' "$log" | cut -c1-140)"; bad=1; fi
     [ -s "$picture" ] || { echo "no picture was written"; bad=1; }
     return $bad
