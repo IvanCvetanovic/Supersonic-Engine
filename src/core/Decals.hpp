@@ -56,6 +56,9 @@ struct DecalSpawn {
 // (HierarchyComponent). It is drawn biased and blended, as a pool record is, and shows the `.material`'s albedo times `color`. Its life counts in world ticks from `born`; -1 is "from the
 // first time it can be drawn" (switched on, not hidden by the fog, its surface there and its material read), so that a level loaded beside a running one, or a prefab spawned late, lives its whole life. It is never destroyed for being over: it is not drawn, and Decals::Place
 // takes it first when it needs one. Saved with the scene ("Decal", only what differs from a fresh one).
+//
+// A LOAD THAT STARTS THE WORLD'S CLOCK AGAIN keeps what a decal has lived: what a Switch keeps (PersistOnLoad) has its age carried over in a `born` below -1 (Decals::CarryAge), and a `born`
+// ahead of the loaded clock, which is a scene written mid-level and read back, is born now (Decals::ClampBorn). A checkpoint restore does neither: it puts the clock back.
 struct DecalComponent {
     std::string materialPath;              // a .material; "" is a plain square of `color`
     glm::vec4 color{1.0f};
@@ -65,7 +68,7 @@ struct DecalComponent {
     float offset{0.002f};                  // how far off the surface it lies, along +Z, beside the depth bias it is drawn with
     std::uint32_t lifetimeTicks{0};        // 0: it stays
     std::uint32_t fadeTicks{0};            // the last ticks of its life, over which it fades
-    std::int64_t born{-1};                 // the world tick it was born on
+    std::int64_t born{-1};                 // the world tick it was born on; -1: none yet; below -1: it was -born - 1 ticks old when a load started the world's clock again
     std::uint64_t placed{0};               // 0: authored; above 0: made by Decals::Place, which recycles the lowest
     MaterialComponent::BlendMode blend{MaterialComponent::BlendMode::Alpha};
     bool unlit{false};
@@ -132,6 +135,12 @@ public:
     // switched-off surface, or faded to nothing. Call Prune first: it is what reads a component's material and notes when a component born at no tick of its own could first be drawn.
     void Gather(const entt::registry& simulation, std::vector<DecalDraw>& out) const;
 
+    // The world tick a component born at no tick of its own could first be drawn on, or nothing while it has not been.
+    std::optional<std::uint64_t> FirstSeen(entt::entity entity) const {
+        const auto found = m_firstSeen.find(entity);
+        return found != m_firstSeen.end() ? std::optional<std::uint64_t>(found->second) : std::nullopt;
+    }
+
     std::size_t Live() const { return m_decals.size(); }   // the pool's records, not the components
     // Whether there is anything a decal could be drawn of: a record or a DecalComponent.
     static bool Any(const entt::registry& simulation);
@@ -196,6 +205,14 @@ bool SpawnForHit(entt::registry& simulation, const PhysicsSystem::RayHit& hit, s
 // what the simulation holds does not depend on a file. entt::null, and nothing changed, for a point, normal or size that cannot be used, a capacity of 0, or a surface that is destroyed,
 // skinned, animated or has hit zones.
 entt::entity Place(entt::registry& simulation, const DecalSpawn& spawn, std::size_t capacity = DecalSettings{}.capacity);
+
+// A kept entity's DecalComponent on a load that starts the world's clock again (a Switch, before the clock is replaced): its age is carried over as a `born` below -1, or 0 for
+// one of no age yet. One that has no tick of its own stays so until it has been seen (an authored one seen by the pool is carried; a placed one is hashed and is left as it is).
+void CarryAge(entt::registry& registry, entt::entity entity);
+
+// A DecalComponent born after the world's tick, which is one read from a scene written on a clock further on, is born now: it would otherwise be held at age 0 until the clock passed that
+// tick. Call once the loaded world's clock is in place, never for a checkpoint restore.
+void ClampBorn(entt::registry& registry, entt::entity entity);
 
 // Whether a decal at `model` is farther from `eye` than `maxDistance`: never for a distance that is not above 0. Pure.
 bool BeyondDistance(const glm::mat4& model, const glm::vec3& eye, float maxDistance);

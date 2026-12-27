@@ -22,6 +22,7 @@
 #include "core/SolverSettingsFields.hpp"
 #include "core/RandomService.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/Decals.hpp"
 #include "core/TimeControl.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/RuntimeState.hpp"
@@ -672,6 +673,9 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
 
     if (switching) {
         SceneSwitch::MakeRoom(registry, plan);
+        // The clock is about to start again (applyPhysicsSettings): a kept decal carries what it has lived over it (core/Decals.hpp). Here and not in MakeRoom, which an unload of an
+        // additive scene uses too, and there the clock runs on.
+        for (const entt::entity entity : registry.view<DecalComponent>()) Decals::CarryAge(registry, entity);
         // What stays is the new world's: it is no member of any additive scene any more, and none is loaded (card X4).
         SceneMembership::Flatten(registry);
     } else {
@@ -757,6 +761,11 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
     return { true, "Loaded " + std::to_string(created.size()) + " entities from " + source + "." };
 }
 
+// HP4: a decal born on a tick the loaded world's clock has not reached (a scene written mid-level and read back) is born now (core/Decals.hpp). Call once the clock is in place.
+void clampDecals(entt::registry& registry) {
+    for (const entt::entity entity : registry.view<DecalComponent>()) Decals::ClampBorn(registry, entity);
+}
+
 // The snapshot's "Globals" block (core/GlobalState.hpp). A snapshot is the truth about the store: the entries it holds are put back and nothing else stays, and a snapshot
 // that has none empties a store that exists (it never makes one). A hand-edited block loads what it can: an entry whose name the store refuses, whose value is not a number
 // (or not a string), or that does not fit is skipped, and ONE warning says how many, never one for each.
@@ -826,6 +835,7 @@ SerializationResult SceneSerializer::DeserializeSnapshot(entt::registry& registr
     }
     const SerializationResult result = applyScene(registry, root, source, LoadMode::Replace, runtime);
     if (result.ok) applyPhysicsSettings(registry, root);
+    if (result.ok && runtime == nullptr) clampDecals(registry);   // a checkpoint puts the clock back, so its birth ticks stand
     if (result.ok) applyEnvironmentSettings(registry, root);
     if (result.ok && restoreGlobals) applyGlobals(registry, root);
     return result;
@@ -896,6 +906,7 @@ SerializationResult SceneSerializer::Deserialize(entt::registry& registry, const
 
     const SerializationResult result = applyScene(registry, root, filepath, mode);
     if (result.ok) applyPhysicsSettings(registry, root);
+    if (result.ok) clampDecals(registry);
     if (result.ok) SceneSwitch::RestoreExclusions(registry, ragdollPairs);
     if (result.ok) applyEnvironmentSettings(registry, root);
     return result;
@@ -1021,6 +1032,8 @@ SerializationResult SceneSerializer::DeserializeAdditiveFromString(entt::registr
                                                << " were renumbered, because an id they ask for is held (or still named) by an entity that was already there; the references follow." << std::endl;
     }
     dropOwnerlessBones(registry, created);
+    // The clock is not restarted by an additive load: a birth tick ahead of it is this tick.
+    for (const entt::entity entity : created) Decals::ClampBorn(registry, entity);
 
     AssetDatabase::Instance().ReportUnresolved();
 

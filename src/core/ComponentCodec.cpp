@@ -3040,7 +3040,9 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         decal.fadeTicks = asCount(d["FadeTicks"].AsNumber(fresh.fadeTicks));
         // A count past what a double holds exactly is no count: read as unborn or authored.
         const double born = d["Born"].AsNumber(-1.0);
-        decal.born = born >= 0.0 && born <= static_cast<double>(EntityIds::kMax) ? static_cast<std::int64_t>(born) : -1;
+        // Below -1 is an age carried over a clock that started again (core/Decals.hpp).
+        const double most = static_cast<double>(EntityIds::kMax);
+        decal.born = born >= -most && born <= most ? static_cast<std::int64_t>(born) : -1;
         const double placed = d["Placed"].AsNumber(0.0);
         decal.placed = placed >= 0.0 && placed <= static_cast<double>(EntityIds::kMax) ? static_cast<std::uint64_t>(placed) : 0;
         const std::string blendWord = d["Blend"].AsString("Alpha");

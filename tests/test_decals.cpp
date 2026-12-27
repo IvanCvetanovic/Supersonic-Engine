@@ -9,9 +9,14 @@
 #include "core/Decals.hpp"
 #include "core/EntityIds.hpp"
 #include "core/HitboxSystem.hpp"
+#include "core/Json.hpp"
+#include "core/PersistOnLoad.hpp"
+#include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/RuntimeState.hpp"
 #include "core/SurfaceTable.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/SceneMembership.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/StateHash.hpp"
@@ -781,6 +786,192 @@ void testADecalNoOneCanSeeHasNotStartedItsLife() {
     }
 }
 
+// What a draw of `color` among `draws` shows, or nothing: several decals on one entity are told apart by their colour.
+std::optional<float> alphaOf(const std::vector<DecalDraw>& draws, const glm::vec3& color) {
+    for (const DecalDraw& draw : draws)
+        if (nearVec(glm::vec3(draw.color), color)) return draw.color.a;
+    return std::nullopt;
+}
+
+// A load that starts the world's clock again and keeps entities (a Switch with a PersistOnLoad survivor) carries the age of a kept decal over: its life is neither stretched nor cut.
+void testAKeptDecalKeepsItsAgeAcrossASwitch() {
+    const std::string path = "test_decals_switch_tmp.scene";
+    {
+        entt::registry level;
+        EntityIds::Attach(level);
+        EntityIds::Assign(level, makeEntity(level, {5.0f, 0.0f, 0.0f}));
+        CHECK(SceneSerializer::Serialize(level, path).ok);
+    }
+    const glm::vec3 live(1.0f, 0.0f, 0.0f);
+    const glm::vec3 spent(0.0f, 1.0f, 0.0f);
+    const glm::vec3 forever(0.0f, 0.0f, 1.0f);
+    const glm::vec3 seen(1.0f, 1.0f, 0.0f);
+    const glm::vec3 unseen(0.0f, 1.0f, 1.0f);
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    registry.ctx().emplace<SimulationClock>().tick = 6000;
+    const entt::entity player = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+    EntityIds::Assign(registry, player);
+    registry.emplace<PersistOnLoadComponent>(player);
+    const auto place = [&](const glm::vec3& color, std::uint32_t lifetime) {
+        DecalSpawn spawn = plain({0.0f, 1.0f, 0.0f});
+        spawn.on = player;
+        spawn.color = glm::vec4(color, 1.0f);
+        spawn.lifetimeTicks = lifetime;
+        spawn.fadeTicks = 30;
+        CHECK(registry.valid(Decals::Place(registry, spawn)));
+    };
+    place(live, 120);
+    place(spent, 50);   // over by the time of the switch
+    place(forever, 0);
+    const auto authored = [&](const glm::vec3& color) {
+        DecalComponent decal;
+        decal.color = glm::vec4(color, 1.0f);
+        decal.lifetimeTicks = 120;
+        decal.fadeTicks = 30;
+        const entt::entity e = makeDecal(registry, {0.0f, 1.0f, 0.0f}, decal);
+        registry.emplace<HierarchyComponent>(e, player);
+        return e;
+    };
+    authored(seen);
+    const entt::entity hidden = authored(unseen);
+    CHECK(Activation::SetActive(registry, hidden, false));
+    CHECK(drawn(registry).size() == 4);
+    registry.ctx().get<SimulationClock>().tick = 6110;
+    std::vector<DecalDraw> draws = drawn(registry);
+    CHECK(draws.size() == 3);
+    CHECK(alphaOf(draws, live) && test::nearly(*alphaOf(draws, live), 10.0f / 30.0f));
+
+    const SerializationResult result = SceneSerializer::Deserialize(registry, path, LoadMode::Switch);
+    std::filesystem::remove(path);
+    CHECK_MSG(result.ok, result.message);
+    SimulationClock& clock = registry.ctx().get<SimulationClock>();
+    CHECK(clock.tick == 0 && registry.valid(player));
+    const auto expect = [&](std::uint64_t tick, const char* when) {
+        clock.tick = tick;
+        draws = drawn(registry);
+        const float left = static_cast<float>(10 - std::min<std::uint64_t>(tick, 10)) / 30.0f;
+        for (const glm::vec3& color : {live, seen}) {
+            const std::optional<float> alpha = alphaOf(draws, color);
+            CHECK_MSG(tick < 10 ? alpha && test::nearly(*alpha, left) : !alpha, std::string(when) + " " + (alpha ? std::to_string(*alpha) : std::string("not drawn")));
+        }
+        CHECK_MSG(!alphaOf(draws, spent), when);
+        CHECK_MSG(alphaOf(draws, forever) && test::nearly(*alphaOf(draws, forever), 1.0f), when);
+    };
+    expect(0, "at the switch");
+    expect(4, "four ticks on");
+    // What was never drawn has its whole life ahead.
+    clock.tick = 5;
+    CHECK(Activation::SetActive(registry, hidden, true));
+    CHECK(alphaOf(drawn(registry), unseen) && test::nearly(*alphaOf(drawn(registry), unseen), 1.0f));
+
+    // A scene written now and read back keeps the age carried over (the fresh clock is at 0 again).
+    clock.tick = 0;
+    entt::registry loaded;
+    const SerializationResult read = SceneSerializer::DeserializeFromString(loaded, SceneSerializer::SerializeSnapshot(registry));
+    CHECK_MSG(read.ok, read.message);
+    draws = drawn(loaded);
+    CHECK(alphaOf(draws, live) && test::nearly(*alphaOf(draws, live), 10.0f / 30.0f));
+    CHECK(!alphaOf(draws, spent));
+
+    // And a second switch carries it on: 4 ticks of this world's clock, then the ten are used up after six more.
+    {
+        entt::registry level;
+        EntityIds::Attach(level);
+        CHECK(SceneSerializer::Serialize(level, path).ok);
+    }
+    registry.ctx().get<SimulationClock>().tick = 4;
+    CHECK(SceneSerializer::Deserialize(registry, path, LoadMode::Switch).ok);
+    std::filesystem::remove(path);
+    SimulationClock& second = registry.ctx().get<SimulationClock>();
+    second.tick = 5;
+    CHECK(alphaOf(drawn(registry), live) && test::nearly(*alphaOf(drawn(registry), live), 1.0f / 30.0f));
+    second.tick = 6;
+    CHECK(!alphaOf(drawn(registry), live));
+}
+
+// Unloading an additive scene goes through the same clearing as a Switch, but the clock runs on: a decal's birth tick stands.
+void testAnUnloadLeavesADecalsBirthTick() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    registry.ctx().emplace<SimulationClock>().tick = 6000;
+    DecalSpawn spawn = plain({1.0f, 0.0f, 0.0f});
+    spawn.lifetimeTicks = 120;
+    const entt::entity placed = Decals::Place(registry, spawn);
+    CHECK(registry.valid(placed));
+    const SerializationResult added = SceneSerializer::DeserializeAdditiveFromString(registry, "{\"Entities\": [{\"Tag\": \"crate\"}]}", 1, "room");
+    CHECK_MSG(added.ok, added.message);
+    const SerializationResult unloaded = SceneMembership::Unload(registry, 1);
+    CHECK_MSG(unloaded.ok, unloaded.message);
+    CHECK_MSG(registry.get<DecalComponent>(placed).born == 6000, std::to_string(registry.get<DecalComponent>(placed).born));
+}
+
+// A scene written on a clock further on than the one it is read into (a game saved mid-level as a scene) must not hold a decal at age 0 until the new clock passes its birth.
+void testADecalBornPastTheLoadedClockIsBornNow() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    registry.ctx().emplace<SimulationClock>().tick = 36000;
+    DecalSpawn spawn = plain({1.0f, 0.0f, 0.0f});
+    spawn.lifetimeTicks = 1800;
+    spawn.fadeTicks = 0;
+    CHECK(registry.valid(Decals::Place(registry, spawn)));
+    const std::string text = SceneSerializer::SerializeSnapshot(registry);
+    CHECK(text.find("\"Born\": 36000") != std::string::npos);
+    entt::registry loaded;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, text);
+    CHECK_MSG(result.ok, result.message);
+    SimulationClock& clock = loaded.ctx().get<SimulationClock>();
+    CHECK(drawn(loaded).size() == 1);
+    clock.tick = 1799;
+    CHECK(drawn(loaded).size() == 1);
+    clock.tick = 1800;
+    CHECK(drawn(loaded).empty());
+
+    // An additive load does not restart the clock: born past it is born at its present tick, born before it stays.
+    for (const std::uint64_t now : {100ull, 40000ull}) {
+        entt::registry world;
+        EntityIds::Attach(world);
+        SimulationClock& running = world.ctx().emplace<SimulationClock>();
+        running.tick = now;
+        const SerializationResult added = SceneSerializer::DeserializeAdditiveFromString(world, text, 1, "level");
+        CHECK_MSG(added.ok, added.message);
+        for (const entt::entity e : world.view<DecalComponent>()) {
+            CHECK_MSG(world.get<DecalComponent>(e).born == static_cast<std::int64_t>(std::min<std::uint64_t>(now, 36000)), std::to_string(world.get<DecalComponent>(e).born));
+        }
+    }
+}
+
+// A checkpoint puts the clock back to the saved tick, so it must read the birth ticks as they were written.
+void testACheckpointRestoreKeepsADecalsBirthTick() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    registry.ctx().emplace<RuntimeState::DriverHooks>(RuntimeState::DriverHooks{[] { return RuntimeState::DriverState{}; }, [] { return false; }});
+    registry.ctx().emplace<PhysicsSettings>();   // a load always makes one, and the hash folds it
+    registry.ctx().emplace<SimulationClock>().tick = 500;
+    DecalSpawn spawn = plain({1.0f, 0.0f, 0.0f});
+    const entt::entity placed = Decals::Place(registry, spawn);
+    EntityIds::Assign(registry, placed);
+    const std::string text = SceneSerializer::SerializeSnapshot(registry);
+    std::string why;
+    const std::string block = RuntimeState::Capture(registry, why);
+    CHECK_MSG(why.empty(), why);
+    Json::Value snapshot;
+    Json::Value runtime;
+    CHECK_MSG(Json::Parse(text, snapshot, why) && Json::Parse(block, runtime, why), why);
+    const auto parsed = RuntimeState::Parse(runtime, snapshot, why);
+    CHECK_MSG(parsed != nullptr, why);
+    if (parsed == nullptr) return;
+    entt::registry restored;
+    EntityIds::Attach(restored);
+    const SerializationResult result = SceneSerializer::DeserializeSnapshot(restored, snapshot, true, "slot", parsed.get());
+    CHECK_MSG(result.ok, result.message);
+    RuntimeState::ApplyRegistry(restored, *parsed);
+    CHECK(restored.ctx().get<SimulationClock>().tick == 500);
+    CHECK(restored.view<DecalComponent>().size() == 1);
+    for (const entt::entity e : restored.view<DecalComponent>()) CHECK_MSG(restored.get<DecalComponent>(e).born == 500, std::to_string(restored.get<DecalComponent>(e).born));
+    CHECK(StateHash::Compute(restored) == StateHash::Compute(registry));
+}
+
 void testADecalComponentShowsItsMaterial() {
     const std::string path = writeMaterial("supersonic_decal_component.material", R"({"Version": 2, "Material": "mark", "Albedo": [1.0, 0.5, 0.0, 1.0]})");
     entt::registry registry;
@@ -968,6 +1159,7 @@ void testADecalComponentIsSavedAndLoaded() {
     spawn.on = crate;
     const entt::entity placed = Decals::Place(registry, spawn);
     const std::string text = SceneSerializer::SerializeSnapshot(registry);
+    CHECK(text.find("\"Born\": 42") != std::string::npos);
     entt::registry loaded;
     const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, text);
     CHECK_MSG(result.ok, result.message);
@@ -976,7 +1168,9 @@ void testADecalComponentIsSavedAndLoaded() {
         const DecalComponent& d = loaded.get<DecalComponent>(e);
         const DecalComponent& original = d.placed == 0 ? registry.get<DecalComponent>(authored) : registry.get<DecalComponent>(placed);
         CHECK(d.materialPath == original.materialPath && d.color == original.color && d.size == original.size && d.axisU == original.axisU && d.axisV == original.axisV);
-        CHECK(d.offset == original.offset && d.lifetimeTicks == original.lifetimeTicks && d.fadeTicks == original.fadeTicks && d.born == original.born && d.placed == original.placed);
+        CHECK(d.offset == original.offset && d.lifetimeTicks == original.lifetimeTicks && d.fadeTicks == original.fadeTicks && d.placed == original.placed);
+        // The loaded world's clock starts at 0: a birth tick past it is read as born at 0, and the authored one's -1 as it was.
+        CHECK_MSG(d.born == std::min<std::int64_t>(original.born, 0), std::to_string(d.born));
         CHECK(d.blend == original.blend && d.unlit == original.unlit);
     }
     // A decal left as a fresh one writes nothing but the block itself.
@@ -1066,6 +1260,10 @@ static void runTests() {
     testADecalComponentHidesAndShowsWithItsEntity();
     testADecalComponentsLifeCountsFromWhenItIsFirstSeen();
     testADecalNoOneCanSeeHasNotStartedItsLife();
+    testAKeptDecalKeepsItsAgeAcrossASwitch();
+    testAnUnloadLeavesADecalsBirthTick();
+    testADecalBornPastTheLoadedClockIsBornNow();
+    testACheckpointRestoreKeepsADecalsBirthTick();
     testADecalComponentShowsItsMaterial();
     testPlaceMakesADecalThatRidesItsParent();
     testADecalOnAMirroredParentLiesOnTheOutside();

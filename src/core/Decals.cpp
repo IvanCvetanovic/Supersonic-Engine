@@ -115,9 +115,15 @@ std::optional<glm::mat4> drawnModel(const entt::registry& registry, entt::entity
     return componentPlacement(resolved != nullptr ? resolved->matrix : TransformSystem::CurrentWorldMatrix(registry, entity), decal);
 }
 
-// Whether a decal `born` on a tick is past its life now.
+// The age at `now` of a decal born on a tick of its own (-1 has none): since `born`, or, below -1, what it had lived when the clock started again and what this clock has run since.
+std::uint64_t ageOf(std::int64_t born, std::uint64_t now) {
+    if (born >= 0) return now - std::min(static_cast<std::uint64_t>(born), now);
+    return now + static_cast<std::uint64_t>(-(born + 1));
+}
+
+// Whether a decal of a tick of its own is past its life now.
 bool over(const DecalComponent& decal, std::uint64_t now) {
-    return decal.born >= 0 && now >= static_cast<std::uint64_t>(decal.born) && !Decals::Fade(now - static_cast<std::uint64_t>(decal.born), decal.lifetimeTicks, decal.fadeTicks);
+    return decal.born != -1 && !Decals::Fade(ageOf(decal.born, now), decal.lifetimeTicks, decal.fadeTicks);
 }
 
 } // namespace
@@ -235,7 +241,7 @@ void DecalPool::Prune(const entt::registry& simulation) {
     for (const entt::entity entity : simulation.view<const DecalComponent>()) {
         const DecalComponent& decal = simulation.get<DecalComponent>(entity);
         const std::optional<std::size_t> look = lookOf(decal.materialPath);
-        if (decal.born >= 0) continue;
+        if (decal.born != -1) continue;
         if (const auto seen = m_firstSeen.find(entity); seen != m_firstSeen.end()) {
             if (seen->second > now) seen->second = now;   // a clock turned back
             continue;
@@ -287,10 +293,10 @@ void DecalPool::gatherComponents(const entt::registry& simulation, std::vector<D
     const std::uint64_t now = Decals::WorldTick(simulation);
     for (const entt::entity entity : decals) {
         const DecalComponent& decal = view.get<const DecalComponent>(entity);
-        std::uint64_t born = now;
-        if (decal.born >= 0) born = static_cast<std::uint64_t>(decal.born);
-        else if (const auto seen = m_firstSeen.find(entity); seen != m_firstSeen.end()) born = seen->second;
-        const std::optional<float> alpha = Decals::Fade(now - std::min(born, now), decal.lifetimeTicks, decal.fadeTicks);
+        std::uint64_t age = 0;
+        if (decal.born != -1) age = ageOf(decal.born, now);
+        else if (const std::optional<std::uint64_t> seen = FirstSeen(entity)) age = now - std::min(*seen, now);
+        const std::optional<float> alpha = Decals::Fade(age, decal.lifetimeTicks, decal.fadeTicks);
         const std::optional<std::size_t> look = findLook(decal.materialPath);
         if (!alpha || !look) continue;
         entt::entity anchor{entt::null};
@@ -401,6 +407,31 @@ entt::entity Place(entt::registry& simulation, const DecalSpawn& spawn, std::siz
     simulation.emplace_or_replace<DecalComponent>(entity, std::move(decal));
     if (fresh) EntityIds::AssignIfInUse(simulation, entity);
     return entity;
+}
+
+void CarryAge(entt::registry& registry, entt::entity entity) {
+    DecalComponent* decal = registry.valid(entity) ? registry.try_get<DecalComponent>(entity) : nullptr;
+    if (decal == nullptr) return;
+    const std::uint64_t now = WorldTick(registry);
+    std::optional<std::uint64_t> age;
+    if (decal->born != -1) {
+        age = ageOf(decal->born, now);
+    } else if (decal->placed == 0) {
+        // Born when first drawn, which only the pool knows. What the pool saw is presentation and differs with and without a renderer, so a placed decal, which is hashed, is not written.
+        if (const DecalPool* pool = DecalPool::Find(registry)) {
+            if (const std::optional<std::uint64_t> seen = pool->FirstSeen(entity)) age = now - std::min(*seen, now);
+        }
+    }
+    if (!age) return;
+    const std::uint64_t most = EntityIds::kMax - 1;   // what the scene's number holds exactly
+    decal->born = *age == 0 ? 0 : -1 - static_cast<std::int64_t>(std::min(*age, most));
+}
+
+void ClampBorn(entt::registry& registry, entt::entity entity) {
+    DecalComponent* decal = registry.valid(entity) ? registry.try_get<DecalComponent>(entity) : nullptr;
+    if (decal == nullptr) return;
+    const std::int64_t now = static_cast<std::int64_t>(WorldTick(registry));
+    if (decal->born > now) decal->born = now;
 }
 
 bool BeyondDistance(const glm::mat4& model, const glm::vec3& eye, float maxDistance) {

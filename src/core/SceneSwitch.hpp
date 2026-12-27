@@ -23,7 +23,8 @@ namespace Supersonic {
 //   RewriteReferences, WarnAboutCopies, CutKept   the loaded world is made consistent with the survivors.
 //
 // THE RULES, because a Switch is where two scenes share one registry:
-//   - A SURVIVOR is untouched: the same handle, the same stable id, every component as it was. Its id is never given to another entity
+//   - A SURVIVOR is untouched: the same handle, the same stable id, every component as it was (the loader rewrites a DecalComponent's `born` alone, to carry what it has lived over the
+//     clock that starts again, core/Decals.hpp). Its id is never given to another entity
 //     (a file entity that asks for it is renumbered), and the id counter is not put back as a Replace puts it back to the file's: it only
 //     goes up, to the larger of the file's and the current one. That is NOT "no id is ever reissued": the id of an entity destroyed here
 //     is withheld from nobody, so a file that carries it explicitly gives it to one of its own entities (a number a save or a script kept

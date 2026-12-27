@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A decal keeps its age over a load that starts the clock again (HP4 review fix)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour and Data (`"Born"` of a `Decal` may now be below -1)
+Changed:    A `DecalComponent` born on tick T kept that number when a load started the world's clock again at 0, so it stayed at age 0 until the clock passed T: a life of L ticks became T + L. A decal kept by a `LoadMode::Switch` now carries its age (`born` below -1: it was `-born - 1` ticks old when the clock started). A scene or snapshot read without a checkpoint's clock reads a `born` past the loaded clock as the loaded clock's tick, so a scene written mid-level starts its decals' lives again when read back. A checkpoint restore and an additive unload leave `born` as it is.
+Affects:    A game that keeps decals across a Switch or saves a scene with live decals. A hand-written `"Born"` above 0 now counts from the load. The state hash of a world whose placed decals are rewritten so differs from the earlier build's; no pinned value holds a decal.
+To do:      nothing. Code that reads `DecalComponent::born` must take a value below -1 as an age, not a tick.
+Fallout:    none known.
+Migrator:   none. An earlier build reads a `"Born"` below -1 as -1 (from first drawn).
+Switch:     none
+Verified:   `test_decals` (seen to fail first); no game suite run.
+
 ### A decal's life starts when it can first be drawn, not while it is switched off or hidden (HP4 review fix)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour
 Changed:    A `DecalComponent` with no birth tick of its own (`born` -1) starts its life at the first `DecalPool::Prune` that finds something to draw: switched on, its parent there, not hidden by the fog, its material read and its size usable. Before, it started at the first sync whatever its state, so a switched-off or hidden decal used up its life unseen. Once started, switching it off does not stop it.
