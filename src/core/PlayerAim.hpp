@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -34,6 +35,9 @@ struct PlayerAimComponent {
 struct RecoilComponent {
     float recovery{12.0f};         // the spring's omega, 1/s; 0 keeps the offset where the kicks left it
     uint32_t resetTicks{15};       // ticks without a kick after which the shot count starts again
+    // The authored pattern PlayerAimSystem::Fire walks: the kick of the first shot, of the second, ... each radians (right, up). Past its end the last one again; `shots`
+    // starts it over after `resetTicks` quiet ticks. Empty: the game kicks by its own rule (Kick).
+    std::vector<glm::vec2> pattern;
     // ---- Running (hashed and checkpointed, not written by a scene) ---------------------------------------------------
     float pitch{0.0f};             // radians, up positive
     float yaw{0.0f};               // radians, right positive
@@ -93,6 +97,10 @@ public:
     // A shot's kick: adds to the recoil offset (up and right positive), counts a shot and restarts the quiet count. False
     // for an entity without both a PlayerAimComponent and a RecoilComponent.
     static bool Kick(entt::registry& registry, entt::entity entity, float pitchUp, float yawRight);
+
+    // The next shot's kick from the recoil's pattern, times `scale` (aiming down sights, say): its entry `shots`, the last one past the end, then as Kick. False, and no shot counted,
+    // for an entity without both components, with an empty pattern, or a scale that is not finite.
+    static bool Fire(entt::registry& registry, entt::entity entity, float scale = 1.0f);
 
     // Where a shot goes now: the aim plus the recoil offset, its pitch clamped to the limit. False without an aim.
     static bool Direction(const entt::registry& registry, entt::entity entity, glm::vec3& out);

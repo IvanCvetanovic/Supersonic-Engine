@@ -162,6 +162,97 @@ Migrator:   none.
 Switch:     `FromGraph` off (the default).
 Verified:   not run against a game (no game sources here); `test_rootmotion`'s graph cases (seen to fail with the switch ignored), `test_animgraph`, `test_checkpoint`, the headless replay pins.
 
+### A decal keeps its age over a load that starts the clock again (HP4 review fix)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour and Data (`"Born"` of a `Decal` may now be below -1)
+Changed:    A `DecalComponent` born on tick T kept that number when a load started the world's clock again at 0, so it stayed at age 0 until the clock passed T: a life of L ticks became T + L. A decal kept by a `LoadMode::Switch` now carries its age (`born` below -1: it was `-born - 1` ticks old when the clock started). A scene or snapshot read without a checkpoint's clock reads a `born` past the loaded clock as the loaded clock's tick, so a scene written mid-level starts its decals' lives again when read back. A checkpoint restore and an additive unload leave `born` as it is.
+Affects:    A game that keeps decals across a Switch or saves a scene with live decals. A hand-written `"Born"` above 0 now counts from the load. The state hash of a world whose placed decals are rewritten so differs from the earlier build's; no pinned value holds a decal.
+To do:      nothing. Code that reads `DecalComponent::born` must take a value below -1 as an age, not a tick.
+Fallout:    none known.
+Migrator:   none. An earlier build reads a `"Born"` below -1 as -1 (from first drawn).
+Switch:     none
+Verified:   `test_decals` (seen to fail first); no game suite run.
+
+### A decal's life starts when it can first be drawn, not while it is switched off or hidden (HP4 review fix)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour
+Changed:    A `DecalComponent` with no birth tick of its own (`born` -1) starts its life at the first `DecalPool::Prune` that finds something to draw: switched on, its parent there, not hidden by the fog, its material read and its size usable. Before, it started at the first sync whatever its state, so a switched-off or hidden decal used up its life unseen. Once started, switching it off does not stop it.
+Affects:    A game that keeps authored decals with a lifetime switched off or on hidden units. Nothing hashed.
+To do:      nothing.
+Fallout:    none.
+Migrator:   none
+Switch:     none
+Verified:   `test_decals` (switched off and fog-hidden, seen to fail first; the control passes both ways); no game suite run.
+
+### A decal placed on a mirrored surface lies on the outside of it (HP4 review fix)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour, Data (an optional new key) and Compile (a new member at the end of `DecalComponent`)
+Changed:    `Decals::Place` on an entity whose world matrix is mirrored (a negative scale, a 2D character facing left) put the decal 2 mm inside the surface with its normal pointing in, and kept it there when the surface turned back. `DecalComponent::mirrored` (scene key `"Mirrored"`, written only when true) records that the axes were written against a mirrored basis, and the face is turned only when the basis now is mirrored differently.
+Affects:    Only decals placed by `Decals::Place` on a mirrored surface. Authored decals and unmirrored ones are drawn as before. In no hash. Aggregate initialisation of `DecalComponent` that names every member still compiles.
+To do:      nothing.
+Fallout:    none.
+Migrator:   none. A scene saved with a placed decal on a mirrored surface by the earlier build has no `Mirrored` key and stays as it was drawn.
+Switch:     none
+Verified:   `test_decals` (seen to fail first); not looked at on a device; no game suite run.
+
+### A casing past the cap of 64 costs a casing its place, not a hit its place (HP9 review fix)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour
+Changed:    With the effects world full (256) and 64 casings in it, another `EffectsWorld::Casing` drops the oldest casing and nothing else. Before, it dropped the oldest effect of any kind as well and left 255.
+Affects:    A game that fires casings while the effects world is full: a hit or flash that was lost to brass now stays. Effects are cosmetic, in no hash or save.
+To do:      nothing.
+Fallout:    none.
+Migrator:   none
+Switch:     none
+Verified:   `test_weaponfx` (seen to fail first); no game suite run.
+
+### A primitive mesh collider names no material (HP14 review fix)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour
+Changed:    `TriangleMesh::materials()` of a mesh collider built from a primitive (`Cube`, `Box`, `Sphere`, `Plane`) is empty; it was a list of one empty name, so the inspector showed "Surfaces by material" with an "Add the asset's materials" button that added nothing.
+Affects:    Code that reads `materials()` of a primitive mesh collider (none known). Queries, surfaces, hashes and saves are as before.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none
+Switch:     none
+Verified:   `test_surfaces` (seen to fail first); no game suite run.
+
+### A mesh collider can say a surface for each material of its asset (HP14)    the commit that carries this entry, 26 December 2026
+Level:      Data (an optional new key) and Compile (a new member at the end of `MeshColliderComponent`)
+Changed:    `MeshColliderComponent::surfaces` (scene key `"Surfaces"` of `MeshCollider`, a list of `[name, id]`) says what each material of the collider's asset (a glTF material name, an OBJ `usemtl`) is made of. A ray, ray-all, overlap, shape cast and cast hook on such a collider, and so a projectile hit, then report the surface of the TRIANGLE they met. A triangle whose material is not listed, and every triangle of a collider with an empty list, reports the entity's surface as before. Also `TriangleMesh::materials()` and `material(triangle)`, `TriangleMesh::Triangle::source`, and an optional `triangleMaterials` output of `ModelLoader::LoadOBJ` and `materials` output of `LoadCollisionPoints`.
+Affects:    nothing unless a collider is given a list: no pinned value, state hash, replay or scene moves (a scene without it is written as before). Aggregate initialisation of `MeshColliderComponent` that names every member still compiles.
+To do:      nothing. To use it, name the materials in the asset, add `"Surfaces"` (or press "Add the asset's materials" in the inspector) and read `hit.surface`.
+Fallout:    none.
+Migrator:   none.
+Switch:     leave the list empty.
+Verified:   `test_surfaces` (the new cases seen to fail first); no game suite run.
+Note:       the solver's contacts and the contact events still say the collider's surface, not the triangle's.
+
+### A view model can sway behind the view, and a recoil can follow an authored pattern (HP10)    the commit that carries this entry, 26 December 2026
+Level:      Compile, Data (both additive)
+Changed:    `ViewSwayComponent` (`core/ViewSway.hpp`) on an overlay camera (HP2) makes that camera's drawn view trail the main view's turns and steps and spring back, within an angle and a distance; the app steps it once a frame while playing (scene key `ViewSway`). `RecoilComponent` has `pattern`, a list of kicks (right, up, radians; scene key `Pattern` inside `Recoil`, written only when there is one), and `PlayerAimSystem::Fire` kicks by the entry of the current shot.
+Affects:    A game that builds a `RecoilComponent` with positional braces past `resetTicks` (none known). Nothing else: an overlay camera without the component is drawn as before, and `Kick` is unchanged.
+To do:      Nothing.
+Fallout:    none expected. The sway is presentation: in no save, hash or recording. The pattern is authored data, not hashed, as the recoil's recovery is not.
+Migrator:   none
+Switch:     none needed: no component and no pattern change nothing
+Verified:   not run against a game
+
+### A shot can throw a shell casing out of its gun (HP9)    the commit that carries this entry, 26 December 2026
+Level:      Compile, Data (both additive)
+Changed:    `EffectsWorld::Casing` (`core/EffectsWorld.hpp`) plays a prefab in the effects world and flies it: gravity, a tumble, a floor it bounces off and rests on; at most 64 at once. `WeaponEffects::Eject` (`core/WeaponEffects.hpp`) throws one from a gun's port, finding the floor with one ray straight down. `WeaponFeedbackComponent` has `casingPrefab`, `casingOffset` and `casingVelocity` (scene keys written only with a prefab), and a shot with one ejects a casing on its first tick. A sample, `assets/prefabs/weapons/casing.prefab`.
+Affects:    A game that builds a `WeaponFeedbackComponent` with positional braces (none known). Nothing else: a shot without a casing prefab does what it did.
+To do:      Nothing.
+Fallout:    none expected. Casings are cosmetic: nothing of them is in the state hash, a save or a recording.
+Migrator:   none
+Switch:     none needed: an empty `casingPrefab` throws nothing
+Verified:   not run against a game
+
+### A decal can be an entity a level or a game places, and decals can be left out by distance (HP4)    the commit that carries this entry, 26 December 2026
+Level:      Compile, Data (both additive)
+Changed:    `DecalComponent` (`core/Decals.hpp`) is a decal a level or a game places: an entity whose transform is the pose, drawn as a pool decal is, saved as the scene key `Decal`. `Decals::Place` makes one on the tick (riding the entity it lies on) and reuses the one that is over, else the oldest of its own, past a capacity of 256. `DecalSettings::maxDistance` (0: off) leaves out decals farther than that from the camera, both kinds. `RenderSystem::AppendDecalDraws` takes the view position after the frustum.
+Affects:    A game that calls `RenderSystem::AppendDecalDraws` itself (none known). Scenes, saves, hashes and pictures of a game with no `DecalComponent` are as before.
+To do:      Nothing. A game calling `AppendDecalDraws` passes the camera's position.
+Fallout:    none expected. The state hash folds what a placed decal keeps (its serial, birth tick and lifetime), and only an entity `Decals::Place` made has a serial.
+Migrator:   none
+Switch:     none needed: the component and the cull are opt-in
+Verified:   not run against a game
+
 ### A picture taken from the editor shows the scene's own materials    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    A `--frames` run of the engine binary that is not a packaged game checks itself at frame N/2, which included making two of the scene's materials half transparent and one emissive. A run that takes a picture (`--screenshot`, `--screenshot-ui`) no longer touches materials: every such capture of 2 frames or more used to show them rewritten (one object cream, two translucent with the editor's grid through them). A run with no picture does as before.

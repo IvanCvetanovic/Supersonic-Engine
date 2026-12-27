@@ -5,6 +5,7 @@
 #include "core/JsonWriter.hpp"
 #include "core/CameraFeel.hpp"
 #include "core/PlayerAim.hpp"
+#include "core/ViewSway.hpp"
 #include "core/FiniteNumbers.hpp"
 #include "core/JsonInts.hpp"
 #include <vector>
@@ -33,6 +34,7 @@
 #include "core/SpriteEvents.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/Beam.hpp"
+#include "core/Decals.hpp"
 #include "core/EffectsWorld.hpp"
 #include "core/WeaponEffects.hpp"
 #include "core/TerrainGenerator.hpp"
@@ -809,8 +811,17 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             << indent << "  \"DoubleSided\": " << (mesh->doubleSided ? "true" : "false") << ",\n"
             << indent << "  \"IsTrigger\": " << (mesh->isTrigger ? "true" : "false") << ",\n"
             << indent << "  \"Layer\": " << mesh->layer << ",\n"
-            << indent << "  \"CollidesWith\": " << mesh->collidesWith << "\n"
-            << indent << "},\n";
+            << indent << "  \"CollidesWith\": " << mesh->collidesWith;
+        // Only when it says something (HP14), so a scene without them is written as it always was.
+        if (!mesh->surfaces.empty()) {
+            out << ",\n" << indent << "  \"Surfaces\": [";
+            for (std::size_t i = 0; i < mesh->surfaces.size(); ++i) {
+                if (i != 0) out << ", ";
+                out << "[\"" << Json::Escape(mesh->surfaces[i].name) << "\", " << static_cast<uint32_t>(mesh->surfaces[i].surface) << "]";
+            }
+            out << "]";
+        }
+        out << "\n" << indent << "},\n";
     }
 
     if (const auto* terrain = registry.try_get<HeightfieldColliderComponent>(entity)) {
@@ -1534,12 +1545,69 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Impacts\": " << (feedback->impacts ? "true" : "false");
         if (!feedback->muzzlePrefab.empty()) { out << ",\n"; writeAssetRef(out, indent, "MuzzlePrefab", feedback->muzzlePrefab, ""); }
         if (!feedback->surfaceTable.empty()) { out << ",\n"; writeAssetRef(out, indent, "SurfaceTable", feedback->surfaceTable, ""); }
+        if (!feedback->casingPrefab.empty()) {
+            const WeaponFeedbackComponent fresh{};
+            out << ",\n"; writeAssetRef(out, indent, "CasingPrefab", feedback->casingPrefab, "");
+            if (feedback->casingOffset != fresh.casingOffset) { out << ",\n" << indent << "  \"CasingOffset\": "; writeVec3(out, feedback->casingOffset, "WeaponFeedback CasingOffset"); }
+            if (feedback->casingVelocity != fresh.casingVelocity) { out << ",\n" << indent << "  \"CasingVelocity\": "; writeVec3(out, feedback->casingVelocity, "WeaponFeedback CasingVelocity"); }
+        }
         out << "\n" << indent << "},\n";
     }
 
     // A light's pulse in an effect (HP9).
     if (const auto* pulse = registry.try_get<LightPulseComponent>(entity)) {
         out << indent << "\"LightPulse\": {\"Duration\": " << jsonSafe(pulse->duration, "LightPulse Duration") << "},\n";
+    }
+
+    // A decal as an entity (HP4, core/Decals.hpp). Only what differs from a fresh one is written, "born" and "placed" among them, so that a level's decal is its material, colour and size.
+    if (const auto* decal = registry.try_get<DecalComponent>(entity)) {
+        const DecalComponent fresh{};
+        const char* separator = "\n";
+        const auto key = [&](const char* name) {
+            out << separator << indent << "  \"" << name << "\": ";
+            separator = ",\n";
+        };
+        const auto number = [&](const char* name, float value, float usual, const char* what) {
+            if (value == usual) return;
+            key(name);
+            out << jsonSafe(value, what);
+        };
+        out << indent << "\"Decal\": {";
+        if (!decal->materialPath.empty()) {
+            out << separator;
+            writeAssetRef(out, indent, "Material", decal->materialPath, "");
+            separator = ",\n";
+        }
+        if (decal->color != fresh.color) {
+            key("Color");
+            out << "[" << jsonSafe(decal->color.r, "Decal Color") << ", " << jsonSafe(decal->color.g, "Decal Color") << ", " << jsonSafe(decal->color.b, "Decal Color") << ", "
+                << jsonSafe(decal->color.a, "Decal Color") << "]";
+        }
+        if (decal->size != fresh.size) {
+            key("Size");
+            out << "[" << jsonSafe(decal->size.x, "Decal Size") << ", " << jsonSafe(decal->size.y, "Decal Size") << "]";
+        }
+        if (decal->axisU != fresh.axisU) {
+            key("AxisU");
+            writeVec3(out, decal->axisU, "Decal AxisU");
+        }
+        if (decal->axisV != fresh.axisV) {
+            key("AxisV");
+            writeVec3(out, decal->axisV, "Decal AxisV");
+        }
+        number("Offset", decal->offset, fresh.offset, "Decal Offset");
+        if (decal->lifetimeTicks != fresh.lifetimeTicks) { key("LifetimeTicks"); out << decal->lifetimeTicks; }
+        if (decal->fadeTicks != fresh.fadeTicks) { key("FadeTicks"); out << decal->fadeTicks; }
+        if (decal->born != fresh.born) { key("Born"); out << decal->born; }
+        if (decal->placed != fresh.placed) { key("Placed"); out << decal->placed; }
+        if (decal->blend != fresh.blend) {
+            key("Blend");
+            out << (decal->blend == MaterialComponent::BlendMode::Additive ? "\"Additive\"" : "\"Premultiplied\"");
+        }
+        if (decal->unlit != fresh.unlit) { key("Unlit"); out << (decal->unlit ? "true" : "false"); }
+        if (decal->mirrored != fresh.mirrored) { key("Mirrored"); out << (decal->mirrored ? "true" : "false"); }
+        if (std::string(separator) != "\n") out << "\n" << indent;
+        out << "},\n";
     }
 
     // A projectile's AUTHORED fields (HP1). The running state (ticks moved, pierces and bounces used, the targets passed) is not scene data: Stop, load and undo make it new, and a
@@ -1581,7 +1649,27 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
     if (const auto* recoil = registry.try_get<RecoilComponent>(entity)) {
         out << indent << "\"Recoil\": {\n";
         out << indent << "  \"Recovery\": " << jsonSafe(recoil->recovery, "Recoil Recovery") << ",\n";
-        out << indent << "  \"ResetTicks\": " << recoil->resetTicks << "\n";
+        out << indent << "  \"ResetTicks\": " << recoil->resetTicks;
+        if (!recoil->pattern.empty()) {
+            out << ",\n" << indent << "  \"Pattern\": [";
+            for (std::size_t i = 0; i < recoil->pattern.size(); ++i) {
+                if (i != 0) out << ", ";
+                out << "[" << jsonSafe(recoil->pattern[i].x, "Recoil Pattern") << ", " << jsonSafe(recoil->pattern[i].y, "Recoil Pattern") << "]";
+            }
+            out << "]";
+        }
+        out << "\n";
+        out << indent << "},\n";
+    }
+
+    // View-model sway (HP10): authored limits only; the lag it is in is presentation and is written nowhere.
+    if (const auto* sway = registry.try_get<ViewSwayComponent>(entity)) {
+        out << indent << "\"ViewSway\": {\n";
+        out << indent << "  \"LookLag\": " << jsonSafe(sway->lookLag, "ViewSway LookLag") << ",\n";
+        out << indent << "  \"MoveLag\": " << jsonSafe(sway->moveLag, "ViewSway MoveLag") << ",\n";
+        out << indent << "  \"MaxAngle\": " << jsonSafe(sway->maxAngle, "ViewSway MaxAngle") << ",\n";
+        out << indent << "  \"MaxOffset\": " << jsonSafe(sway->maxOffset, "ViewSway MaxOffset") << ",\n";
+        out << indent << "  \"Recovery\": " << jsonSafe(sway->recovery, "ViewSway Recovery") << "\n";
         out << indent << "},\n";
     }
 
@@ -2218,6 +2306,12 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         mesh.isTrigger = m["IsTrigger"].AsBool(false);
         mesh.layer = asU32(m["Layer"].AsNumber(CollisionLayer::kDefault));
         mesh.collidesWith = asU32(m["CollidesWith"].AsNumber(CollisionLayer::kAll));
+        // [name, surface] pairs; anything else in the list is passed over.
+        for (const Json::Value& pair : m["Surfaces"].AsArray()) {
+            if (!pair.IsArray() || pair.AsArray().size() != 2 || !pair.AsArray()[0].IsString() || !pair.AsArray()[1].IsNumber()) continue;
+            const uint32_t id = std::min<uint32_t>(asCount(pair.AsArray()[1].AsNumber(0.0)), std::numeric_limits<SurfaceId>::max());
+            mesh.surfaces.push_back({pair.AsArray()[0].AsString(), static_cast<SurfaceId>(id)});
+        }
     }
 
     if (node.Has("HeightfieldCollider")) {
@@ -2924,10 +3018,42 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         feedback.impacts = w["Impacts"].AsBool(true);
         feedback.muzzlePrefab = readAssetRef(w, "MuzzlePrefab");
         feedback.surfaceTable = readAssetRef(w, "SurfaceTable");
+        const WeaponFeedbackComponent fresh{};
+        feedback.casingPrefab = readAssetRef(w, "CasingPrefab");
+        feedback.casingOffset = readVec3(w["CasingOffset"], fresh.casingOffset);
+        feedback.casingVelocity = readVec3(w["CasingVelocity"], fresh.casingVelocity);
     }
     if (node.Has("LightPulse")) {
         auto& pulse = registry.emplace_or_replace<LightPulseComponent>(entity);
         pulse.duration = node["LightPulse"]["Duration"].AsFloat(LightPulseComponent{}.duration);
+    }
+
+    // A decal (HP4). A block missing a key reads as the component's own default.
+    if (node.Has("Decal")) {
+        const auto& d = node["Decal"];
+        auto& decal = registry.emplace_or_replace<DecalComponent>(entity);
+        const DecalComponent fresh{};
+        decal.materialPath = readAssetRef(d, "Material");
+        decal.color = readVec4(d["Color"], fresh.color);
+        decal.size = readVec2(d["Size"], fresh.size);
+        decal.axisU = readVec3(d["AxisU"], fresh.axisU);
+        decal.axisV = readVec3(d["AxisV"], fresh.axisV);
+        decal.offset = d["Offset"].AsFloat(fresh.offset);
+        decal.lifetimeTicks = asCount(d["LifetimeTicks"].AsNumber(fresh.lifetimeTicks));
+        decal.fadeTicks = asCount(d["FadeTicks"].AsNumber(fresh.fadeTicks));
+        // A count past what a double holds exactly is no count: read as unborn or authored.
+        const double born = d["Born"].AsNumber(-1.0);
+        // Below -1 is an age carried over a clock that started again (core/Decals.hpp).
+        const double most = static_cast<double>(EntityIds::kMax);
+        decal.born = born >= -most && born <= most ? static_cast<std::int64_t>(born) : -1;
+        const double placed = d["Placed"].AsNumber(0.0);
+        decal.placed = placed >= 0.0 && placed <= static_cast<double>(EntityIds::kMax) ? static_cast<std::uint64_t>(placed) : 0;
+        const std::string blendWord = d["Blend"].AsString("Alpha");
+        decal.blend = blendWord == "Additive"        ? MaterialComponent::BlendMode::Additive
+                    : blendWord == "Premultiplied"   ? MaterialComponent::BlendMode::Premultiplied
+                                                     : MaterialComponent::BlendMode::Alpha;
+        decal.unlit = d["Unlit"].AsBool(fresh.unlit);
+        decal.mirrored = d["Mirrored"].AsBool(fresh.mirrored);
     }
 
     // A projectile (HP1). A count below zero is zero and one past a uint32 is the most it holds (asCount); the mask is read as bits, as a collider's is.
@@ -2998,6 +3124,18 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         const RecoilComponent fresh{};
         recoil.recovery = r["Recovery"].AsFloat(fresh.recovery);
         recoil.resetTicks = asCount(r["ResetTicks"].AsNumber(static_cast<double>(fresh.resetTicks)));
+        for (const Json::Value& kick : r["Pattern"].AsArray()) recoil.pattern.push_back(readVec2(kick, glm::vec2(0.0f)));
+    }
+
+    if (node.Has("ViewSway")) {
+        const auto& v = node["ViewSway"];
+        auto& sway = registry.emplace_or_replace<ViewSwayComponent>(entity);
+        const ViewSwayComponent fresh{};
+        sway.lookLag = v["LookLag"].AsFloat(fresh.lookLag);
+        sway.moveLag = v["MoveLag"].AsFloat(fresh.moveLag);
+        sway.maxAngle = v["MaxAngle"].AsFloat(fresh.maxAngle);
+        sway.maxOffset = v["MaxOffset"].AsFloat(fresh.maxOffset);
+        sway.recovery = v["Recovery"].AsFloat(fresh.recovery);
     }
 
     if (node.Has("CameraFeel")) {

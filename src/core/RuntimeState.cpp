@@ -13,6 +13,7 @@
 #include "core/AnimationGraphSystem.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/Beam.hpp"
+#include "core/Decals.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/CameraRig3D.hpp"
 #include "core/CameraRig3DSystem.hpp"
@@ -29,6 +30,7 @@
 #include "core/PhysicsSettings.hpp"
 #include "core/CameraFeel.hpp"
 #include "core/PlayerAim.hpp"
+#include "core/ViewSway.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RagdollSystem.hpp"
 #include "core/NavAgentSystem.hpp"
@@ -537,6 +539,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(PlayerAimComponent, "PlayerAim", Carry::Scene, ""),
         SS_STORAGE(RecoilComponent, "Recoil", Carry::Scene, ""),
         SS_STORAGE(CameraFeelComponent, "CameraFeel", Carry::Scene, ""),
+        SS_STORAGE(ViewSwayComponent, "ViewSway", Carry::Scene, ""),
         SS_STORAGE(HitboxSetComponent, "HitboxSet", Carry::Scene, ""),
         SS_STORAGE(SpriteAnimationComponent, "SpriteAnimation", Carry::Scene, ""),
         SS_STORAGE(SpriteEventsComponent, "SpriteEvents", Carry::Scene, ""),
@@ -588,6 +591,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(BeamComponent, "Beam", Carry::Scene, ""),
         SS_STORAGE(LightPulseComponent, "LightPulse", Carry::Scene, ""),
         SS_STORAGE(WeaponFeedbackComponent, "WeaponFeedback", Carry::Scene, ""),
+        SS_STORAGE(DecalComponent, "Decal", Carry::Scene, ""),
         SS_STORAGE(CompoundColliderComponent, "CompoundCollider", Carry::Scene, ""),
         SS_STORAGE(RagdollComponent, "Ragdoll", Carry::Scene, ""),
         SS_STORAGE(RagdollStateComponent, "RagdollState", Carry::Block, ""),

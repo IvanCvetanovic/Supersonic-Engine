@@ -25,9 +25,21 @@ bool endsWith(const std::string& text, const std::string& suffix) {
 // asset is one collider - a rock with two materials is still one rock - and each submesh's indices are shifted by the positions already taken, so the
 // merged mesh is one index space.
 bool LoadCollisionPoints(const char* who, const std::string& primitive, const std::string& path, std::vector<glm::vec3>& out,
-                         std::vector<uint32_t>& outIndices, bool keepFronts) {
+                         std::vector<uint32_t>& outIndices, bool keepFronts, CollisionMaterials* materials) {
     out.clear();
     outIndices.clear();
+    if (materials != nullptr) *materials = CollisionMaterials{{""}, {}};
+    // The next `count` triangles are of `name`.
+    const auto of = [materials](const std::string& name, size_t count) {
+        if (materials == nullptr) return;
+        size_t at = static_cast<size_t>(std::find(materials->names.begin(), materials->names.end(), name) - materials->names.begin());
+        if (at == materials->names.size()) materials->names.push_back(name);
+        materials->triangles.insert(materials->triangles.end(), count, static_cast<uint32_t>(at));
+    };
+    // A file that named nothing says nothing.
+    const auto settle = [materials] {
+        if (materials != nullptr && materials->names.size() <= 1) *materials = CollisionMaterials{};
+    };
 
     const auto take = [&out, &outIndices](const MeshData& mesh) {
         const auto base = static_cast<uint32_t>(out.size());
@@ -47,15 +59,20 @@ bool LoadCollisionPoints(const char* who, const std::string& primitive, const st
             for (const auto& submesh : scene.submeshes) {
                 const size_t first = outIndices.size();
                 take(submesh.mesh);
+                of(submesh.material.present ? submesh.material.name : std::string(), (outIndices.size() - first) / 3);
                 if (!keepFronts || !submesh.mirrored) continue;
                 for (size_t i = first; i + 2 < outIndices.size(); i += 3) std::swap(outIndices[i + 1], outIndices[i + 2]);
             }
+            settle();
             return !out.empty();
         }
 
         MeshData mesh;
-        if (!ModelLoader::LoadOBJ(path, mesh)) return false;
+        std::vector<std::string> triangleMaterials;
+        if (!ModelLoader::LoadOBJ(path, mesh, materials != nullptr ? &triangleMaterials : nullptr)) return false;
         take(mesh);
+        for (const std::string& name : triangleMaterials) of(name, 1);
+        settle();
         return !out.empty();
     }
 
@@ -82,6 +99,7 @@ bool LoadCollisionPoints(const char* who, const std::string& primitive, const st
 
     if (!ok) return false;
     take(mesh);
+    settle();
     return !out.empty();
 }
 

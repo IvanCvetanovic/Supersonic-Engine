@@ -48,6 +48,8 @@ public:
         // The flat stretch this triangle is part of: the lowest index of the triangles it reaches across Flat edges that face its way. Derived from
         // what contentHash already covers.
         uint32_t patch{0};
+        // Which triangle of the input this one is: degenerate ones are dropped, so the two counts may differ.
+        uint32_t source{0};
     };
 
     // A leaf when count > 0: the triangles are order()[first .. first + count). Otherwise its children are the next node and node `first`.
@@ -61,6 +63,13 @@ public:
     // Welds, drops degenerate triangles, records the edges and builds the tree. Returns an empty string on success and otherwise why not (a
     // number that is not finite, an index out of range, not a multiple of three, too many triangles, nothing left after welding).
     std::string Build(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices);
+
+    // The asset's material of each triangle, by name (HP14): `names`, and for every triangle of the INPUT an index into it. No names: none has one. Not part of contentHash, since what
+    // a surface is changes no step.
+    void SetMaterials(std::vector<std::string> names, std::vector<uint32_t> perInputTriangle);
+    const std::vector<std::string>& materials() const { return m_materials; }
+    // The material of a triangle of this mesh, "" when the asset names none.
+    const std::string& material(uint32_t triangle) const;
 
     bool valid() const { return !m_triangles.empty(); }
     const std::vector<glm::vec3>& vertices() const { return m_vertices; }
@@ -139,6 +148,8 @@ private:
     std::vector<uint32_t> m_order;
     std::vector<uint32_t> m_vertexStart;
     std::vector<uint32_t> m_vertexTriangles;
+    std::vector<std::string> m_materials;
+    std::vector<uint32_t> m_inputMaterial;
     uint64_t m_contentHash{0};
 };
 

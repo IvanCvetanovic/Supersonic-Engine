@@ -186,6 +186,14 @@ bool PlayerAimSystem::Kick(entt::registry& registry, entt::entity entity, float 
     return true;
 }
 
+bool PlayerAimSystem::Fire(entt::registry& registry, entt::entity entity, float scale) {
+    if (!registry.valid(entity) || !std::isfinite(scale)) return false;
+    const auto* recoil = registry.try_get<RecoilComponent>(entity);
+    if (recoil == nullptr || recoil->pattern.empty()) return false;
+    const glm::vec2 kick = recoil->pattern[std::min<std::size_t>(recoil->shots, recoil->pattern.size() - 1)] * scale;
+    return Kick(registry, entity, kick.y, kick.x);
+}
+
 bool PlayerAimSystem::Direction(const entt::registry& registry, entt::entity entity, glm::vec3& out) {
     if (!registry.valid(entity)) return false;
     const auto* aim = registry.try_get<PlayerAimComponent>(entity);

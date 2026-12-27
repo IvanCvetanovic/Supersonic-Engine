@@ -1,5 +1,6 @@
 #include "core/MeshColliderCache.hpp"
 
+#include <utility>
 #include <vector>
 
 #include "core/CollisionSource.hpp"
@@ -20,13 +21,15 @@ const TriangleMesh* MeshColliderCache::Get(const std::string& primitive, const s
 
     std::vector<glm::vec3> points;
     std::vector<uint32_t> indices;
-    if (!LoadCollisionPoints("MeshColliderCache", primitive, path, points, indices, true)) return nullptr;
+    CollisionMaterials materials;
+    if (!LoadCollisionPoints("MeshColliderCache", primitive, path, points, indices, true, &materials)) return nullptr;
 
     const std::string refused = entry.mesh.Build(points, indices);
     if (!refused.empty()) {
         SUPERSONIC_LOG_ERROR("MeshColliderCache") << (path.empty() ? primitive : path) << ": " << refused << std::endl;
         return nullptr;
     }
+    entry.mesh.SetMaterials(std::move(materials.names), std::move(materials.triangles));
     SUPERSONIC_LOG_INFO("MeshColliderCache") << "Collider for " << (path.empty() ? primitive : path) << ": " << entry.mesh.triangles().size()
                                              << " triangles, " << entry.mesh.vertices().size() << " vertices, " << entry.mesh.nodes().size()
                                              << " tree nodes." << std::endl;

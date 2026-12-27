@@ -10,6 +10,10 @@
 #include "core/Components.hpp"
 #include "core/Decals.hpp"
 #include "core/EffectsWorld.hpp"
+#include "core/PhysicsSettings.hpp"
+#include "core/PhysicsSystem.hpp"
+#include "core/PresentationRandom.hpp"
+#include "core/SimulationClock.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/SurfaceTable.hpp"
@@ -18,6 +22,10 @@
 namespace Supersonic::WeaponEffects {
 
 namespace {
+
+// The casings' draws in the presentation stream, and how far below the port a floor is looked for.
+constexpr std::uint64_t kEjectStream = 0x48503963u;   // "HP9c"
+constexpr float kEjectReach = 50.0f;
 
 bool finite3(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
@@ -58,6 +66,45 @@ entt::entity Muzzle(entt::registry& simulation, const std::string& prefab, const
     return EffectsWorld::For(simulation).Play(prefab, position, &rotation);
 }
 
+entt::entity Eject(entt::registry& simulation, const EjectSite& site) {
+    if (site.prefab.empty() || !finite3(site.position)) return entt::null;
+    // The shot's frame: forward along it, right and up across it (firing straight up or down, right is +X).
+    const float length = glm::length(site.direction);
+    const glm::vec3 forward = length > 1e-6f && std::isfinite(length) ? site.direction / length : glm::vec3(0.0f, 0.0f, -1.0f);
+    glm::vec3 right = glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f));
+    right = glm::length(right) > 1e-4f ? glm::normalize(right) : glm::vec3(1.0f, 0.0f, 0.0f);
+    const glm::vec3 up = glm::cross(right, forward);
+    const glm::vec3 port = site.position + right * site.offset.x + up * site.offset.y + forward * site.offset.z;
+    if (!finite3(port)) return entt::null;
+
+    const std::uint64_t key = PresentationRandom::Key(kEjectStream, site.counter, site.key, 0);
+    const float across = PresentationRandom::Lerp(0.8f, 1.2f, PresentationRandom::Draw(key, 0));
+    const float upward = PresentationRandom::Lerp(0.8f, 1.2f, PresentationRandom::Draw(key, 1));
+    const float along = PresentationRandom::Lerp(0.8f, 1.2f, PresentationRandom::Draw(key, 2));
+    const float spinX = PresentationRandom::Lerp(-20.0f, 20.0f, PresentationRandom::Draw(key, 3));
+    const float spinY = PresentationRandom::Lerp(-20.0f, 20.0f, PresentationRandom::Draw(key, 4));
+    const float spinZ = PresentationRandom::Lerp(-20.0f, 20.0f, PresentationRandom::Draw(key, 5));
+    CasingMotion motion;
+    motion.velocity = right * (site.velocity.x * across) + up * (site.velocity.y * upward) + forward * (site.velocity.z * along);
+    if (!finite3(motion.velocity)) return entt::null;
+    motion.spin = glm::vec3(spinX, spinY, spinZ);
+
+    // The floor it will land on, looked for once, straight down from the port: a query, which changes nothing of the simulation.
+    QueryFilter filter;
+    filter.ignore = site.shooter;
+    filter.hitFromInside = false;   // a port inside the shooter's own collider does not stand on it
+    const PhysicsSystem::RayHit below = PhysicsSystem::Raycast(simulation, port, glm::vec3(0.0f, -1.0f, 0.0f), kEjectReach, filter);
+    if (below.hit) motion.floor = below.point.y;
+    // The world ground plane is no query's target (PhysicsSystem::Raycast), and a casing lands on it too.
+    if (const PhysicsSettings* settings = simulation.ctx().find<PhysicsSettings>(); settings != nullptr && settings->hasGroundPlane && settings->groundPlaneY <= port.y) {
+        motion.floor = std::max(motion.floor, settings->groundPlaneY);
+    }
+
+    // It leaves lying along the barrel: its local x turned to the shot.
+    const glm::vec3 rotation(0.0f, std::atan2(-forward.z, forward.x), 0.0f);
+    return EffectsWorld::For(simulation).Casing(site.prefab, port, rotation, motion);
+}
+
 entt::entity Impact(entt::registry& simulation, const ImpactSite& site) {
     if (!finite3(site.point)) return entt::null;
     // Copied: the table is read through a reference that a later load may move.
@@ -87,11 +134,26 @@ void BeforeProjectiles(entt::registry& simulation, float dt) {
         noted.legStartKnown = true;
     }
     std::vector<std::pair<std::string, std::pair<glm::vec3, glm::vec3>>> flashes;
+    std::vector<EjectSite> casings;
+    const auto* clock = view.ctx().find<SimulationClock>();
     for (auto [entity, feedback, projectile] : view.view<const WeaponFeedbackComponent, const ProjectileComponent>().each()) {
-        if (feedback.muzzlePrefab.empty() || projectile.ticksAlive != 0 || !view.all_of<TransformComponent>(entity) || !ProjectileSystem::WouldMove(view, entity)) continue;
-        flashes.push_back({feedback.muzzlePrefab, {worldPosition(view, entity), projectile.velocity}});
+        if ((feedback.muzzlePrefab.empty() && feedback.casingPrefab.empty()) || projectile.ticksAlive != 0 || !view.all_of<TransformComponent>(entity) || !ProjectileSystem::WouldMove(view, entity)) continue;
+        const glm::vec3 position = worldPosition(view, entity);
+        if (!feedback.muzzlePrefab.empty()) flashes.push_back({feedback.muzzlePrefab, {position, projectile.velocity}});
+        if (feedback.casingPrefab.empty()) continue;
+        EjectSite site;
+        site.prefab = feedback.casingPrefab;
+        site.position = position;
+        site.direction = projectile.velocity;
+        site.offset = feedback.casingOffset;
+        site.velocity = feedback.casingVelocity;
+        site.counter = clock != nullptr ? clock->tick : 0;
+        site.key = RandomService::EntitySalt(simulation, entity);
+        site.shooter = projectile.owner.Resolve(view);
+        casings.push_back(std::move(site));
     }
     for (const auto& [prefab, at] : flashes) Muzzle(simulation, prefab, at.first, at.second);
+    for (const EjectSite& site : casings) Eject(simulation, site);
 }
 
 void AfterProjectiles(entt::registry& simulation, std::uint64_t tick) {

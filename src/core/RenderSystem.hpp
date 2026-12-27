@@ -577,9 +577,10 @@ public:
     // draw to `transparent` for every live decal whose quad meets the frustum (its record at `records[decal]`, which is cleared first), counts them
     // in `stats`, prunes what is over and sorts the list again. With no decals `transparent` is untouched. Among decals the order is spawn order:
     // each carries a depth that sorts it first in its layer, newest last, so on top. A decal is drawn by a view whose `layerMask` shares a render layer with the
-    // surface it lies on (RenderableComponent::renderLayers; the default layer for one on nothing).
+    // surface it lies on (RenderableComponent::renderLayers; the default layer for one on nothing). Both the pool's records and the DecalComponents are drawn, the components first; one farther
+    // from `viewPosition` than DecalSettings::maxDistance is left out.
     static PushConstantData DecalRecord(const DecalDraw& draw, const DecalLook& look, int32_t probeIndex);
-    static void AppendDecalDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, Stats& stats,
+    static void AppendDecalDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, const glm::vec3& viewPosition, Stats& stats,
                                  std::vector<TransparentDraw>& transparent, std::vector<PushConstantData>& records,
                                  uint32_t layerMask = kAllRenderLayers);
 

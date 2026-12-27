@@ -8,6 +8,7 @@
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
 #include "core/ExportPreset.hpp"
+#include "core/MeshColliderCache.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/ProjectileSystem.hpp"
@@ -1055,7 +1056,206 @@ static void testTheTableNamesCuesTheLibraryReads() {
     CHECK_MSG(SoundCueLibrary::For(registry).Acquire(metal.impactCue) == nullptr, "the control: a cue that is not there");
 }
 
+// ---- a mesh collider's triangles (HP14) -------------------------------------------------------------------------------------------------
+
+namespace {
+
+// Four squares of floor in a row along X, each two triangles, facing up: -4..-2 under no material, -2..0 "metal", 0..2 "wood", 2..4 "grass". A face with no area stands
+// before the metal one (the collider drops it, and the materials must not shift with it).
+const char* const kFloorObj =
+    "v -4 0 -1\nv -4 0 1\nv -2 0 1\nv -2 0 -1\n"
+    "v -2 0 -1\nv -2 0 1\nv 0 0 1\nv 0 0 -1\n"
+    "v 0 0 -1\nv 0 0 1\nv 2 0 1\nv 2 0 -1\n"
+    "v 2 0 -1\nv 2 0 1\nv 4 0 1\nv 4 0 -1\n"
+    "f 1 2 3 4\n"
+    "usemtl junk\nf 1 1 2\n"
+    "usemtl metal\nf 5 6 7 8\n"
+    "usemtl wood\nf 9 10 11 12\n"
+    "usemtl grass\nf 13 14 15 16\n";
+
+// Two primitives of one mesh, a square each: -2..0 of material "metal" and 0..2 of material "wood".
+const char* const kFloorGltf = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":2,"material":0},{"attributes":{"POSITION":1},"indices":2,"material":1}]}],
+"materials":[{"name":"metal"},{"name":"wood"}],
+"accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-2,0,-1],"max":[0,0,1]},
+{"bufferView":0,"byteOffset":48,"componentType":5126,"count":4,"type":"VEC3","min":[0,0,-1],"max":[2,0,1]},
+{"bufferView":1,"componentType":5123,"count":6,"type":"SCALAR"}],
+"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":96},{"buffer":0,"byteOffset":96,"byteLength":12}],
+"buffers":[{"byteLength":108,"uri":"data:application/octet-stream;base64,AAAAwAAAAAAAAIC/AAAAwAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIA/AAAAQAAAAAAAAIA/AAAAQAAAAAAAAIC/AAABAAIAAAACAAMA"}]})";
+
+std::string fixture(const char* name, const char* text) {
+    const fs::path folder = fs::temp_directory_path() / "supersonic_surface_mesh";
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    const fs::path path = folder / name;
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
+    return path.string();
+}
+
+// A world of one mesh floor whose entity says surface 2 and whose collider maps the materials.
+entt::entity meshFloor(entt::registry& registry, const std::string& path, std::vector<MeshSurface> surfaces) {
+    EntityIds::Attach(registry);
+    const entt::entity floor = makeNamed(registry, "Floor", glm::vec3(0.0f));
+    auto& collider = registry.emplace<MeshColliderComponent>(floor);
+    collider.sourcePath = path;
+    collider.surfaces = std::move(surfaces);
+    setSurface(registry, floor, 2);
+    return floor;
+}
+
+const std::vector<MeshSurface> kFloorMapping = {{"metal", 3}, {"wood", 5}, {"unused", 9}};
+
+bool notTriangle(void*, const ShapeCastHit& hit) { return hit.surface != 5; }
+
+// What a query reads at x = -3, -1, 1 and 3.
+using Four = std::vector<int>;
+
+enum class Ask { Ray, Approximate, RayAll, Cast, CastAll, Overlap };
+
+Four askFloor(entt::registry& registry, Ask ask) {
+    Four out;
+    for (const float x : {-3.0f, -1.0f, 1.0f, 3.0f}) {
+        const glm::vec3 above(x, 1.0f, 0.0f), down(0.0f, -1.0f, 0.0f);
+        int surface = -1;
+        QueryFilter filter;
+        filter.approximateShapes = ask == Ask::Approximate;
+        if (ask == Ask::Ray || ask == Ask::Approximate) {
+            const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(registry, above, down, 10.0f, filter);
+            if (hit.hit) surface = hit.surface;
+        } else if (ask == Ask::RayAll) {
+            std::vector<PhysicsSystem::RayHit> hits;
+            PhysicsSystem::RaycastAll(registry, above, down, 10.0f, filter, hits);
+            if (hits.size() == 1) surface = hits.front().surface;
+        } else if (ask == Ask::Cast) {
+            const ShapeCastHit hit = PhysicsSystem::ShapeCast(registry, PhysicsShape::MakeSphere(above, 0.2f), down * 10.0f, filter);
+            if (hit.hit) surface = hit.surface;
+        } else if (ask == Ask::CastAll) {
+            std::vector<ShapeCastHit> hits;
+            PhysicsSystem::ShapeCastAll(registry, PhysicsShape::MakeSphere(above, 0.2f), down * 10.0f, filter, ShapeCastOptions{}, hits);
+            if (hits.size() == 1) surface = hits.front().surface;
+        } else {
+            std::vector<PhysicsSystem::OverlapHit> hits;
+            PhysicsSystem::OverlapShapeHits(registry, PhysicsShape::MakeSphere(glm::vec3(x, 0.1f, 0.0f), 0.2f), hits, filter);
+            if (hits.size() == 1) surface = hits.front().surface;
+        }
+        out.push_back(surface);
+    }
+    return out;
+}
+
+std::string read(const Four& four) {
+    std::string out;
+    for (const int value : four) out += std::to_string(value) + " ";
+    return out;
+}
+
+} // namespace
+
+static void testAMeshColliderSaysTheSurfaceOfTheTriangleHit() {
+    const std::string obj = fixture("floor.obj", kFloorObj);
+    entt::registry registry;
+    const entt::entity floor = meshFloor(registry, obj, kFloorMapping);
+    const Four mapped = {2, 3, 5, 2};
+    for (const Ask ask : {Ask::Ray, Ask::Approximate, Ask::RayAll, Ask::Cast, Ask::CastAll, Ask::Overlap}) {
+        const Four got = askFloor(registry, ask);
+        CHECK_MSG(got == mapped, std::to_string(static_cast<int>(ask)) + ": " + read(got));
+    }
+
+    // A cast that starts inside the surface says the triangle it starts in.
+    const ShapeCastHit resting = PhysicsSystem::ShapeCast(registry, PhysicsShape::MakeSphere(glm::vec3(1.0f, 0.1f, 0.0f), 0.2f), glm::vec3(0.0f, -1.0f, 0.0f), QueryFilter{});
+    CHECK(resting.hit && resting.startsOverlapping && resting.surface == 5);
+
+    // The hook for one part of a mesh is told the surface of the triangle it is asked about, so it can pass one by: the wood is not there to it.
+    ShapeCastOptions options;
+    options.acceptPart = &notTriangle;
+    const ShapeCastHit passed = PhysicsSystem::ShapeCast(registry, PhysicsShape::MakeSphere(glm::vec3(1.0f, 1.0f, 0.0f), 0.2f), glm::vec3(0.0f, -10.0f, 0.0f), QueryFilter{}, options);
+    CHECK_MSG(!passed.hit, std::to_string(passed.surface));
+    const ShapeCastHit kept = PhysicsSystem::ShapeCast(registry, PhysicsShape::MakeSphere(glm::vec3(-1.0f, 1.0f, 0.0f), 0.2f), glm::vec3(0.0f, -10.0f, 0.0f), QueryFilter{}, options);
+    CHECK(kept.hit && kept.surface == 3);
+
+    // CONTROL: the mapping is what was read. Change one entry and only that square changes; none, and every square is the entity's.
+    registry.get<MeshColliderComponent>(floor).surfaces[1].surface = 8;
+    CHECK(askFloor(registry, Ask::Ray) == Four({2, 3, 8, 2}));
+    registry.get<MeshColliderComponent>(floor).surfaces.clear();
+    CHECK(askFloor(registry, Ask::Ray) == Four({2, 2, 2, 2}));
+    CHECK(askFloor(registry, Ask::Cast) == Four({2, 2, 2, 2}));
+    // A name mapped to 0 is the default surface, not the entity's.
+    registry.get<MeshColliderComponent>(floor).surfaces = {{"wood", 0}};
+    CHECK(askFloor(registry, Ask::Ray) == Four({2, 2, 0, 2}));
+
+    // The same from a glTF's materials, a primitive each.
+    entt::registry gltf;
+    meshFloor(gltf, fixture("floor.gltf", kFloorGltf), kFloorMapping);
+    for (const Ask ask : {Ask::Ray, Ask::Cast, Ask::Overlap}) {
+        const Four got = askFloor(gltf, ask);
+        CHECK_MSG(got == Four({-1, 3, 5, -1}), std::to_string(static_cast<int>(ask)) + ": " + read(got));
+    }
+
+    // The mapping changes no state hash, as a material's surface does not.
+    entt::registry plain;
+    meshFloor(plain, obj, {});
+    registry.get<MeshColliderComponent>(floor).surfaces = kFloorMapping;
+    CHECK(StateHash::Compute(registry) == StateHash::Compute(plain));
+}
+
+// A primitive names no material, and neither does a file without one: materials() is empty, so the inspector offers nothing to add.
+static void testAMeshColliderWithoutMaterialsNamesNone() {
+    entt::registry registry;
+    for (const char* primitive : {"Cube", "Box", "Sphere", "Plane"}) {
+        const TriangleMesh* mesh = MeshColliderCache::For(registry).Get(primitive, "");
+        CHECK_MSG(mesh != nullptr && mesh->materials().empty(), primitive);
+    }
+    const TriangleMesh* bare = MeshColliderCache::For(registry).Get("", fixture("bare.obj", "v 0 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n"));
+    CHECK(bare != nullptr && bare->materials().empty());
+    // The control: a file that names materials has them.
+    const TriangleMesh* named = MeshColliderCache::For(registry).Get("", fixture("floor.obj", kFloorObj));
+    CHECK(named != nullptr && !named->materials().empty());
+}
+
+static void testTheMeshSurfacesAreWrittenOnlyWhenThereAreSome() {
+    entt::registry registry;
+    const entt::entity floor = meshFloor(registry, "assets/models/none.obj", {});
+    const std::string plain = SceneSerializer::SerializeToString(registry);
+    CHECK(plain.find("MeshCollider") != std::string::npos);
+    CHECK(plain.find("Surfaces") == std::string::npos);
+
+    registry.get<MeshColliderComponent>(floor).surfaces = {{"metal", 3}, {"a \"quoted\" name", 65535}, {"", 4}};
+    entt::registry back;
+    CHECK(SceneSerializer::DeserializeFromString(back, SceneSerializer::SerializeToString(registry)).ok);
+    const entt::entity again = byName(back, "Floor");
+    CHECK(again != entt::null && back.all_of<MeshColliderComponent>(again));
+    if (again != entt::null && back.all_of<MeshColliderComponent>(again)) {
+        const auto& surfaces = back.get<MeshColliderComponent>(again).surfaces;
+        CHECK_EQ(surfaces.size(), size_t{3});
+        if (surfaces.size() == 3) {
+            CHECK(surfaces[0].name == "metal" && surfaces[0].surface == 3);
+            CHECK(surfaces[1].name == "a \"quoted\" name" && surfaces[1].surface == 65535);
+            CHECK(surfaces[2].name.empty() && surfaces[2].surface == 4);
+        }
+    }
+
+    // What is not a [name, number] pair is passed over; a number out of range is held to the type's.
+    std::string hostile = SceneSerializer::SerializeToString(registry);
+    const std::size_t at = hostile.find("\"Surfaces\": [");
+    const std::size_t end = hostile.find("]]", at);
+    CHECK(at != std::string::npos && end != std::string::npos);
+    if (at == std::string::npos || end == std::string::npos) return;
+    hostile.replace(at, end + 2 - at, "\"Surfaces\": [7, [\"x\"], [3, \"x\"], [\"neg\", -4], [\"big\", 1e9]]");
+    entt::registry odd;
+    CHECK(SceneSerializer::DeserializeFromString(odd, hostile).ok);
+    const entt::entity read = byName(odd, "Floor");
+    CHECK(read != entt::null && odd.all_of<MeshColliderComponent>(read));
+    if (read != entt::null && odd.all_of<MeshColliderComponent>(read)) {
+        const auto& surfaces = odd.get<MeshColliderComponent>(read).surfaces;
+        CHECK_EQ(surfaces.size(), size_t{2});
+        if (surfaces.size() == 2) CHECK(surfaces[0].name == "neg" && surfaces[0].surface == 0 && surfaces[1].name == "big" && surfaces[1].surface == 65535);
+    }
+}
+
 void runTests() {
+    testAMeshColliderSaysTheSurfaceOfTheTriangleHit();
+    testTheMeshSurfacesAreWrittenOnlyWhenThereAreSome();
+    testAMeshColliderWithoutMaterialsNamesNone();
     testEveryQueryCarriesTheSurface();
     testTheHooksSeeTheSurface();
     testTheSurfaceIsWrittenOnlyWhenItIsNotTheDefault();

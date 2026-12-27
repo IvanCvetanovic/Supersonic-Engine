@@ -80,3 +80,18 @@ Built on `cloud/bk-effects` in the order of the steps above: b42cfcd (card), c9c
 
 **Not verified.** MSVC, a real GPU, the validation layers on the sample scene, audio by ear, and the editor's sections by a person: queue rows BK.HP9.01 to .05. The full gate runs at integration.
 
+
+## Added later: ejected shell casings
+
+The row's "shell and debris spawns" and their bounce, shells only.
+
+- **Where they live.** The effects world, as the flashes: a casing is a prefab played by `Effects::Play` whose root `EffectsWorld::Casing` then flies (`CasingMotion`: velocity, spin, floor, gravity, bounce, friction, rest height). It is drawn as whatever the prefab draws; meshes in effects are still not drawn, so the sample is a short brass beam along x (`assets/prefabs/weapons/casing.prefab`), which lies flat at rest. At most `kMaxCasings` (64) at once, inside `kMaxEffects`.
+- **The floor** is one query: a ray straight down from the port when it is thrown (the shooter, triggers and a solid holding the port are not seen), with the world ground plane counted as it is by no query. A casing that flies off a ledge keeps the floor it was given; it does not hit walls. That is the cheap, deterministic-free choice; per-frame casts for 64 casings were not wanted for a cosmetic.
+- **The gun.** `WeaponEffects::Eject(registry, EjectSite)` for a hitscan game, and `WeaponFeedbackComponent::{casingPrefab, casingOffset, casingVelocity}` for a projectile: ejected in the tick on the shot's first move, from the projectile's start, in the frame of its velocity (right, up, forward; right is +X for a shot along -Z), ignoring the projectile's owner. Velocity varied by a fifth and the spin drawn from the presentation stream.
+- **Not built:** debris, casing sounds, casings as meshes, a script verb.
+
+**Tests.** `test_weaponfx` (446 checks, floor 420): flight, bounce, rest and no floor; the 64 cap leaving other effects; the glue (port and velocity in the shot's frame for two headings, once a shot, the ground, the shooter not the floor, the ground plane, two keys two throws), the codec and the sample. The glue's hash test now throws casings too. Seen to fail first against stubs; a mutant that drops the shooter filter fails.
+
+### Review fix (27 December 2026)
+
+In a world holding all 256 effects, a casing past the casings' cap of 64 first cost the oldest effect of any kind its place (the world's cap) and then a casing (the casings' cap), leaving 255. The casings' cap is looked at first now: the oldest casing goes and nothing else does; a casing whose prefab cannot be had drops nothing. Seen to fail first: `test_weaponfx`, a full world of 192 hits and 64 casings (5 failures).
