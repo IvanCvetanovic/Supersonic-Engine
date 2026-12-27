@@ -10,6 +10,11 @@ Must-not-change: vert.spv frag.spv frag_compact.spv world_shape_vert.spv world_s
 
 ## What this is
 
+**27 December 2026: these patches do not apply to the development branch as it now stands.** Wave 6-1 must land first, and
+its nine patches no longer all apply (see its handoff). On top of its seven patches without HK8, these stop at 0002, in
+the plan tracker, and `README.md` has also moved under 0003. A cloud session has to cut them again once wave 6-1 is
+settled: do not start at step 1 until it has.
+
 Wave 6 shader batch W6-2, one batch and one sitting for: the three sample surface shaders of HK9, the finishing composite of
 S21 B1 (tone-map operators, exact sRGB, vignette, grain, aberration, dithering), the colour grade of HK6 stage A, the
 colour-vision filter of HU10, and FXAA (S21 B2). It is also the batch [the S21 card](../../planning/2026-11-27-plan/cards/S21.md)

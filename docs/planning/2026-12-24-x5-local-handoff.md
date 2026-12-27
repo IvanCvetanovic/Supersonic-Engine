@@ -25,7 +25,7 @@ MSVC and every Windows path rule (drive letters, backslashes, names outside the 
 ## What to do
 
 1. **LT.01** MSVC Release build with `SUPERSONIC_WERROR=ON`, then `ctest --test-dir build -C Release -R "test_exportpreset|test_packaging" -V`. Expect 0 failures.
-   Without Developer Mode, Windows refuses symlinks: the link cases print `NOT CHECKED`, `test_packaging` and `test_exportpreset` end Skipped and count fewer checks (their floors are 350 and 550).
+   Without Developer Mode, Windows refuses symlinks: the link cases print `NOT CHECKED`, `test_packaging` and `test_exportpreset` end Skipped and count fewer checks (their floors are now 500 and 660).
 2. **LT.02** In the editor, write a preset whose `"Output"` is `"dist/Ünicode folder é"` (the file is UTF-8) and export it. Expect a folder with exactly that name,
    and `package.manifest.json` listing as many files as are on disk beside it.
 3. **LT.03** A preset with `"Output": "C:/x"`, then one with `"Output": "dist\\x"`. Expect each to be refused on reading, with a message naming `Output`.
@@ -35,3 +35,5 @@ MSVC and every Windows path rule (drive letters, backslashes, names outside the 
    survive.
 6. **LT.06** (a person) *File > Export...* with no file offers "Create default preset", which writes one; it then lists name, platform and output; Export puts a line
    in the status bar; with a broken file the dialog shows the error and offers only Close, and the file is left as it was. Judge wording and layout.
+
+## Outcome
