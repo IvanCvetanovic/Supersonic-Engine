@@ -226,6 +226,118 @@ static void testUndoAndRedoWaitForTheHeldButtonOfADrag() {
     ImGui::DestroyContext();
 }
 
+// The editor looks for an edit only every few frames (EditorLayer's kFramesBetweenUndoChecks), so Ctrl+Z just after a drag is let go found the drag recorded
+// nowhere: it took back the step BEFORE the drag, and the drag was lost with no redo for it. A step of the history records a pending edit first.
+static void testUndoAndRedoRecordAnEditTheCheckHasNotSeenYet() {
+    const ImVec2 viewPos(100.0f, 50.0f);
+    const ImVec2 viewSize(800.0f, 600.0f);
+    const ImVec2 centre(viewPos.x + viewSize.x * 0.5f, viewPos.y + viewSize.y * 0.5f);
+
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 720.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.IniFilename = nullptr;
+    io.ConfigInputTrickleEventQueue = false;
+    io.AddFocusEvent(true);
+    {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const auto box = addEntity(registry, "box");
+        EditorLayer layer;
+        SerializationResult loaded;
+        loaded.ok = true;
+        layer.OnSceneLoaded(registry, loaded);
+        const EntityIds::Id id = EntityIds::Of(registry, box);
+        // An earlier edit, recorded: the step a too-early Ctrl+Z took instead of the drag.
+        registry.get<TransformComponent>(box).position.y = 1.0f;
+        CHECK(layer.HasUnsavedEdits(registry));
+        layer.GetHierarchyPanel().SetSelectedEntity(box);
+
+        CameraComponent camera;
+        camera.position = glm::vec3(0.0f, 1.0f, 10.0f);
+        camera.aspect = viewSize.x / viewSize.y;
+        const auto frame = [&] {
+            ImGui::NewFrame();
+            ImGuizmo::BeginFrame();
+            ImGui::SetNextWindowPos(viewPos);
+            ImGui::SetNextWindowSize(viewSize);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            ImGui::Begin("Viewport", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
+            layer.GetInspectorPanel().RenderGizmo(registry, layer.GetHierarchyPanel().GetSelectedEntity(), camera, viewPos, viewSize);
+            ImGui::End();
+            ImGui::PopStyleVar();
+            ImGui::Render();
+        };
+        const auto position = [&] {
+            const entt::entity entity = EntityIds::Find(registry, id);
+            return entity != entt::null ? registry.get<TransformComponent>(entity).position : glm::vec3(-99.0f);
+        };
+        const auto at = [](const glm::vec3& p) {
+            return "(" + std::to_string(p.x) + ", " + std::to_string(p.y) + ", " + std::to_string(p.z) + ")";
+        };
+        const glm::vec3 before(0.0f, 1.0f, 0.0f);
+
+        io.AddMousePosEvent(centre.x, centre.y);
+        for (int i = 0; i < 3; ++i) frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMousePosEvent(centre.x + 60.0f, centre.y);
+        frame();
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+        frame();   // two frames after the release: fewer than the editor waits between its looks, so nothing has recorded the drag
+        const glm::vec3 dragged = position();
+        CHECK_MSG(dragged.x > 0.3f && !ImGuizmo::IsUsing(), "a drag that was let go, or the case proves nothing: " + at(dragged));
+
+        CHECK(layer.Undo(registry));
+        CHECK_MSG(position() == before, "Ctrl+Z takes back the drag and nothing else: " + at(position()));
+        CHECK_MSG(layer.Redo(registry), "and the drag can be redone");
+        CHECK_MSG(position() == dragged, "as it was let go: " + at(position()));
+        CHECK(layer.Undo(registry));
+        CHECK(layer.Undo(registry));
+        CHECK_MSG(position() == glm::vec3(0.0f), "the step before the drag is still there, after it: " + at(position()));
+        CHECK(layer.Redo(registry));
+        CHECK(position() == before);
+
+        CHECK(!ImGuizmo::IsUsing());
+    }
+    ImGui::DestroyContext();
+}
+
+// The same for Ctrl+Y: an edit not yet recorded is a new edit, which ends the redo branch. It is kept, not written over by the redo. Without an ImGui context
+// there is no pointer, so no button is held.
+static void testRedoKeepsAnEditTheCheckHasNotSeenYet() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const auto box = addEntity(registry, "box");
+    EditorLayer layer;
+    SerializationResult loaded;
+    loaded.ok = true;
+    layer.OnSceneLoaded(registry, loaded);
+    const EntityIds::Id id = EntityIds::Of(registry, box);
+    const auto transform = [&]() -> TransformComponent& { return registry.get<TransformComponent>(EntityIds::Find(registry, id)); };
+    transform().position.y = 1.0f;
+    CHECK(layer.HasUnsavedEdits(registry));
+    CHECK(layer.Undo(registry));
+    CHECK_EQ(transform().position.y, 0.0f);   // there is a step to redo
+
+    transform().position.z = 4.0f;
+    CHECK_MSG(!layer.Redo(registry), "nothing to redo once something new was done");
+    CHECK_MSG(transform().position.y == 0.0f && transform().position.z == 4.0f, "and the new edit is kept");
+    CHECK(layer.Undo(registry));
+    CHECK_MSG(transform().position.z == 0.0f, "and undone on its own");
+
+    // An edit with no step before it at all is one that can be undone.
+    layer.OnSceneLoaded(registry, loaded);
+    transform().position.x = 2.0f;
+    CHECK_MSG(layer.Undo(registry), "the one edit, not yet recorded");
+    CHECK_EQ(transform().position.x, 0.0f);
+}
+
 static void testFreshHistoryHasNothingToUndo() {
     entt::registry registry;
     addEntity(registry, "Cube");
@@ -2171,6 +2283,8 @@ static void runTests() {
     testAReferenceToADataAssetSurvivesUndoAndRedo();
     testTheSelectionStaysOnItsEntityAcrossUndoAndRedo();
     testUndoAndRedoWaitForTheHeldButtonOfADrag();
+    testUndoAndRedoRecordAnEditTheCheckHasNotSeenYet();
+    testRedoKeepsAnEditTheCheckHasNotSeenYet();
     // S15.
     testTheSortingLayerYSortAndANineSliceSurviveAnUndoAndPlayStop();
     // S16.
@@ -2192,4 +2306,5 @@ static void runTests() {
 // (Wave 6 integration: the three lanes counted 621, 632 and 610 on their own trees, so together 595 + 26 + 37 + 15 = 673.)
 // HP12: the compound collider's case adds fifteen (the suite made 678 before it).
 // X2: raised to the count, 738, with the selection's case, the held button's case and those since HP12 that had not raised it.
-TEST_MAIN("test_undo", 738)
+// X2 again: an edit the check has not seen yet (a drag just let go, and Redo after a new edit) adds twenty-one, 738 to 759.
+TEST_MAIN("test_undo", 759)

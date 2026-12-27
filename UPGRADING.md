@@ -93,6 +93,18 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Undo just after an edit takes back that edit (X2)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (the editor only)
+Changed:    The editor looks for a new edit every eight frames, and `EditorLayer::Undo` and `Redo` did not look first: Ctrl+Z within a few frames of letting go of a drag (or of any
+            other edit) took back the step before it and left the drag with no redo, and Ctrl+Y wrote over a new edit. Both now record the pending edit first: an undo takes it
+            back, and a redo after a new edit has nothing to redo.
+Affects:    None outside the editor.
+To do:      nothing
+Fallout:    none expected.
+Migrator:   none
+Switch:     none
+Verified:   not run against a game; `test_undo`'s two cases (7 of their checks failed before). Not run on Windows or MSVC.
+
 ### A mark typed after LRM or RLM stays on its letter in an edited field (HU5)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (only a `bidiEditing` text field)
 Changed:    A harakah or other combining mark typed after a mark of direction (LRM, RLM), or after anything else that splits it from its letter in the reorder, took a direction of its own and
