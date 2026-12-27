@@ -508,7 +508,7 @@ xvfb-run -a -s "-screen 0 1600x900x24" build/tests/ai_debug_host --scene assets/
 `tests/strategy_view_host.cpp`, `tests/player_view_host.cpp`, `tests/menu_host.cpp`, `tests/turn_peer_host.cpp`, `tests/data_tick_host.cpp` and `tests/ai_debug_host.cpp` are built with the suites and are not ones, and
 assert no time: the suites hold what the calls they make compute; these are for a person's eyes and hands, and the [local testing queue](docs/planning/2026-12-05-local-testing-queue.md)
 names them in the rows they show. `level_change_host` also takes `SUPERSONIC_LEVEL_HOST_SKY=1` (BK.S21.02): the first level is given an HDRI and the next one another, with a reflection
-probe (run it packaged, as `tools/verify-prefetch-host.sh` does, to see it as a game), and `_ROUNDS=<n>` with `_BUDGET_MB=<n>` (BK.HU13.04): the two levels by turns under a scene load budget,
+probe (run it packaged, as `tools/verify-prefetch-host.sh` does, to see it as a game, and with no `--frames` or `--fixed-step`, either of which bakes the sky on the main thread), and `_ROUNDS=<n>` with `_BUDGET_MB=<n>` (BK.HU13.04): the two levels by turns under a scene load budget,
 with the longest frame at each change.
 
 ```bash

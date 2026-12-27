@@ -10,7 +10,8 @@
 //   SUPERSONIC_LEVEL_HOST_PICTURES=24    how many cubes, each with a picture of its own (default 24)
 //   SUPERSONIC_LEVEL_HOST_SIZE=1024      a picture's side in pixels, a multiple of four (default 1024; an uncompressed 24-bit BMP, so the file is read and converted for real)
 //   SUPERSONIC_LEVEL_HOST_CLIP=<path>    one more entity in the new level, an audio source playing this file (a .mp3, .ogg or .flac to see a clip decoded on a worker; default none)
-//   SUPERSONIC_LEVEL_HOST_SKY=1          each level with a sky of its own (BK.S21.02): the first is given an HDRI at the start, the new one names another and has a reflection probe
+//   SUPERSONIC_LEVEL_HOST_SKY=1          each level with a sky of its own (BK.S21.02): the first is given an HDRI at the start, the new one names another and has a reflection probe.
+//                                        Run it with no --frames and no --fixed-step: with either the app bakes a sky on the main thread, and the frame waits for it
 //   SUPERSONIC_LEVEL_HOST_PREPARE_AT=60, SUPERSONIC_LEVEL_HOST_LOAD_AT=240   the run's ticks (SimulationClock::runTick)
 //   SUPERSONIC_LEVEL_HOST_ROUNDS=0       after the first change, this many more, one every 180 ticks, back and forth between MainScene and the new level (BK.HU13.04: run long enough)
 //   SUPERSONIC_LEVEL_HOST_BUDGET_MB=<n>  SetSceneLoadBudget(n MiB of GPU pool): what nothing loaded names is let go at every change of the world (default: none)
