@@ -93,6 +93,19 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The engine compiles past `<windows.h>`'s `min` and `max` again    the commit that carries this entry, 27 December 2026
+Level:      Build (MSVC only)
+Changed:    Six files that include `<windows.h>` now define `NOMINMAX` first. Without it `min` and `max` are macros, and `src/core/AudioClip.cpp`
+            (`std::min`) and `src/platform/UserFile.cpp` (`std::max` three times) would not compile under MSVC. `tools/check.sh docs` now requires
+            `NOMINMAX` before every first-party include of `<windows.h>` or `<winsock2.h>` (`tools/verify-windows-includes.sh`).
+Affects:    A game built with MSVC against an engine at a commit between the last Windows build (`3b6c6da`) and this one.
+To do:      Nothing. A game's own file that includes `<windows.h>` is its own affair: the engine defines nothing for it.
+Fallout:    none
+Migrator:   none
+Switch:     none
+Verified:   The new check failed for the six files before the fix and passes after; MinGW's preprocessor, with libstdc++'s own `NOMINMAX` removed, showed
+            the four `std::min` and `std::max` uses read after `<windows.h>`. MSVC has not run it; no game suite was run.
+
 ### A mesh key uploaded after its entity was first drawn is drawn    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (only `MeshComponent::meshKey` entities that were resolved before their key was uploaded)
 Changed:    An entity whose `meshKey` named nothing on its first frame drew the built-in cube and never took the geometry uploaded later (`RenderableComponent::meshID` starts at 0, the cube, and uploading a new key moved nothing that asked for another resolve). It now draws nothing until the key is there, and draws the geometry on the first frame after the upload; one that switches from a key to another not uploaded yet keeps what it drew.

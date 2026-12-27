@@ -763,7 +763,7 @@ and is refused without a path. Both work headless and windowed, and without them
 
 ```bash
 tools/check.sh                # docs, shaders, build + every suite
-tools/check.sh docs           # the documented counts, the badge, the Testing table, every path a doc names, the shader pin, the golden tables, the tick's twenty step names (tools/verify-tick-steps.sh), the third-party notices (tools/verify-notices.sh) and the draw order (tools/draw_order.py)
+tools/check.sh docs           # the documented counts, the badge, the Testing table, every path a doc names, the shader pin, the golden tables, the tick's twenty step names (tools/verify-tick-steps.sh), the third-party notices (tools/verify-notices.sh), the Windows includes (tools/verify-windows-includes.sh: `NOMINMAX` before every `<windows.h>`) and the draw order (tools/draw_order.py)
 tools/check.sh asan           # ASan + UBSan + LSan over every suite
 tools/check.sh --help         # all of them: tsan, tidy, options, terrain, mingw, package, all
 tools/check.sh package        # the engine's own project packaged by `SupersonicEngine --package` (S33, tools/verify-package.sh): refusals that write nothing, one JSON line whose file count is the manifest's, licenses/ there, two packages byte for byte equal, the packaged game and the same game in one pack (HU12) with one state hash and one picture, the packaged game run from an empty folder (NOT CHECKED without a display), with controls that must fail

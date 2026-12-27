@@ -25,6 +25,9 @@
 #if defined(_WIN32)
 // Media Foundation decodes MP3 and ships with Windows, so this costs no
 // third-party dependency - the same bargain the XAudio2 backend strikes.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 
 #include <mfapi.h>
