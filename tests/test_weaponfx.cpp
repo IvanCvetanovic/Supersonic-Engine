@@ -1380,6 +1380,38 @@ void testACasingPastItsCapTakesACasingsPlaceInAFullWorld() {
     CHECK(!effects.Registry().valid(others.front()));
 }
 
+// A full world with fewer than the casings' cap of them: a casing still costs only a casing its place, and with none there it is not made.
+void testACasingNeverCostsAHitItsPlaceInAFullWorld() {
+    const std::string brass = writeCasingPrefab("never_brass", 30.0f);
+    const std::string hit = writeEffectPrefab("never_hit", 30.0f);
+    entt::registry sim;
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    std::vector<entt::entity> hits;
+    for (size_t i = 0; i < EffectsWorld::kMaxEffects; ++i) hits.push_back(effects.Play(hit, {}));
+    CHECK_EQ(effects.Live(), EffectsWorld::kMaxEffects);
+    CHECK_MSG(effects.Casing(brass, {}, {}, {}) == entt::null, "no casing to take the place of: the casing is not made");
+    CHECK_EQ(effects.Live(), EffectsWorld::kMaxEffects);
+    CHECK_EQ(effects.Dropped(), uint64_t{1});   // it is the casing that was dropped
+    CHECK_MSG(effects.Registry().valid(hits.front()), "the oldest hit stays");
+    CHECK_EQ(effects.Registry().view<TransformComponent>().size(), EffectsWorld::kMaxEffects);   // and nothing of the casing is left behind
+
+    // One casing among them: the next takes its place, not a hit's.
+    entt::registry again;
+    EffectsWorld& full = EffectsWorld::For(again);
+    std::vector<entt::entity> others;
+    for (size_t i = 0; i + 1 < EffectsWorld::kMaxEffects; ++i) others.push_back(full.Play(hit, {}));
+    const entt::entity first = full.Casing(brass, {}, {}, {});
+    CHECK(first != entt::null);
+    CHECK_EQ(full.Live(), EffectsWorld::kMaxEffects);
+    CHECK_EQ(full.Dropped(), uint64_t{0});
+    const entt::entity second = full.Casing(brass, {}, {}, {});
+    CHECK(second != entt::null && full.Registry().valid(second));
+    CHECK_EQ(full.Live(), EffectsWorld::kMaxEffects);
+    CHECK_EQ(full.Dropped(), uint64_t{1});
+    CHECK(!full.Registry().valid(first));
+    CHECK_MSG(full.Registry().valid(others.front()), "the oldest hit stays");
+}
+
 void testTheOldestCasingIsDroppedPastTheirOwnCap() {
     const std::string prefab = writeCasingPrefab("many_casings", 30.0f);
     entt::registry sim;
@@ -1554,6 +1586,7 @@ void runTests() {
     testACasingFliesBouncesAndComesToRest();
     testTheOldestCasingIsDroppedPastTheirOwnCap();
     testACasingPastItsCapTakesACasingsPlaceInAFullWorld();
+    testACasingNeverCostsAHitItsPlaceInAFullWorld();
     testAShotThrowsACasingFromItsPort();
     testTheCasingSettingsAreSavedAndLoaded();
     testTheSampleCasingIsAShortBeamThatLasts();

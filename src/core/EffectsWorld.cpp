@@ -94,11 +94,11 @@ void EffectsWorld::destroy(const Effect& effect) {
 }
 
 void EffectsWorld::add(Effect effect) {
-    // A casing past the casings' own cap takes the oldest casing's place: brass never costs a hit or a flash its place in a full world.
+    // A casing past the casings' own cap, or in a full world, takes the oldest casing's place: brass never costs a hit or a flash its place. (Casing() makes none when a full world holds no casing.)
     if (effect.casing) {
         std::size_t casings = 0;
         for (const Effect& live : m_effects) casings += live.casing ? 1 : 0;
-        if (casings >= kMaxCasings) {
+        if (casings >= kMaxCasings || (casings > 0 && m_effects.size() >= kMaxEffects)) {
             const auto oldest = std::find_if(m_effects.begin(), m_effects.end(), [](const Effect& live) { return live.casing; });
             destroy(*oldest);
             m_effects.erase(oldest);
@@ -181,6 +181,11 @@ entt::entity EffectsWorld::Tracer(const glm::vec3& from, const glm::vec3& to, fl
 }
 
 entt::entity EffectsWorld::Casing(const std::string& prefab, const glm::vec3& position, const glm::vec3& rotation, const CasingMotion& motion) {
+    // A full world with no casing to take the place of: this one is not made.
+    if (m_effects.size() >= kMaxEffects && std::none_of(m_effects.begin(), m_effects.end(), [](const Effect& live) { return live.casing; })) {
+        ++m_dropped;
+        return entt::null;
+    }
     return play(prefab, position, &rotation, nullptr, &motion);
 }
 

@@ -54,7 +54,8 @@ struct CasingMotion {
 class EffectsWorld {
 public:
     static constexpr std::size_t kMaxEffects = 256;
-    // Casings among them: an automatic weapon's brass does not push the hits and flashes out. Past this many the oldest CASING goes, so brass never holds more than this many places.
+    // Casings among them: an automatic weapon's brass does not push the hits and flashes out. Past this many, or in a full world, the oldest CASING goes; a full world with no casing
+    // takes none. So brass never holds more than this many places and never costs another effect its place.
     static constexpr std::size_t kMaxCasings = 64;
 
     // The effects world of `simulation`, made on first use and emptied when the scene has been replaced since it was made.
@@ -81,7 +82,8 @@ public:
     entt::entity Tracer(const glm::vec3& from, const glm::vec3& to, float speed, const BeamComponent& style);
 
     // The prefab at `prefab` as a casing: an effect as Play makes it, at `position` turned by `rotation`, that then flies as `motion` says (its root is moved; a beam along its local x or z
-    // lies flat at rest). It lasts the prefab's `Lifetime`. At most kMaxCasings at once, the oldest casing dropped. entt::null when the prefab cannot be had, and then nothing is dropped.
+    // lies flat at rest). It lasts the prefab's `Lifetime`. At most kMaxCasings at once, the oldest casing dropped. entt::null when the prefab cannot be had, and then nothing is dropped;
+    // entt::null too, counted in Dropped(), when the world is full of other effects and holds no casing whose place it could take.
     entt::entity Casing(const std::string& prefab, const glm::vec3& position, const glm::vec3& rotation, const CasingMotion& motion);
 
     // Keeps the root of `effect` where `target` (an entity of the SIMULATION registry `simulation`) is, and turned as it is, or as its joint `joint` is (S18's JointWorld, one frame
