@@ -1575,8 +1575,8 @@ is picked and handled where it IS (nothing a tick or the editor reads is shifted
 
 **Authoring.** `CameraRigCodec` writes and reads the keys `CameraFollow` and `Parallax` (the authored half only: Stop, a load, an undo and a duplicate start the rig from nothing, and a change in the runtime half is never an undo step);
 a scene is not trusted, and a value outside what its field means reads as that field's default, one field and one axis at a time; **the writer writes what the reader would make of a value** (a
-refused one, a negative frequency or a zero pixel density or a NaN axis, is written as its default and not as itself), so a save and a load of a rig through a scene agree and a second save writes the first's bytes. The target is an `EntityRef` (the stable id of `EntityIds`), so a save keeps it; an id inside a prefab is
-not remapped when the prefab is instantiated (the engine remaps no `EntityRef` yet). The Inspector has Camera Follow and Parallax sections and Add Component entries; with a rig camera selected the viewport draws its
+refused one, a negative frequency or a zero pixel density or a NaN axis, is written as its default and not as itself), so a save and a load of a rig through a scene agree and a second save writes the first's bytes. The target is an `EntityRef` (the stable id of `EntityIds`), so a save keeps it; in a prefab or a duplicate it follows the copy
+when it names an entity inside the copied subtree, and stays as written when it names one outside (10i). The Inspector has Camera Follow and Parallax sections and Add Component entries; with a rig camera selected the viewport draws its
 dead zone (about the camera less its look-ahead, which is where the system keeps it: `CameraRigOverlay::DeadZoneCentre`; the look-ahead is applied after the dead zone, so the camera sits that far from the box's middle),
 the bounds, what the view covers now and a cross at the target (`CameraRigOverlay`, `CameraRigGizmo`). **Scripts** reach the rig through `ctx->camera` (ABI 14.14, section 6): `shake`, `setTarget`, `setZoom` and `cut`,
 all TICK scope, applied at once to the rig's state, which the hash holds. **Shakes fold in the order the scripts ran**: the trauma is `min(1, trauma + amount)` at each call, and a float sum clamped between its terms is
@@ -6680,7 +6680,7 @@ Four things are further settings, each off by default:
   press. The frame's length is the one the editor gave `UIInput::SetNavigationFrameTime`.
 - `textFields`: a text field is a focus target. An accept on it gives it the keyboard with the caret at the end, which suspends navigation as typing always did; a cancel gives the keyboard back.
 - Neighbours by name: `UINavigationNeighboursComponent {up, down, left, right}` (`core/UINavigationNeighbours.hpp`, stable entity ids, saved, remapped by a Switch and an additive load, in the runtime
-  snapshot and the Inspector) says where a direction goes from that element. A neighbour that cannot be focused now (hidden, disabled, a lower layer, destroyed) is ignored and the geometric rule applies; a
+  snapshot and the Inspector) says where a direction goes from that element. A duplicate and a prefab instance keep a menu's neighbours to themselves: every `EntityRef` (not these alone) that names an entity of the copied subtree names the copy's own, in a registry that uses stable ids (a prefab holds the saved id of each entity such a reference names, as `PrefabId`, so one saved by an older build does not remap until it is saved again). A reference to something outside the subtree is kept as written: in the level the prefab was made from it names the same entity, and in another scene it may name an unrelated one or nothing. A neighbour that cannot be focused now (hidden, disabled, a lower layer, destroyed) is ignored and the geometric rule applies; a
   slider keeps its own two directions for stepping.
 
 #### 10j. Script access to all of it (S14)

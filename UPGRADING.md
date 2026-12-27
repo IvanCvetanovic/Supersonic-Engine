@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### References inside a duplicated subtree or a prefab instance name the copy's own entities (S14 and the other EntityRefs)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour, and one optional key in prefab files
+Changed:    An `EntityRef` (a menu's explicit neighbours, a socket's skinned entity, a camera follow or rig target, a game's described reference fields) that names an entity inside the subtree being copied now names the copy's own, after `EntityListCodec::CloneSubtree` (the editor's duplicate) and after `PrefabSerializer::InstantiatePrefab`. Before, a duplicate's references still named the original's entities, and a prefab instance kept the saved number, which could name an unrelated entity of the scene. `SavePrefab` writes `PrefabId` on each entity such a reference names; a prefab with none is byte for byte as before. References to entities outside the subtree are unchanged.
+Affects:    A game with such references inside a prefab, or that relied on a duplicate still naming the original.
+To do:      save again any prefab with references between its own entities (one saved earlier holds no `PrefabId` and behaves as before).
+Fallout:    a run that spawns a re-saved prefab holds other reference values than before, so its state hash can differ. Older builds read the new files and ignore `PrefabId`. No version change.
+Migrator:   none
+Switch:     none
+Verified:   `test_prefabtree` (a duplicate, a tree prefab instantiated twice, a single-entity prefab that names itself, a registry that uses no ids, and a prefab with no internal reference; they failed before the change).
+
 ### A new casing never costs another effect its place in a full effects world (HP9)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (presentation)
 Changed:    `EffectsWorld::Casing` in a full world (256 effects) drops the oldest casing; with no casing there, it makes none, returns `entt::null` and counts it in `Dropped()`. Before, with fewer than 64 casings in a full world, it dropped the oldest effect of any kind, a hit or a flash among them.

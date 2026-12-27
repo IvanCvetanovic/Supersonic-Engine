@@ -16,6 +16,7 @@
 //  - the subtree primitives answer in an order that is a function of the registry's state and nothing else, which
 //    is what decides the entity indices a later spawn is given (the state hash is seeded by them);
 //  - CloneSubtree: an outside joint partner stays, an inside one is remapped, the copy sits beside the original.
+//  - references by stable id (EntityRef) inside a duplicated subtree or a prefab instance name the copy's own entities; those naming something outside stay as written.
 
 #include "TestHarness.hpp"
 
@@ -28,7 +29,9 @@
 #include "core/MaterialLibrary.hpp"
 #include "core/PrefabSerializer.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/UINavigationNeighbours.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -952,6 +955,124 @@ static void testValidateRefusesWhatTheSceneLoaderRefused() {
     CHECK(error == "refused by the caller");
 }
 
+// --- references inside a copy ----------------------------------------------------------------------------------------------------------------------------------------
+
+// A menu: a panel with two buttons that name each other, one that names itself, one that names a button outside the panel, and a prop on a child that names the panel.
+struct Menu {
+    entt::entity panel{entt::null}, a{entt::null}, b{entt::null}, prop{entt::null};
+};
+
+static Menu buildMenu(entt::registry& registry, entt::entity outside) {
+    Menu menu;
+    menu.panel = makeEntity(registry, "Panel", glm::vec3(0.0f));
+    menu.a = makeChild(registry, menu.panel, "A", glm::vec3(1.0f, 0.0f, 0.0f));
+    menu.b = makeChild(registry, menu.panel, "B", glm::vec3(2.0f, 0.0f, 0.0f));
+    menu.prop = makeChild(registry, menu.panel, "Prop", glm::vec3(3.0f, 0.0f, 0.0f));
+    for (const entt::entity e : {menu.panel, menu.a, menu.b, menu.prop}) EntityIds::AssignIfInUse(registry, e);
+    UINavigationNeighboursComponent& a = registry.emplace<UINavigationNeighboursComponent>(menu.a);
+    a.down = EntityRef{EntityIds::Of(registry, menu.b)};
+    a.left = EntityRef{EntityIds::Of(registry, menu.a)};
+    a.right = EntityRef{EntityIds::Of(registry, outside)};
+    registry.emplace<UINavigationNeighboursComponent>(menu.b).up = EntityRef{EntityIds::Of(registry, menu.a)};
+    registry.emplace<BoneAttachComponent>(menu.prop).skinned = EntityRef{EntityIds::Of(registry, menu.panel)};
+    return menu;
+}
+
+// The references of a copy name the copy's own entities; the one to a button outside the panel names what it did. The entities are found by their tags: the order of a subtree is the registry's.
+static void checkTheCopysOwn(entt::registry& registry, const std::vector<entt::entity>& copy, EntityIds::Id outside, const std::string& what) {
+    CHECK_EQ(copy.size(), size_t{4});
+    const auto tagged = [&](const char* tag) {
+        for (const entt::entity e : copy) {
+            if (registry.get<TagComponent>(e).tag == tag) return e;
+        }
+        return entt::entity{entt::null};
+    };
+    const entt::entity panel = tagged("Panel"), buttonA = tagged("A"), buttonB = tagged("B"), attached = tagged("Prop");
+    CHECK(panel != entt::null && buttonA != entt::null && buttonB != entt::null && attached != entt::null);
+    if (buttonA == entt::null || buttonB == entt::null || attached == entt::null) return;
+    const auto* a = registry.try_get<UINavigationNeighboursComponent>(buttonA);
+    const auto* b = registry.try_get<UINavigationNeighboursComponent>(buttonB);
+    const auto* prop = registry.try_get<BoneAttachComponent>(attached);
+    CHECK(a != nullptr && b != nullptr && prop != nullptr);
+    if (a == nullptr || b == nullptr || prop == nullptr) return;
+    CHECK_MSG(a->down.Resolve(registry) == buttonB, what + ": A's down is the copy's B");
+    CHECK_MSG(a->left.Resolve(registry) == buttonA, what + ": a button that names itself names its copy");
+    CHECK_MSG(b->up.Resolve(registry) == buttonA, what + ": B's up is the copy's A");
+    CHECK_MSG(prop->skinned.Resolve(registry) == panel, what + ": the prop's skinned is the copy's panel");
+    CHECK_MSG(a->right.id == outside && a->up.id == EntityIds::kNone, what + ": what names nothing inside is as written");
+}
+
+static void testADuplicatedSubtreesReferencesFollowItsCopies() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity other = makeEntity(registry, "Other", glm::vec3(0.0f, 5.0f, 0.0f));
+    EntityIds::AssignIfInUse(registry, other);
+    const Menu menu = buildMenu(registry, other);
+    const std::vector<entt::entity> copies = EntityListCodec::CloneSubtree(registry, menu.panel);
+    checkTheCopysOwn(registry, copies, EntityIds::Of(registry, other), "duplicate");
+    // The original names its own, as before.
+    CHECK(registry.get<UINavigationNeighboursComponent>(menu.a).down.Resolve(registry) == menu.b);
+    CHECK(registry.get<BoneAttachComponent>(menu.prop).skinned.Resolve(registry) == menu.panel);
+}
+
+static void testAPrefabsReferencesFollowItsInstances() {
+    TempFile file("test_prefabtree_refs.prefab");
+    TempFile flat("test_prefabtree_refs_flat.prefab");
+    EntityIds::Id outsideId = EntityIds::kNone;
+    {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity other = makeEntity(registry, "Other", glm::vec3(0.0f, 5.0f, 0.0f));
+        EntityIds::AssignIfInUse(registry, other);
+        outsideId = EntityIds::Of(registry, other);
+        const Menu menu = buildMenu(registry, other);
+        CHECK(PrefabSerializer::SavePrefab(registry, menu.panel, file.path).ok);
+        // A lone button that holds the focus where it is.
+        const entt::entity lone = makeEntity(registry, "Lone", glm::vec3(0.0f));
+        EntityIds::AssignIfInUse(registry, lone);
+        registry.emplace<UINavigationNeighboursComponent>(lone).down = EntityRef{EntityIds::Of(registry, lone)};
+        CHECK(PrefabSerializer::SavePrefab(registry, lone, flat.path).ok);
+    }
+    // Another scene, whose own entities hold the numbers the prefab's entities held where they were saved.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    std::vector<entt::entity> own;
+    for (int i = 0; i < 8; ++i) {
+        own.push_back(makeEntity(registry, "Own", glm::vec3(static_cast<float>(i), 0.0f, 0.0f)));
+        EntityIds::AssignIfInUse(registry, own.back());
+    }
+    for (int turn = 0; turn < 2; ++turn) {   // twice: the second is cached, and must not see the first's rewrite
+        std::vector<entt::entity> made;
+        SerializationResult result;
+        CHECK(PrefabSerializer::InstantiatePrefab(registry, file.path, &result, EntityIds::kNone, &made) != entt::null);
+        checkTheCopysOwn(registry, made, outsideId, "instance");
+    }
+    const entt::entity lone = PrefabSerializer::InstantiatePrefab(registry, flat.path);
+    CHECK(lone != entt::null);
+    const auto* named = registry.try_get<UINavigationNeighboursComponent>(lone);
+    CHECK_MSG(named != nullptr && named->down.Resolve(registry) == lone, "a lone button that named itself names itself");
+
+    // A registry that is not in use gives no ids, and its files are read as they always were.
+    entt::registry bare;
+    std::vector<entt::entity> made;
+    CHECK(PrefabSerializer::InstantiatePrefab(bare, file.path, nullptr, EntityIds::kNone, &made) != entt::null);
+    CHECK_EQ(made.size(), size_t{4});
+    CHECK(!EntityIds::InUse(bare));
+}
+
+static void testAPrefabWithNoReferenceInsideWritesNoId() {
+    TempFile file("test_prefabtree_norefs.prefab");
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity other = makeEntity(registry, "Other", glm::vec3(0.0f));
+    const entt::entity root = makeEntity(registry, "Root", glm::vec3(0.0f));
+    const entt::entity child = makeChild(registry, root, "Child", glm::vec3(1.0f, 0.0f, 0.0f));
+    for (const entt::entity e : {other, root, child}) EntityIds::AssignIfInUse(registry, e);
+    registry.emplace<UINavigationNeighboursComponent>(child).up = EntityRef{EntityIds::Of(registry, other)};
+    CHECK(PrefabSerializer::SavePrefab(registry, root, file.path).ok);
+    CHECK_MSG(slurp(file.path).find("PrefabId") == std::string::npos, "a prefab whose entities nothing inside names holds no id");
+}
+
 static void runTests() {
     testPrefabWithoutDescendantsKeepsTheFlatLayout();
     testPrefabTreeKeepsParentLinksInsideEachInstance();
@@ -974,6 +1095,9 @@ static void runTests() {
     testWriteArrayThenReadArrayRebuildsTheLinks();
     testANonObjectElementIsSkippedByTheSceneStyleReaders();
     testValidateRefusesWhatTheSceneLoaderRefused();
+    testADuplicatedSubtreesReferencesFollowItsCopies();
+    testAPrefabsReferencesFollowItsInstances();
+    testAPrefabWithNoReferenceInsideWritesNoId();
 }
 
 TEST_MAIN("test_prefabtree", 260)

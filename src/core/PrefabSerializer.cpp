@@ -3,12 +3,15 @@
 #include "core/AtomicFile.hpp"
 
 #include <unordered_map>
+#include <unordered_set>
 #include "core/AssetVersion.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EntityListCodec.hpp"
 #include "core/Json.hpp"
+#include "core/JsonInts.hpp"
+#include "core/SceneSwitch.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <algorithm>
@@ -78,6 +81,19 @@ SerializationResult PrefabSerializer::SavePrefab(entt::registry& registry, entt:
         }
     }
 
+    // An entity of the subtree that a reference inside it names (EntityRef, a stable id) says its id in the file, "PrefabId", so that an instance's references can be pointed at its own
+    // entities. A prefab with no such reference holds none. A reference to something outside is written as it is.
+    std::unordered_set<EntityIds::Id> named;
+    for (const entt::entity member : subtree) {
+        SceneSwitch::ForEachReference(registry, member, [&named](EntityRef& reference) {
+            if (reference.id != EntityIds::kNone) named.insert(reference.id);
+        });
+    }
+    const EntityListCodec::LeadingMembers identity = [&registry, &named](entt::entity member, std::ostream& stream, const std::string& indent) {
+        const EntityIds::Id id = EntityIds::Of(registry, member);
+        if (id != EntityIds::kNone && named.count(id) != 0) stream << indent << "\"PrefabId\": " << id << ",\n";
+    };
+
     // The same writer the scene uses, so a prefab carries everything an entity
     // has rather than the five components this file used to know about. A
     // prefab of a scripted, lit, animated entity used to come back as a bare
@@ -87,13 +103,14 @@ SerializationResult PrefabSerializer::SavePrefab(entt::registry& registry, entt:
     if (subtree.size() <= 1) {
         // One entity: the flat layout, exactly as it has always been written.
         out << "  \"Version\": " << AssetVersion::kPrefab << ",\n";
+        identity(entity, out, "  ");
         ComponentCodec::Write(registry, entity, out, "  ", placed);
         out << "}\n";
     } else {
         // More than one: a tree. Its own version, so an older build refuses it rather than instantiating the root alone.
         out << "  \"Version\": " << AssetVersion::kPrefabTree << ",\n";
         out << "  \"Entities\": [\n";
-        EntityListCodec::WriteArray(registry, subtree, out, "    ", placed);
+        EntityListCodec::WriteArray(registry, subtree, out, "    ", placed, identity);
         out << "  ]\n}\n";
     }
 
@@ -130,6 +147,14 @@ namespace {
 std::unordered_map<std::string, Json::Value>& prefabCache() {
     static std::unordered_map<std::string, Json::Value> cache;
     return cache;
+}
+
+// The id a prefab's element says its saved entity had, and the one the entity made for it has: what the references inside the instance are pointed by.
+void noteIdentity(const entt::registry& registry, const Json::Value& node, entt::entity made, std::unordered_map<EntityIds::Id, EntityIds::Id>& renumbered) {
+    if (!node.Has("PrefabId")) return;
+    const EntityIds::Id was = asId(node["PrefabId"].AsNumber(0.0));
+    const EntityIds::Id now = EntityIds::Of(registry, made);
+    if (was != EntityIds::kNone && now != EntityIds::kNone) renumbered.emplace(was, now);
 }
 
 } // namespace
@@ -221,6 +246,10 @@ entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const
                 EntityIds::AssignIfInUse(registry, member);
             });
 
+        std::unordered_map<EntityIds::Id, EntityIds::Id> renumbered;
+        for (std::size_t i = 0; i < made.size(); ++i) noteIdentity(registry, array[i], made[i], renumbered);
+        SceneSwitch::RewriteReferences(registry, made, renumbered);
+
         const entt::entity top = made.front();
         if (!registry.all_of<TransformComponent>(top)) {
             registry.emplace<TransformComponent>(top).position = glm::vec3(0.0f, 2.0f, 0.0f);
@@ -245,6 +274,9 @@ entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const
     // A prefab describes one entity, so it carries no parent link: that is an
     // index into a scene's entity array and means nothing on its own.
     ComponentCodec::Read(registry, entity, root);
+    std::unordered_map<EntityIds::Id, EntityIds::Id> renumbered;
+    noteIdentity(registry, root, entity, renumbered);
+    SceneSwitch::RewriteReferences(registry, {entity}, renumbered);
 
     // A prefab with no transform still needs one, or it cannot be placed.
     if (!registry.all_of<TransformComponent>(entity)) {

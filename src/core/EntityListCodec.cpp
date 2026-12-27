@@ -5,6 +5,7 @@
 #include "core/EntityIds.hpp"
 #include "core/JsonInts.hpp"
 #include "core/Log.hpp"
+#include "core/SceneSwitch.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <algorithm>
@@ -265,6 +266,15 @@ std::vector<entt::entity> CloneSubtree(entt::registry& registry, entt::entity ro
             copyJoint->connectedBody = partner;
         }
     }
+
+    // A reference by stable id to something inside the subtree (a menu's neighbour, a prop's skinned entity) names the copy's own; one to something outside stays as it was.
+    std::unordered_map<EntityIds::Id, EntityIds::Id> renumbered;
+    for (std::size_t i = 0; i < source.size(); ++i) {
+        const EntityIds::Id was = EntityIds::Of(registry, source[i]);
+        const EntityIds::Id now = EntityIds::Of(registry, copies[i]);
+        if (was != EntityIds::kNone && now != EntityIds::kNone) renumbered.emplace(was, now);
+    }
+    SceneSwitch::RewriteReferences(registry, copies, renumbered);
     return copies;
 }
 

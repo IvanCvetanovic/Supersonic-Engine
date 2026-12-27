@@ -69,6 +69,7 @@ void MakeRoom(entt::registry& registry, const Plan& plan);
 
 // Every EntityRef of every entity in `incoming` (the camera rig's target, a socket's skinned entity, the EntityRef fields of every described
 // component) whose id is a key of `renumbered` takes the mapped value. A no-op for an empty map, which is every Switch that has no collision.
+// A duplicate (EntityListCodec::CloneSubtree) and a prefab instance use it too, to point a copy's references at the copy's own entities.
 void RewriteReferences(entt::registry& registry, const std::vector<entt::entity>& incoming,
                        const std::unordered_map<EntityIds::Id, EntityIds::Id>& renumbered);
 
