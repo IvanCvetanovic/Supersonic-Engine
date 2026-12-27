@@ -2481,7 +2481,7 @@ void testASkeletalCueIsAFrameRequestAndASkeletalEffectIsRefusedOnce() {
     registry.emplace<TransformComponent>(entity).position = glm::vec3(1.0f, 2.0f, 3.0f);
     EntityIds::Assign(registry, entity);
     const uint64_t hashBefore = StateHash::Compute(registry);
-    const uint32_t nextBefore = EntityIds::NextToAllocate(registry);
+    const EntityIds::Id nextBefore = EntityIds::NextToAllocate(registry);
     auto& events = registry.ctx().emplace<AnimationEvents>();
     const auto skeletal = [&](const char* name, uint8_t kind = AnimationEvent::SkeletalKey) {
         AnimationEvent event;

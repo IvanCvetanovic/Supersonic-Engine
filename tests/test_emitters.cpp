@@ -1301,7 +1301,7 @@ static void testALoopingRunWrapsAndTheBurstsWithIt() {
         const double fromRate = 100.0 * elapsed;
         const uint64_t spawned = emitter.spawnCount;
         CHECK_MSG(inRun, "style " + std::to_string(style) + ": the run's time stays inside the duration and the emitter keeps playing");
-        CHECK_MSG(double(spawned) >= fromRate - 2.0 + 2.0 * passes && double(spawned) <= fromRate + 2.0 + 2.0 * passes,
+        CHECK_MSG(double(spawned) >= fromRate - 2.0 + 2.0 * double(passes) && double(spawned) <= fromRate + 2.0 + 2.0 * double(passes),
                   "style " + std::to_string(style) + ": the rate and the bursts of every pass, got " + std::to_string(spawned));
     }
     // A frame longer than the run goes round it more than once, and spends each pass.

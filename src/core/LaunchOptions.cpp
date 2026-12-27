@@ -733,15 +733,15 @@ void LaunchOptions::ApplyLogLevels() const {
     Log::LevelSpec fromVariable;
     bool variableGiven = false;
     if (const std::string value = logLevelVariable(); !value.empty()) {
-        std::string error;
-        variableGiven = Log::ParseLevelSpec(value, fromVariable, error);
+        std::string parseError;
+        variableGiven = Log::ParseLevelSpec(value, fromVariable, parseError);
         // Once: the mains, the app's constructor and RunHeadless each call this.
-        if (!variableGiven) SUPERSONIC_LOG_ONCE(WARN, "Log") << "SUPERSONIC_LOG_LEVEL is ignored: " << error;
+        if (!variableGiven) SUPERSONIC_LOG_ONCE(WARN, "Log") << "SUPERSONIC_LOG_LEVEL is ignored: " << parseError;
     }
     // The flag over the variable. A logLevel a game's main set by hand that does not parse is left as the variable answers.
     Log::LevelSpec spec;
-    std::string error;
-    if (!logLevel.empty() && Log::ParseLevelSpec(logLevel, spec, error)) Log::SetLevels(std::move(spec));
+    std::string parseError;
+    if (!logLevel.empty() && Log::ParseLevelSpec(logLevel, spec, parseError)) Log::SetLevels(std::move(spec));
     else if (variableGiven) Log::SetLevels(std::move(fromVariable));
 }
 

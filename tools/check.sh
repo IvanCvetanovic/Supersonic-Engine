@@ -542,9 +542,20 @@ EXTERNAL
         fail=1
     fi
 
+    # <windows.h> makes min and max macros unless NOMINMAX comes first, and no compiler on Linux says so (MinGW's headers leave them alone). Its own controls run
+    # with it. Plain bash, find and awk.
+    if ! bash tools/verify-windows-includes.sh; then
+        fail_msg tools/verify-windows-includes.sh "a file includes <windows.h> with no NOMINMAX before it (the lines above say which)"
+        fail=1
+    fi
+    if ! bash tools/verify-windows-includes.sh --selftest; then
+        fail_msg tools/verify-windows-includes.sh "a control of the Windows include check is broken (the lines above say which)"
+        fail=1
+    fi
+
     if [ "$fail" -eq 0 ]; then
         # Say only what ran: the last line must not claim a check agreed when the check for it did not run.
-        local -a agreed=("documented counts" "the badge" "the table" "the registrations" "the named paths" "the tick's step names" "the third-party notices")
+        local -a agreed=("documented counts" "the badge" "the table" "the registrations" "the named paths" "the tick's step names" "the third-party notices" "the Windows includes")
         local missing=""
         if [ "$pin_checked" -eq 1 ]; then agreed+=("the shader pin"); else missing="the shader pin was NOT checked: no cmake"; fi
         if [ "$golden_checked" -eq 1 ]; then agreed+=("the golden tables"); else missing="${missing:+$missing; }the golden tables were NOT CHECKED, see above"; fi

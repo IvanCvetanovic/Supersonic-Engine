@@ -140,8 +140,8 @@ SerializationResult SceneManager::Prepare(const std::string& path) {
     AssetPrefetch& cache = AssetPrefetch::Get();
     PreparedBatch batch;
     std::set<std::pair<int, std::string>> seen;
-    const auto note = [&](PrefetchKind kind, const std::string& key, bool asked) {
-        if (asked && seen.insert({static_cast<int>(kind), key}).second) batch.entries.push_back({static_cast<int>(kind), key});
+    const auto note = [&](PrefetchKind kind, const std::string& assetKey, bool asked) {
+        if (asked && seen.insert({static_cast<int>(kind), assetKey}).second) batch.entries.push_back({static_cast<int>(kind), assetKey});
     };
     for (const CollectedAssetRef& ref : AssetRefs::Collect(staging, {.bulk = true, .derived = true})) {
         if (ref.row == nullptr || ref.path.empty()) continue;

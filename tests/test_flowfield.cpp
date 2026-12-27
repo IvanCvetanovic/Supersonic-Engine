@@ -476,9 +476,9 @@ glm::vec2 rawGradient(const FlowField& field, int x, int y) {
     };
     const int64_t gx = (v(-1, -1) - v(1, -1)) + 2 * (v(-1, 0) - v(1, 0)) + (v(-1, 1) - v(1, 1));
     const int64_t gy = (v(-1, -1) - v(-1, 1)) + 2 * (v(0, -1) - v(0, 1)) + (v(1, -1) - v(1, 1));
-    const double length = std::sqrt(static_cast<double>(gx) * gx + static_cast<double>(gy) * gy);
+    const double length = std::sqrt(static_cast<double>(gx) * static_cast<double>(gx) + static_cast<double>(gy) * static_cast<double>(gy));
     if (length == 0.0) return glm::vec2(0.0f);
-    return glm::vec2(static_cast<float>(gx / length), static_cast<float>(gy / length));
+    return glm::vec2(static_cast<float>(static_cast<double>(gx) / length), static_cast<float>(static_cast<double>(gy) / length));
 }
 
 // The hand numbers. On open ground the distances are 10 * the longer offset + 4 * the shorter, and the Sobel difference of that

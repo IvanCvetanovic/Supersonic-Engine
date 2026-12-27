@@ -1686,7 +1686,7 @@ Soak soak(uint32_t ticks, uint32_t changeAt) {
             const glm::vec3 p = positionOf(registry, units[i]);
             if (field.blockedAt(p, field.grid.CostMap())) ++out.inWall;
             const uint32_t sizeClass = registry.get<NavAgentComponent>(units[i]).sizeClass;
-            if (sizeClass != 0 && field.blockedAt(p, field.classes.Map(field.grid.CostMap(), static_cast<float>(sizeClass)))) ++out.inMargin;
+            if (sizeClass != 0 && field.blockedAt(p, field.classes.Map(field.grid.CostMap(), sizeClass))) ++out.inMargin;
         }
         if (tick % 100 == 99) {
             out.hash = traceOf(registry, units, out.hash);
@@ -1867,7 +1867,7 @@ static void testARecordedRunOfAgentsReproduces() {
 
 // The inspector's section, drawn by the real panel with a pointer fed to ImGui by hand (no window, no device; tests/test_projectiles.cpp).
 struct InspectorFrames {
-    InspectorFrames(entt::registry& registry, entt::entity entity) : registry(registry), entity(entity) {
+    InspectorFrames(entt::registry& world, entt::entity picked) : registry(world), entity(picked) {
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 4000.0f);

@@ -1384,7 +1384,7 @@ static bool loaderOffersDebugUtils() {
 
 static void testDebugUtilsIsRequestedOnlyWhenAskedAndOffered(DeviceFixture& f) {
     const bool offered = loaderOffersDebugUtils();
-    const bool underValidation = SUPERSONIC_ENABLE_VALIDATION != 0;
+    bool underValidation = SUPERSONIC_ENABLE_VALIDATION != 0; // not const: a constant condition is a warning under MSVC (C4127)
 
     // Asked for: on when the loader offers it. Not asked: on only under validation, which has always requested it.
     VulkanContext asked(f.window->GetRequiredExtensions(), false, true);
@@ -1557,11 +1557,11 @@ static void testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(DeviceFi
 
         // A file edited into one that will not read (a tool that truncated it and had not yet written the rest, or a format the loader refuses): the slot keeps the cubes it
         // had and the scene is still lit by them. The review of S31 found it dropped to the analytic hemisphere while the log line, the comments and UPGRADING said otherwise.
-        const auto channelsOfMiddle = [&](double& red, double& green, double& blue) {
+        const auto channelsOfMiddle = [&](double& meanRed, double& meanGreen, double& meanBlue) {
             const Supersonic::test::ImageF picture = harness.SceneHdr();
-            red = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 0);
-            green = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 1);
-            blue = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 2);
+            meanRed = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 0);
+            meanGreen = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 1);
+            meanBlue = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 2);
         };
         writeTextFile(path, "this is not a radiance file");
         Log::Clear();

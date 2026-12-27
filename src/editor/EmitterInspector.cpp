@@ -196,7 +196,7 @@ bool Draw(ParticleEmitterComponent& emitter) {
     changed |= dragFloor("Emit Rate", &emitter.emitRate, 0.5f, kEmitRateFloor, "%.2f / s");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Particles per second. 0 emits none (bursts still fire).");
     changed |= dragFloor("Lifetime", &emitter.particleLifetime, 0.05f, kLifetimeFloor, "%.2f s");
-    changed |= dragCount("Max Particles", &emitter.maxParticles, 1, ParticleSystem::kMaxParticlesPerEmitter);
+    changed |= dragCount("Max Particles", &emitter.maxParticles, 1, static_cast<uint32_t>(ParticleSystem::kMaxParticlesPerEmitter));
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("The pool's size: a spawn that finds no free slot is not made (nothing is recycled), until a particle dies.");
     changed |= dragFloor("Particle Size", &emitter.particleSize, 0.005f, 0.0f, "%.3f");
     changed |= ImGui::ColorEdit4("Start Color", glm::value_ptr(emitter.startColor));

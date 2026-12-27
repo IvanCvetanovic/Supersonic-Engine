@@ -44,6 +44,15 @@ endif()
 # VENDORED_SOURCES) and is therefore not held to it.
 option(SUPERSONIC_WERROR "Treat warnings in the engine's own code and suites as errors" OFF)
 
+# MSVC only, and only for what is built from this directory: a game's own targets get neither.
+# /utf-8: the sources are UTF-8 with no byte order mark, and without it cl reads them in the machine's code page, which can warn (C4819,
+# an error under /WX) and, on a double-byte code page, changes string literals.
+# /bigobj: a Debug object holds several sections a function, and the largest suite (tests/test_simdriver.cpp: 17,000 functions) is past what
+# a plain object can hold (C1128).
+if (MSVC)
+    add_compile_options(/utf-8 /bigobj)
+endif()
+
 # The engine checkout's root, for a project building the engine as a
 # subproject that has to name something in it - the working directory of a
 # suite that reads the engine's assets, say. A cache entry because a

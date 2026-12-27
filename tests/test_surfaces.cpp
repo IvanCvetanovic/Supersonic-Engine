@@ -348,7 +348,12 @@ bool sidesMatch(const std::vector<PhysicsSystem::Contact>& contacts, const entt:
 }
 
 static void testContactsCarryBothSurfaces() {
-    for (const auto& [floorSurface, crateSurface] : {std::pair<SurfaceId, SurfaceId>{2, 7}, {7, 2}, {0, 7}}) {
+    // An aggregate and not a std::pair: a pair built from int literals narrows inside <utility>, which MSVC reports.
+    struct Surfaces {
+        SurfaceId floor;
+        SurfaceId crate;
+    };
+    for (const auto& [floorSurface, crateSurface] : {Surfaces{2, 7}, Surfaces{7, 2}, Surfaces{0, 7}}) {
         Drop w(floorSurface, crateSurface);
         std::size_t seenContacts = 0;
         for (int i = 0; i < 30; ++i) {
@@ -750,7 +755,7 @@ static void testSaveLeavesAFileItDidNotReadAlone() {
 
 // ImGui frames with a pointer fed by hand (no window, no device; the sweep test_projectiles makes), drawing what `draw` draws.
 struct Frames {
-    explicit Frames(std::function<void()> draw) : draw(std::move(draw)) {
+    explicit Frames(std::function<void()> drawing) : draw(std::move(drawing)) {
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 1400.0f);

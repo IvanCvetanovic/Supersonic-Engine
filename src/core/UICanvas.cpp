@@ -723,8 +723,8 @@ int TileNine(const UIRect& box, const glm::vec2& textureSize, float left, float 
     struct Cut {
         float from, to, uvFrom, uvTo;
     };
-    const auto cut = [](bool repeats, int index, int count, float from, float to, float uvFrom, float uvTo, float step) {
-        if (!repeats) return Cut{from, to, uvFrom, uvTo};
+    const auto cut = [](bool tiled, int index, int count, float from, float to, float uvFrom, float uvTo, float step) {
+        if (!tiled) return Cut{from, to, uvFrom, uvTo};
         const float start = from + static_cast<float>(index) * step;
         const float end = index + 1 == count ? to : from + static_cast<float>(index + 1) * step;
         const float shown = (end - start) / step;

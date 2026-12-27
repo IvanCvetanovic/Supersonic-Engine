@@ -151,15 +151,15 @@ std::string pathN(int i) { return "assets/textures/t" + std::to_string(i) + ".pn
 
 static void testTheOptionsAreTheDocumentedDefaults() {
     const AssetWatcher::Options options;
-    CHECK_NEAR(options.interval, 0.25);
-    CHECK_NEAR(options.settleInterval, 0.1);
-    CHECK_NEAR(options.maxBackoff, 4.0);
+    CHECK_NEAR(static_cast<float>(options.interval), 0.25f);
+    CHECK_NEAR(static_cast<float>(options.settleInterval), 0.1f);
+    CHECK_NEAR(static_cast<float>(options.maxBackoff), 4.0f);
     AssetWatcher watcher;
-    CHECK_NEAR(watcher.GetOptions().interval, 0.25);
+    CHECK_NEAR(static_cast<float>(watcher.GetOptions().interval), 0.25f);
     AssetWatcher::Options other;
     other.interval = 1.0;
     watcher.SetOptions(other);
-    CHECK_NEAR(watcher.GetOptions().interval, 1.0);
+    CHECK_NEAR(static_cast<float>(watcher.GetOptions().interval), 1.0f);
 }
 
 static void testThePureArithmeticOfTheCostModelHoldsItsBits() {

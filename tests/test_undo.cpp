@@ -2221,8 +2221,8 @@ static void testAReferenceToADataAssetSurvivesUndoAndRedo() {
     ComponentCodec::ClearRegisteredComponents();
     CHECK(RegisterDescribedComponent<Loadout>("Loadout", ComponentFields::Field("weapon", &Loadout::weapon)));
     const auto weaponOf = [](entt::registry& registry) {
-        for (const auto entity : registry.view<Loadout>()) return registry.get<Loadout>(entity).weapon.path;
-        return std::string("no loadout");
+        const entt::entity holder = registry.view<Loadout>().front();
+        return holder == entt::null ? std::string("no loadout") : registry.get<Loadout>(holder).weapon.path;
     };
     entt::registry registry;
     const auto entity = registry.create();

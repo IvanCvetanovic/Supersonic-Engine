@@ -341,9 +341,10 @@ static void testTheSpringFollowsTheClosedForm() {
     // A spring past what a float can carry is at rest, and no number that is not one is left in a world that is hashed and saved.
     for (const float stiff : {1.0e25f, std::numeric_limits<float>::max()}) {
         for (const float from : {0.1f, -0.1f, 0.0f}) {
-            float x = from, v = 1.0f;
-            PlayerAim::SpringStep(x, v, stiff, 1.0f / 60.0f);
-            CHECK_MSG(x == 0.0f && v == 0.0f, "omega " + std::to_string(stiff) + " from " + std::to_string(from) + ": " + std::to_string(x) + " " + std::to_string(v));
+            float position = from, velocity = 1.0f;
+            PlayerAim::SpringStep(position, velocity, stiff, 1.0f / 60.0f);
+            CHECK_MSG(position == 0.0f && velocity == 0.0f,
+                      "omega " + std::to_string(stiff) + " from " + std::to_string(from) + ": " + std::to_string(position) + " " + std::to_string(velocity));
         }
     }
     float rest = 0.3f, restVelocity = 0.0f;

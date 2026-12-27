@@ -835,7 +835,7 @@ struct Reader {
     uint8_t byte(uint8_t most) {
         const uint8_t v = u8();
         ok = ok && v <= most;
-        return ok ? v : 0;
+        return static_cast<uint8_t>(ok ? v : 0);
     }
     bool flag() { return byte(1) != 0; }
     uint32_t u32() {

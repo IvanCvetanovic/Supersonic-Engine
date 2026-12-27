@@ -1602,7 +1602,7 @@ static void testAHeldLoopComesBackAtTheEndOfTheBlockThatFreedItsSlotAndNothingEl
     const AudioClip shot = levelClip(16384, 50);        // 0.5 for 50 frames
     const AudioClip loopClip = levelClip(8192, 100000); // 0.25
     const auto make = [&](uint32_t cap) {
-        auto mixer = std::make_unique<AudioMixer>(48000, 1);
+        auto mixer = std::make_unique<AudioMixer>(48000u, uint16_t{1});
         mixer->SetMaxVoices(cap);
         mixer->Add(shot, capVoice(1.0f, 200, false));
         mixer->Add(loopClip, capVoice(1.0f, 100, true));   // with a cap of 1 this one is held silent
@@ -1658,7 +1658,7 @@ static void testALiveVoiceTakesANewGroupByACrossfadeAndANewLoopAndPriorityAtOnce
 
         // The fade is indexed by the frame, not by the block: one block and seven odd ones are the same bits.
         const auto make = [&]() {
-            auto m = std::make_unique<AudioMixer>(48000, 1);
+            auto m = std::make_unique<AudioMixer>(48000u, uint16_t{1});
             m->SetGroupGain(AudioGroups::Music, 0.25f);
             const auto v = m->Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
             (void)oneBlock(*m, 16);

@@ -342,8 +342,8 @@ std::size_t SimAnimationSystem::AnimatedModelMatrices(entt::registry& registry, 
             // A clip whose root moves its body (HP6) is posed in place, sample by sample.
             AnimationGraphSystem::SampleFilter inPlace;
             if (registry.all_of<RootMotionComponent>(entity)) {
-                inPlace = [&registry, library, entity, id](const AnimationClip& sampled, float time, std::vector<JointPose>& out) {
-                    RootMotionSystem::PoseInPlace(registry, *library, entity, id, sampled, time, out);
+                inPlace = [&registry, library, entity, id](const AnimationClip& sampled, float time, std::vector<JointPose>& into) {
+                    RootMotionSystem::PoseInPlace(registry, *library, entity, id, sampled, time, into);
                 };
             }
             AnimationGraphSystem::Pose(*graph, *skeleton, *clips, *driven, driven->layers, pose, &needed, inPlace ? &inPlace : nullptr);

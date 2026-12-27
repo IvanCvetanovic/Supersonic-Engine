@@ -6678,31 +6678,31 @@ void testRunAndRunFrameCallThePhasesInOneOrder() {
             return last ? run.rfind(call) : run.find(call);
         };
         const size_t pre = positionOf("m_driver.PreSimulate(", false);
-        const size_t simulate = positionOf("m_driver.Simulate(", false);
+        const size_t simulateCall = positionOf("m_driver.Simulate(", false);
         const size_t interpolate = positionOf("m_driver.Interpolate(", false);
         const size_t layers = positionOf("m_driver.UpdateLayers(", false);
         const size_t pass1 = positionOf("m_driver.ResolveWorldTransforms(", false);
         const size_t load = positionOf("m_driver.ApplyPendingSceneLoad(", false);
         const size_t close = positionOf("m_driver.CloseFrameInput(", false);
         const size_t pass2 = positionOf("m_driver.ResolveWorldTransforms(", true);
-        const bool found = pre != std::string::npos && simulate != std::string::npos && interpolate != std::string::npos && layers != std::string::npos &&
+        const bool allFound = pre != std::string::npos && simulateCall != std::string::npos && interpolate != std::string::npos && layers != std::string::npos &&
                            pass1 != std::string::npos && load != std::string::npos && close != std::string::npos && pass2 != std::string::npos && pass1 != pass2;
-        CHECK_MSG(found, "the eight phase calls are found in Run, for their depths");
-        if (found) {
+        CHECK_MSG(allFound, "the eight phase calls are found in Run, for their depths");
+        if (allFound) {
             const int level = depth[pre];
-            const auto at = [&](size_t position, int expected, const char* what) {
+            const auto atDepth = [&](size_t position, int expected, const char* what) {
                 CHECK_MSG(depth[position] == expected, std::string(what) + ": brace depth " + std::to_string(depth[position] - level) + " relative to PreSimulate's, expected " +
                                                            std::to_string(expected - level));
             };
-            at(pass1, level, "the first transform pass is OUTSIDE the editor's gate (edit mode, an editor Pause and a scrub still run it: X100)");
-            at(load, level, "ApplyPendingSceneLoad is called on every frame, in edit mode too (X101)");
-            at(close, level, "CloseFrameInput is called on every frame (X102)");
-            at(pass2, level, "the second transform pass is outside the gate");
-            at(simulate, level + 2, "Simulate is inside both of the editor's gates");
-            at(interpolate, level + 2, "Interpolate is inside both of the editor's gates");
-            at(layers, level + 2, "UpdateLayers is inside both of the editor's gates: the layers' OnUpdate does not run in edit mode, under an editor Pause or while the debugger scrubs (X99)");
+            atDepth(pass1, level, "the first transform pass is OUTSIDE the editor's gate (edit mode, an editor Pause and a scrub still run it: X100)");
+            atDepth(load, level, "ApplyPendingSceneLoad is called on every frame, in edit mode too (X101)");
+            atDepth(close, level, "CloseFrameInput is called on every frame (X102)");
+            atDepth(pass2, level, "the second transform pass is outside the gate");
+            atDepth(simulateCall, level + 2, "Simulate is inside both of the editor's gates");
+            atDepth(interpolate, level + 2, "Interpolate is inside both of the editor's gates");
+            atDepth(layers, level + 2, "UpdateLayers is inside both of the editor's gates: the layers' OnUpdate does not run in edit mode, under an editor Pause or while the debugger scrubs (X99)");
             int shallowest = level + 2;
-            for (size_t i = simulate; i <= layers; ++i) shallowest = std::min(shallowest, depth[i]);
+            for (size_t i = simulateCall; i <= layers; ++i) shallowest = std::min(shallowest, depth[i]);
             CHECK_MSG(shallowest == level + 2, "and the gate does not close between Simulate and UpdateLayers (a gate closed and opened again would let the three calls agree)");
         }
         // RunFrame has no gate: every phase is a statement of its own body, called every frame, in a frame that is playing, not rewinding and not editing.
@@ -7887,9 +7887,9 @@ void testHeadlessRefusesWhatItCannotRun() {
         // Every name it lacks is said, once each and in order, so that a plugin missing two scripts is not read as one missing.
         entt::registry authoredTwo;
         for (const char* name : {"HeadlessNoSuchScriptElsewhere", "HeadlessNoSuchScriptAnywhere", "HeadlessNoSuchScriptElsewhere"}) {
-            const entt::entity entity = authoredTwo.create();
-            authoredTwo.emplace<TransformComponent>(entity);
-            authoredTwo.emplace<ScriptComponent>(entity).scriptName = name;
+            const entt::entity scripted = authoredTwo.create();
+            authoredTwo.emplace<TransformComponent>(scripted);
+            authoredTwo.emplace<ScriptComponent>(scripted).scriptName = name;
         }
         const fs::path two = scratchDirectory() / "headless_two_unregistered_scripts.scene";
         CHECK_MSG(SceneSerializer::Serialize(authoredTwo, two.string()).ok, "the second scene is written");
@@ -9261,8 +9261,8 @@ void testTheAnimationAbiIsAbsentHeadless() {
     }
     const GameManifest manifest = editorManifest();
     const auto positionX = [](SimulationHost& host) {
-        for (const auto entity : host.Registry().view<ScriptComponent>()) return host.Registry().get<TransformComponent>(entity).position.x;
-        return -1.0f;
+        const entt::entity scripted = host.Registry().view<ScriptComponent>().front();
+        return scripted == entt::null ? -1.0f : host.Registry().get<TransformComponent>(scripted).position.x;
     };
     const auto animators = [](SimulationHost& host) {
         size_t count = 0;
