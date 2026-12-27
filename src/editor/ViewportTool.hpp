@@ -26,8 +26,9 @@ ViewportTool AfterKeys(ViewportTool current, bool translate, bool rotate, bool s
 bool ClickPicks(bool brushOwnsClick, bool toolOwnsPointer, bool imageClicked, ViewportTool tool, bool transformGizmoOver);
 
 // What a pick may look at beyond the drawable entities. An invisible trigger volume is selectable exactly when it is visible, which is while
-// Debug Draw > Colliders is on (the DebugDrawSettings in the registry's context): an editor that selected what it did not show would select
-// clutter, and one that could not select a volume it shows would leave it to the hierarchy.
+// Debug Draw > Colliders is on (the DebugDrawSettings in the registry's context) and, with "Selected only" on too, while it is under the
+// selection: an editor that selected what it did not show would select clutter, and one that could not select a volume it shows would leave
+// it to the hierarchy.
 PickOptions PickOptionsFor(const entt::registry& registry);
 
 // Whether the transform gizmo is called this frame: only when it is the tool.

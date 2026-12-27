@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### "Selected only" for the physics debug view (S22a)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (opt-in, off by default)
+Changed:    `DebugDrawSettings` gains `selectedOnly` and `selected` (appended) and `Shows(registry, entity)`: on, the view draws only that entity and what is under it (colliders, joints by either end, contacts by either side, hit zones, AI lines and labels). The editor has View > Debug Draw > Selected only and writes `selected` every frame it builds its UI. With it and Colliders on, an invisible volume is click-selectable only while it is under the selection (`PickOptions::colliderOnlyWithin`, appended). There is no `--debug-draw` word for it.
+Affects:    None until switched on. A game without the editor that wants it sets both fields itself.
+To do:      nothing
+Fallout:    none expected: a view option, in no scene and no hash.
+Migrator:   none
+Switch:     `selectedOnly` false (the default)
+Verified:   not run against a game; `test_debugdraw`, `test_aidebug`, `test_hitboxes`, `test_raycast`, `test_collideredit`.
+
 ### A shell casing goes with its fogged shooter (HP9 and HS12 together)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (only with `FogExtras::beams`, off by default)
 Changed:    `WeaponEffects::Eject` gives the casing to the shooter (`EffectsWorld::SetOwner`), so a shooter the fog of war hides takes its casings with its beams. Both features are new in this batch; before this, such a casing was drawn.

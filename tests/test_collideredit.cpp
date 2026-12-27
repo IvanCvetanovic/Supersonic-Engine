@@ -2732,6 +2732,20 @@ void testTheEditorsDecisionsAboutTheTool() {
     CHECK_MSG(ViewportToolRules::PickOptionsFor(registry).includeColliderOnly, "colliders on: volumes are selectable");
     registry.ctx().get<DebugDrawSettings>().colliders = false;
     CHECK(!ViewportToolRules::PickOptionsFor(registry).includeColliderOnly);
+
+    // "Selected only": the volumes on screen are the selection's, and only those are pickable; none when nothing is selected.
+    DebugDrawSettings& view = registry.ctx().get<DebugDrawSettings>();
+    view.colliders = true;
+    view.selectedOnly = true;
+    CHECK_MSG(!ViewportToolRules::PickOptionsFor(registry).includeColliderOnly, "nothing selected: no volume is shown, so none is picked");
+    view.selected = registry.create();
+    const PickOptions some = ViewportToolRules::PickOptionsFor(registry);
+    CHECK(some.includeColliderOnly && some.colliderOnlyWithin == view.selected);
+    registry.destroy(view.selected);
+    CHECK_MSG(!ViewportToolRules::PickOptionsFor(registry).includeColliderOnly, "a destroyed selection shows nothing");
+    view.selectedOnly = false;
+    const PickOptions all = ViewportToolRules::PickOptionsFor(registry);
+    CHECK(all.includeColliderOnly && all.colliderOnlyWithin == entt::null);
 }
 
 // One frame of the viewport window as the editor builds it around the transform gizmo (EditorLayer::BuildUI, RenderGizmo): the gizmo is

@@ -399,6 +399,7 @@ uint32_t Emit(const entt::registry& registry, WorldShapes& shapes, const DebugDr
     }
 
     for (const Shown& shown : shownAgents(registry, false)) {
+        if (!draw.Shows(registry, shown.entity)) continue;
         AiAgentView view;
         if (!shown.world->Inspect(shown.id, view)) continue;
         const glm::vec3 at = positionOf(registry, shown.entity);

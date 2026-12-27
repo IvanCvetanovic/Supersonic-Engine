@@ -817,6 +817,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                     ImGui::MenuItem("AI agents", nullptr, &debugDraw->ai);
                     ImGui::Separator();
                     ImGui::MenuItem("Through geometry", nullptr, &debugDraw->throughGeometry);
+            ImGui::MenuItem("Selected only", nullptr, &debugDraw->selectedOnly);
                     ImGui::MenuItem("Mesh collider tree leaves", nullptr, &debugDraw->meshBvh);
                     ImGui::EndMenu();
                 }
@@ -1826,6 +1827,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
     if (m_showDemoWindow) {
         ImGui::ShowDemoWindow(&m_showDemoWindow);
     }
+
+    // What "Selected only" in the debug view draws (View > Debug Draw): written after every panel has had its say, since the view is
+    // emitted after the UI is built (SupersonicApp), so it follows the selection on the frame it changes.
+    if (auto* debugDraw = registry.ctx().find<DebugDrawSettings>()) debugDraw->selected = m_hierarchyPanel.GetSelectedEntity();
 
     // Recorded last, after every panel has had its say, so one frame of
     // editing is one undo step.

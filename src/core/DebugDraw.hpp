@@ -76,6 +76,16 @@ struct DebugDrawSettings {
     // HS9: what the AI agents are thinking (core/AiDebug.hpp): path, target, links, velocity, perception cone. Appended.
     bool ai{false};
 
+    // Draw `selected` and what is under it in the hierarchy, and nothing else, of every class: colliders, joints (either end), contacts
+    // (either side), hit zones and the AI overlay with its labels. A `selected` that is null or destroyed draws nothing. The editor
+    // (View > Debug Draw > Selected only) writes `selected` every frame it builds its UI; a game without the editor sets both itself.
+    // There is no --debug-draw word for it: a command line has no selection. Appended.
+    bool selectedOnly{false};
+    entt::entity selected{entt::null};
+
+    // Whether what belongs to `entity` is drawn under these settings: always, unless selectedOnly.
+    bool Shows(const entt::registry& registry, entt::entity entity) const;
+
     bool Any() const { return colliders || joints || contacts || hitboxes || ai; }
 };
 
@@ -162,7 +172,8 @@ DebugDrawStats Emit(entt::registry& registry, WorldShapes& shapes, const DebugDr
                     const std::vector<PhysicsSystem::Contact>* held, const DebugDrawPalette& palette = {});
 
 // One class each, and the lines it added (both lists). Public so a game can draw one without the others. Each does its
-// own work whatever the settings' switches say (only throughGeometry, heightfieldStride and contactScale are read).
+// own work whatever the settings' switches say (only throughGeometry, heightfieldStride, contactScale and selectedOnly with
+// selected are read; EmitColliderOf draws the entity it was given whatever selectedOnly says).
 uint32_t EmitColliders(entt::registry& registry, WorldShapes& shapes, const DebugDrawSettings& settings,
                        const DebugDrawPalette& palette = {});
 // The lines of ONE entity's effective collider (the solver's precedence), whatever its activation: for a caller that draws one chosen

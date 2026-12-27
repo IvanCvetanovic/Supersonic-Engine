@@ -1033,6 +1033,43 @@ void testTheLabelsOverThePicture() {
     CHECK(drawn == 0);   // behind the camera
 }
 
+// "Selected only" (DebugDrawSettings): the lines and the labels of the selected unit, and of what is under it, and no other's.
+void testSelectedOnlyFiltersTheOverlayAndTheLabels() {
+    Scene s;
+    const entt::entity second = makeUnit(s.registry, 5.0f);
+    CHECK(s.world.Add(s.registry, second, "t"));
+    CHECK(s.world.Trace().Watch(s.id));
+    CHECK(s.world.Trace().Watch(idOf(s.registry, second)));
+    s.world.Update(s.registry);
+    DebugDrawSettings& settings = s.registry.ctx().emplace<DebugDrawSettings>();
+    settings.ai = true;
+    const auto lines = [&] {
+        WorldShapes shapes;
+        return DebugDraw::Emit(s.registry, shapes, settings, nullptr).aiLines;
+    };
+    HeadlessImGui imgui;
+    const UIRect screen{glm::vec2(0.0f), glm::vec2(1280.0f, 720.0f)};
+    const glm::mat4 ahead = glm::ortho(-10.0f, 10.0f, -10.0f, 10.0f, -100.0f, 100.0f);
+    const auto labels = [&] {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize(ImVec2(1280.0f, 720.0f));
+        ImGui::Begin("over", nullptr, ImGuiWindowFlags_NoDecoration);
+        const size_t drawn = DrawAiLabels(s.registry, ahead, screen, *ImGui::GetWindowDrawList());
+        ImGui::End();
+        ImGui::Render();
+        return drawn;
+    };
+    const uint32_t both = lines();
+    CHECK(both == 6 && labels() == 2);
+    settings.selectedOnly = true;
+    settings.selected = second;
+    CHECK_MSG(lines() == 3 && labels() == 1, "the selected unit alone");
+    settings.selected = entt::null;
+    CHECK_MSG(lines() == 0 && labels() == 0, "nothing selected, nothing drawn");
+    settings.selectedOnly = false;
+    CHECK(lines() == both && labels() == 2);
+}
+
 
 // ---- the simulation does not see any of it ---------------------------------------------------------------------------------------------------------
 
@@ -1324,6 +1361,7 @@ static void runTests() {
     testTheLabels();
     testThePanelReadsAndWatches();
     testTheLabelsOverThePicture();
+    testSelectedOnlyFiltersTheOverlayAndTheLabels();
     testLookingDoesNotMoveTheSimulation();
     testARecordingReplaysWhileWatched();
     testNothingWatchedAllocatesNothing();

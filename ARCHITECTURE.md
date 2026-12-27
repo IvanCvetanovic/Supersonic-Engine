@@ -3422,7 +3422,7 @@ because a character's visual mesh and its collider are routinely different sizes
 | Iterates | entities with a world transform and a visible, switched-on `RenderableComponent`; with `PickOptions::includeColliderOnly` also the switched-on ones with a Box, Capsule or Sphere collider and NO `RenderableComponent` (an invisible trigger volume) | entities with a collider; a switched-off one (S5) is not in the world and no query sees it |
 | Shape | local-space AABB — the collider if there is one (Box, then Capsule, then Sphere, the solver's order; at its `center` offset, which the test used to leave at the origin; a capsule by its local bounding box, a sphere by its cube), otherwise the mesh bounds. A collider-only entity: the oriented box, the exact sphere (the longest scale's radius) and the exact capsule the solver collides as | the shape the solver collides: an oriented box, a true capsule, a sphere, a hull's faces, terrain's surface |
 | Rotation | exact; the ray is transformed into local space | exact; the ray is taken into each shape's own frame |
-| Triggers | no distinction (a collider-only trigger is picked only on request: the editor asks while Debug Draw > Colliders is on) | skipped unless asked for |
+| Triggers | no distinction (a collider-only trigger is picked only on request: the editor asks while Debug Draw > Colliders is on, and with Selected only for the selection) | skipped unless asked for |
 | For | editor picking | gameplay |
 
 **The shapes are the solver's.** Until S3 the queries kept a cruder model of the
@@ -3899,6 +3899,13 @@ field (read by `StateHash`: the hash must not see a view option). The context su
 registry, draws no random number and reads no clock, and 120 steps with it running after every one leave the same state hash and
 the same bits as without it (`test_debugdraw`). Off, nothing is drawn, nothing is printed and no list is copied.
 
+**Selected only.** `DebugDrawSettings::selectedOnly` (View > Debug Draw > Selected only, off by default, and no `--debug-draw` word,
+since a command line has no selection) draws the entity in `selected` and what is under it in the hierarchy, and nothing else
+(`DebugDrawSettings::Shows`): colliders and tile maps, a joint when either end is, a contact when either side is, hit zones by their
+skeleton, AI lines and labels by their unit. A `selected` that is null or destroyed draws nothing. The editor writes `selected` at the
+end of the frame's UI, after the panels that change the selection and before the emission, so it follows a click on the same frame; a
+game without the editor sets both itself. `EmitColliderOf` (the Collider tool's one entity) ignores it.
+
 **Two lists, one pipeline family.** `WorldShapes` keeps a depth-tested list (what it always was) and an OVERLAY list, drawn after
 it by a second pipeline with the depth test off. A collider outline is wanted exactly where geometry hides it, inside an opaque
 mesh or tile or at the depth of the surface it is the shape of, so the view draws into the overlay by default
@@ -4014,7 +4021,8 @@ bounds, in the entity's space), and with `PickOptions::includeColliderOnly` also
 draw: the oriented box, the exact sphere and capsule, nearest first, a switched-off one never. A hull and a heightfield are outline-only
 (no handles, no collider-only pick). `PickOptions` is a struct of its own at namespace scope: a default argument `= {}` for a struct
 nested in its own class fails on GCC and Clang. The editor turns collider-only picking on while Debug Draw > Colliders is on, so that a
-volume is selectable exactly when it is visible.
+volume is selectable exactly when it is visible: with Selected only on as well, `PickOptions::colliderOnlyWithin` keeps it to the
+selection and what is under it.
 
 ### 7p. The character controller (S2)
 

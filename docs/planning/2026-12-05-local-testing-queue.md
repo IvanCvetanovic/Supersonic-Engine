@@ -4401,3 +4401,11 @@ Card: [HS20.md](2026-11-27-plan/cards/HS20.md). A tint and glow over selected an
 |---|---|---|---|---|
 | [ ] | PC | agent | BK.HS20.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_highlight`, `test_selection`, `test_checkpoint` | No warning, 0 failures; `test_highlight` 160 checks |
 | [ ] | both laptops | person | BK.HS20.02: `highlight_host` as a packaged game (a copy beside a `game.manifest` saying `"Game": true`), `--scene assets/scenes/MainScene.scene --frames 1800 --window 1280x720`; once more with `SUPERSONIC_HIGHLIGHT_HOST_OFF=1` | Of the four boxes in front, two have a steady green glow, a ring and a bar, one pulses yellow with a ring and a bar, the fourth and the rest of the scene look as they do with the variable set. Say whether the three read at a glance under the real exposure and bloom |
+
+#### Editor leftovers (branch `cloud/r3-editor`)
+
+Pieces that rows marked built had left out: Debug Draw's "Selected only" (S22a), keeping the selection across undo (X2), a "New data asset" button (HU16) and names for a GPU capture (S28).
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | person | BK.S22a.01: in the editor, `assets/scenes/MainScene.scene`, View > Debug Draw > Colliders and Selected only; click entities in the viewport and the hierarchy, parent one under another | Only the selected entity's outline and its children's; it changes the same frame as the selection; with nothing selected, no outline |
