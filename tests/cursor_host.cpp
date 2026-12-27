@@ -32,9 +32,23 @@
 
 namespace {
 
-std::string envText(const char* name, const char* fallback) {
+std::string envText(const char* name) {
+#ifdef _WIN32
+    std::string out;
+    char* text = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&text, &length, name) == 0 && text != nullptr) out = text;
+    std::free(text);
+    return out;
+#else
     const char* text = std::getenv(name);
-    return text != nullptr && *text != '\0' ? std::string(text) : std::string(fallback);
+    return text != nullptr ? text : "";
+#endif
+}
+
+std::string envText(const char* name, const char* fallback) {
+    const std::string text = envText(name);
+    return !text.empty() ? text : std::string(fallback);
 }
 
 const char* pathName(Supersonic::CursorPath path) {

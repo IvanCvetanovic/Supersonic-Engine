@@ -34,13 +34,28 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace {
 
-long envNumber(const char* name, long fallback) {
+std::string envText(const char* name) {
+#ifdef _WIN32
+    std::string out;
+    char* text = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&text, &length, name) == 0 && text != nullptr) out = text;
+    std::free(text);
+    return out;
+#else
     const char* text = std::getenv(name);
-    return text != nullptr && *text != '\0' ? std::atol(text) : fallback;
+    return text != nullptr ? text : "";
+#endif
+}
+
+long envNumber(const char* name, long fallback) {
+    const std::string text = envText(name);
+    return !text.empty() ? std::atol(text.c_str()) : fallback;
 }
 
 double median(std::vector<double>& values) {
