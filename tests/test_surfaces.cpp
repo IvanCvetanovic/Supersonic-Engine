@@ -13,6 +13,7 @@
 #include "core/PhysicsSystem.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RuntimeState.hpp"
+#include "core/ScriptEngine.hpp"
 #include "core/SoundCue.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
@@ -32,6 +33,7 @@
 #include <iterator>
 #include <string>
 #include <utility>
+#include <cstring>
 #include <vector>
 
 #include <imgui.h>
@@ -1252,7 +1254,157 @@ static void testTheMeshSurfacesAreWrittenOnlyWhenThereAreSome() {
     }
 }
 
+// ---- a script reads it (14.19) -------------------------------------------------------------------------------------------------------
+
+static void testAScriptReadsWhatThingsAreMadeOf() {
+    InFolder here;
+    writeFile("game/table.surfaces", R"json({ "Surfaces": [ { "Id": 3, "Name": "metal" }, { "Id": 5, "Name": "wood" } ] })json");
+    Row row;
+    SurfaceLibrary::For(row.registry).SetPath("game/table.surfaces");
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(row.registry);
+    const SupersonicScriptPhysics& physics = blocks.physics;
+    const auto token = [&row](entt::entity entity) { return ScriptEngine::TokenOf(row.registry, entity); };
+
+    CHECK_EQ(physics.surfaceOf(physics.opaque, token(row.metal)), 3u);
+    CHECK_EQ(physics.surfaceOf(physics.opaque, token(row.wood)), 5u);
+    CHECK_EQ(physics.surfaceOf(physics.opaque, token(row.bare)), 0u);
+    CHECK_EQ(physics.surfaceOf(physics.opaque, token(row.map)), 4u);
+    CHECK_EQ(physics.surfaceOf(physics.opaque, 0), 0u);
+    const entt::entity gone = makeNamed(row.registry, "Gone", glm::vec3(50.0f, 0.0f, 0.0f));
+    setSurface(row.registry, gone, 9);
+    const SupersonicEntity dead = token(gone);
+    CHECK_EQ(physics.surfaceOf(physics.opaque, dead), 9u);
+    row.registry.destroy(gone);
+    CHECK_EQ(physics.surfaceOf(physics.opaque, dead), 0u);
+
+    CHECK_EQ(physics.surfaceId(physics.opaque, "metal"), 3u);
+    CHECK_EQ(physics.surfaceId(physics.opaque, "wood"), 5u);
+    CHECK_EQ(physics.surfaceId(physics.opaque, "Metal"), 0u);
+    CHECK_EQ(physics.surfaceId(physics.opaque, "paper"), 0u);
+    CHECK_EQ(physics.surfaceId(physics.opaque, ""), 0u);
+    CHECK_EQ(physics.surfaceId(physics.opaque, nullptr), 0u);
+    entt::registry empty;
+    const ScriptEngine::Blocks none = ScriptEngine::MakeBlocks(empty);
+    CHECK_EQ(none.physics.surfaceId(none.physics.opaque, "metal"), 0u);
+
+    // The surface goes with the hit, and the hit is raycastAll's nearest.
+    const int expected[6] = {3, 5, 0, 7, 4, 6};
+    const float down[3] = {0.0f, -1.0f, 0.0f};
+    const float fall[3] = {0.0f, -100.0f, 0.0f};
+    for (int i = 0; i < 6; ++i) {
+        const float origin[3] = {kColumnX[i], 30.0f, 0.0f};
+        SupersonicScriptRayHit hit{};
+        SupersonicScriptRayHit plain{};
+        unsigned int surface = 99;
+        CHECK_EQ(physics.raycastSurface(physics.opaque, origin, down, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0u, &hit, &surface), 1);
+        CHECK_EQ(static_cast<int>(surface), expected[i]);
+        CHECK(physics.raycastAll(physics.opaque, origin, down, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0u, &plain, 1) >= 1);
+        CHECK_MSG(std::memcmp(&hit, &plain, sizeof(hit)) == 0, "the hit is raycastAll's first, byte for byte, column " + std::to_string(i));
+        CHECK_EQ(physics.raycastSurface(physics.opaque, origin, down, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0u, nullptr, nullptr), 1);
+
+        SupersonicScriptShape ball{};
+        ball.kind = SUPERSONIC_SHAPE_SPHERE;
+        ball.centre[0] = kColumnX[i];
+        ball.centre[1] = 30.0f;
+        ball.radius = 0.2f;
+        SupersonicScriptShapeHit swept{};
+        unsigned int under = 99;
+        CHECK_EQ(physics.shapeCastSurface(physics.opaque, &ball, fall, 0, SUPERSONIC_LAYERS_ALL, 0u, &swept, &under), 1);
+        CHECK_EQ(static_cast<int>(under), expected[i]);
+        SupersonicScriptShapeHit cast{};
+        CHECK_EQ(physics.shapeCast(physics.opaque, &ball, fall, 0, SUPERSONIC_LAYERS_ALL, 0u, &cast), 1);
+        CHECK_MSG(std::memcmp(&swept, &cast, sizeof(cast)) == 0, "the cast is shapeCast's, byte for byte, column " + std::to_string(i));
+        CHECK_EQ(physics.shapeCastSurface(physics.opaque, &ball, fall, 0, SUPERSONIC_LAYERS_ALL, 0u, &swept, nullptr), 1);
+    }
+
+    // A miss writes nothing.
+    const float away[3] = {100.0f, 30.0f, 0.0f};
+    SupersonicScriptRayHit untouched{};
+    untouched.distance = 123.0f;
+    unsigned int surface = 99;
+    CHECK_EQ(physics.raycastSurface(physics.opaque, away, down, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0u, &untouched, &surface), 0);
+    CHECK(untouched.distance == 123.0f && surface == 99u);
+    SupersonicScriptShape ball{};
+    ball.kind = SUPERSONIC_SHAPE_SPHERE;
+    ball.centre[0] = 100.0f;
+    ball.centre[1] = 30.0f;
+    ball.radius = 0.2f;
+    SupersonicScriptShapeHit swept{};
+    swept.distance = 123.0f;
+    CHECK_EQ(physics.shapeCastSurface(physics.opaque, &ball, fall, 0, SUPERSONIC_LAYERS_ALL, 0u, &swept, &surface), 0);
+    CHECK(swept.distance == 123.0f && surface == 99u);
+}
+
+// A mesh floor of two surfaces: what a ray and a cast of a script meet is the triangle's surface. A contact says the collider's (the solver's contacts carry no triangle), and a compound part's own, which may
+// differ from what the floor's entity is.
+static void testAScriptReadsTheSurfaceOfTheTriangleAndTheContact() {
+    entt::registry registry;
+    const entt::entity floor = meshFloor(registry, fixture("floor.obj", kFloorObj), kFloorMapping);
+    const entt::entity crate = makeNamed(registry, "Crate", glm::vec3(1.0f, 0.45f, 0.0f));
+    registry.emplace<BoxColliderComponent>(crate).size = glm::vec3(0.8f);
+    registry.emplace<RigidBodyComponent>(crate);
+    ContactTracker tracker;
+    registry.ctx().insert_or_assign<ContactTracker*>(&tracker);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptPhysics& physics = blocks.physics;
+    const SupersonicEntity floorToken = ScriptEngine::TokenOf(registry, floor);
+    const SupersonicEntity crateToken = ScriptEngine::TokenOf(registry, crate);
+
+    CHECK_EQ(physics.surfaceOf(physics.opaque, floorToken), 2u);
+    const float down[3] = {0.0f, -1.0f, 0.0f};
+    for (const auto& [x, wanted] : {std::pair<float, unsigned int>{-1.0f, 3u}, {-3.0f, 2u}}) {
+        const float origin[3] = {x, 1.0f, 0.0f};
+        unsigned int surface = 99;
+        CHECK_EQ(physics.raycastSurface(physics.opaque, origin, down, 10.0f, crateToken, SUPERSONIC_LAYERS_ALL, 0u, nullptr, &surface), 1);
+        CHECK_EQ(surface, wanted);
+        SupersonicScriptShape ball{};
+        ball.kind = SUPERSONIC_SHAPE_SPHERE;
+        ball.centre[0] = x;
+        ball.centre[1] = 1.0f;
+        ball.radius = 0.2f;
+        const float motion[3] = {0.0f, -10.0f, 0.0f};
+        SupersonicScriptShapeHit swept{};
+        CHECK_EQ(physics.shapeCastSurface(physics.opaque, &ball, motion, crateToken, SUPERSONIC_LAYERS_ALL, 0u, &swept, &surface), 1);
+        CHECK_EQ(surface, wanted);
+    }
+
+    std::vector<PhysicsSystem::Contact> contacts, approaching;
+    for (int i = 0; i < 30; ++i) {
+        PhysicsSystem::Update(registry, kDt, &contacts, &approaching);
+        tracker.Update(contacts, approaching);
+    }
+    CHECK_MSG(blocks.world.contactCount(blocks.world.opaque, crateToken) == 1, "the premise: the crate stands on the floor");
+    CHECK_EQ(physics.contactSurface(physics.opaque, crateToken, 0), 2u);   // the collider's, though it stands on the wood
+    CHECK_EQ(physics.contactSurface(physics.opaque, floorToken, 0), 0u);   // the crate has none
+
+    entt::registry stacked;
+    EntityIds::Attach(stacked);
+    const entt::entity slab = makeNamed(stacked, "Slab", glm::vec3(0.0f));
+    ColliderPart part;
+    part.center = glm::vec3(0.0f, -0.5f, 0.0f);
+    part.size = glm::vec3(8.0f, 1.0f, 8.0f);
+    part.surface = 5;
+    stacked.emplace<CompoundColliderComponent>(slab).parts = {part};
+    setSurface(stacked, slab, 2);
+    const entt::entity box = makeNamed(stacked, "Box", glm::vec3(0.0f, 0.55f, 0.0f));
+    stacked.emplace<BoxColliderComponent>(box).size = glm::vec3(1.0f);
+    stacked.emplace<RigidBodyComponent>(box);
+    ContactTracker feet;
+    stacked.ctx().insert_or_assign<ContactTracker*>(&feet);
+    const ScriptEngine::Blocks over = ScriptEngine::MakeBlocks(stacked);
+    const SupersonicEntity boxToken = ScriptEngine::TokenOf(stacked, box);
+    for (int i = 0; i < 30; ++i) {
+        PhysicsSystem::Update(stacked, kDt, &contacts, &approaching);
+        feet.Update(contacts, approaching);
+    }
+    CHECK_MSG(over.world.contactCount(over.world.opaque, boxToken) == 1, "the premise: the box stands on the slab");
+    CHECK_EQ(over.physics.surfaceOf(over.physics.opaque, ScriptEngine::TokenOf(stacked, slab)), 2u);
+    CHECK_EQ(over.physics.contactSurface(over.physics.opaque, boxToken, 0), 5u);
+}
+
 void runTests() {
+    testAScriptReadsWhatThingsAreMadeOf();
+    testAScriptReadsTheSurfaceOfTheTriangleAndTheContact();
     testAMeshColliderSaysTheSurfaceOfTheTriangleHit();
     testTheMeshSurfacesAreWrittenOnlyWhenThereAreSome();
     testAMeshColliderWithoutMaterialsNamesNone();
