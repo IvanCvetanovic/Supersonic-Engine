@@ -1055,6 +1055,8 @@ void emitterDemoScript(SupersonicScriptContext* ctx) {
 //  - projectiles->spawn fires a prefab from the muzzle, with a velocity and the shooter as its owner; it is made at the end of the tick and first moves in the next, and hitCount and hitAt report
 //    this tick's hits. Only this script's own are taken (hit.owner). What they strike is damaged (hit.damage, a hit zone's multiplier) into the globals, marked with a decal when the shot stopped
 //    there, and dropped into a ragdoll when it met a hit zone: away from the shot, along minus the hit's normal.
+//  - A projectile meets HIT ZONES only when its PREFAB says so ("Projectile": {"HitHitboxes": true}, as assets/prefabs/ToolboxBullet.prefab does); a script cannot ask for it. Without it every hit
+//    is a collider's: hitbox SUPERSONIC_NO_HITBOX and damage 1. A skinned character takes no decal.
 //  - physics->raycastHitboxes is the instant shot at a skinned character's hit zones; physics->overlapHitboxes is an explosion, counted once for each character (the first zone of a character
 //    is its nearest).
 //  - What a surface is made of: hit.surface and physics->contactSurface are compared with physics->surfaceId("metal"), which is 0 (and so matches nothing that has a surface) with no table.
@@ -1062,7 +1064,7 @@ void emitterDemoScript(SupersonicScriptContext* ctx) {
 //
 // Parameters: interval 20 (ticks between shots; 0 fires none), speed 30 (metres a second), turn 2.5 (radians a second for a full look axis), spread 0.02 (radians), eyeHeight 1.6,
 // blastAt 0 (the tick of an explosion at the eye; 0 is none), radius 4, push 3 (metres a second the ragdoll is thrown at).
-// State: `ticks`, `shots`, `marks`, `drops` (ragdolls asked for), `metalContacts` and `metalHits`. Globals it adds to: `damage`, `zoneDamage`, `blastDamage`.
+// State: `ticks`, `shots`, `marks` (decals asked for), `drops` (ragdolls asked for), `metalContacts` and `metalHits`. Globals it adds to: `damage`, `zoneDamage`, `blastDamage`.
 void toolboxScript(SupersonicScriptContext* ctx) {
     if (!ctx->data) return;
     const SupersonicScriptData* data = ctx->data;
@@ -1098,7 +1100,7 @@ void toolboxScript(SupersonicScriptContext* ctx) {
         const float muzzle[3] = {eye[0] + direction[0] * 0.6f, eye[1] + direction[1] * 0.6f, eye[2] + direction[2] * 0.6f};
         const float velocity[3] = {direction[0] * speed, direction[1] * speed, direction[2] * speed};
         if (ctx->projectiles &&
-            ctx->projectiles->spawn(ctx->projectiles->opaque, "assets/prefabs/SparkBurst.prefab", muzzle, velocity, self) != SUPERSONIC_ENTITY_NONE) {
+            ctx->projectiles->spawn(ctx->projectiles->opaque, "assets/prefabs/ToolboxBullet.prefab", muzzle, velocity, self) != SUPERSONIC_ENTITY_NONE) {
             count("shots");
             ctx->aim->fire(ctx->aim->opaque, self, 1.0f);   // 0 for an entity with no recoil pattern: nothing to walk
         }

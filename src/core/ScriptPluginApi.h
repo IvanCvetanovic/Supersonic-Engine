@@ -1827,7 +1827,8 @@ typedef struct SupersonicScriptProjectiles {
     /* A projectile fired: the prefab at `prefabPath` made at `position` with `velocity` (metres per second), its ProjectileComponent added if it has none, and `owner` as who fired it (never hit, and nothing
      * under it either; 0, or a token that names nothing, for nobody). QUEUED, as spawnPrefabEx is (and under its 256 a tick): made at the end of this tick and first moved in the next. Returns the token the
      * root will have; `owner` may be a token of an entity spawned earlier in this tick. 0 for a null or empty path, a null or non-finite vector, a full queue and ids that ran out; a prefab that cannot be
-     * read leaves a token that names nothing. A root with a dynamic rigid body (or a parent) never moves as a projectile. */
+     * read leaves a token that names nothing. A root with a dynamic rigid body (or a parent) never moves as a projectile. It meets the hit zones of a character instead of its collider only when the prefab
+     * authors "Projectile": {"HitHitboxes": true}; a script has no way to ask for that, and without it hitAt answers hitbox SUPERSONIC_NO_HITBOX and damage 1. */
     SupersonicEntity (*spawn)(void* opaque, const char* prefabPath, const float position[3],
                               const float velocity[3], SupersonicEntity owner);
 

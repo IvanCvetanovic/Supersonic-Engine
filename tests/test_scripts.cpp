@@ -43,6 +43,8 @@
 #include "core/AnimationGraphSystem.hpp"
 #include "core/TweenSystem.hpp"
 #include "core/PlayerAim.hpp"
+#include "core/HitboxSystem.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/ScriptDebugBlock.hpp"
 #include "core/TransformSystem.hpp"
@@ -2647,7 +2649,7 @@ static void testTheSampleLevelSwitchScriptDoesNothingWithAContextThatHasNoGlobal
 // The sample ToolboxScript (ABI 14.19), loaded for real: an aiming shooter fires one projectile at a box in front of it, the shot stops there, leaves a decal on the box and adds its damage to the
 // globals, the shot and the blast are drawn into the tick's debug layer, and a context with no blocks at all is returned from.
 static void testTheSampleToolboxShootsABoxAndMarksIt() {
-    ScriptEngine::RegisterBuiltInScripts();   // the SparkBurst prefab's own TimedDestroyScript
+    ScriptEngine::RegisterBuiltInScripts();
     HotReloadEngine plugin;
     if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("ToolboxScript") == nullptr) {
         CHECK_MSG(false, "the sample plugin loads with the toolbox script");
@@ -2711,6 +2713,81 @@ static void testTheSampleToolboxShootsABoxAndMarksIt() {
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// The sample ToolboxScript against a character with hit zones: the shot it fires meets the zone, not the capsule around the character, is worth that zone's multiplier, leaves no mark on the skinned
+// surface and drops the character into a ragdoll. A projectile meets zones only when its prefab says so, so the sample's prefab has to.
+static void testTheSampleToolboxShootsACharactersZoneAndDropsIt() {
+    ScriptEngine::RegisterBuiltInScripts();
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("ToolboxScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the toolbox script");
+        return;
+    }
+    AnimationLibrary library;
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    registry.ctx().insert_or_assign<AnimationLibrary*>(&library);
+    const entt::entity shooter = registry.create();
+    registry.emplace<TagComponent>(shooter, "Shooter");
+    registry.emplace<TransformComponent>(shooter);
+    registry.emplace<PlayerAimComponent>(shooter);
+    EntityIds::Assign(registry, shooter);
+    ScriptComponent& script = registry.emplace<ScriptComponent>(shooter);
+    script.scriptName = "ToolboxScript";
+    script.isEnabled = true;
+    script.parameters = {{"interval", 1000.0f}, {"spread", 0.0f}, {"speed", 30.0f}};
+
+    // The bender rig stands 2 m, its "Upper" joint a metre up: at y 0.6 that joint is at the eye's height, 5 m down the aim.
+    glm::vec3 direction(0.0f);
+    CHECK(PlayerAimSystem::Direction(registry, shooter, direction));
+    const entt::entity hero = registry.create();
+    registry.emplace<TagComponent>(hero, "Hero");
+    registry.emplace<TransformComponent>(hero).position = glm::vec3(0.0f, 0.6f, 0.0f) + direction * 5.0f;
+    registry.emplace<MeshComponent>(hero).filePath = "assets/models/bender.gltf";
+    registry.emplace<SkinnedMeshComponent>(hero).skeletonID = library.Acquire("assets/models/bender.gltf");
+    AnimatorComponent& animator = registry.emplace<AnimatorComponent>(hero);
+    animator.simulated = true;
+    animator.playing = false;
+    BoxColliderComponent& box = registry.emplace<BoxColliderComponent>(hero);
+    box.size = glm::vec3(0.7f, 2.0f, 0.7f);
+    box.center = glm::vec3(0.0f, 1.0f, 0.0f);
+    Hitbox chest;
+    chest.joint = "Upper";
+    chest.shape = HitboxShape::Sphere;
+    chest.radius = 0.5f;
+    chest.group = 2;
+    chest.damage = 4.0f;
+    registry.emplace<HitboxSetComponent>(hero).hitboxes = {chest};
+    EntityIds::Assign(registry, hero);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    bool limp = false;
+    for (int t = 0; t < 30; ++t) {
+        ProjectileSystem::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::ApplyPendingCommands(registry);
+        limp = limp || RagdollSystem::IsRagdoll(registry, hero);
+    }
+    const auto state = [&](const char* name) {
+        for (const auto& [key, value] : registry.get<ScriptComponent>(shooter).state) {
+            if (key == name) return value;
+        }
+        return 0.0f;
+    };
+    const GlobalState* store = GlobalState::Find(registry);
+    CHECK_EQ(state("shots"), 1.0f);
+    CHECK_MSG(store != nullptr && store->GetFloat("damage", 0.0f) == 4.0f, "the shot is worth the zone it met: " + std::to_string(store != nullptr ? store->GetFloat("damage", 0.0f) : -1.0f));
+    CHECK_MSG(store != nullptr && store->GetFloat("zoneDamage", 0.0f) == 4.0f, "and so is the instant ray");
+    CHECK_EQ(state("drops"), 1.0f);
+    CHECK_MSG(limp, "the character met in a zone goes into a ragdoll");
+    int decals = 0;
+    for (const entt::entity decal : registry.view<DecalComponent>()) {
+        (void)decal;
+        ++decals;
+    }
+    CHECK_MSG(decals == 0, "a skinned character takes no mark");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 #else
 static void testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnded() {}
 static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
@@ -2733,6 +2810,7 @@ static void testTheSampleCameraDemoScriptShakesZoomsAndCutsThroughTheCameraBlock
 static void testTheSampleEffectDemoPlaysAndStopsEffectsThroughTheEffectsBlock() {}
 static void testTheSampleEffectDemoDoesNothingWithAContextThatHasNoEffectsBlock() {}
 static void testTheSampleToolboxShootsABoxAndMarksIt() {}
+static void testTheSampleToolboxShootsACharactersZoneAndDropsIt() {}
 static void testTheSampleLevelSwitchScriptCarriesItsGlobalsAcrossAReplaceAndASwitch() {}
 static void testTheSampleLevelSwitchScriptDoesNothingWithAContextThatHasNoGlobalsBlock() {}
 #endif
@@ -2847,6 +2925,7 @@ static void runTests() {
     // Last: it registers the built-in scripts for the rest of the process, which the registry-state cases above count.
     testTheSampleEffectDemoDoesNothingWithAContextThatHasNoEffectsBlock();
     testTheSampleToolboxShootsABoxAndMarksIt();
+    testTheSampleToolboxShootsACharactersZoneAndDropsIt();
     testTheSampleEffectDemoPlaysAndStopsEffectsThroughTheEffectsBlock();
     testTheSampleLevelSwitchScriptDoesNothingWithAContextThatHasNoGlobalsBlock();
     testTheSampleLevelSwitchScriptCarriesItsGlobalsAcrossAReplaceAndASwitch();
