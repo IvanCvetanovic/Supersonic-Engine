@@ -389,13 +389,16 @@ jobs:
       # no findings at all. If that stops being true, this is where to look
       # first - a finding in third_party/ is a reason to suppress it by name, not
       # to go back to a job that cannot fail.
+      #
+      # float-cast-overflow is named because GCC leaves it out of "undefined": a NaN
+      # turned into an integer is reported only with it (tools/check.sh asan, the same).
       - name: Configure
         run: |
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DGLFW_BUILD_WAYLAND=OFF \
-            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -D_GLIBCXX_ASSERTIONS" \
-            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer -D_GLIBCXX_ASSERTIONS" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined,float-cast-overflow"
 
       - name: Build
         run: cmake --build build --parallel 2
