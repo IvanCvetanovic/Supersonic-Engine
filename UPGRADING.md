@@ -103,8 +103,13 @@ Changed:    A new option `SUPERSONIC_UTF8_MANIFEST`, ON by default, adds `cmake/
 Affects:    A game on Windows 10 1903 or later: its own narrow paths, `argv`, `getenv` and "A" calls are UTF-8 too. Older Windows ignores the manifest.
             A file that an earlier build created under a name with such a letter through a narrow path has that name in the old code page's reading
             (`é` as `Ã©`), and is now asked for by its right name.
+            The other way round too: a scene, prefab or material that an earlier Windows build saved with such a name holds it as the old code page's
+            bytes, which are not UTF-8. The reference is no longer found, and where the engine makes a `std::filesystem::path` of it, MSVC's library
+            throws (read in its source, not run). Before this change the same machine found that file.
 To do:      A game with its own manifest that declares a different code page sets `SUPERSONIC_UTF8_MANIFEST=OFF`. A game whose executable reaches
             `SupersonicCore` only through a `PRIVATE` link of a library of its own does not get the manifest: link `SupersonicCore` to the executable.
+            A scene, prefab or material saved on Windows that names a file with a letter outside ASCII: before the first run, re-save the text file
+            as UTF-8 in an editor that reads the old code page, or rename the asset to ASCII and fix the name in the file.
 Fallout:    none on Linux, macOS or Android: the option does nothing there
 Migrator:   none
 Switch:     `SUPERSONIC_UTF8_MANIFEST=OFF`
