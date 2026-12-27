@@ -6,7 +6,7 @@
 //
 //   mouse or right stick   look (run with --cursor-mode locked)            left button or right bumper   fire (held: automatic)
 //   WASD or left stick     walk; Left Shift faster                        right button or left bumper   the scope
-//   P / Escape / Start     pause                                          I invert pitch      V view sway      O the weapon clips into walls (its second camera off the depth clear)
+//   P / Escape / Start     pause                                          I invert pitch      V view sway      O the weapon clips into walls (its second camera off the depth clear, with the world camera's planes)
 //   L                      decals go at 6 m or not at all (DecalSettings::maxDistance)
 //
 // Environment: SUPERSONIC_PLAYER_HOST_AUTO=1 (walks, turns and fires from the tick's count, so that a run with no hands shows it), _INTERPOLATE=1 (the camera has an
@@ -51,6 +51,8 @@ constexpr uint32_t kPlayerBody = 1u << 5;  // the body's own collider, which the
 constexpr uint32_t kFireEvery = 6;         // ticks between two shots of a held trigger: ten a second
 constexpr float kEye = 0.7f;               // above the body's middle
 constexpr float kMuzzleSpeed = 60.0f;
+constexpr float kWeaponNear = 0.03f;       // the weapon camera's own planes, good while it clears the depth and compares only with itself
+constexpr float kWeaponFar = 10.0f;
 
 // getenv is what MSVC calls unsafe (C4996, an error under /WX), so the Windows branch asks the other way.
 std::string envText(const char* name) {
@@ -142,7 +144,12 @@ public:
         }
         if (Input::WasKeyPressed(Key::O)) {
             auto& overlay = registry.get<CameraComponent>(m_overlay);
-            overlay.clearMode = overlay.clearMode == CameraClearMode::DepthOnly ? CameraClearMode::None : CameraClearMode::DepthOnly;
+            const auto& world = registry.get<CameraComponent>(m_camera);
+            const bool intoWorld = overlay.clearMode == CameraClearMode::DepthOnly;
+            overlay.clearMode = intoWorld ? CameraClearMode::None : CameraClearMode::DepthOnly;
+            // With the depth kept, the weapon is tested against the world's, and depths compare only under the same near and far planes.
+            overlay.nearPlane = intoWorld ? world.nearPlane : kWeaponNear;
+            overlay.farPlane = intoWorld ? world.farPlane : kWeaponFar;
         }
         if (Input::WasKeyPressed(Key::L)) {
             auto& settings = DecalPool::For(registry).settings;
@@ -238,8 +245,8 @@ private:
         m_overlay = spawn(registry, "Weapon Camera", {0.0f, 1.65f, 5.0f});
         CameraComponent lens;
         lens.fov = 55.0f;
-        lens.nearPlane = 0.03f;
-        lens.farPlane = 10.0f;
+        lens.nearPlane = kWeaponNear;
+        lens.farPlane = kWeaponFar;
         lens.isPrimary = false;
         lens.flyControlsEnabled = false;
         lens.renderLayerMask = kWeaponLayer;
