@@ -91,3 +91,7 @@ The row's "shell and debris spawns" and their bounce, shells only.
 - **Not built:** debris, casing sounds, casings as meshes, a script verb.
 
 **Tests.** `test_weaponfx` (446 checks, floor 420): flight, bounce, rest and no floor; the 64 cap leaving other effects; the glue (port and velocity in the shot's frame for two headings, once a shot, the ground, the shooter not the floor, the ground plane, two keys two throws), the codec and the sample. The glue's hash test now throws casings too. Seen to fail first against stubs; a mutant that drops the shooter filter fails.
+
+### Review fix (27 December 2026)
+
+In a world holding all 256 effects, a casing past the casings' cap of 64 first cost the oldest effect of any kind its place (the world's cap) and then a casing (the casings' cap), leaving 255. The casings' cap is looked at first now: the oldest casing goes and nothing else does; a casing whose prefab cannot be had drops nothing. Seen to fail first: `test_weaponfx`, a full world of 192 hits and 64 casings (5 failures).

@@ -1353,6 +1353,33 @@ void testACasingFliesBouncesAndComesToRest() {
     CHECK(!effects.Registry().valid(gone));
 }
 
+void testACasingPastItsCapTakesACasingsPlaceInAFullWorld() {
+    const std::string brass = writeCasingPrefab("full_brass", 30.0f);
+    const std::string hit = writeEffectPrefab("full_hit", 30.0f);
+    entt::registry sim;
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    std::vector<entt::entity> others;
+    for (size_t i = 0; i < EffectsWorld::kMaxEffects - EffectsWorld::kMaxCasings; ++i) others.push_back(effects.Play(hit, {}));
+    std::vector<entt::entity> casings;
+    for (size_t i = 0; i < EffectsWorld::kMaxCasings; ++i) casings.push_back(effects.Casing(brass, {}, {}, {}));
+    CHECK_EQ(effects.Live(), EffectsWorld::kMaxEffects);
+    CHECK_EQ(effects.Dropped(), uint64_t{0});   // the control: full, and nothing gone yet
+    const entt::entity next = effects.Casing(brass, {}, {}, {});
+    CHECK_EQ(effects.Live(), EffectsWorld::kMaxEffects);
+    CHECK_EQ(effects.Dropped(), uint64_t{1});
+    CHECK_MSG(effects.Registry().valid(others.front()), "the oldest effect that is no casing stays");
+    CHECK(!effects.Registry().valid(casings[0]) && effects.Registry().valid(casings[1]) && effects.Registry().valid(next));
+    // A casing that cannot be had drops nothing.
+    CHECK(effects.Casing("no/such/file.prefab", {}, {}, {}) == entt::null);
+    CHECK_EQ(effects.Live(), EffectsWorld::kMaxEffects);
+    CHECK_EQ(effects.Dropped(), uint64_t{1});
+    CHECK(effects.Registry().valid(casings[1]));
+    // What is not a casing still takes the oldest of all.
+    CHECK(effects.Play(hit, {}) != entt::null);
+    CHECK_EQ(effects.Live(), EffectsWorld::kMaxEffects);
+    CHECK(!effects.Registry().valid(others.front()));
+}
+
 void testTheOldestCasingIsDroppedPastTheirOwnCap() {
     const std::string prefab = writeCasingPrefab("many_casings", 30.0f);
     entt::registry sim;
@@ -1526,6 +1553,7 @@ void runTests() {
     testAWeaponsTableIsReadAgainWhenItsFileChanges();
     testACasingFliesBouncesAndComesToRest();
     testTheOldestCasingIsDroppedPastTheirOwnCap();
+    testACasingPastItsCapTakesACasingsPlaceInAFullWorld();
     testAShotThrowsACasingFromItsPort();
     testTheCasingSettingsAreSavedAndLoaded();
     testTheSampleCasingIsAShortBeamThatLasts();

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A casing past the cap of 64 costs a casing its place, not a hit its place (HP9 review fix)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour
+Changed:    With the effects world full (256) and 64 casings in it, another `EffectsWorld::Casing` drops the oldest casing and nothing else. Before, it dropped the oldest effect of any kind as well and left 255.
+Affects:    A game that fires casings while the effects world is full: a hit or flash that was lost to brass now stays. Effects are cosmetic, in no hash or save.
+To do:      nothing.
+Fallout:    none.
+Migrator:   none
+Switch:     none
+Verified:   `test_weaponfx` (seen to fail first); no game suite run.
+
 ### A primitive mesh collider names no material (HP14 review fix)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour
 Changed:    `TriangleMesh::materials()` of a mesh collider built from a primitive (`Cube`, `Box`, `Sphere`, `Plane`) is empty; it was a list of one empty name, so the inspector showed "Surfaces by material" with an "Add the asset's materials" button that added nothing.
