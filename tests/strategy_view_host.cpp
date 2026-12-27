@@ -264,6 +264,7 @@ private:
         panel.offset = {12.0f, 12.0f};
         panel.size = {900.0f, 96.0f};
         panel.color = {0.05f, 0.06f, 0.08f, 0.75f};
+        panel.blocksGame = true;
         registry.emplace<UIPanelComponent>(registry.create(), panel);
         UITextComponent text;
         text.offset = {24.0f, 20.0f};
