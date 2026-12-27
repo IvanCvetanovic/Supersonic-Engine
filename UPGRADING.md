@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Names for images and buffers in a GPU capture (S28)    the commit that carries this entry, 27 December 2026
+Level:      New
+Changed:    Where the Vulkan instance has `VK_EXT_debug_utils` (`--debug-labels`, `GameManifest::debugLabels`, or the validation layers), the engine names its images and buffers as it makes them. `VulkanDevice::Name(handle, name)` is public for a game's own resources; `ShadowMap`'s constructor takes a name with a default.
+Affects:    A validation message about an engine image or buffer now carries its name. No pixel changes.
+To do:      nothing
+Fallout:    none expected.
+Migrator:   none
+Switch:     the extension's: off unless labels or validation are asked for
+Verified:   not run against a game; `test_gpupass` (the names, recorded) and `test_device` with the validation layer forced on, on lavapipe.
+
 ### "New Data Asset" in the content browser (HU16)    the commit that carries this entry, 27 December 2026
 Level:      New (the editor only)
 Changed:    Where the program has registered a data type, the content browser has a "New Data Asset" button that lists the types and makes `<type>_N.dataasset` in the current folder, every field at its default, and opens it. `ContentBrowserPanel::CreateDataAsset(type)` is public. With no registered type nothing changes.

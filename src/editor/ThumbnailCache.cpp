@@ -101,6 +101,7 @@ ImTextureID ThumbnailCache::upload(const std::vector<uint8_t>& rgba, uint32_t wi
     // letting the hardware decode to linear here would wash every thumbnail out.
     entry.image = std::make_unique<VulkanImage>(m_deviceRef, width, height,
                                                 vk::Format::eR8G8B8A8Unorm);
+    m_deviceRef.Name(entry.image->GetImage(), "Editor thumbnail");
     entry.image->CreateSampler(vk::Filter::eLinear, vk::SamplerAddressMode::eClampToEdge);
 
     VulkanImage::TransitionLayout(m_deviceRef, m_commandPool, entry.image->GetImage(),

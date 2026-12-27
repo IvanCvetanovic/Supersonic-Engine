@@ -92,12 +92,12 @@ bool EnvironmentProbe::Adopt(const EnvironmentBake::Baked& baked) {
 }
 
 void EnvironmentProbe::Upload(const Cubemap& irradiance, const std::vector<Cubemap>& prefiltered) {
-    UploadOne(m_irradiance, {irradiance});
-    UploadOne(m_prefiltered, prefiltered);
+    UploadOne(m_irradiance, {irradiance}, "Environment irradiance");
+    UploadOne(m_prefiltered, prefiltered, "Environment prefiltered");
 }
 
 void EnvironmentProbe::UploadOne(std::unique_ptr<VulkanImage>& target,
-                                 const std::vector<Cubemap>& levels) {
+                                 const std::vector<Cubemap>& levels, const char* name) {
     if (levels.empty() || !levels.front().valid()) return;
 
     const uint32_t baseSize = levels.front().size();
@@ -163,6 +163,7 @@ void EnvironmentProbe::UploadOne(std::unique_ptr<VulkanImage>& target,
         vk::ImageAspectFlagBits::eColor,
         /*arrayLayers*/ Cubemap::kFaceCount, vk::SampleCountFlagBits::e1,
         /*cubeCompatible*/ true, /*generateMipmaps*/ false, mipLevels);
+    m_deviceRef.Name(fresh->GetImage(), name);
 
     // Clamped, not repeated. A cube sampler wraps across faces on its own, and
     // eRepeat on a cube is a sampler asking for a face that is not there.

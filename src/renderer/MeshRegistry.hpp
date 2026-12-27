@@ -237,7 +237,7 @@ private:
     // uploading under a scratch key and stealing them back, which left one
     // dead slot in the vector per call and one section describing the OLD
     // index count on the mesh it had just replaced.
-    GpuMesh createGpuMesh(const MeshData& data, MeshResidency residency);
+    GpuMesh createGpuMesh(const std::string& key, const MeshData& data, MeshResidency residency);
     // What a mesh key's geometry is: the model file's (merged, with its surfaces and first material) or a primitive's. False, said in the log, when there is none.
     bool loadGeometry(const std::string& key, const std::string& primitiveType, const std::string& filePath, MeshData& data, MeshMaterial& material,
                       std::vector<MeshSection>& sections);

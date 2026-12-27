@@ -262,6 +262,7 @@ std::unique_ptr<VulkanImage> TextureRegistry::createImage(const std::string& key
         vk::ImageAspectFlagBits::eColor,
         /*arrayLayers*/ 1, vk::SampleCountFlagBits::e1, /*cubeCompatible*/ false,
         /*generateMipmaps*/ mipmaps);
+    m_deviceRef.Name(image->GetImage(), key);
 
     // After the image, because the sampler's maxLod comes from its level count.
     //

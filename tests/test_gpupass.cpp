@@ -1621,6 +1621,69 @@ void testDebugLabelsChangeNoPixelAndNeedTheExtension(DeviceFixture& f, FrameHarn
     renderer.SetDebugLabels(false);
 }
 
+std::vector<std::pair<vk::ObjectType, std::string>> g_objectNames;
+
+VKAPI_ATTR VkResult VKAPI_CALL recordObjectName(VkDevice, const VkDebugUtilsObjectNameInfoEXT* info) {
+    g_objectNames.emplace_back(static_cast<vk::ObjectType>(info->objectType), info->pObjectName != nullptr ? info->pObjectName : "");
+    return VK_SUCCESS;
+}
+
+void testTheImagesAndBuffersHaveNamesForACapture(DeviceFixture& f) {
+    // S28's residual of the roadmap's F1: a capture's resource list reads "Scene depth" and "primitive:Cube vertices", not handles. The
+    // device's naming function is replaced by one that records, before the renderer makes anything.
+    const PFN_vkSetDebugUtilsObjectNameEXT was = f.device->UseObjectNameFunction(&recordObjectName);
+    g_objectNames.clear();
+    uint64_t uiImage = 0;
+    try {
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e4, /*sceneReadable*/ false);
+        entt::registry& registry = h.Registry();
+        displayEncodedScene(registry, glm::vec3(0.0f));
+        MaterialComponent textured;
+        textured.albedoTexturePath = "assets/textures/uv_grid.png";
+        const entt::entity cube = addQuad(registry, glm::vec2(0.0f), glm::vec2(1.0f), textured);
+        registry.get<MeshComponent>(cube).primitiveType = "Cube";
+        for (const LightType kind : {LightType::Directional, LightType::Point, LightType::Spot}) {
+            const entt::entity lamp = registry.create();
+            registry.emplace<TransformComponent>(lamp).position = glm::vec3(0.0f, 0.0f, 4.0f);
+            LightComponent& light = registry.emplace<LightComponent>(lamp);
+            light.type = static_cast<int>(kind);
+            light.direction = glm::vec3(0.0f, 0.0f, kind == LightType::Directional ? 1.0f : -1.0f);
+            light.intensity = 1.0f;
+            light.range = 30.0f;
+            light.castsShadow = true;
+        }
+        const std::vector<uint8_t> white(16, 255);
+        uiImage = h.Renderer().GetUIImageStore().Create(white.data(), 2, 2);
+        h.Shapes().AddLine(glm::vec3(-1.0f, -1.0f, 0.0f), glm::vec3(1.0f, 1.0f, 0.0f), glm::vec4(1.0f));
+        h.Render(sceneCamera(), 2);
+    } catch (...) {
+        f.device->UseObjectNameFunction(was);
+        throw;
+    }
+    f.device->UseObjectNameFunction(was);
+
+    const auto named = [](vk::ObjectType type, const std::string& part) {
+        return std::any_of(g_objectNames.begin(), g_objectNames.end(),
+                           [&](const auto& object) { return object.first == type && object.second.find(part) != std::string::npos; });
+    };
+    std::string all;
+    for (const auto& object : g_objectNames) all += "[" + object.second + "]";
+    for (const std::string& image : {std::string("Scene color"), std::string("Scene depth"), std::string("Scene resolve"),
+                                     std::string("Bloom bright"), std::string("Bloom blur"), std::string("Composite output"),
+                                     std::string("Shadow cascades"), std::string("Shadow spot maps"), std::string("Shadow point cube 0"),
+                                     std::string("Environment irradiance"), std::string("Environment prefiltered"),
+                                     std::string("assets/textures/uv_grid.png"), "UI image " + std::to_string(uiImage)}) {
+        CHECK_MSG(named(vk::ObjectType::eImage, image), "an image called " + image + "; named: " + all);
+    }
+    for (const char* buffer : {"Frame uniforms 0", "Frame uniforms 1", "Joint palette 0", "Instances 0", "UV transforms 0", "Lights 0",
+                               "Cluster ranges 0", "Light indices 0", "2D lights 0", "2D shadows 0", "World shape vertices",
+                               "primitive:Cube vertices", "primitive:Cube indices"}) {
+        CHECK_MSG(named(vk::ObjectType::eBuffer, buffer), std::string("a buffer called ") + buffer + "; named: " + all);
+    }
+    CHECK_MSG(std::none_of(g_objectNames.begin(), g_objectNames.end(), [](const auto& object) { return object.second.empty(); }),
+              "no object is given an empty name");
+}
+
 void testAnHdrValueAboveWhiteReachesTheSceneTarget(DeviceFixture& f, vk::SampleCountFlagBits samples) {
     // A surface of radiance 3.0 leaves a channel of at least 2.9 in the scene target, which is RGBA16F:
     // a range above 1.0 survives to the image bloom and the tone map read. The first check that can see
@@ -5143,6 +5206,7 @@ int main() {
         guarded("ui image held", [&] { testAnUpdateIsHeldUntilAFrameRecordsItAndDroppedWithItsImage(f); });
         guarded("ui image budget", [&] { testUploadsPastTheFramesBudgetWaitForTheNextFrame(f); });
         guarded("ui image mips", [&] { testAHudImageWithMipsIsDrawnSmallThroughTheChain(f); });
+        guarded("object names", [&] { testTheImagesAndBuffersHaveNamesForACapture(f); });
         guarded("hdr 1x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e1); });
         guarded("hdr 4x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e4); });
         guarded("composite against its twin", [&] { testTheCompositeAgreesWithItsCpuTwin(f); });

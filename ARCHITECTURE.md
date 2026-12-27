@@ -7521,8 +7521,11 @@ block at the next line that is not indented).
   (a region may span command buffers), so that every region nests, and in order, is counted by `test_gpupass` through the label
   functions and not proved by a validated run. The passes carry names (`Shadow cascade i`, `Shadow point slot s face f`, `Shadow spot slot s`,
   `Scene` with `World shapes`, `Bloom and composite`, `Screen overlay`, `ImGui`); the sky, opaque and blended regions inside
-  the scene pass need a hook in `RenderSystem::Render` and are left for a second pass, and object names stay with the
-  roadmap's F1.
+  the scene pass need a hook in `RenderSystem::Render` and are left for a second pass. Where the instance has the extension,
+  images and buffers are named as they are made (`VulkanDevice::Name`): the render targets and shadow maps by what they are, a
+  texture by its path, a mesh's buffers by its key, the per-frame buffers with their frame slot. Short-lived staging buffers,
+  swapchain images, pipelines and descriptor sets are not named. `test_gpupass` records the names through the device's
+  naming function.
 
 **The speed suite** is the smoke alarm built from the first of them: `tests/SpeedScenes.hpp` builds four scenes from a fixed
 seed (10,000 cubes, 1,000 bodies in stacks on a floor slab, 300 animated characters, a 2D level of 2,048 lit sprites with 48

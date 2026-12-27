@@ -110,7 +110,7 @@ uint32_t MeshRegistry::Upload(const std::string& key, const MeshData& data, Mesh
         return m_cubeMesh;
     }
 
-    GpuMesh mesh = createGpuMesh(data, residency);
+    GpuMesh mesh = createGpuMesh(key, data, residency);
     mesh.key = key;
     mesh.lastUse = ResourceLedger::NextUseStamp();
 
@@ -131,7 +131,7 @@ uint32_t MeshRegistry::Find(const std::string& key) const {
     return it == m_lookup.end() ? kInvalidMesh : it->second;
 }
 
-GpuMesh MeshRegistry::createGpuMesh(const MeshData& data, MeshResidency residency) {
+GpuMesh MeshRegistry::createGpuMesh(const std::string& key, const MeshData& data, MeshResidency residency) {
     GpuMesh mesh;
     mesh.indexCount = static_cast<uint32_t>(data.indices.size());
     mesh.boundsMin = data.boundsMin;
@@ -164,6 +164,8 @@ GpuMesh MeshRegistry::createGpuMesh(const MeshData& data, MeshResidency residenc
             m_deviceRef.GetAllocator(), indexBytes, vk::BufferUsageFlagBits::eIndexBuffer,
             VMA_MEMORY_USAGE_CPU_TO_GPU, VMA_ALLOCATION_CREATE_MAPPED_BIT);
         mesh.indexBuffer->UploadData(data.indices.data(), indexBytes);
+        m_deviceRef.Name(mesh.vertexBuffer->GetBuffer(), key + " vertices");
+        m_deviceRef.Name(mesh.indexBuffer->GetBuffer(), key + " indices");
         return mesh;
     }
 
@@ -199,6 +201,8 @@ GpuMesh MeshRegistry::createGpuMesh(const MeshData& data, MeshResidency residenc
                                  staging.GetBuffer(), mesh.indexBuffer->GetBuffer(), size);
     }
 
+    m_deviceRef.Name(mesh.vertexBuffer->GetBuffer(), key + " vertices");
+    m_deviceRef.Name(mesh.indexBuffer->GetBuffer(), key + " indices");
     return mesh;
 }
 
@@ -414,7 +418,7 @@ bool MeshRegistry::Replace(uint32_t id, const MeshData& data) {
     //
     // In the mesh's own residency: a mesh a game put in host-visible memory so
     // that rebuilding it waits for nothing keeps that for every rebuild after.
-    GpuMesh fresh = createGpuMesh(data, m_meshes[id].residency);
+    GpuMesh fresh = createGpuMesh(m_meshes[id].key, data, m_meshes[id].residency);
 
     auto oldVertex = std::move(m_meshes[id].vertexBuffer);
     auto oldIndex = std::move(m_meshes[id].indexBuffer);
@@ -520,7 +524,7 @@ bool MeshRegistry::Restore(uint32_t id) {
         return false;
     }
 
-    GpuMesh fresh = createGpuMesh(data, m_meshes[id].residency);
+    GpuMesh fresh = createGpuMesh(m_meshes[id].key, data, m_meshes[id].residency);
     GpuMesh& mesh = m_meshes[id];
     mesh.vertexBuffer = std::move(fresh.vertexBuffer);
     mesh.indexBuffer = std::move(fresh.indexBuffer);

@@ -1,6 +1,7 @@
 #include "renderer/VulkanDevice.hpp"
 #include "core/GameRuntime.hpp"
 #include "core/Log.hpp"
+#include "renderer/DebugLabels.hpp"
 #include "renderer/DeviceChoice.hpp"
 #include "renderer/SceneLimits.hpp"
 
@@ -33,6 +34,17 @@ VulkanDevice::VulkanDevice(vk::Instance instance, uint32_t instanceApiVersion, W
         release();
         throw;
     }
+    m_setObjectName = DebugLabels::Load(m_instance, m_options.instanceHasDebugUtils).setObjectName;
+}
+
+void VulkanDevice::nameObject(vk::ObjectType type, uint64_t handle, const std::string& name) const {
+    if (m_setObjectName == nullptr || handle == 0 || !m_device) return;
+    VkDebugUtilsObjectNameInfoEXT info{};
+    info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
+    info.objectType = static_cast<VkObjectType>(type);
+    info.objectHandle = handle;
+    info.pObjectName = name.c_str();
+    m_setObjectName(static_cast<VkDevice>(m_device), &info);
 }
 
 VulkanDevice::~VulkanDevice() {

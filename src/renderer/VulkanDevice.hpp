@@ -6,6 +6,7 @@
 #include <vector>
 #include <set>
 #include <string>
+#include <utility>
 
 #include <vulkan/vulkan.hpp>
 #include <vk_mem_alloc.h>
@@ -67,6 +68,17 @@ public:
     uint32_t GetInstanceApiVersion() const { return m_instanceApiVersion; }
     // The instance has VK_EXT_debug_utils (VulkanDeviceOptions::instanceHasDebugUtils).
     bool InstanceHasDebugUtils() const { return m_options.instanceHasDebugUtils; }
+
+    // The name a capture tool (RenderDoc, Nsight, AGI) lists an image or a buffer under, beside the pass labels
+    // (renderer/DebugLabels.hpp). Given where the instance has VK_EXT_debug_utils, nothing otherwise.
+    template <typename Handle>
+    void Name(Handle handle, const std::string& name) const {
+        nameObject(Handle::objectType, reinterpret_cast<uint64_t>(static_cast<typename Handle::CType>(handle)), name);
+    }
+    // In place of the loader's function, for a suite that records the names; returns the one that was there.
+    PFN_vkSetDebugUtilsObjectNameEXT UseObjectNameFunction(PFN_vkSetDebugUtilsObjectNameEXT function) {
+        return std::exchange(m_setObjectName, function);
+    }
     // The scene pipelines are to be built with the compact set (renderer/SceneLimits.hpp).
     bool UsesCompactSceneSet() const { return m_compactSceneSet; }
     vk::SurfaceKHR GetSurface() const { return m_surface; }
@@ -210,6 +222,9 @@ private:
     QueueFamilyIndices m_queueFamilyIndices;
 
     VmaAllocator m_allocator{VK_NULL_HANDLE};
+
+    void nameObject(vk::ObjectType type, uint64_t handle, const std::string& name) const;
+    PFN_vkSetDebugUtilsObjectNameEXT m_setObjectName{nullptr};
 
     const std::vector<const char*> m_deviceExtensions = {
         VK_KHR_SWAPCHAIN_EXTENSION_NAME

@@ -85,7 +85,7 @@ public:
 
 private:
     void Upload(const Cubemap& irradiance, const std::vector<Cubemap>& prefiltered);
-    void UploadOne(std::unique_ptr<VulkanImage>& target, const std::vector<Cubemap>& levels);
+    void UploadOne(std::unique_ptr<VulkanImage>& target, const std::vector<Cubemap>& levels, const char* name);
 
     VulkanDevice& m_deviceRef;
     vk::CommandPool m_commandPool{};

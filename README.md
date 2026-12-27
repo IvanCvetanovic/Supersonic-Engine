@@ -342,7 +342,8 @@ as clicks and loads its first level. What that took, all of it under
   of every frame, reads it two frames late, and shows where the GPU's own time went (shadows, scene, post-process, overlay, UI):
   a `[Gpu]` block in a `--frames` run, a fourth line in the perf readout marked as not the frame's time, and a `, gpu` segment in
   the perf log line (`GpuTimings.hpp`, `FramePerf.hpp`). `debugLabels` brackets every pass with a `VK_EXT_debug_utils` label so
-  that RenderDoc, Nsight and AGI show "Shadow cascade 2", "Scene", "Bloom and composite" and "ImGui" instead of a flat list; it is
+  that RenderDoc, Nsight and AGI show "Shadow cascade 2", "Scene", "Bloom and composite" and "ImGui" instead of a flat list, and
+  names the engine's images and buffers ("Scene depth", a texture's path, "primitive:Cube vertices"); it is
   off by default because asking an instance for the extension is the one thing here that reaches a shipped phone's instance
   creation (it is on whenever the validation layers are, which want it). A run with neither prints and draws what it always did.
 - **The physics world, drawn** (`DebugDraw.hpp`; `--debug-draw colliders,joints,contacts,hitboxes,ai|all`, and View > Debug Draw in the editor; off by

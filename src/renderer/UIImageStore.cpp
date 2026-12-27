@@ -99,6 +99,7 @@ uint64_t UIImageStore::Create(const uint8_t* pixels, uint32_t width, uint32_t he
 
     const uint64_t handle = HandleToU64(set);
     entry.handle = handle;
+    m_device.Name(entry.image->GetImage(), "UI image " + std::to_string(handle));
     m_images.emplace(handle, std::move(entry));
     return handle;
 }
@@ -195,6 +196,7 @@ VulkanBuffer& UIImageStore::stagingFor(uint32_t frameSlot, vk::DeviceSize bytes)
         // The old one goes at once: the caller has waited for every command buffer of this slot (RecordPendingUploads).
         buffer = std::make_unique<VulkanBuffer>(m_device.GetAllocator(), capacity, vk::BufferUsageFlagBits::eTransferSrc,
                                                 VMA_MEMORY_USAGE_CPU_ONLY, VMA_ALLOCATION_CREATE_MAPPED_BIT);
+        m_device.Name(buffer->GetBuffer(), "UI image staging " + std::to_string(frameSlot));
     }
     return *buffer;
 }
