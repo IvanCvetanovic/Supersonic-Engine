@@ -718,6 +718,69 @@ void testADecalComponentsLifeCountsFromWhenItIsFirstSeen() {
     CHECK(drawn(forever).size() == 1);
 }
 
+// A decal that starts its life when first drawn has not started it while nothing can draw it: switched off, or on what the fog hides.
+void testADecalNoOneCanSeeHasNotStartedItsLife() {
+    DecalComponent decal;
+    decal.lifetimeTicks = 100;
+    decal.fadeTicks = 0;
+    {
+        entt::registry registry;
+        SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
+        const entt::entity e = makeDecal(registry, {0.0f, 0.0f, 0.0f}, decal);
+        CHECK(Activation::SetActive(registry, e, false));
+        CHECK(drawn(registry).empty());
+        clock.tick = 500;
+        CHECK(Activation::SetActive(registry, e, true));
+        const std::vector<DecalDraw> draws = drawn(registry);
+        CHECK_MSG(draws.size() == 1 && test::nearly(draws.front().color.a, 1.0f), "switched off until now: its life begins now");
+        clock.tick = 599;
+        CHECK(drawn(registry).size() == 1);
+        clock.tick = 600;
+        CHECK(drawn(registry).empty());
+    }
+    {
+        // The control: seen once, a switched-off decal's life goes on.
+        entt::registry registry;
+        SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
+        const entt::entity e = makeDecal(registry, {0.0f, 0.0f, 0.0f}, decal);
+        CHECK(drawn(registry).size() == 1);
+        CHECK(Activation::SetActive(registry, e, false));
+        clock.tick = 500;
+        CHECK(Activation::SetActive(registry, e, true));
+        CHECK(drawn(registry).empty());
+    }
+    {
+        // On a unit the fog hides.
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
+        VisionConfig config;
+        config.bounds.origin = glm::vec3(-32.0f, 0.0f, -32.0f);
+        config.width = 64;
+        config.height = 64;
+        config.period = 1;
+        CHECK(VisionSystem::Configure(registry, config));
+        const entt::entity tank = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+        registry.emplace<VisionComponent>(tank, VisionComponent{1, 4.0f, 1.7f});
+        registry.emplace<RenderableComponent>(tank);
+        EntityIds::Assign(registry, tank);
+        const entt::entity e = makeDecal(registry, {0.0f, 0.0f, 0.0f}, decal);
+        registry.emplace<HierarchyComponent>(e, tank);
+        VisionSystem::Update(registry);
+        FogHider hider;
+        hider.Apply(registry, 0);
+        CHECK(drawn(registry).empty());
+        clock.tick = 500;
+        const entt::entity scout = makeEntity(registry, {3.0f, 0.0f, 0.0f});
+        registry.emplace<VisionComponent>(scout, VisionComponent{0, 10.0f, 1.7f});
+        EntityIds::Assign(registry, scout);
+        VisionSystem::Update(registry);
+        hider.Apply(registry, 0);
+        const std::vector<DecalDraw> draws = drawn(registry);
+        CHECK_MSG(draws.size() == 1 && test::nearly(draws.front().color.a, 1.0f), "seen now: its life begins now");
+    }
+}
+
 void testADecalComponentShowsItsMaterial() {
     const std::string path = writeMaterial("supersonic_decal_component.material", R"({"Version": 2, "Material": "mark", "Albedo": [1.0, 0.5, 0.0, 1.0]})");
     entt::registry registry;
@@ -1002,6 +1065,7 @@ static void runTests() {
     testADecalComponentIsDrawnWhereItsEntityIs();
     testADecalComponentHidesAndShowsWithItsEntity();
     testADecalComponentsLifeCountsFromWhenItIsFirstSeen();
+    testADecalNoOneCanSeeHasNotStartedItsLife();
     testADecalComponentShowsItsMaterial();
     testPlaceMakesADecalThatRidesItsParent();
     testADecalOnAMirroredParentLiesOnTheOutside();

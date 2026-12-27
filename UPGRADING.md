@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A decal's life starts when it can first be drawn, not while it is switched off or hidden (HP4 review fix)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour
+Changed:    A `DecalComponent` with no birth tick of its own (`born` -1) starts its life at the first `DecalPool::Prune` that finds something to draw: switched on, its parent there, not hidden by the fog, its material read and its size usable. Before, it started at the first sync whatever its state, so a switched-off or hidden decal used up its life unseen. Once started, switching it off does not stop it.
+Affects:    A game that keeps authored decals with a lifetime switched off or on hidden units. Nothing hashed.
+To do:      nothing.
+Fallout:    none.
+Migrator:   none
+Switch:     none
+Verified:   `test_decals` (switched off and fog-hidden, seen to fail first; the control passes both ways); no game suite run.
+
 ### A decal placed on a mirrored surface lies on the outside of it (HP4 review fix)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour, Data (an optional new key) and Compile (a new member at the end of `DecalComponent`)
 Changed:    `Decals::Place` on an entity whose world matrix is mirrored (a negative scale, a 2D character facing left) put the decal 2 mm inside the surface with its normal pointing in, and kept it there when the surface turned back. `DecalComponent::mirrored` (scene key `"Mirrored"`, written only when true) records that the axes were written against a mirrored basis, and the face is turned only when the basis now is mirrored differently.

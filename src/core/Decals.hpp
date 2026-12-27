@@ -54,7 +54,7 @@ struct DecalSpawn {
 
 // A DECAL AS AN ENTITY. The entity's transform is the pose: the square lies in its XY plane, +Z out of the surface, `size` metres on a side times the entity's scale, and it rides a parent
 // (HierarchyComponent). It is drawn biased and blended, as a pool record is, and shows the `.material`'s albedo times `color`. Its life counts in world ticks from `born`; -1 is "from the
-// first time it is drawn", so that a level loaded beside a running one, or a prefab spawned late, lives its whole life. It is never destroyed for being over: it is not drawn, and Decals::Place
+// first time it can be drawn" (switched on, not hidden by the fog, its surface there and its material read), so that a level loaded beside a running one, or a prefab spawned late, lives its whole life. It is never destroyed for being over: it is not drawn, and Decals::Place
 // takes it first when it needs one. Saved with the scene ("Decal", only what differs from a fresh one).
 struct DecalComponent {
     std::string materialPath;              // a .material; "" is a plain square of `color`
@@ -129,7 +129,7 @@ public:
     void Clear();
 
     // The decals there are to draw (cleared first): the authored DecalComponents, then those Decals::Place made, oldest first, then the pool's records, oldest first; none that is over, on a
-    // switched-off surface, or faded to nothing. Call Prune first: it is what reads a component's material and notes when a component was first seen.
+    // switched-off surface, or faded to nothing. Call Prune first: it is what reads a component's material and notes when a component born at no tick of its own could first be drawn.
     void Gather(const entt::registry& simulation, std::vector<DecalDraw>& out) const;
 
     std::size_t Live() const { return m_decals.size(); }   // the pool's records, not the components

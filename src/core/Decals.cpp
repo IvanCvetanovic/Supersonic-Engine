@@ -103,6 +103,18 @@ std::optional<glm::mat4> componentPlacement(const glm::mat4& world, const DecalC
     return model;
 }
 
+// The unit Quad mesh's matrix of a component decal as it is drawn now, and what it hangs on in `anchor`; nothing while it cannot be: no transform, its parent gone, switched off, hidden by the
+// fog (itself or what it hangs on) or a size or place that cannot be used.
+std::optional<glm::mat4> drawnModel(const entt::registry& registry, entt::entity entity, const DecalComponent& decal, entt::entity& anchor) {
+    bool gone = false;
+    anchor = anchorOf(registry, entity, gone);
+    if (gone || !registry.all_of<TransformComponent>(entity) || !Activation::IsActive(registry, entity) || FogHides(registry, entity) || (anchor != entt::null && FogHides(registry, anchor))) {
+        return std::nullopt;
+    }
+    const auto* resolved = registry.try_get<WorldTransformComponent>(entity);
+    return componentPlacement(resolved != nullptr ? resolved->matrix : TransformSystem::CurrentWorldMatrix(registry, entity), decal);
+}
+
 // Whether a decal `born` on a tick is past its life now.
 bool over(const DecalComponent& decal, std::uint64_t now) {
     return decal.born >= 0 && now >= static_cast<std::uint64_t>(decal.born) && !Decals::Fade(now - static_cast<std::uint64_t>(decal.born), decal.lifetimeTicks, decal.fadeTicks);
@@ -222,10 +234,15 @@ void DecalPool::Prune(const entt::registry& simulation) {
     std::erase_if(m_firstSeen, [&](const auto& seen) { return !simulation.valid(seen.first) || !simulation.all_of<DecalComponent>(seen.first); });
     for (const entt::entity entity : simulation.view<const DecalComponent>()) {
         const DecalComponent& decal = simulation.get<DecalComponent>(entity);
-        lookOf(decal.materialPath);
+        const std::optional<std::size_t> look = lookOf(decal.materialPath);
         if (decal.born >= 0) continue;
-        const auto [seen, fresh] = m_firstSeen.try_emplace(entity, now);
-        if (!fresh && seen->second > now) seen->second = now;   // a clock turned back
+        if (const auto seen = m_firstSeen.find(entity); seen != m_firstSeen.end()) {
+            if (seen->second > now) seen->second = now;   // a clock turned back
+            continue;
+        }
+        // A life starts when there is something to draw, not while the decal is switched off or hidden.
+        entt::entity anchor{entt::null};
+        if (look && drawnModel(simulation, entity, decal, anchor)) m_firstSeen.emplace(entity, now);
     }
 }
 
@@ -270,18 +287,14 @@ void DecalPool::gatherComponents(const entt::registry& simulation, std::vector<D
     const std::uint64_t now = Decals::WorldTick(simulation);
     for (const entt::entity entity : decals) {
         const DecalComponent& decal = view.get<const DecalComponent>(entity);
-        bool gone = false;
-        const entt::entity anchor = anchorOf(simulation, entity, gone);
-        if (gone || !Activation::IsActive(simulation, entity) || FogHides(simulation, entity) || (anchor != entt::null && FogHides(simulation, anchor))) continue;
         std::uint64_t born = now;
         if (decal.born >= 0) born = static_cast<std::uint64_t>(decal.born);
         else if (const auto seen = m_firstSeen.find(entity); seen != m_firstSeen.end()) born = seen->second;
         const std::optional<float> alpha = Decals::Fade(now - std::min(born, now), decal.lifetimeTicks, decal.fadeTicks);
         const std::optional<std::size_t> look = findLook(decal.materialPath);
         if (!alpha || !look) continue;
-        const auto* resolved = simulation.try_get<WorldTransformComponent>(entity);
-        const std::optional<glm::mat4> model =
-            componentPlacement(resolved != nullptr ? resolved->matrix : TransformSystem::CurrentWorldMatrix(simulation, entity), decal);
+        entt::entity anchor{entt::null};
+        const std::optional<glm::mat4> model = drawnModel(simulation, entity, decal, anchor);
         if (!model) continue;
         DecalDraw draw;
         draw.model = *model;
