@@ -1544,6 +1544,142 @@ void testAnEditedWidgetFollowsItsFinger() {
     CHECK(Input::GetAxis("MoveX") > 0.9f);
 }
 
+// The layout editor's resizing (HU14): a second finger pinches the widget the first one holds, when the game asks.
+void testAPinchResizesTheHeldWidgetWhenAsked() {
+    Rig rig;
+    const entt::entity stick = rig.stick();
+    const entt::entity button = rig.button();
+    rig.registry.ctx().insert_or_assign(TouchControls::TouchControlSettings{true, true});
+    const TouchControls::Placed before = rig.placedOf(stick);
+    CHECK(TouchControls::Selected(rig.registry) == entt::null);
+    rig.frame({RawContact{1, before.centre}});
+    CHECK(TouchControls::Selected(rig.registry) == stick);
+    const glm::vec2 second = before.centre + glm::vec2(300.0f, 0.0f);   // on nothing
+    rig.frame({RawContact{1, before.centre}, RawContact{2, second}});
+    CHECK_MSG(rig.placedOf(stick).radius == 140.0f, "landing resizes nothing");
+    CHECK_MSG(Input::ContactCount() == 0, "the second finger is the editor's too");
+    rig.frame({RawContact{1, before.centre}, RawContact{2, before.centre + glm::vec2(450.0f, 0.0f)}});
+    CHECK(std::abs(rig.placedOf(stick).radius - 210.0f) < 0.01f);
+    CHECK(std::abs(rig.registry.get<UIVirtualStickComponent>(stick).knobRadius - 90.0f) < 0.01f);
+    CHECK_MSG(glm::length(rig.placedOf(stick).centre - glm::vec2(210.0f, 870.0f)) < 0.01f, "about its finger, and no further than the edge");
+    rig.frame({RawContact{1, before.centre}, RawContact{2, before.centre + glm::vec2(5000.0f, 0.0f)}});
+    CHECK(rig.placedOf(stick).radius == TouchControls::kMaxRadius);
+    rig.frame({RawContact{1, before.centre}, RawContact{2, before.centre + glm::vec2(1.0f, 0.0f)}});
+    CHECK(rig.placedOf(stick).radius == TouchControls::kMinRadius);
+    rig.frame({RawContact{1, before.centre}, RawContact{2, second}});
+    CHECK(std::abs(rig.placedOf(stick).radius - 140.0f) < 0.01f);
+    // The second finger lifts: the size stays and the first finger still drags.
+    rig.frame({RawContact{1, before.centre}});
+    rig.frame({RawContact{1, before.centre + glm::vec2(400.0f, -100.0f)}});
+    CHECK(std::abs(rig.placedOf(stick).radius - 140.0f) < 0.01f);
+    CHECK(glm::length(rig.placedOf(stick).centre - (before.centre + glm::vec2(400.0f, -100.0f))) < 0.01f);
+    rig.frame({});
+    // Selected stays after the fingers lift, for a screen's own + and - buttons; it is nothing outside the edit mode.
+    CHECK(TouchControls::Selected(rig.registry) == stick);
+    rig.frame({RawContact{3, rig.placedOf(button).centre}});
+    CHECK(TouchControls::Selected(rig.registry) == button);
+    rig.frame({});
+    rig.registry.ctx().insert_or_assign(TouchControls::TouchControlSettings{});
+    rig.frame({});
+    CHECK(TouchControls::Selected(rig.registry) == entt::null);
+
+    // CONTROL: a layout screen that did not ask: the second finger is the game's and nothing is resized.
+    Rig plain;
+    const entt::entity s = plain.stick();
+    plain.registry.ctx().insert_or_assign(TouchControls::TouchControlSettings{true});
+    const glm::vec2 c = plain.placedOf(s).centre;
+    plain.frame({RawContact{1, c}});
+    plain.frame({RawContact{1, c}, RawContact{2, c + glm::vec2(300.0f, 0.0f)}});
+    plain.frame({RawContact{1, c}, RawContact{2, c + glm::vec2(450.0f, 0.0f)}});
+    CHECK(plain.placedOf(s).radius == 140.0f && Input::ContactCount() == 1);
+    plain.frame({});
+
+    // CONTROL: a finger on a HUD element that takes the tap (the screen's "Done") is not a pinch.
+    Rig under;
+    const entt::entity u = under.stick();
+    under.registry.ctx().insert_or_assign(TouchControls::TouchControlSettings{true, true});
+    under.blocked = [](const glm::vec2& point, int32_t, int32_t) { return point.x > 700.0f; };
+    const glm::vec2 at = under.placedOf(u).centre;
+    under.frame({RawContact{1, at}});
+    under.frame({RawContact{1, at}, RawContact{2, glm::vec2(900.0f, 500.0f)}});
+    under.frame({RawContact{1, at}, RawContact{2, glm::vec2(1200.0f, 500.0f)}});
+    CHECK(under.placedOf(u).radius == 140.0f && Input::ContactCount() == 1);
+    under.frame({});
+}
+
+// Resize about the centre, and back to what the scene authored.
+void testResizeAndReset() {
+    Rig rig;
+    const entt::entity stick = rig.stick();
+    const entt::entity button = rig.button();
+    rig.registry.get<UITouchButtonComponent>(button).anchor = UIAnchor::BottomCenter;
+    const std::vector<TouchControls::ControlPlacement> authored = TouchControls::CurrentLayout(rig.registry);
+    const glm::vec2 stickAt = rig.placedOf(stick).centre;
+    const glm::vec2 buttonAt = rig.placedOf(button).centre;
+    CHECK_EQ(TouchControls::ResetLayout(rig.registry), 0);
+
+    CHECK(TouchControls::Resize(rig.registry, stick, 200.0f));
+    CHECK(TouchControls::Resize(rig.registry, button, 40.0f));
+    CHECK(rig.placedOf(stick).radius == 200.0f && rig.placedOf(button).radius == 40.0f);
+    CHECK(glm::length(rig.placedOf(stick).centre - stickAt) < 0.01f);
+    CHECK_MSG(std::abs(rig.placedOf(button).centre.x - buttonAt.x) < 0.01f, "a centred axis keeps its offset");
+    CHECK(std::abs(rig.placedOf(button).centre.y - buttonAt.y) < 0.01f);
+    CHECK(std::abs(rig.registry.get<UIVirtualStickComponent>(stick).knobRadius - 60.0f * 200.0f / 140.0f) < 0.01f);
+    CHECK_MSG(TouchControls::Resize(rig.registry, stick, 300.0f) && rig.registry.get<UIVirtualStickComponent>(stick).offset == glm::vec2(0.0f),
+              "a widget at its edge grows inward");
+    CHECK(TouchControls::Resize(rig.registry, stick, 200.0f));
+    CHECK(!TouchControls::Resize(rig.registry, rig.registry.create(), 100.0f));
+    CHECK(!TouchControls::Resize(rig.registry, stick, std::numeric_limits<float>::quiet_NaN()));
+    CHECK(TouchControls::Resize(rig.registry, stick, -5.0f) && rig.placedOf(stick).radius == TouchControls::kMinRadius);
+    CHECK(TouchControls::Resize(rig.registry, stick, 200.0f));
+
+    // The knob is saved with a resized stick, and only then.
+    const std::vector<TouchControls::ControlPlacement> mine = TouchControls::CurrentLayout(rig.registry);
+    CHECK(!mine.empty() && mine.front().stick && mine.front().knob > 0.0f);
+    CHECK(mine.size() == 2 && mine[1].knob == 0.0f);
+    CHECK(!authored.empty() && authored.front().knob == 0.0f);
+    const Json::Value json = TouchControls::LayoutToJson(mine);
+    const auto parsed = TouchControls::LayoutFromJson(json);
+    CHECK(parsed && *parsed == mine);
+    Rig other;
+    const entt::entity s = other.stick();
+    CHECK(parsed && TouchControls::ApplyLayout(other.registry, *parsed) == 1);
+    CHECK(other.registry.get<UIVirtualStickComponent>(s).knobRadius == rig.registry.get<UIVirtualStickComponent>(stick).knobRadius);
+    CHECK(TouchControls::ResetLayout(other.registry) == 1 && other.registry.get<UIVirtualStickComponent>(s).knobRadius == 60.0f);
+    CHECK(other.registry.get<UIVirtualStickComponent>(s).radius == 140.0f);
+
+    CHECK_EQ(TouchControls::ResetLayout(rig.registry), 2);
+    CHECK(TouchControls::CurrentLayout(rig.registry) == authored);
+    CHECK(rig.registry.get<UIVirtualStickComponent>(stick).knobRadius == 60.0f);
+    CHECK_EQ(TouchControls::ResetLayout(rig.registry), 0);
+
+    // A drag is undone by the reset too.
+    rig.registry.ctx().insert_or_assign(TouchControls::TouchControlSettings{true});
+    rig.frame({RawContact{1, stickAt}});
+    rig.frame({RawContact{1, stickAt + glm::vec2(300.0f, -200.0f)}});
+    rig.frame({});
+    CHECK(glm::length(rig.placedOf(stick).centre - stickAt) > 100.0f);
+    CHECK_EQ(TouchControls::ResetLayout(rig.registry), 1);
+    CHECK(TouchControls::CurrentLayout(rig.registry) == authored);
+}
+
+// The selected widget is ringed, on a layout screen that resizes.
+void testTheSelectedWidgetIsRinged() {
+    HeadlessImGui imgui;
+    const auto verticesWith = [](bool resize) {
+        Rig rig;
+        rig.view = kDrawView;
+        rig.scale = 900.0f / 1080.0f;
+        const entt::entity button = rig.button();
+        rig.registry.ctx().insert_or_assign(TouchControls::TouchControlSettings{true, resize});
+        const glm::vec2 at = rig.placedOf(button).centre;
+        rig.frame({RawContact{1, at}});
+        rig.frame({});
+        return draw(rig.registry).vertices.size();
+    };
+    CHECK(verticesWith(true) > verticesWith(false));
+}
+
 void testChangingTheModeLetsGo() {
     Rig rig;
     const entt::entity stick = rig.stick();
@@ -1834,6 +1970,9 @@ void runTests() {
     testTheInspectorShowsTheWidgets();
     testTheOffsetFromACentreIsPlacesInverse();
     testAnEditedWidgetFollowsItsFinger();
+    testAPinchResizesTheHeldWidgetWhenAsked();
+    testResizeAndReset();
+    testTheSelectedWidgetIsRinged();
     testChangingTheModeLetsGo();
     testALayoutRoundTripsThroughTheSettings();
     testAWordSaidAfterTheTicksAddsNoSecondEdge();
@@ -1844,4 +1983,5 @@ void runTests() {
 
 }   // namespace
 
-TEST_MAIN("test_touch", 310)
+// The layout screen's resize and reset bring the count to 417.
+TEST_MAIN("test_touch", 417)

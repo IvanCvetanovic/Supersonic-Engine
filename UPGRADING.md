@@ -92,6 +92,18 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### On-screen controls can be resized and put back as authored (HU14)    the commit that carries this entry, 27 December 2026
+Level:      Compile | Data (additive)
+Changed:    New: `TouchControls::Resize`, `Selected`, `ResetLayout`, `kMinRadius`, `kMaxRadius`; `TouchControlSettings::resize` (a second finger pinches the held widget in the
+            edit mode, and the selected widget is ringed); `ControlPlacement::knob`, written as `Knob` only for a resized stick; `UIVirtualStickComponent` and
+            `UITouchButtonComponent` gained the runtime `authored`; `TouchState` gained `resize`, `selected` and the pinch's fields.
+Affects:    A game that builds a `ControlPlacement` or a `TouchControlSettings` with braces keeps compiling (the new members have defaults).
+To do:      Nothing. A game with a layout screen sets `resize`, and gives it buttons for `Resize` and `ResetLayout`.
+Fallout:    None: a layout that never resized is written byte for byte as before, and `resize` is off.
+Migrator:   none
+Switch:     Leave `resize` false.
+Verified:   `test_touch` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux, no device). Real fingers are the local-testing queue row BK.HU14.10.
+
 ### A second finger presses HUD buttons and drags sliders, when a game asks (HU14)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (opt-in) | Compile
 Changed:    With `UICanvas::UIMultiTouchSettings{true}` in the registry's context, every finger but the pointer's takes the button, toggle or slider it lands on until it lifts, and a

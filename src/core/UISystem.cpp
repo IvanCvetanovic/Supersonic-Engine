@@ -1391,6 +1391,11 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     for (const TouchControls::Placed& widget : elements.widgets) {
         ++visits;
         const ImVec2 centre(widget.centre.x, widget.centre.y);
+        // The widget a layout screen is resizing (HU14) wears a ring, under it so the widget's own picture is unchanged.
+        if (const auto* state = registry.ctx().find<TouchControls::TouchState>();
+            state != nullptr && state->resize && state->selected == widget.entity) {
+            draw->AddCircle(centre, widget.radius + 4.0f * scale, IM_COL32(255, 255, 255, 220), 48, std::max(3.0f * scale, 1.0f));
+        }
         if (widget.stick) {
             const auto& stick = registry.get<UIVirtualStickComponent>(widget.entity);
             draw->AddCircleFilled(centre, widget.radius, toColor(stick.color), 48);

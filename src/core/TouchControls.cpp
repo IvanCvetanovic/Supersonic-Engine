@@ -1,6 +1,7 @@
 #include "core/TouchControls.hpp"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <utility>
 #include <tuple>
@@ -49,6 +50,37 @@ bool stillHeld(std::span<const Contact> contacts, int id) {
     return contact != nullptr && contact->phase == ContactPhase::Moved;
 }
 
+// What the scene authored, kept the first time anything moves or sizes a widget.
+void noteAuthored(UIVirtualStickComponent& stick) {
+    if (!stick.authored) stick.authored = UIAuthoredPlacement{stick.anchor, stick.offset, stick.radius, stick.knobRadius};
+}
+void noteAuthored(UITouchButtonComponent& button) {
+    if (!button.authored) button.authored = UIAuthoredPlacement{button.anchor, button.offset, button.radius, 0.0f};
+}
+
+// The offset that keeps the centre where it is when the radius grows by `by`: an offset is measured inward to the widget's edge, except on an axis the anchor
+// centres. An edge does not go past the edge it is anchored to.
+glm::vec2 offsetAboutCentre(UIAnchor anchor, const glm::vec2& offset, float by) {
+    const UIRect screen{glm::vec2(0.0f), glm::vec2(2.0f)};
+    const glm::vec2 point = UICanvas::Place(anchor, glm::vec2(0.0f), glm::vec2(0.0f), screen).min;
+    glm::vec2 out = offset;
+    if (point.x != 1.0f) out.x = std::max(out.x - by, std::min(offset.x, 0.0f));
+    if (point.y != 1.0f) out.y = std::max(out.y - by, std::min(offset.y, 0.0f));
+    return out;
+}
+
+// The size of one widget, its stick's knob keeping the share it had. The offset is the caller's.
+void setRadius(entt::registry& registry, entt::entity widget, float radius) {
+    if (auto* stick = registry.try_get<UIVirtualStickComponent>(widget)) {
+        noteAuthored(*stick);
+        if (stick->radius > 0.0f) stick->knobRadius *= radius / stick->radius;
+        stick->radius = radius;
+    } else if (auto* button = registry.try_get<UITouchButtonComponent>(widget)) {
+        noteAuthored(*button);
+        button->radius = radius;
+    }
+}
+
 // Every named widget with the key a layout finds it by, in the order a load keeps.
 struct Keyed {
     ControlPlacement key;
@@ -60,7 +92,10 @@ std::vector<Keyed> keyedWidgets(const entt::registry& registry) {
     const auto add = [&](entt::entity entity, bool stick, const std::string& name, UIAnchor anchor, const glm::vec2& offset, float radius) {
         if (!name.empty()) out.push_back(Keyed{ControlPlacement{stick, name, 0, anchor, offset, radius}, entity});
     };
-    for (auto [entity, stick] : registry.view<const UIVirtualStickComponent>().each()) add(entity, true, stick.name, stick.anchor, stick.offset, stick.radius);
+    for (auto [entity, stick] : registry.view<const UIVirtualStickComponent>().each()) {
+        add(entity, true, stick.name, stick.anchor, stick.offset, stick.radius);
+        if (!stick.name.empty() && stick.authored && stick.knobRadius != stick.authored->knobRadius) out.back().key.knob = stick.knobRadius;
+    }
     for (auto [entity, button] : registry.view<const UITouchButtonComponent>().each()) add(entity, false, button.name, button.anchor, button.offset, button.radius);
     std::sort(out.begin(), out.end(), [&registry](const Keyed& a, const Keyed& b) {
         return std::make_tuple(a.key.stick ? 0 : 1, a.key.name, UIInput::ClickKeyOf(registry, a.entity)) <
@@ -122,11 +157,14 @@ int ApplyLayout(entt::registry& registry, std::span<const ControlPlacement> layo
         if (found == layout.end()) continue;
         if (widget.key.stick) {
             auto& stick = registry.get<UIVirtualStickComponent>(widget.entity);
+            noteAuthored(stick);
             stick.anchor = found->anchor;
             stick.offset = found->offset;
             stick.radius = found->radius;
+            stick.knobRadius = found->knob > 0.0f ? found->knob : stick.authored->knobRadius;
         } else {
             auto& button = registry.get<UITouchButtonComponent>(widget.entity);
+            noteAuthored(button);
             button.anchor = found->anchor;
             button.offset = found->offset;
             button.radius = found->radius;
@@ -146,6 +184,7 @@ Json::Value LayoutToJson(std::span<const ControlPlacement> layout) {
         entry.emplace("Anchor", Json::Value(static_cast<double>(static_cast<int>(p.anchor))));
         entry.emplace("Offset", Json::Value(Json::Array{Json::Value(static_cast<double>(p.offset.x)), Json::Value(static_cast<double>(p.offset.y))}));
         entry.emplace("Radius", Json::Value(static_cast<double>(p.radius)));
+        if (p.knob > 0.0f) entry.emplace("Knob", Json::Value(static_cast<double>(p.knob)));
         widgets.emplace_back(std::move(entry));
     }
     Json::Object out;
@@ -169,10 +208,56 @@ std::optional<std::vector<ControlPlacement>> LayoutFromJson(const Json::Value& v
         const Json::Array& offset = entry["Offset"].AsArray();
         if ((kind != "stick" && kind != "button") || name.empty() || anchor < 0.0 || nth < 0.0) continue;
         if (offset.size() != 2 || !finite(offset[0]) || !finite(offset[1]) || !finite(entry["Radius"]) || entry["Radius"].AsFloat() < 0.0f) continue;
+        // A knob that does not read is the scene's own.
+        const float knob = finite(entry["Knob"]) ? std::max(entry["Knob"].AsFloat(), 0.0f) : 0.0f;
         out.push_back(ControlPlacement{kind == "stick", name, static_cast<uint32_t>(nth), static_cast<UIAnchor>(static_cast<int>(anchor)),
-                                       {offset[0].AsFloat(), offset[1].AsFloat()}, entry["Radius"].AsFloat()});
+                                       {offset[0].AsFloat(), offset[1].AsFloat()}, entry["Radius"].AsFloat(), knob});
     }
     return out;
+}
+
+entt::entity Selected(const entt::registry& registry) {
+    const auto* state = registry.ctx().find<TouchState>();
+    return state != nullptr && state->editing && registry.valid(state->selected) ? state->selected : entt::entity{entt::null};
+}
+
+bool Resize(entt::registry& registry, entt::entity widget, float radius) {
+    if (!std::isfinite(radius) || !registry.valid(widget)) return false;
+    const float to = std::clamp(radius, kMinRadius, kMaxRadius);
+    if (auto* stick = registry.try_get<UIVirtualStickComponent>(widget)) {
+        const float by = to - stick->radius;
+        setRadius(registry, widget, to);
+        stick->offset = offsetAboutCentre(stick->anchor, stick->offset, by);
+        return true;
+    }
+    if (auto* button = registry.try_get<UITouchButtonComponent>(widget)) {
+        const float by = to - button->radius;
+        setRadius(registry, widget, to);
+        button->offset = offsetAboutCentre(button->anchor, button->offset, by);
+        return true;
+    }
+    return false;
+}
+
+int ResetLayout(entt::registry& registry) {
+    int reset = 0;
+    const auto back = [&reset](auto& widget) {
+        if (!widget.authored) return false;
+        widget.anchor = widget.authored->anchor;
+        widget.offset = widget.authored->offset;
+        widget.radius = widget.authored->radius;
+        ++reset;
+        return true;
+    };
+    for (auto [entity, stick] : registry.view<UIVirtualStickComponent>().each()) {
+        if (!back(stick)) continue;
+        stick.knobRadius = stick.authored->knobRadius;
+        stick.authored.reset();
+    }
+    for (auto [entity, button] : registry.view<UITouchButtonComponent>().each()) {
+        if (back(button)) button.authored.reset();
+    }
+    return reset;
 }
 
 glm::vec2 StickValue(const glm::vec2& offset, float radius, float deadZone) {
@@ -193,7 +278,15 @@ void Update(entt::registry& registry, const TouchFrame& frame) {
     const auto* before = registry.ctx().find<TouchState>();
     const bool switched = before != nullptr && before->editing != editing;
     // Written before anything returns: the captions keep above the safe area in a scene with no widget too.
-    registry.ctx().insert_or_assign(TouchState{frame.safeInsets, editing});
+    TouchState state{frame.safeInsets, editing};
+    state.resize = editing && settings->resize;
+    if (editing && !switched && before != nullptr) {
+        state.selected = registry.valid(before->selected) ? before->selected : entt::entity{entt::null};
+        state.pinch = state.resize ? before->pinch : -1;
+        state.pinchDistance = before->pinchDistance;
+        state.pinchRadius = before->pinchRadius;
+    }
+    TouchState& kept = registry.ctx().insert_or_assign(state);
     // Nothing to hold and nothing held before: a game's own virtual input is not spoken over.
     if (sticks.empty() && buttons.empty() && !Input::HasVirtualInput(VirtualSource::Widgets)) return;
 
@@ -233,10 +326,14 @@ void Update(entt::registry& registry, const TouchFrame& frame) {
         if (contact.phase != ContactPhase::Began || occupied(contact.id)) continue;
         if (!frame.pointerOverGame && down == 1) continue;
         bool covered = false;   // a held widget is under the finger: without a free one to take it, the game still sees no tap through it
+        bool taken = false;     // a widget got it, or the HUD over one keeps it
         for (auto it = placed.rbegin(); it != placed.rend(); ++it) {
             if (!inside(*it, contact.position)) continue;
             // The HUD over the widget keeps the finger: nothing under it can be over the HUD either.
-            if (frame.blocked && frame.blocked(contact.position, it->layer, it->z)) break;
+            if (frame.blocked && frame.blocked(contact.position, it->layer, it->z)) {
+                taken = true;
+                break;
+            }
             auto* stick = it->stick ? registry.try_get<UIVirtualStickComponent>(it->entity) : nullptr;
             auto* button = it->stick ? nullptr : registry.try_get<UITouchButtonComponent>(it->entity);
             if ((stick != nullptr && stick->contact >= 0) || (button != nullptr && button->contact >= 0)) {
@@ -244,6 +341,8 @@ void Update(entt::registry& registry, const TouchFrame& frame) {
                 continue;
             }
             covered = false;
+            taken = true;
+            if (editing) kept.selected = it->entity;
             if (stick != nullptr) {
                 stick->contact = contact.id;
                 stick->grab = contact.position - it->centre;
@@ -262,27 +361,59 @@ void Update(entt::registry& registry, const TouchFrame& frame) {
             }
             break;
         }
+        // A second finger of a layout screen that resizes, on nothing that takes it, pinches the selected widget while a finger holds it.
+        if (!taken && kept.resize && kept.pinch < 0 && !(frame.blocked && frame.blocked(contact.position, INT_MIN, INT_MIN))) {
+            const auto* stick = registry.valid(kept.selected) ? registry.try_get<UIVirtualStickComponent>(kept.selected) : nullptr;
+            const auto* button = registry.valid(kept.selected) ? registry.try_get<UITouchButtonComponent>(kept.selected) : nullptr;
+            const int first = stick != nullptr ? stick->contact : button != nullptr ? button->contact : -1;
+            const Contact* holding = first >= 0 ? contactWith(frame.contacts, first) : nullptr;
+            const float apart = holding != nullptr ? glm::length(contact.position - holding->position) : 0.0f;
+            if (apart >= 1.0f) {
+                kept.pinch = contact.id;
+                kept.pinchDistance = apart;
+                kept.pinchRadius = stick != nullptr ? stick->radius : button->radius;
+                covered = true;
+            }
+        }
         if (covered) held.claimedContacts.push_back(contact.id);
     }
 
     if (editing) {
         const UIRect area = Area(frame.view, frame.safeInsets);
-        const auto follow = [&](entt::entity entity, int contactId, const glm::vec2& grab, UIAnchor anchor, float radius, glm::vec2& offset) {
-            const Placed* widget = find(entity);
-            const Contact* contact = contactWith(frame.contacts, contactId);
-            if (widget == nullptr || contact == nullptr) return;
-            held.claimedContacts.push_back(contactId);
+        // The pinch, before the widget follows its finger, so it is placed at its new size.
+        if (kept.pinch >= 0) {
+            const auto* stick = registry.valid(kept.selected) ? registry.try_get<UIVirtualStickComponent>(kept.selected) : nullptr;
+            const auto* button = registry.valid(kept.selected) ? registry.try_get<UITouchButtonComponent>(kept.selected) : nullptr;
+            const int first = stick != nullptr ? stick->contact : button != nullptr ? button->contact : -1;
+            const Contact* holding = first >= 0 ? contactWith(frame.contacts, first) : nullptr;
+            const Contact* second = contactWith(frame.contacts, kept.pinch);
+            if (holding == nullptr || second == nullptr || second->phase == ContactPhase::Ended) {
+                kept.pinch = -1;
+            } else {
+                held.claimedContacts.push_back(kept.pinch);
+                if (second->phase != ContactPhase::Began) {
+                    const float times = glm::length(second->position - holding->position) / kept.pinchDistance;
+                    setRadius(registry, kept.selected, std::clamp(kept.pinchRadius * times, kMinRadius, kMaxRadius));
+                }
+            }
+        }
+        const auto follow = [&](auto& widget) {
+            const Contact* contact = contactWith(frame.contacts, widget.contact);
+            if (contact == nullptr) return;
+            held.claimedContacts.push_back(widget.contact);
             if (contact->phase == ContactPhase::Began) return;   // a tap leaves the authored numbers as they are
             // Inside the safe area; a widget wider than it sits at its start.
-            const glm::vec2 centre = glm::max(area.min + widget->radius, glm::min(contact->position - grab, area.max - widget->radius));
-            offset = OffsetFor(anchor, centre, radius, area, frame.scale);
+            const float radius = std::max(widget.radius, 0.0f) * frame.scale;
+            const glm::vec2 centre = glm::max(area.min + radius, glm::min(contact->position - widget.grab, area.max - radius));
+            noteAuthored(widget);
+            widget.offset = OffsetFor(widget.anchor, centre, widget.radius, area, frame.scale);
         };
         for (auto [entity, stick] : sticks.each()) {
             stick.value = glm::vec2(0.0f);
-            if (stick.contact >= 0) follow(entity, stick.contact, stick.grab, stick.anchor, stick.radius, stick.offset);
+            if (stick.contact >= 0 && find(entity) != nullptr) follow(stick);
         }
         for (auto [entity, button] : buttons.each()) {
-            if (button.contact >= 0) follow(entity, button.contact, button.grab, button.anchor, button.radius, button.offset);
+            if (button.contact >= 0 && find(entity) != nullptr) follow(button);
         }
         Input::SetVirtualInput(held, VirtualSource::Widgets);
         return;
