@@ -22,17 +22,28 @@ VulkanOffscreen::VulkanOffscreen(VulkanDevice& device, uint32_t width, uint32_t 
     SUPERSONIC_LOG_INFO("VulkanOffscreen") << "Creating Offscreen Render Target (" << m_width << "x" << m_height
               << ", " << static_cast<uint32_t>(m_samples) << "x MSAA)..." << std::endl;
 
-    createRenderPass();
-    createResources();
-    createFramebuffer();
-    createSamplerAndTextureID();
-    createBloom();
+    // The bloom chain loads shaders, and a constructor that throws never runs its destructor: without this a missing blob left the render pass, the framebuffer
+    // and the sampler alive on a device that was then destroyed.
+    try {
+        createRenderPass();
+        createResources();
+        createFramebuffer();
+        createSamplerAndTextureID();
+        createBloom();
+    } catch (...) {
+        destroy();
+        throw;
+    }
 
     SUPERSONIC_LOG_INFO("VulkanOffscreen") << "Created Offscreen Render Target (" << m_width << "x" << m_height
               << ", " << static_cast<uint32_t>(m_samples) << "x MSAA)." << std::endl;
 }
 
 VulkanOffscreen::~VulkanOffscreen() {
+    destroy();
+}
+
+void VulkanOffscreen::destroy() {
     cleanup();
     if (m_renderPass) {
         m_deviceRef.GetDevice().destroyRenderPass(m_renderPass);

@@ -103,6 +103,7 @@ private:
     void createSamplerAndTextureID();
     void createBloom();
     void cleanup();
+    void destroy(); // cleanup and the render pass: the destructor's work, and a constructor's that throws
 
     // Everything but the render pass, made again at the current size and settings: what a resize and a change of
     // SetSceneReadable both do, after the device has gone idle.
