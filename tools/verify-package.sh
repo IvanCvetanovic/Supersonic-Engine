@@ -200,8 +200,11 @@ rm -rf "$WORK/no-shaders/assets/shaders"
 launch "$WORK/no-shaders"
 if [ "$status" -eq 0 ]; then
     fail "CONTROL BROKEN: a copy without assets/shaders exits 0"
+elif ! grep -qE 'open shader|read shader file' "$WORK/launch.out" "$WORK/no-shaders/supersonic.log" 2>/dev/null; then
+    # Any non-zero status would also come from a program that never started, which says nothing about the shaders.
+    fail "CONTROL BROKEN: a copy without assets/shaders exits $status without naming a shader: $(tail -3 "$WORK/launch.out")"
 else
-    pass "control: without assets/shaders the game exits $status"
+    pass "control: without assets/shaders the game exits $status, naming a shader"
 fi
 
 if [ "$failed" -ne 0 ]; then exit 1; fi

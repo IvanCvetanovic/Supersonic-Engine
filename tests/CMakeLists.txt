@@ -844,7 +844,9 @@ add_engine_test(test_navagent)
 set_tests_properties(test_navagent PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # Local avoidance and the crowd store (HS6, core/CrowdAvoidance.hpp). CPU only, no device. WORKING_DIRECTORY: its replay case loads the built-in input bindings from the repository.
 add_engine_test(test_crowd)
-set_tests_properties(test_crowd PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# TIMEOUT 900 and not the others' 300: in a Debug build with checked iterators (GCC's _GLIBCXX_DEBUG took 422 s; MSVC's Debug checks them too) its
+# runs of thousands of units pass 300 s without anything hanging.
+set_tests_properties(test_crowd PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}" TIMEOUT 900)
 
 # Localisation (HU4): the system language query, plural rules, string tables, the keys on UI components and what draws them, the script calls, the loading of a
 # game's tables and the checker. No device and no window.

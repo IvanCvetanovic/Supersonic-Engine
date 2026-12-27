@@ -69,9 +69,10 @@ held patches). What is not built is listed under "The order of work", item 3.
        this tree. Run it from these patches only if the owner chooses to leave HK8 out (see the decisions below).
      - W6-2 does not apply on top of those seven either: `docs/planning/2026-11-27-plan-tracker.md` and `README.md` have
        moved under it.
-   - Whatever MSVC rejects (Phase 5). Nothing here has ever been compiled with it. The Windows half of
-     `src/core/net/UdpTransport.cpp`, the XAudio2 and XInput paths and round B's Windows branches (logging, hot
-     reload, audio counters) were written blind.
+   - Whatever MSVC rejects (Phase 5). No cloud session has compiled with it: the last build of this code with MSVC that
+     the cloud knows of is CI's run of 11 November 2026, at `3b6c6da`. The Windows half of
+     `src/core/net/UdpTransport.cpp`, the XAudio2 and XInput paths and round B's Windows branches (logging, hot reload,
+     audio counters) were written blind and have only been run under Wine, if at all ("What to expect on Windows").
 3. **Built nowhere yet. Ask the owner before starting any of these:**
    - Carrying the two games' Arabic shaping tests across and running them against the engine. HU5 built Arabic shaping and
      right-to-left text in the engine; the games' sources were not on the cloud box.
@@ -84,6 +85,26 @@ held patches). What is not built is listed under "The order of work", item 3.
      anti-aliasing and the rest its card lists).
    - The backlog rows not built: HP15, HP16, HP18, HP19, HU1, HU2, HU3, HU6, HU7, HU9, HU11 and HU15. Each waits for a
      decision (below) or is marked "not planned".
+
+## What to expect on Windows
+
+A cloud session built the engine with MinGW and ran it under Wine. That is neither MSVC nor Windows. The pinned replays
+matched there, and three Windows defects were found and fixed (`UPGRADING.md`, the entries dated 27 December 2026). On
+your first run:
+
+- `test_audio` (the streamed-against-whole MP3 checks) and `test_packedassets` (`tone.mp3`) are expected to **fail**: a
+  loose MP3 played whole is decoded by Media Foundation, a streamed or packed one by `dr_mp3`, and the two suites require
+  the same samples. It is a known difference and not a new fault; queue rows W2.58 and W2.59 measure it, and card S11
+  step 8 is the change that would remove it. Report what you see.
+- `test_userdata` ("8 writers and a reader") may now and then fail one write with "Permission denied": 3 runs in 12 under
+  Wine. Run it several times and report the count.
+- `test_crowd` takes minutes in a Debug build. Its timeout is 900 s.
+- Programs that link the engine now use UTF-8 as their code page (`SUPERSONIC_UTF8_MANIFEST`). A scene, prefab or material
+  that an older Windows build saved with a file name outside ASCII has to be re-saved as UTF-8 (`UPGRADING.md`).
+- Seen by reading the code and never tried: a second running copy may truncate the first one's log; a headless run keeps
+  the script plugin loaded in place, so it cannot be rebuilt meanwhile; hot reload under a debugger may fail on the PDB
+  lock; a packed export finds files by exact case while loose files on Windows do not, so a wrongly cased reference can
+  work loose and fail packed.
 
 ## Rules
 

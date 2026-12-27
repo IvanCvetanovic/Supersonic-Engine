@@ -79,6 +79,7 @@ CI passes explicitly.
 | `SUPERSONIC_ENABLE_ASSERTS` | `AUTO` | `ON`, `OFF` or `AUTO`. `AUTO` checks `SUPERSONIC_ASSERT` and `SUPERSONIC_VERIFY` (`core/Assert.hpp`) without `NDEBUG` only, so a Debug build checks them; `ON` in every configuration, `OFF` in none. `SUPERSONIC_ENSURE` is in every build. A run's `--fail-on-ensure` makes a failed one a non-zero exit |
 | `SUPERSONIC_ENABLE_VALIDATION` | `AUTO` | `ON`, `OFF` or `AUTO`. `AUTO` requests the validation layers on Debug only; `ON` validates in every configuration (CI's Release validation leg), `OFF` in none. A missing layer is a loud warning, not an error |
 | `SUPERSONIC_SHADERS_INTO_SOURCE` | OFF | Matters only for a shader compiler that is NOT the pin (`assets/shaders/compiler.pin`): by default the `Shaders` target then writes into `<build>/shader-scratch/` instead of `assets/shaders`, with a status line saying so; ON restores writing its bytes into the source tree. The guard is off until `assets/shaders/shaders.lock` has rows (see Shaders below) |
+| `SUPERSONIC_UTF8_MANIFEST` | ON | Windows only: every executable that links `SupersonicCore` carries `cmake/windows/supersonic-utf8.manifest`, which makes its ANSI code page UTF-8 (Windows 10 1903 and later), as the engine's strings are |
 | `SUPERSONIC_ASSET_ROOT` | empty at the top level; the engine checkout as a subproject | Where a game finds the engine's runtime files when run from elsewhere. Baked into `ExecutablePath.cpp` only |
 | `SUPERSONIC_MOLTENVK_LIBRARY` | empty | A MoltenVK library to link directly on Apple targets instead of finding a loader |
 | `GLFW_BUILD_WAYLAND` | defaulted off if `wayland-scanner` is missing | GLFW's own option, above |
@@ -165,7 +166,7 @@ the script registry, packaged-game manifests and command-line parsing. Disable
 with `-DSUPERSONIC_BUILD_TESTS=OFF`.
 
 **A suite that hangs costs one test, not the job.** Every engine suite has a 300-second
-`TIMEOUT` (`test_netproof` alone has 600, because its two- and three-player runs go over real sockets), and under MSVC Debug the harness (`tests/TestHarness.hpp`, `noModalDialogs`, run
+`TIMEOUT` (`test_netproof` has 600, because its two- and three-player runs go over real sockets, and `test_crowd` 900, because its runs take minutes in a Debug build with checked iterators: 422 s measured with GCC's), and under MSVC Debug the harness (`tests/TestHarness.hpp`, `noModalDialogs`, run
 by `TEST_MAIN`) turns a CRT assertion - including the checked STL's "vector subscript out of
 range" - into a message on stderr and exit code 3. Before that it opened a modal dialog and
 waited for a click, and one such assertion held a CI job for 86 minutes. A program that does
