@@ -52,7 +52,6 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -68,10 +67,22 @@ constexpr uint32_t kCells = 64;
 const glm::vec3 kOrigin{-32.5f, 1.0f, -32.5f};   // the grid's outer corner; its height is where the routes are drawn (the hills reach 0.7)
 constexpr int kTeamSize[2]{12, 6};
 
-bool flag(const char* name) {
-    const char* value = std::getenv(name);
-    return value != nullptr && std::strcmp(value, "1") == 0;
+// getenv is what MSVC calls unsafe (C4996, an error under /WX), so the Windows branch asks the other way.
+std::string envText(const char* name) {
+#ifdef _WIN32
+    std::string out;
+    char* text = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&text, &length, name) == 0 && text != nullptr) out = text;
+    std::free(text);
+    return out;
+#else
+    const char* text = std::getenv(name);
+    return text != nullptr ? text : "";
+#endif
 }
+
+bool flag(const char* name) { return envText(name) == "1"; }
 
 double median(std::vector<double> values) {
     if (values.empty()) return 0.0;
@@ -351,8 +362,7 @@ private:
     }
 
     static FormationShape shapeFromEnvironment() {
-        const char* value = std::getenv("SUPERSONIC_STRATEGY_HOST_SHAPE");
-        const std::string name = value != nullptr ? value : "wedge";
+        const std::string name = envText("SUPERSONIC_STRATEGY_HOST_SHAPE");
         if (name == "line") return FormationShape::Line;
         if (name == "column") return FormationShape::Column;
         if (name == "box") return FormationShape::Box;

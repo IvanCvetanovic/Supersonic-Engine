@@ -37,7 +37,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <exception>
 #include <memory>
 #include <string>
@@ -53,10 +52,22 @@ constexpr uint32_t kFireEvery = 6;         // ticks between two shots of a held 
 constexpr float kEye = 0.7f;               // above the body's middle
 constexpr float kMuzzleSpeed = 60.0f;
 
-bool flag(const char* name) {
-    const char* value = std::getenv(name);
-    return value != nullptr && std::strcmp(value, "1") == 0;
+// getenv is what MSVC calls unsafe (C4996, an error under /WX), so the Windows branch asks the other way.
+std::string envText(const char* name) {
+#ifdef _WIN32
+    std::string out;
+    char* text = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&text, &length, name) == 0 && text != nullptr) out = text;
+    std::free(text);
+    return out;
+#else
+    const char* text = std::getenv(name);
+    return text != nullptr ? text : "";
+#endif
 }
+
+bool flag(const char* name) { return envText(name) == "1"; }
 
 class PlayerHostLayer final : public EngineLayer {
 public:

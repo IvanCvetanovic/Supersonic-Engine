@@ -28,6 +28,21 @@ using namespace Supersonic;
 
 namespace {
 
+// getenv is what MSVC calls unsafe (C4996, an error under /WX), so the Windows branch asks the other way.
+std::string envText(const char* name) {
+#ifdef _WIN32
+    std::string out;
+    char* text = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&text, &length, name) == 0 && text != nullptr) out = text;
+    std::free(text);
+    return out;
+#else
+    const char* text = std::getenv(name);
+    return text != nullptr ? text : "";
+#endif
+}
+
 class DataTickLayer final : public EngineLayer {
 public:
     explicit DataTickLayer(std::string path) : m_path(std::move(path)) {}
@@ -71,7 +86,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     options.headless = true;
-    const char* path = std::getenv("SUPERSONIC_DATA_HOST_FILE");
-    const std::string file = path != nullptr && *path != '\0' ? path : "tests/fixtures/data/mover.dataasset";
+    const std::string path = envText("SUPERSONIC_DATA_HOST_FILE");
+    const std::string file = !path.empty() ? path : "tests/fixtures/data/mover.dataasset";
     return RunHeadless(options, nullptr, [&file](SimulationHost& host) { host.PushLayer(std::make_unique<DataTickLayer>(file)); });
 }
