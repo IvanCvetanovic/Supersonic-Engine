@@ -4212,7 +4212,7 @@ static void testAnOggTheProbeCannotProveIsNotAnswered() {
 
     // Without its end-of-stream flag, or with bytes between two pages.
     Bytes noEnd = whole;
-    noEnd[pages.back().first + 5] &= static_cast<uint8_t>(~0x04);
+    noEnd[pages.back().first + 5] &= static_cast<uint8_t>(0xFB); // every bit but 0x04, written so that no constant is cut short (MSVC C4310)
     setOggPageCrc(noEnd, pages.back().first, pages.back().second);
     CHECK_MSG(!askBothWays(".ogg", noEnd).probed, "a stream that does not say it ended cannot be probed");
     Bytes gap = whole;

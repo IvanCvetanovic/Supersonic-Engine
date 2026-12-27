@@ -607,8 +607,9 @@ void testALongTextOfMalformedBytesIsRead() {
     BitmapFont font;
     std::string error;
     CHECK_MSG(font.Load(Write("utf8_big.fnt", Utf8Font(true)), error), error);
-    CHECK_NEAR(font.Measure(std::string(1000000, static_cast<char>(0xF0))).x, 7000000.0f);
-    CHECK_NEAR(font.Measure(std::string(1000000, static_cast<char>(0x80))).x, 7000000.0f);
+    // Character literals and not casts: a cast of a constant that does not fit a signed char is a warning under MSVC (C4310).
+    CHECK_NEAR(font.Measure(std::string(1000000, '\xF0')).x, 7000000.0f);
+    CHECK_NEAR(font.Measure(std::string(1000000, '\x80')).x, 7000000.0f);
     std::string noise;
     uint32_t state = 99u;
     for (int i = 0; i < 1000000; ++i) { state = state * 1664525u + 1013904223u; noise.push_back(static_cast<char>(state >> 24)); }
