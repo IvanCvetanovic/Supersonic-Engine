@@ -754,7 +754,6 @@ void testWhoseColliderAZonedCharacterKeeps() {
 
 // HP7 with HP11: zones and triangle meshes in one sweep.
 void testZonesAndMeshColliderCompose() {
-    constexpr std::uint32_t kNoPart = 0xFFFFFFFFu;
     const auto meshWall = [](Rig& rig, float x) {
         const entt::entity wall = makeNamed(rig.registry, "Mesh wall", glm::vec3(x, 0.0f, 0.0f));
         rig.registry.get<TransformComponent>(wall).scale = glm::vec3(0.1f, 8.0f, 4.0f);
