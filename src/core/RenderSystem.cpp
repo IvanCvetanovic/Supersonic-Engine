@@ -957,9 +957,16 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
         // Only the RESOLUTION is skipped - three hash-map lookups, each building
         // its key by concatenating strings.
         const bool skinned = materialComponent && materialComponent->soilBlend.enabled && registry.all_of<SkinnedMeshComponent>(entity);
-        const uint64_t signature = ResourceSignature(meshComponent, materialComponent,
-                                                     meshGeneration, textureGeneration, decodeColour, skinned);
+        uint64_t signature = ResourceSignature(meshComponent, materialComponent,
+                                               meshGeneration, textureGeneration, decodeColour, skinned);
+        // What a game's key names now. A key is often uploaded after the entity was first seen (a fog overlay, a generated string), and uploading a NEW key moves
+        // nothing else: without this the entity would never be resolved again.
+        if (meshComponent != nullptr && !meshComponent->meshKey.empty()) {
+            const uint32_t named = meshes.Find(meshComponent->meshKey);
+            signature = MixSignature(signature, &named, sizeof(named));
+        }
         const bool resolve = signature != renderable.resourceSignature;
+        const bool neverResolved = renderable.resourceSignature == 0;
 
         if (resolve) {
             renderable.resourceSignature = signature;
@@ -982,24 +989,16 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
                 // because something uploaded it, and there is no file or
                 // primitive to build it from if it does not.
                 //
-                // A key that names nothing yet leaves the id ALONE. Falling
-                // back to the cube here would put a cube on screen for every
-                // frame between an entity being created and its geometry being
-                // uploaded - which for anything built during the frame is at
-                // least one, and is a cube nobody asked for in a game that may
-                // not own a single cube.
-                //
-                // NOT COVERED BY A TEST, and said here rather than assumed:
-                // MeshRegistry needs a device and a command pool, so no suite
-                // can construct one - test_tilemap and test_shadowcache both
-                // record the same limitation for their own walks. What IS
-                // tested is that the key reaches the signature
-                // (test_resourcesync), which is the half that decides whether
-                // this branch runs at all. The branch itself is proved by the
-                // game drawing generated geometry, which is a weaker guarantee
-                // and worth knowing about before trusting it.
+                // A key that names nothing yet: an entity never resolved draws
+                // nothing (its id starts at 0, which is the built-in cube, and a
+                // cube nobody asked for is wrong for a game that may not own
+                // one); one that drew something keeps it until the new geometry
+                // is there. The key's id is in the signature above, so the first
+                // sync after the upload comes back here. test_device holds all
+                // three.
                 const uint32_t found = meshes.Find(meshComponent->meshKey);
                 if (found != MeshRegistry::kInvalidMesh) renderable.meshID = found;
+                else if (neverResolved) renderable.meshID = MeshRegistry::kInvalidMesh;
             } else if (const auto* mesh = meshComponent) {
                 renderable.meshID = meshes.Acquire(mesh->primitiveType, mesh->filePath);
             } else if (renderable.meshID == MeshRegistry::kInvalidMesh) {

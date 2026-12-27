@@ -317,6 +317,52 @@ static void testANineSliceKeepsItsOwnMeshAndBoundsWhenOnlyItsResolveChanges(Devi
     f.device->GetDevice().destroyDescriptorSetLayout(layout);
 }
 
+static void testAMeshKeyUploadedAfterTheFirstSyncIsDrawnThen(DeviceFixture& f) {
+    // MeshComponent::meshKey says: a key naming nothing yet draws nothing, and a game that uploads on its second frame draws on that frame. The resolve ran once, on the
+    // entity's first frame, and nothing moved its signature when the key was uploaded later: RenderableComponent::meshID starts at 0, which is the built-in cube, so the
+    // entity drew a cube for good (tests/strategy_view_host.cpp found it with a fog overlay built after the first sync).
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+
+        MeshData triangle;
+        triangle.vertices.resize(3);
+        triangle.vertices[1].pos = glm::vec3(1.0f, 0.0f, 0.0f);
+        triangle.vertices[2].pos = glm::vec3(0.0f, 1.0f, 0.0f);
+        triangle.indices = {0, 1, 2};
+        triangle.boundsMin = glm::vec3(0.0f);
+        triangle.boundsMax = glm::vec3(1.0f, 1.0f, 0.0f);
+
+        entt::registry registry;
+        const entt::entity entity = registry.create();
+        auto& renderable = registry.emplace<RenderableComponent>(entity);
+        auto& mesh = registry.emplace<MeshComponent>(entity);
+        mesh.meshKey = "device-test:built-late";
+
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == MeshRegistry::kInvalidMesh, "a key that names nothing yet draws nothing, not the cube");
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == MeshRegistry::kInvalidMesh, "and still nothing while it is not there");
+
+        const uint32_t first = meshes.Upload("device-test:built-late", triangle);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == first, "the geometry is drawn on the first sync after it is uploaded");
+        CHECK_MSG(renderable.localBoundsMax == triangle.boundsMax, "with its box, not the cube's");
+
+        // From one uploaded key to one that is not there yet: the old geometry stays until the new one is (no frame of nothing in between).
+        mesh.meshKey = "device-test:built-later";
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == first, "a switch to a key not uploaded yet keeps what was drawn");
+        const uint32_t second = meshes.Upload("device-test:built-later", triangle);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == second && second != first, "and takes the new geometry when it is there");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
 static void testRemovingANineSliceHandsTheEntityBackToWhatItDrawsWithoutOne(DeviceFixture& f) {
     // The Inspector's "Remove Component" (and any code that removes the component) left the renderable holding the nine-slice's last mesh: the resource signature does
     // not see a nine-slice, so nothing re-resolved the entity until some other upload moved the mesh generation, and the panel kept drawing on an entity that no longer
@@ -2778,6 +2824,7 @@ int main() {
     testAReplacedTextureLeavesTheTableTheSizeItWas(*fixture);
     testAPixelSizeIsTheSizeATextureWasUploadedAt(*fixture);
     testANineSliceKeepsItsOwnMeshAndBoundsWhenOnlyItsResolveChanges(*fixture);
+    testAMeshKeyUploadedAfterTheFirstSyncIsDrawnThen(*fixture);
     testRemovingANineSliceHandsTheEntityBackToWhatItDrawsWithoutOne(*fixture);
     testAHeightmapTerrainKeepsItsOwnMeshAndHandsBackWhatItDrawsWithoutOne(*fixture);
     testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(*fixture);
