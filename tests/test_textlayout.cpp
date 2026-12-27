@@ -25,6 +25,8 @@
 #include <algorithm>
 #include <cfloat>
 #include <functional>
+#include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1159,6 +1161,58 @@ static void testTheArrowsMoveOnTheScreen() {
     CHECK(UIFieldText::Origin(wide, true, 100.0f, 50.0f) == -50.0f);
 }
 
+// A lam and an alef are one ligature drawn as two halves, and a mark on the alef is drawn after the ligature, past the lam's half. The alef is still ONE letter in ONE cell:
+// a letter in two places that are not side by side had the arrows go back and forth between them and never pass the word.
+static void testAMarkOnTheAlefOfALamAlefLeavesTheLetterInOnePlace() {
+    const UIFieldText::Line word = fieldLine(U"\u0623\u0647\u0644\u0627\u064B");   // hamza-alef, heh, lam, alef, fathatan
+    EXPECT_TEXT(cellsOf(word), "[6,10 0+5 r][4,6 5+10 r][2,4 15+10 r][0,2 25+10 r]");
+    EXPECT_TEXT(numbers(walk(word, UIFieldText::At(word, -100.0f), 1)), "0 5 15 25 35 ");
+    EXPECT_TEXT(numbers(walk(word, UIFieldText::At(word, 100.0f), -1)), "35 25 15 5 0 ");
+    for (const float gap : {0.0f, 5.0f, 15.0f, 25.0f, 35.0f}) {
+        CHECK_MSG(UIFieldText::CaretX(word, UIFieldText::At(word, gap)) == gap, "a click at " + std::to_string(gap) + " puts the caret there");
+    }
+    // In a left-to-right line the arrow goes into the word and out the other side.
+    const UIFieldText::Line line = fieldLine(U"ab \u0623\u0647\u0644\u0627\u064B cd");
+    EXPECT_TEXT(numbers(walk(line, {0, false}, 1)), "0 10 20 30 35 45 55 65 75 85 95 ");
+    EXPECT_TEXT(numbers(walk(line, {static_cast<int>(line.cells.back().end), true}, -1)), "95 85 75 65 55 45 35 30 20 10 0 ");
+    // A mark with no letter before it is a letter of its own, with a cell of its own.
+    EXPECT_TEXT(cellsOf(fieldLine(U"\u064E\u05D0")), "[2,4 0+10 r][0,2 10+5 r]");
+}
+
+// Any mix of the letters that ligate, their marks and other characters: each letter has one cell, and the arrows go from one end to the other through every gap.
+static void testTheArrowsPassAnyMixOfLamAlefAndMarks() {
+    const std::u32string alphabet = U"\u0644\u0627\u0623\u0647\u064B\u064E\u200Da 1";
+    std::mt19937 random(20261227u);
+    int split = 0, stuck = 0, misplaced = 0;
+    std::string first;
+    for (int trial = 0; trial < 2000; ++trial) {
+        const uint32_t length = random();
+        std::u32string text;
+        for (uint32_t i = 0; i < 1u + length % 8u; ++i) {
+            const uint32_t pick = random();
+            text += alphabet[pick % alphabet.size()];
+        }
+        for (const Direction direction : {Direction::Auto, Direction::LeftToRight, Direction::RightToLeft}) {
+            const UIFieldText::Line line = fieldLine(text, direction);
+            std::set<int> begins;
+            for (const UIFieldText::Cell& cell : line.cells) begins.insert(cell.begin);
+            const bool whole = begins.size() == line.cells.size();
+            const std::vector<int> right = walk(line, UIFieldText::At(line, -1000.0f), 1);
+            const std::vector<int> left = walk(line, UIFieldText::At(line, 1000.0f), -1);
+            const bool passes = right.size() == line.cells.size() + 1 && left.size() == line.cells.size() + 1 && std::is_sorted(right.begin(), right.end()) &&
+                                std::is_sorted(left.rbegin(), left.rend()) && right.back() == static_cast<int>(line.width) && left.back() == 0;
+            bool clicks = true;
+            for (const UIFieldText::Cell& cell : line.cells) clicks = clicks && UIFieldText::CaretX(line, UIFieldText::At(line, cell.x)) == cell.x;
+            split += whole ? 0 : 1;
+            stuck += passes || line.cells.empty() ? 0 : 1;
+            misplaced += clicks ? 0 : 1;
+            if (first.empty() && !(whole && (passes || line.cells.empty()) && clicks)) first = utf8(text) + " " + cellsOf(line);
+        }
+    }
+    CHECK_MSG(split == 0 && stuck == 0 && misplaced == 0,
+              std::to_string(split) + " split, " + std::to_string(stuck) + " stuck, " + std::to_string(misplaced) + " misplaced; the first: " + first);
+}
+
 static void testEditingAFieldOnTheScreen() {
     const auto layout = [](const std::string& value) { return UIFieldText::Layout(value, style(), fixedMetrics()); };
     std::string value;
@@ -1384,6 +1438,8 @@ static void runTests() {
     testStopPutsTheDirectionBack();
     testAFieldsLineIsLaidOutByTheLetter();
     testTheArrowsMoveOnTheScreen();
+    testAMarkOnTheAlefOfALamAlefLeavesTheLetterInOnePlace();
+    testTheArrowsPassAnyMixOfLamAlefAndMarks();
     testEditingAFieldOnTheScreen();
     testARightToLeftFieldStartsAtTheRight();
     testTheMouseChoosesAndSelectsOnTheScreen();

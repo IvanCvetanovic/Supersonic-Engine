@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The caret passes a lam-alef that has a mark on its alef (HU5)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (only a `bidiEditing` text field)
+Changed:    A lam and an alef with a mark on the alef (a tanween, as in many common Arabic words) left the alef in two places on the screen, and the arrows went back and forth
+            between them and never passed the word. Each letter now has one place: the mark's width counts with the lam's half of the ligature.
+Affects:    Nobody until a field sets `bidiEditing`. What is drawn does not change; where the arrows stop and where a click puts the caret in such a word do.
+To do:      Nothing.
+Fallout:    None: no scene, picture, hash or replay changes.
+Migrator:   none
+Switch:     none
+Verified:   `test_textlayout`, `test_uiinput`, `test_uilayer` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux, no device). Not run on Windows or MSVC.
+
 ### A nine-slice can repeat its edges and middle instead of stretching them (S15)    the commit that carries this entry, 27 December 2026
 Level:      Compile | Data (additive)
 Changed:    New: `UICanvas::TileNine` and `kMaxTiledPatches`; `NineSliceComponent::tiled` and `BakeReport::tileCapped`; `UIImageComponent::Border::tiled` (a HUD image and a button

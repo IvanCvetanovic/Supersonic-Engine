@@ -98,7 +98,8 @@ The rows BK.HU5.01 to 05 of the local testing queue. Not built: what the design'
 A text field under a right-to-left HUD, and the caret and selection in bidirectional text, opt-in per field (`UITextFieldComponent::bidiEditing`, `"BidiEditing"`, off so
 that no existing field's picture or input changes). `core/UIFieldText.hpp` lays the typed line out as cells in the order drawn, each with the bytes it stands for, and
 moves, clicks, selects and scrolls on them; `UIInput` edits through it and `UISystem` draws it. Design choices: a letter with its marks (and any directing characters after
-it) is one step; a lam-alef ligature is two half cells; Home and End are the logical start and end; an arrow without Shift collapses a selection to the end of it on that
+it) is one step; a lam-alef ligature is two half cells (a mark on the alef, drawn after the ligature, adds its width to the lam's half: the review of 27 December found that
+it had given the alef a second cell, which trapped the arrows); Home and End are the logical start and end; an arrow without Shift collapses a selection to the end of it on that
 side of the screen. Seen to fail first against stubs (`test_textlayout`, 55 failures) and, for the input side, with the screen path switched off (`test_uiinput`, 14).
 Still not built: clipboard, word jumps, IME, a second line.
 

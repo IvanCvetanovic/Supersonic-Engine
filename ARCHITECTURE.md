@@ -6738,7 +6738,8 @@ mirrored; a line longer than the box scrolls to keep the caret in view; and the 
 the left and right arrows move one letter on the screen (where two runs meet, one byte position has two places, and `caretAfter` says which), Home and End go to the
 start and end of what was typed, a click puts the caret, a drag or Shift selects, Ctrl+A takes all, and typing, Backspace or Delete replaces a selection. `UIInput` places
 the caret from clicks with the field's own face, which `UISystem::Render` hands it (without one it counts every letter as half the font wide). A letter with its marks is
-one step, and a lam-alef ligature is two halves. No clipboard, no word jumps and no IME.
+one step, and a lam-alef ligature is two halves; a mark on the alef is drawn after the ligature, so its width counts with the lam's half and each letter keeps one place. No
+clipboard, no word jumps and no IME.
 
 **Right to left is one reflection** (`UICanvas::UIDirectionSettings` in the registry context, or `"UIDirection"` in the manifest and `--ui-direction`): the layout is made
 left to right and the screen-space rectangles are reflected about the game rectangle's vertical middle, for both passes (`StackedLayout::mirrored`). A panel fills from the

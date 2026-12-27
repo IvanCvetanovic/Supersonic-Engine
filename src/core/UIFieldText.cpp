@@ -115,16 +115,20 @@ Line Layout(std::string_view utf8, const UIText::Style& style, const UIText::Met
 
     float x = 0.0f;
     size_t lastLetter = 0;
+    std::vector<bool> hasCell(letters.size(), false);
     for (size_t v = 0; v < order.size(); ++v) {
         const size_t s = order[v];
         const float advance = metrics.advance(visual[v], style.size);
         const bool rightToLeft = (levels[s] & 1u) != 0;
+        const bool mark = TextShaping::BidiClassOf(visual[v]) == TextShaping::BidiClass::NSM;
         const auto put = [&](size_t letter, float width) {
-            if (!line.cells.empty() && lastLetter == letter) {
+            // A letter has one cell. A mark on the alef of a lam-alef ligature is drawn after the ligature, past the lam's half, so its room goes to the cell it follows.
+            if (!line.cells.empty() && (lastLetter == letter || (mark && hasCell[letter]))) {
                 line.cells.back().width += width;
             } else {
                 line.cells.push_back({letters[letter].begin, letters[letter].end, x, width, rightToLeft});
                 lastLetter = letter;
+                hasCell[letter] = true;
             }
             x += width;
         };
