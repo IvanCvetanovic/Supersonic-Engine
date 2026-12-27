@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
 
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
@@ -197,10 +198,53 @@ Topmost topmostUnderPointer(const entt::registry& registry, const UIRect& gameRe
 // where the pointer is. Focus cannot: exactly one field may hold it, so a flat
 // per-entity loop would hand the keystroke to every field under the cursor and
 // to none of them correctly. One pass decides, a second applies.
+// One frame of a focused field that is edited on the screen (UITextFieldComponent::bidiEditing): the mouse puts the caret and drags a selection, then the keys.
+// Returns what the keys asked of it. `placed` is where the field is, `onPress` whether this frame's press landed on it, `gained` whether that press gave it the focus.
+UIFieldText::Edit editOnScreen(UITextFieldComponent& field, const UIRect& placed, float scale, bool mirrored, const UICanvas::UIPointer& pointer,
+                               const UICanvas::UIKeyboard& keyboard, const FieldLayouter& fields, bool onPress, bool gained) {
+    const auto lineOf = [&](const std::string& value) {
+        if (fields) return fields(field, value);
+        UIText::Style style;
+        style.size = field.fontSize * scale;
+        style.direction = field.direction;
+        style.canvasRightToLeft = mirrored;
+        return UIFieldText::Layout(value, style, UIText::Metrics{[](char32_t, float size) { return size * 0.5f; }, {}});
+    };
+
+    // The mouse first: a click places the caret that the same frame's typing then writes at.
+    if (pointer.active && pointer.down && (onPress || field.selecting)) {
+        const UIFieldText::Line line = lineOf(field.text);
+        const float padding = UIFieldText::kPadding * scale;
+        const float left = placed.min.x + padding +
+                           UIFieldText::Origin(line, line.rightToLeft || mirrored, placed.size().x - 2.0f * padding, field.textScroll);
+        const UIFieldText::Caret at = UIFieldText::At(line, pointer.position.x - left);
+        if (onPress) {
+            // Shift and a click in the field already being typed in moves one end of the selection; any other click starts one.
+            const bool extend = keyboard.extendSelection && !gained;
+            field.selectionAnchor = !extend ? at.byte : field.selectionAnchor >= 0 ? field.selectionAnchor : field.caret;
+            field.selecting = true;
+        }
+        field.caret = at.byte;
+        field.caretAfter = at.after;
+    }
+    if (field.selecting && !pointer.down) {
+        field.selecting = false;
+        if (field.selectionAnchor == field.caret) field.selectionAnchor = -1;
+    }
+
+    const UIFieldText::Edit before{field.caret, field.caretAfter, field.selectionAnchor, false, false};
+    const UIFieldText::Edit after = UIFieldText::Apply(before, field.text, field.maxLength, keyboard, lineOf);
+    field.caret = after.caret;
+    field.caretAfter = after.after;
+    field.selectionAnchor = after.anchor;
+    return after;
+}
+
 void updateTextFields(entt::registry& registry, const UIRect& gameRect, float scale,
                       const UICanvas::StackedLayout& stacked, const Topmost& topmost,
                       const UICanvas::UIPointer& pointer,
-                      const UICanvas::UIKeyboard& keyboard) {
+                      const UICanvas::UIKeyboard& keyboard,
+                      const FieldLayouter& fields) {
     auto view = registry.view<UITextFieldComponent>();
 
     // A press EDGE decides focus outright - on a field it takes it, anywhere
@@ -225,6 +269,8 @@ void updateTextFields(entt::registry& registry, const UIRect& gameRect, float sc
             // why.
             field.hovered = false;
             field.focused = false;
+            field.selecting = false;
+            field.selectionAnchor = -1;
             continue;
         }
 
@@ -250,22 +296,34 @@ void updateTextFields(entt::registry& registry, const UIRect& gameRect, float sc
         field.submitted = false;
 
         const bool focused = entity == focusedField;
-        if (field.focused != focused && focused) {
+        const bool gained = focused && !field.focused;
+        if (gained) {
             // Taking focus puts the caret at the end, which is where someone
             // clicking into a box with a name already in it expects to carry on
             // from.
             field.caret = static_cast<int>(field.text.size());
+            field.caretAfter = true;
+            field.selectionAnchor = -1;
         }
         field.focused = focused;
-        if (!focused) continue;
+        if (!focused) {
+            field.selecting = false;
+            field.selectionAnchor = -1;
+            continue;
+        }
 
-        UICanvas::UITextEditState previous{};
-        previous.caret = field.caret;
-
-        const UICanvas::UITextEditState state =
-            UICanvas::EditText(previous, field.text, field.maxLength, keyboard);
-
-        field.caret = state.caret;
+        UICanvas::UITextEditState state{};
+        if (field.bidiEditing) {
+            const UIRect placed = rectFor(stacked, entity, field.anchor, field.offset, field.size, gameRect, scale);
+            const UIFieldText::Edit edit = editOnScreen(field, placed, scale, stacked.mirrored, pointer, keyboard, fields, pressEdge && entity == pressedField, gained);
+            state.submitted = edit.submitted;
+            state.cancelled = edit.cancelled;
+        } else {
+            UICanvas::UITextEditState previous{};
+            previous.caret = field.caret;
+            state = UICanvas::EditText(previous, field.text, field.maxLength, keyboard);
+            field.caret = state.caret;
+        }
         field.submitted = state.submitted;
 
         // Held for whichever tick asks next, like a button's click: set here, cleared only by
@@ -335,8 +393,10 @@ void letGoOfEverything(entt::registry& registry) {
         slider.lastPointer = glm::vec2(0.0f);
     }
     for (auto [entity, field] : registry.view<UITextFieldComponent>().each()) {
-        field.hovered = field.focused = field.submitted = false;
+        field.hovered = field.focused = field.submitted = field.selecting = false;
+        field.selectionAnchor = -1;
     }
+    registry.ctx().erase<UIFingers>();
     ResetNavigation(registry);
 }
 
@@ -392,6 +452,8 @@ void updateNavigation(entt::registry& registry, const UIRect& gameRect, float sc
             // As taking the focus with the pointer: the caret at the end. The keys are read by the field from the next frame on.
             field->focused = true;
             field->caret = static_cast<int>(field->text.size());
+            field->caretAfter = true;
+            field->selectionAnchor = -1;
         } else {
             ActivateToggle(registry, result.activated);
         }
@@ -409,7 +471,8 @@ void updateNavigation(entt::registry& registry, const UIRect& gameRect, float sc
 void Update(entt::registry& registry, const UIRect& gameRect,
             const UICanvas::UIPointer& pointer,
             const UICanvas::UIKeyboard& keyboard,
-            const UICanvas::StackedLayout& stacked) {
+            const UICanvas::StackedLayout& stacked,
+            const FieldLayouter& fields) {
     // Before the rectangle test: a HUD hidden on a frame that has no rectangle is let go as well.
     if (!UICanvas::HudVisible(registry)) {
         letGoOfEverything(registry);
@@ -427,7 +490,23 @@ void Update(entt::registry& registry, const UIRect& gameRect,
     // "am I the one under the pointer" is not.
     const Topmost topmost = topmostUnderPointer(registry, gameRect, scale, stacked, pointer);
 
-    updateTextFields(registry, gameRect, scale, stacked, topmost, pointer, keyboard);
+    updateTextFields(registry, gameRect, scale, stacked, topmost, pointer, keyboard, fields);
+
+    // A widget another finger holds (HU14, UpdateFingers) is driven by that finger and by nothing else.
+    const UIFingers* fingers = registry.ctx().find<UIFingers>();
+    const auto fingerOn = [fingers](entt::entity entity, int kind, bool live) -> std::optional<UICanvas::UIPointer> {
+        if (fingers == nullptr) return std::nullopt;
+        for (const UIFinger& finger : fingers->held) {
+            if (finger.element != entity || finger.kind != kind) continue;
+            UICanvas::UIPointer own;
+            own.position = finger.position;
+            own.down = finger.down;
+            own.wasDown = finger.wasDown;
+            own.active = live;
+            return own;
+        }
+        return std::nullopt;
+    };
 
     int32_t index = 0;
     for (auto [entity, button] : registry.view<UIButtonComponent>().each()) {
@@ -452,6 +531,7 @@ void Update(entt::registry& registry, const UIRect& gameRect,
         // way: still drawn, still where it was, taking nothing.
         UICanvas::UIPointer effective = pointer;
         effective.active = pointer.active && button.enabled && topmost.is(at);
+        if (const auto finger = fingerOn(entity, kButtonType, button.enabled)) effective = *finger;
 
         const UICanvas::UIButtonState previous{ button.hovered, button.pressed, button.clicked };
         const UICanvas::UIButtonState state =
@@ -484,6 +564,7 @@ void Update(entt::registry& registry, const UIRect& gameRect,
                                     toggle.size, gameRect, scale);
         UICanvas::UIPointer effective = pointer;
         effective.active = pointer.active && toggle.enabled && topmost.is(at);
+        if (const auto finger = fingerOn(entity, kToggleType, toggle.enabled)) effective = *finger;
 
         const UICanvas::UIButtonState previous{ toggle.hovered, toggle.pressed, false };
         const UICanvas::UIButtonState state = UICanvas::UpdateButton(previous, rect, effective);
@@ -511,6 +592,7 @@ void Update(entt::registry& registry, const UIRect& gameRect,
                                     slider.size, gameRect, scale);
         UICanvas::UIPointer effective = pointer;
         effective.active = pointer.active && slider.enabled && (topmost.is(at) || (slider.dragging && pointer.down));
+        if (const auto finger = fingerOn(entity, kSliderType, slider.enabled)) effective = *finger;
         // HU5: a mirrored horizontal slider has its minimum at the right, so it is handed the pointer reflected about its own middle.
         if (stacked.mirrored && slider.horizontal) effective.position.x = rect.min.x + rect.max.x - effective.position.x;
 
@@ -523,6 +605,12 @@ void Update(entt::registry& registry, const UIRect& gameRect,
         slider.lastPointer = state.lastPointer;
         slider.value = state.value;
         if (state.changed) slider.changedPending = true;
+    }
+
+    // The fingers that lifted have been heard; the others have had their press edge.
+    if (auto* held = registry.ctx().find<UIFingers>()) {
+        std::erase_if(held->held, [](const UIFinger& finger) { return !finger.down; });
+        for (UIFinger& finger : held->held) finger.wasDown = true;
     }
 
     // Focus navigation last: it reads the state the pointer pass left and may add a click or a step to it, and it is the same frame's.
@@ -601,6 +689,61 @@ bool NavigationCapturesGameInput(const entt::registry& registry) {
     const auto* state = registry.ctx().find<UICanvas::UINavigationState>();
     return settings != nullptr && state != nullptr && settings->enabled && settings->captureGameInput && state->ringVisible && state->focused != entt::null &&
            registry.valid(state->focused);
+}
+
+std::vector<int> UpdateFingers(entt::registry& registry, const UIRect& gameRect, const UICanvas::StackedLayout& stacked, std::span<const Contact> contacts,
+                               const std::function<bool(const Contact&)>& skip) {
+    const auto* settings = registry.ctx().find<UICanvas::UIMultiTouchSettings>();
+    const glm::vec2 size = gameRect.size();
+    if (settings == nullptr || !settings->enabled || !UICanvas::HudVisible(registry) || size.x < 1.0f || size.y < 1.0f) {
+        registry.ctx().erase<UIFingers>();
+        return {};
+    }
+    UIFingers& fingers = registry.ctx().emplace<UIFingers>();
+
+    for (UIFinger& finger : fingers.held) {
+        if (!finger.down) continue;   // lifted, and Update has not heard yet
+        const auto found = std::find_if(contacts.begin(), contacts.end(), [&finger](const Contact& c) { return c.id == finger.contact; });
+        // A Began under an id already held is another finger: this one has lifted.
+        const bool mine = found != contacts.end() && found->phase != ContactPhase::Began;
+        if (mine) finger.position = found->position;
+        finger.down = mine && found->phase == ContactPhase::Moved;
+    }
+
+    // Whether this widget can take a finger: live, and held by nothing (the pointer's press shows on the widget, another finger's is in the list).
+    const auto takes = [&](entt::entity entity, int kind) {
+        for (const UIFinger& finger : fingers.held) {
+            if (finger.element == entity && finger.kind == kind) return false;
+        }
+        if (kind == kButtonType) {
+            const auto& button = registry.get<UIButtonComponent>(entity);
+            return button.enabled && !button.pressed;
+        }
+        if (kind == kToggleType) {
+            const auto& toggle = registry.get<UIToggleComponent>(entity);
+            return toggle.enabled && !toggle.pressed;
+        }
+        if (kind == kSliderType) {
+            const auto& slider = registry.get<UISliderComponent>(entity);
+            return slider.enabled && !slider.dragging;
+        }
+        return false;
+    };
+
+    std::vector<int> claimed;
+    const float scale = UICanvas::ScaleOf(registry, gameRect);
+    for (const Contact& contact : contacts) {
+        if (contact.phase != ContactPhase::Began || (skip && skip(contact))) continue;
+        UICanvas::UIPointer at;
+        at.position = contact.position;
+        at.active = true;
+        const Topmost topmost = topmostUnderPointer(registry, gameRect, scale, stacked, at);
+        if (!topmost.any) continue;
+        if (topmost.blocksGame) claimed.push_back(contact.id);
+        const int kind = topmost.where.type;
+        if (takes(topmost.entity, kind)) fingers.held.push_back(UIFinger{contact.id, topmost.entity, kind, contact.position, true, false});
+    }
+    return claimed;
 }
 
 bool PointerOwnerNeeded(const entt::registry& registry) {

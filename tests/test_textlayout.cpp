@@ -13,6 +13,7 @@
 #include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/TextShaping.hpp"
+#include "core/UIFieldText.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UIFonts.hpp"
 #include "core/UISystem.hpp"
@@ -24,6 +25,8 @@
 #include <algorithm>
 #include <cfloat>
 #include <functional>
+#include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1037,6 +1040,379 @@ static void testStopPutsTheDirectionBack() {
     CHECK_MSG(kept != nullptr && kept->direction == UICanvas::UIDirectionSettings::Direction::RightToLeft, "what Play found comes back");
 }
 
+// --- a field that is edited on the screen (UITextFieldComponent::bidiEditing) -------------------------------------------------------------------------------
+
+#define EXPECT_TEXT(a, b) \
+    do { \
+        const std::string _got = (a), _want = (b); \
+        CHECK_MSG(_got == _want, "got " + _got + ", want " + _want); \
+    } while (false)
+
+namespace {
+
+UIFieldText::Line fieldLine(std::u32string_view text, Direction direction = Direction::Auto, bool canvas = false) {
+    UIText::Style s = style();
+    s.direction = direction;
+    s.canvasRightToLeft = canvas;
+    return UIFieldText::Layout(utf8(std::u32string(text)), s, fixedMetrics());
+}
+
+std::string cellsOf(const UIFieldText::Line& line) {
+    std::string out;
+    for (const UIFieldText::Cell& cell : line.cells) {
+        out += "[" + std::to_string(cell.begin) + "," + std::to_string(cell.end) + " " + std::to_string(static_cast<int>(cell.x)) + "+" + std::to_string(static_cast<int>(cell.width)) +
+               (cell.rightToLeft ? " r]" : "]");
+    }
+    return out;
+}
+
+std::string at(const UIFieldText::Caret& caret) { return std::to_string(caret.byte) + (caret.after ? "a" : "b"); }
+
+// Every place the caret stops, going from one end to the other with the arrow.
+std::vector<int> walk(const UIFieldText::Line& line, UIFieldText::Caret from, int step) {
+    std::vector<int> stops{static_cast<int>(UIFieldText::CaretX(line, from))};
+    for (int guard = 0; guard < 100; ++guard) {
+        const UIFieldText::Caret next = UIFieldText::Move(line, from, step);
+        if (next.byte == from.byte && next.after == from.after) return stops;
+        from = next;
+        stops.push_back(static_cast<int>(UIFieldText::CaretX(line, from)));
+    }
+    return {};
+}
+
+std::string numbers(const std::vector<int>& list) {
+    std::string out;
+    for (const int n : list) out += std::to_string(n) + " ";
+    return out;
+}
+
+} // namespace
+
+static void testAFieldsLineIsLaidOutByTheLetter() {
+    EXPECT_TEXT(cellsOf(fieldLine(U"abc")), "[0,1 0+10][1,2 10+10][2,3 20+10]");
+    CHECK(fieldLine(U"abc").width == 30.0f && !fieldLine(U"abc").rightToLeft && fieldLine(U"abc").visual == "abc");
+
+    // Hebrew: the letter typed first is drawn last, and the paragraph reads from the right.
+    const UIFieldText::Line hebrew = fieldLine(U"\u05D0\u05D1\u05D2");
+    EXPECT_TEXT(cellsOf(hebrew), "[4,6 0+10 r][2,4 10+10 r][0,2 20+10 r]");
+    CHECK(hebrew.rightToLeft && hebrew.visual == utf8(U"\u05D2\u05D1\u05D0"));
+
+    // A right-to-left word inside a left-to-right line, and lam with alef: one glyph, two halves (the alef on the left).
+    EXPECT_TEXT(cellsOf(fieldLine(U"ab \u05D0\u05D1 cd")),
+             "[0,1 0+10][1,2 10+10][2,3 20+10][5,7 30+10 r][3,5 40+10 r][7,8 50+10][8,9 60+10][9,10 70+10]");
+    const UIFieldText::Line ligature = fieldLine(U"\u0644\u0627");
+    EXPECT_TEXT(cellsOf(ligature), "[2,4 0+5 r][0,2 5+5 r]");
+    CHECK(ligature.visual == utf8(U"\uFEFB"));
+
+    // A mark goes with its letter, after it in the line; a line break is a space; AsIs keeps the order typed.
+    EXPECT_TEXT(cellsOf(fieldLine(U"\u05D0\u05B7\u05D1")), "[4,6 0+10 r][0,4 10+15 r]");
+    CHECK(fieldLine(U"a\nb").visual == "a b");
+    EXPECT_TEXT(cellsOf(fieldLine(U"\u05D0\u05D1", Direction::AsIs)), "[0,2 0+10][2,4 10+10]");
+
+    // No strong letter: the canvas decides.
+    CHECK(fieldLine(U"12").rightToLeft == false && fieldLine(U"12", Direction::Auto, true).rightToLeft == true);
+}
+
+static void testTheArrowsMoveOnTheScreen() {
+    const UIFieldText::Line latin = fieldLine(U"abc");
+    CHECK(UIFieldText::CaretX(latin, {0, false}) == 0.0f && UIFieldText::CaretX(latin, {3, true}) == 30.0f && UIFieldText::CaretX(latin, {1, true}) == 10.0f &&
+          UIFieldText::CaretX(latin, {1, false}) == 10.0f);
+    EXPECT_TEXT(at(UIFieldText::Move(latin, {0, false}, 1)), "1a");
+    EXPECT_TEXT(at(UIFieldText::Move(latin, {3, true}, -1)), "2b");
+    EXPECT_TEXT(at(UIFieldText::Move(latin, {0, false}, -1)), "0b");
+
+    // In Hebrew the start is at the right, and the left arrow goes on to the letters typed later.
+    const UIFieldText::Line hebrew = fieldLine(U"\u05D0\u05D1\u05D2");
+    CHECK(UIFieldText::CaretX(hebrew, {0, false}) == 30.0f && UIFieldText::CaretX(hebrew, {6, true}) == 0.0f);
+    EXPECT_TEXT(at(UIFieldText::Move(hebrew, {0, false}, -1)), "2a");
+    EXPECT_TEXT(at(UIFieldText::Move(hebrew, {6, true}, 1)), "4b");
+
+    // Where the runs meet, one boundary has two places, and every gap on the screen is visited once in each direction.
+    const UIFieldText::Line mixed = fieldLine(U"ab \u05D0\u05D1 cd");
+    CHECK(UIFieldText::CaretX(mixed, {3, true}) == 30.0f && UIFieldText::CaretX(mixed, {3, false}) == 50.0f);
+    EXPECT_TEXT(numbers(walk(mixed, {0, false}, 1)), "0 10 20 30 40 50 60 70 80 ");
+    EXPECT_TEXT(numbers(walk(mixed, {10, true}, -1)), "80 70 60 50 40 30 20 10 0 ");
+    const UIFieldText::Line rtlLine = fieldLine(U"\u05D0 ab \u05D1");
+    EXPECT_TEXT(numbers(walk(rtlLine, {0, false}, -1)).substr(0, 3), "60 ");
+    CHECK_EQ(walk(rtlLine, {0, false}, -1).size(), static_cast<size_t>(7));
+
+    // A click lands on the nearest gap, attached to the letter it is over.
+    EXPECT_TEXT(at(UIFieldText::At(latin, 14.0f)), "1b");
+    EXPECT_TEXT(at(UIFieldText::At(latin, 16.0f)), "2a");
+    EXPECT_TEXT(at(UIFieldText::At(latin, -100.0f)), "0b");
+    EXPECT_TEXT(at(UIFieldText::At(latin, 100.0f)), "3a");
+    EXPECT_TEXT(at(UIFieldText::At(hebrew, 0.0f)), "6a");
+    EXPECT_TEXT(at(UIFieldText::At(hebrew, 29.0f)), "0b");
+    EXPECT_TEXT(at(UIFieldText::At(fieldLine(U""), 5.0f)), "0b");
+
+    // A selection across two runs is two stretches.
+    const auto spans = UIFieldText::Spans(mixed, 1, 5);
+    CHECK(spans.size() == 2 && spans[0].first == 10.0f && spans[0].second == 30.0f && spans[1].first == 40.0f && spans[1].second == 50.0f);
+    CHECK(UIFieldText::Spans(mixed, 4, 4).empty());
+
+    // A line that fits stands at its side; a longer one moves only as far as the caret needs, and never past an end.
+    CHECK(UIFieldText::Scroll(0.0f, 50.0f, 40.0f, 100.0f) == 0.0f && UIFieldText::Scroll(0.0f, 150.0f, 200.0f, 100.0f) == 50.0f);
+    CHECK(UIFieldText::Scroll(50.0f, 30.0f, 200.0f, 100.0f) == 30.0f && UIFieldText::Scroll(50.0f, 100.0f, 200.0f, 100.0f) == 50.0f &&
+          UIFieldText::Scroll(150.0f, 100.0f, 200.0f, 100.0f) == 100.0f);
+    UIFieldText::Line wide;
+    wide.width = 40.0f;
+    CHECK(UIFieldText::Origin(wide, true, 100.0f, 0.0f) == 60.0f && UIFieldText::Origin(wide, false, 100.0f, 0.0f) == 0.0f);
+    wide.width = 200.0f;
+    CHECK(UIFieldText::Origin(wide, true, 100.0f, 50.0f) == -50.0f);
+}
+
+// A lam and an alef are one ligature drawn as two halves, and a mark on the alef is drawn after the ligature, past the lam's half. The alef is still ONE letter in ONE cell:
+// a letter in two places that are not side by side had the arrows go back and forth between them and never pass the word.
+static void testAMarkOnTheAlefOfALamAlefLeavesTheLetterInOnePlace() {
+    const UIFieldText::Line word = fieldLine(U"\u0623\u0647\u0644\u0627\u064B");   // hamza-alef, heh, lam, alef, fathatan
+    EXPECT_TEXT(cellsOf(word), "[6,10 0+5 r][4,6 5+10 r][2,4 15+10 r][0,2 25+10 r]");
+    EXPECT_TEXT(numbers(walk(word, UIFieldText::At(word, -100.0f), 1)), "0 5 15 25 35 ");
+    EXPECT_TEXT(numbers(walk(word, UIFieldText::At(word, 100.0f), -1)), "35 25 15 5 0 ");
+    for (const float gap : {0.0f, 5.0f, 15.0f, 25.0f, 35.0f}) {
+        CHECK_MSG(UIFieldText::CaretX(word, UIFieldText::At(word, gap)) == gap, "a click at " + std::to_string(gap) + " puts the caret there");
+    }
+    // In a left-to-right line the arrow goes into the word and out the other side.
+    const UIFieldText::Line line = fieldLine(U"ab \u0623\u0647\u0644\u0627\u064B cd");
+    EXPECT_TEXT(numbers(walk(line, {0, false}, 1)), "0 10 20 30 35 45 55 65 75 85 95 ");
+    EXPECT_TEXT(numbers(walk(line, {static_cast<int>(line.cells.back().end), true}, -1)), "95 85 75 65 55 45 35 30 20 10 0 ");
+    // A mark with no letter before it is a letter of its own, with a cell of its own.
+    EXPECT_TEXT(cellsOf(fieldLine(U"\u064E\u05D0")), "[2,4 0+10 r][0,2 10+5 r]");
+}
+
+// Any mix of the letters that ligate, their marks and other characters: each letter has one cell, and the arrows go from one end to the other through every gap.
+static void testTheArrowsPassAnyMixOfLamAlefAndMarks() {
+    const std::u32string alphabet = U"\u0644\u0627\u0623\u0647\u064B\u064E\u200Da 1";
+    std::mt19937 random(20261227u);
+    int split = 0, stuck = 0, misplaced = 0;
+    std::string first;
+    for (int trial = 0; trial < 2000; ++trial) {
+        const uint32_t length = random();
+        std::u32string text;
+        for (uint32_t i = 0; i < 1u + length % 8u; ++i) {
+            const uint32_t pick = random();
+            text += alphabet[pick % alphabet.size()];
+        }
+        for (const Direction direction : {Direction::Auto, Direction::LeftToRight, Direction::RightToLeft}) {
+            const UIFieldText::Line line = fieldLine(text, direction);
+            std::set<int> begins;
+            for (const UIFieldText::Cell& cell : line.cells) begins.insert(cell.begin);
+            const bool whole = begins.size() == line.cells.size();
+            const std::vector<int> right = walk(line, UIFieldText::At(line, -1000.0f), 1);
+            const std::vector<int> left = walk(line, UIFieldText::At(line, 1000.0f), -1);
+            const bool passes = right.size() == line.cells.size() + 1 && left.size() == line.cells.size() + 1 && std::is_sorted(right.begin(), right.end()) &&
+                                std::is_sorted(left.rbegin(), left.rend()) && right.back() == static_cast<int>(line.width) && left.back() == 0;
+            bool clicks = true;
+            for (const UIFieldText::Cell& cell : line.cells) clicks = clicks && UIFieldText::CaretX(line, UIFieldText::At(line, cell.x)) == cell.x;
+            split += whole ? 0 : 1;
+            stuck += passes || line.cells.empty() ? 0 : 1;
+            misplaced += clicks ? 0 : 1;
+            if (first.empty() && !(whole && (passes || line.cells.empty()) && clicks)) first = utf8(text) + " " + cellsOf(line);
+        }
+    }
+    CHECK_MSG(split == 0 && stuck == 0 && misplaced == 0,
+              std::to_string(split) + " split, " + std::to_string(stuck) + " stuck, " + std::to_string(misplaced) + " misplaced; the first: " + first);
+}
+
+static void testEditingAFieldOnTheScreen() {
+    const auto layout = [](const std::string& value) { return UIFieldText::Layout(value, style(), fixedMetrics()); };
+    std::string value;
+    UIFieldText::Edit state;
+    const auto press = [&](const std::function<void(UICanvas::UIKeyboard&)>& set, int maxLength = 0) {
+        UICanvas::UIKeyboard keyboard;
+        set(keyboard);
+        state = UIFieldText::Apply(state, value, maxLength, keyboard, layout);
+    };
+    const auto type = [&](std::u32string_view text, int maxLength = 0) {
+        std::vector<unsigned int> codes(text.begin(), text.end());
+        press([&](UICanvas::UIKeyboard& k) { k.characters = codes.data(); k.characterCount = static_cast<int>(codes.size()); }, maxLength);
+    };
+    const auto where = [&] { return std::to_string(state.caret) + (state.after ? "a" : "b") + " " + std::to_string(state.anchor); };
+
+    type(U"ab");
+    EXPECT_TEXT(value + " " + where(), "ab 2a -1");
+    press([](UICanvas::UIKeyboard& k) { k.caretLeft = true; k.extendSelection = true; });
+    EXPECT_TEXT(where(), "1b 2");
+    press([](UICanvas::UIKeyboard& k) { k.caretLeft = true; k.extendSelection = true; });
+    EXPECT_TEXT(where(), "0b 2");
+    type(U"x");
+    EXPECT_TEXT(value + " " + where(), "x 1a -1");
+
+    press([](UICanvas::UIKeyboard& k) { k.selectAll = true; });
+    EXPECT_TEXT(where(), "1a 0");
+    press([](UICanvas::UIKeyboard& k) { k.backspace = true; });
+    EXPECT_TEXT(value + " " + where(), " 0b -1");
+
+    type(U"hello");
+    state.caret = 3;
+    state.anchor = 1;
+    press([](UICanvas::UIKeyboard& k) { k.deleteForward = true; });
+    EXPECT_TEXT(value + " " + where(), "hlo 1a -1");
+
+    // An arrow without Shift collapses a selection to its end on that side.
+    value = "abc";
+    state = {};
+    state.anchor = 0;
+    state.caret = 3;
+    state.after = true;
+    press([](UICanvas::UIKeyboard& k) { k.caretLeft = true; });
+    EXPECT_TEXT(where(), "0b -1");
+    state.anchor = 3;
+    press([](UICanvas::UIKeyboard& k) { k.caretRight = true; });
+    EXPECT_TEXT(where(), "3a -1");
+    press([](UICanvas::UIKeyboard& k) { k.caretHome = true; k.extendSelection = true; });
+    EXPECT_TEXT(where(), "0b 3");
+    press([](UICanvas::UIKeyboard& k) { k.caretEnd = true; });
+    EXPECT_TEXT(where(), "3a -1");
+
+    // Hebrew: the caret is at the left end after typing, so the left arrow has nowhere to go and the right one steps back over the last letter.
+    value.clear();
+    state = {};
+    type(U"\u05D0\u05D1");
+    EXPECT_TEXT(where(), "4a -1");
+    press([](UICanvas::UIKeyboard& k) { k.caretLeft = true; });
+    EXPECT_TEXT(where(), "4a -1");
+    press([](UICanvas::UIKeyboard& k) { k.caretRight = true; });
+    EXPECT_TEXT(where(), "2b -1");
+
+    // The longest a value may be, and a keyboard that is not this field's.
+    value = "abcd";
+    state = {};
+    press([](UICanvas::UIKeyboard& k) { k.selectAll = true; });
+    type(U"xy", 4);
+    EXPECT_TEXT(value, "xy");
+    state.caret = 1;
+    UICanvas::UIKeyboard elsewhere;
+    elsewhere.active = false;
+    elsewhere.backspace = true;
+    elsewhere.selectAll = true;
+    state = UIFieldText::Apply(state, value, 0, elsewhere, layout);
+    CHECK(value == "xy" && state.caret == 1 && state.anchor == -1);
+}
+
+namespace {
+
+// A field at (100, 300), 320 by 64, its text in one colour and its selection in another.
+UITextFieldComponent& addField(entt::registry& registry, entt::entity& entity, const std::string& text, const std::string& face, bool bidi) {
+    entity = registry.create();
+    auto& field = registry.emplace<UITextFieldComponent>(entity);
+    field.text = text;
+    field.font = face;
+    field.anchor = UIAnchor::TopLeft;
+    field.offset = glm::vec2(100.0f, 300.0f);
+    field.size = glm::vec2(320.0f, 64.0f);
+    field.fontSize = 32.0f;
+    field.textColor = toVec4(systemColour(6));
+    field.focusBorderColor = toVec4(systemColour(7));
+    field.bidiEditing = bidi;
+    return field;
+}
+
+void pointerAt(entt::registry& registry, const glm::vec2& at, bool down, bool wasDown) {
+    UICanvas::UIPointer pointer;
+    pointer.position = at;
+    pointer.active = true;
+    pointer.down = down;
+    pointer.wasDown = wasDown;
+    frame(registry, {}, &pointer);
+}
+
+void pressOn(entt::registry& registry, const glm::vec2& at) {
+    pointerAt(registry, at, false, false);
+    pointerAt(registry, at, true, false);
+    pointerAt(registry, at, false, true);
+}
+
+} // namespace
+
+static void testARightToLeftFieldStartsAtTheRight() {
+    Fixture f;
+    const std::string logical = utf8(U"\u0628\u0628");
+    const std::string visual = utf8(U"\uFE90\uFE91");
+    entt::entity entity = entt::null;
+    addField(f.registry, entity, logical, "arabic", true);
+    CHECK_MSG(drawsAs(f.registry, 6, "arabic", glm::vec2(410.0f - widthOf("arabic", visual), 316.0f), {{visual, 0.0f}}), "joined, and at the right of its box");
+
+    // A field of Latin text stays at the left, until the HUD is mirrored.
+    auto& field = f.registry.get<UITextFieldComponent>(entity);
+    field.font = "body";
+    field.text = "ab";
+    CHECK_MSG(drawsAs(f.registry, 6, "body", glm::vec2(110.0f, 316.0f), {{"ab", 0.0f}}), "left to right: at the left");
+    rightToLeft(f.registry, true);
+    CHECK_MSG(drawsAs(f.registry, 6, "body", glm::vec2(1820.0f - 10.0f - widthOf("body", "ab"), 316.0f), {{"ab", 0.0f}}), "mirrored: at the right");
+    // Without bidiEditing a mirrored field keeps its text at the left, as it was.
+    field.bidiEditing = false;
+    CHECK_MSG(drawsAs(f.registry, 6, "body", glm::vec2(1510.0f, 316.0f), {{"ab", 0.0f}}), "a field that does not ask is as it was");
+}
+
+static void testTheMouseChoosesAndSelectsOnTheScreen() {
+    Fixture f;
+    entt::entity entity = entt::null;
+    addField(f.registry, entity, "abc", "body", true);
+    auto& field = f.registry.get<UITextFieldComponent>(entity);
+    const float left = 110.0f, y = 332.0f;
+    const float one = widthOf("body", "a"), two = widthOf("body", "ab"), all = widthOf("body", "abc");
+
+    pressOn(f.registry, glm::vec2(left + one + 1.0f, y));
+    CHECK_MSG(field.focused && field.caret == 1, "a click puts the caret between the letters: " + std::to_string(field.caret));
+    pressOn(f.registry, glm::vec2(left + all + 20.0f, y));
+    CHECK_EQ(field.caret, 3);
+
+    // A drag selects, and the selection is drawn behind the text.
+    pointerAt(f.registry, glm::vec2(left + two, y), false, false);
+    pointerAt(f.registry, glm::vec2(left + two, y), true, false);
+    pointerAt(f.registry, glm::vec2(left + 1.0f, y), true, true);
+    pointerAt(f.registry, glm::vec2(left + 1.0f, y), false, true);
+    CHECK_MSG(field.caret == 0 && field.selectionAnchor == 2, std::to_string(field.caret) + " " + std::to_string(field.selectionAnchor));
+    const ImU32 picked = IM_COL32(10, 200, 17, 102);
+    CHECK_MSG(across(drawnBounds(f.registry, picked), left, left + two), "the selection: " + shownBounds(boundsOf(picked)));
+
+    // A click elsewhere in the box lets it go, and so does leaving the field.
+    pressOn(f.registry, glm::vec2(left + all + 20.0f, y));
+    CHECK(field.selectionAnchor == -1 && drawnBounds(f.registry, picked).empty);
+    pointerAt(f.registry, glm::vec2(left + two, y), false, false);
+    pointerAt(f.registry, glm::vec2(left + two, y), true, false);
+    pointerAt(f.registry, glm::vec2(left + 1.0f, y), true, true);
+    pointerAt(f.registry, glm::vec2(left + 1.0f, y), false, true);
+    pressOn(f.registry, glm::vec2(1500.0f, 900.0f));
+    CHECK(!field.focused && field.selectionAnchor == -1);
+}
+
+static void testALongLineFollowsTheCaret() {
+    Fixture f;
+    entt::entity entity = entt::null;
+    addField(f.registry, entity, std::string(60, 'm'), "body", true);
+    auto& field = f.registry.get<UITextFieldComponent>(entity);
+    field.maxLength = 0;
+    const float width = widthOf("body", field.text), inner = 300.0f;
+    CHECK(width > inner);
+    drawnBounds(f.registry, systemColour(6));
+    CHECK_MSG(field.textScroll == 0.0f, "not focused: a left-to-right line shows its start");
+    pressOn(f.registry, glm::vec2(110.0f, 332.0f));
+    field.caret = 60;
+    field.caretAfter = true;
+    const Bounds shown = drawnBounds(f.registry, systemColour(6));
+    CHECK_MSG(::test::nearly(field.textScroll, width - inner, 1.0f), "the caret at the end is in view: " + std::to_string(field.textScroll));
+    CHECK_MSG(shown.maxX <= 415.5f && shown.minX >= 104.5f, "and the text is cut at the box: " + shownBounds(shown));
+    pressOn(f.registry, glm::vec2(1500.0f, 900.0f));
+    drawnBounds(f.registry, systemColour(6));
+    CHECK(field.textScroll == 0.0f);
+}
+
+static void testBidiEditingIsSavedOnlyWhenSet() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity entity = registry.create();
+    registry.emplace<UITextFieldComponent>(entity);
+    CHECK(SceneSerializer::SerializeToString(registry).find("BidiEditing") == std::string::npos);
+    registry.get<UITextFieldComponent>(entity).bidiEditing = true;
+    const std::string saved = SceneSerializer::SerializeToString(registry);
+    CHECK(saved.find("\"BidiEditing\": true") != std::string::npos);
+    entt::registry loaded;
+    EntityIds::Attach(loaded);
+    CHECK(SceneSerializer::DeserializeFromString(loaded, saved).ok);
+    for (auto [e, field] : loaded.view<UITextFieldComponent>().each()) CHECK(field.bidiEditing);
+}
+
 static void runTests() {
     testALabelThatNeedsNoneOfItDrawsWhatItAlwaysDrew();
     testLinesBreakAtBlanksAndHyphens();
@@ -1060,6 +1436,15 @@ static void runTests() {
     testAMirroredCanvas();
     testNavigationReadsFromTheRight();
     testStopPutsTheDirectionBack();
+    testAFieldsLineIsLaidOutByTheLetter();
+    testTheArrowsMoveOnTheScreen();
+    testAMarkOnTheAlefOfALamAlefLeavesTheLetterInOnePlace();
+    testTheArrowsPassAnyMixOfLamAlefAndMarks();
+    testEditingAFieldOnTheScreen();
+    testARightToLeftFieldStartsAtTheRight();
+    testTheMouseChoosesAndSelectsOnTheScreen();
+    testALongLineFollowsTheCaret();
+    testBidiEditingIsSavedOnlyWhenSet();
 }
 
-TEST_MAIN("test_textlayout", 180)
+TEST_MAIN("test_textlayout", 300)

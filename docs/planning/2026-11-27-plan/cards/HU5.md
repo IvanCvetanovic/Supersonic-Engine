@@ -79,7 +79,7 @@ Built on `cloud/bk-ui` after HU4, 25 December 2026, GCC 13.3, Linux x64, Release
 - **`direction` is on the button, the toggle and the field too** (a review found the captions and placeholders shaped with no way to say otherwise): `"Direction"` on `UIButton`, `UIToggle` and `UITextField` (the placeholder), written only when set, with a combo in the inspector.
 - **The packager carries the project manifest's `UIDirection`**, as it carries the joint palette's size; an export preset has no key of its own for it.
 - **The FriBidi comparison leaves out** code points that are unassigned or newer than the library's tables, a combining mark on a directing character, and a mark on a neutral directly before a bracket (FriBidi loses the pair there; the engine's answer is held by hand cases).
-- **A text field's placeholder** is shaped but, like the typed text, stays at the left of its box in a mirrored canvas.
+- **A text field's placeholder** is shaped but, like the typed text, stays at the left of its box in a mirrored canvas (unless the field has `bidiEditing`, added later: below).
 
 ### Seen to fail first, and controls
 
@@ -91,4 +91,15 @@ As listed above, and: a label's direction defaults to `Auto` (a string shaped by
 
 ### Left
 
-The rows BK.HU5.01 to 05 of the local testing queue. Not built: what the design's "Not built" lists, and a mirrored text field with its caret. The row asks for the two games' shaping tests to be carried across and run against the engine: their sources are not available here, so the engine's cases are its own and FriBidi is the outside oracle; the hyphen option is built from the row's one-line description of the Magic Portals rule.
+The rows BK.HU5.01 to 05 of the local testing queue. Not built: what the design's "Not built" lists, except the two added later below. The row asks for the two games' shaping tests to be carried across and run against the engine: their sources are not available here, so the engine's cases are its own and FriBidi is the outside oracle; the hyphen option is built from the row's one-line description of the Magic Portals rule.
+
+### Added later (27 December 2026)
+
+A text field under a right-to-left HUD, and the caret and selection in bidirectional text, opt-in per field (`UITextFieldComponent::bidiEditing`, `"BidiEditing"`, off so
+that no existing field's picture or input changes). `core/UIFieldText.hpp` lays the typed line out as cells in the order drawn, each with the bytes it stands for, and
+moves, clicks, selects and scrolls on them; `UIInput` edits through it and `UISystem` draws it. Design choices: a letter with its marks (and any directing characters after
+it) is one step; a lam-alef ligature is two half cells (a mark on the alef, drawn after the ligature, adds its width to the lam's half: the review of 27 December found that
+it had given the alef a second cell, which trapped the arrows); Home and End are the logical start and end; an arrow without Shift collapses a selection to the end of it on that
+side of the screen. Seen to fail first against stubs (`test_textlayout`, 55 failures) and, for the input side, with the screen path switched off (`test_uiinput`, 14).
+Still not built: clipboard, word jumps, IME, a second line.
+

@@ -57,7 +57,7 @@ A string table for the engine's own UI components, plural rules for the eleven l
 - A game whose named strings folder does not load stops at startup, as its font table does.
 - `setText` clears the key.
 
-**Not built**: keys on `UIToggleComponent` and world text, the Android and Apple language queries, locale number and date formatting, ordinal plurals, PO import, a language list in the editor, and fonts, shaping, direction and CJK breaking (HU5).
+**Not built**: keys on `UIToggleComponent` and world text (both closed since, see As built), the Android and Apple language queries, locale number and date formatting, ordinal plurals, PO import, a language list in the editor, and fonts, shaping, direction and CJK breaking (HU5).
 
 ## As built
 
@@ -103,4 +103,6 @@ As listed above, plus: a headless run loads no table, so a layer in `SupersonicH
 
 ### Left
 
-The rows BK.HU4.01 to 04 of the local testing queue. Not built: keys on toggles and world text, the Android and Apple language queries, locale number and date formatting, ordinals, PO import, a language list in the editor, and fonts, shaping, direction and CJK breaking (HU5).
+**Added later (27 December 2026).** `textKey` and `args` on `UIToggleComponent` and `UITouchButtonComponent` (the codec, the canvas, the inspector, `setText`, `setTextKey` and `setTextArg`; no new ABI slot). A label drawn in the world (`worldSpace`) already took a key: it is a `UITextComponent`, and `test_localisation` now holds it. `core/BitmapFont.hpp` text has no component, so there is no key to put on it: a game that draws with it asks `Localisation` itself. `test_localisation` and `test_scriptabi` were run with the new members present and no code reading them, and failed (7 and 2 checks).
+
+The rows BK.HU4.01 to 04 of the local testing queue. Not built: the Android and Apple language queries, locale number and date formatting, ordinals, PO import, a language list in the editor, and fonts, shaping, direction and CJK breaking (HU5).

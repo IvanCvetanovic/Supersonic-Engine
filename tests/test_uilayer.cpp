@@ -17,6 +17,7 @@
 
 #include "core/Components.hpp"
 #include "core/UIImageFiles.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/UIInput.hpp"
 #include "core/UISystem.hpp"
 #include "core/ViewportInfo.hpp"
@@ -1387,6 +1388,40 @@ DrawnBox drawImageBox(entt::registry& registry, const glm::vec2& screenSize) {
 
 } // namespace
 
+// S15, tiled, on the HUD: an image and a button's skin repeat their middle when the border says so, and the scene keeps the switch.
+static void testATiledPictureIsRepeatedOnTheHud() {
+    HeadlessImGui imgui;
+    const auto quadsOf = [](bool tiled, float border) {
+        entt::registry registry;
+        const auto frame = registry.create();
+        auto& image = registry.emplace<UIImageComponent>(frame);
+        image.path = "assets/ui/frame.png";
+        image.anchor = UIAnchor::TopLeft;
+        image.offset = glm::vec2(100.0f, 100.0f);
+        image.size = glm::vec2(400.0f, 200.0f);
+        image.border = UIImageComponent::Border{border, border, border, border, tiled};
+        registry.ctx().emplace<UIImageResolver>([](const std::string&) { return UIImageInfo{0x1234, glm::vec2(64.0f, 64.0f)}; });
+        return drawImages(registry).quads;
+    };
+    CHECK_EQ(quadsOf(false, 16.0f), 9);
+    CHECK(quadsOf(true, 16.0f) > 40);
+    CHECK_EQ(quadsOf(false, 0.0f), 1);
+    CHECK(quadsOf(true, 0.0f) >= 12);
+
+    entt::registry registry;
+    registry.emplace<UIImageComponent>(registry.create()).border = UIImageComponent::Border{4.0f, 4.0f, 4.0f, 4.0f};
+    registry.emplace<UIButtonComponent>(registry.create()).skin.normal = "assets/ui/frame.png";
+    CHECK(SceneSerializer::SerializeToString(registry).find("\"Tiled\"") == std::string::npos);
+    for (auto [entity, image] : registry.view<UIImageComponent>().each()) image.border.tiled = true;
+    for (auto [entity, button] : registry.view<UIButtonComponent>().each()) button.skin.border.tiled = true;
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, SceneSerializer::SerializeToString(registry)).ok);
+    int kept = 0;
+    for (auto [entity, image] : loaded.view<UIImageComponent>().each()) kept += image.border.tiled ? 1 : 0;
+    for (auto [entity, button] : loaded.view<UIButtonComponent>().each()) kept += button.skin.border.tiled ? 1 : 0;
+    CHECK_EQ(kept, 2);
+}
+
 static void testAnImageByPathUsesTheResolverAndItsSize() {
     HeadlessImGui imgui;
     int asked = 0;
@@ -1648,6 +1683,45 @@ static void testAnImageByPathUsesTheResolverAndItsSize() {
         makeScene(bare);
         UISystem::PrefetchImages(bare);   // no resolver published: nothing to do and nothing to crash
     }
+}
+
+// HU14: the pass before the ticks is where another finger is given its button and hidden from the game. The first finger is the mouse, and stays the game's and the HUD's.
+static void testThePreTickPassClaimsASecondFingerOnTheHud() {
+    HeadlessImGui imgui;
+    ImGui::NewFrame();
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    for (const bool asked : {false, true}) {
+        Input::ClearBindings();
+        entt::registry registry;
+        for (int i = 0; i < 2; ++i) {
+            auto& button = registry.emplace<UIButtonComponent>(registry.create());
+            button.anchor = UIAnchor::TopLeft;
+            button.offset = glm::vec2(40.0f, 40.0f + 200.0f * static_cast<float>(i));
+            button.size = glm::vec2(200.0f, 60.0f);
+        }
+        registry.ctx().emplace<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, true});
+        if (asked) registry.ctx().insert_or_assign(UICanvas::UIMultiTouchSettings{true});
+
+        RawInputState two;
+        two.mouseButtons[MouseButton::Left] = true;
+        two.mousePosition = glm::vec2(100.0f, 70.0f);
+        two.contacts[0] = RawContact{0, two.mousePosition};
+        two.contacts[1] = RawContact{5, glm::vec2(100.0f, 270.0f)};
+        two.contactCount = 2;
+        Input::Update(RawInputState{});   // the first frame after a clear has no edges
+        Input::Update(two);
+        UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), Input::MousePosition(), Input::IsMouseButtonDown(MouseButton::Left), true);
+        const auto* fingers = registry.ctx().find<UIInput::UIFingers>();
+        if (asked) {
+            CHECK_MSG(Input::ContactClaimed(5) && !Input::ContactClaimed(0) && Input::ContactCount() == 1, "the second finger is the HUD's, the first is not claimed");
+            CHECK(fingers != nullptr && fingers->held.size() == 1 && fingers->held.front().contact == 5);
+        } else {
+            CHECK_MSG(!Input::ContactClaimed(5) && Input::ContactCount() == 2 && fingers == nullptr, "CONTROL: a game that did not ask");
+        }
+    }
+    Input::ClearBindings();
+    ImGui::End();
+    ImGui::Render();
 }
 
 static void testThePreTickPassLaysOutOnlyWhenSomethingCanOwnThePointerAndHitsWhereTheStackPutIt() {
@@ -3095,6 +3169,7 @@ static void testTheRingIsOverEveryZOfItsLayer() {
 }
 
 static void runTests() {
+    testThePreTickPassClaimsASecondFingerOnTheHud();
     testAnUnlayeredHudDrawsPanelsThenButtons();
     testALayeredOverlayDrawsOverEverythingBelowIt();
     testEveryElementIsStillDrawnExactlyOnce();
@@ -3128,6 +3203,7 @@ static void runTests() {
     // S13.
     testTheDrawPassFollowsTheScaleSettings();
     testAnImageByPathUsesTheResolverAndItsSize();
+    testATiledPictureIsRepeatedOnTheHud();
 
     // S14.
     testThePreTickPassLaysOutOnlyWhenSomethingCanOwnThePointerAndHitsWhereTheStackPutIt();

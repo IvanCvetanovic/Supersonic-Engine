@@ -19,6 +19,7 @@
 
 #include "TestHarness.hpp"
 
+#include "core/TouchControls.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/PrefabSerializer.hpp"
 #include "core/Activation.hpp"
@@ -5110,9 +5111,37 @@ static void testAScriptNamesAKeyAndItsArgumentsAndSetTextTakesTheKeyBack() {
     CHECK_MSG(described() == all("hud.coins"), described());
 }
 
+// The same calls reach a toggle's caption and an on-screen touch button's: no new slot, since each call writes every captioned component the entity has.
+static void testAScriptNamesTheKeyOfAToggleAndATouchButton() {
+    entt::registry registry;
+    const entt::entity element = registry.create();
+    registry.emplace<UIToggleComponent>(element);
+    registry.emplace<UITouchButtonComponent>(element);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptUI& ui = blocks.ui;
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, element);
+    const auto described = [&] {
+        const auto one = [](const std::string& key, const std::vector<TextArg>& args) {
+            std::string out = key;
+            for (const TextArg& arg : args) out += "," + arg.name + "=" + arg.value;
+            return out;
+        };
+        return one(registry.get<UIToggleComponent>(element).textKey, registry.get<UIToggleComponent>(element).args) + "|" +
+               one(registry.get<UITouchButtonComponent>(element).textKey, registry.get<UITouchButtonComponent>(element).args);
+    };
+
+    ui.setTextKey(ui.opaque, token, "hud.coins");
+    ui.setTextArg(ui.opaque, token, "count", "3");
+    CHECK_MSG(described() == "hud.coins,count=3|hud.coins,count=3", described());
+    ui.setText(ui.opaque, token, "a literal");
+    CHECK_MSG(described() == "|", described());
+    CHECK(registry.get<UIToggleComponent>(element).label == "a literal" && registry.get<UITouchButtonComponent>(element).label == "a literal");
+}
+
 static void runTests() {
     testEverySlotOfEveryBlockTheEngineBuildsIsWired();
     testAScriptNamesAKeyAndItsArgumentsAndSetTextTakesTheKeyBack();
+    testAScriptNamesTheKeyOfAToggleAndATouchButton();
     testThePinsAreUnconditionalAndHoldForEveryMinor();
     testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne();
     testThePluginGate();

@@ -976,7 +976,9 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             if (!skin.focused.empty())  writeAssetRef(out, inner, "Focused", skin.focused, ",\n");
             out << inner << "  \"Border\": [" << jsonSafe(skin.border.left, "UIButton.skin") << ", " << jsonSafe(skin.border.top, "UIButton.skin") << ", "
                 << jsonSafe(skin.border.right, "UIButton.skin") << ", " << jsonSafe(skin.border.bottom, "UIButton.skin") << "],\n";
-            out << inner << "  \"TextureSize\": [" << jsonSafe(skin.textureSize.x, "UIButton.skin") << ", " << jsonSafe(skin.textureSize.y, "UIButton.skin") << "]\n";
+            out << inner << "  \"TextureSize\": [" << jsonSafe(skin.textureSize.x, "UIButton.skin") << ", " << jsonSafe(skin.textureSize.y, "UIButton.skin") << "]";
+            if (skin.border.tiled) out << ",\n" << inner << "  \"Tiled\": true";
+            out << "\n";
             out << indent << "  },\n";
         }
         writeTextKey(out, indent, button->textKey, button->args);
@@ -1020,6 +1022,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (!field->blocksGame) out << indent << "  \"BlocksGame\": false,\n";   // S14, as the button's
         if (field->direction != UIText::Direction::Auto) out << indent << "  \"Direction\": \"" << kDirectionWords[static_cast<size_t>(field->direction)] << "\",\n";
         writeTextKey(out, indent, field->textKey, field->args);
+        if (field->bidiEditing) out << indent << "  \"BidiEditing\": true,\n";
         out << indent << "  \"Visible\": " << (field->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -1030,6 +1033,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
     if (const auto* toggle = registry.try_get<UIToggleComponent>(entity)) {
         out << indent << "\"UIToggle\": {\n";
         out << indent << "  \"Label\": \"" << Json::Escape(toggle->label) << "\",\n";
+        writeTextKey(out, indent, toggle->textKey, toggle->args);
         out << indent << "  \"Anchor\": " << static_cast<int>(toggle->anchor) << ",\n";
         out << indent << "  \"Offset\": [" << jsonSafe(toggle->offset.x, "UIToggle") << ", " << jsonSafe(toggle->offset.y, "UIToggle") << "],\n";
         out << indent << "  \"Size\": [" << jsonSafe(toggle->size.x, "UIToggle") << ", " << jsonSafe(toggle->size.y, "UIToggle") << "],\n";
@@ -1105,6 +1109,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Name\": \"" << Json::Escape(button->name) << "\",\n";
         out << indent << "  \"Action\": \"" << Json::Escape(button->action) << "\",\n";
         out << indent << "  \"Label\": \"" << Json::Escape(button->label) << "\",\n";
+        writeTextKey(out, indent, button->textKey, button->args);
         out << indent << "  \"Anchor\": " << static_cast<int>(button->anchor) << ",\n";
         out << indent << "  \"Offset\": [" << jsonSafe(button->offset.x, "UITouchButton") << ", " << jsonSafe(button->offset.y, "UITouchButton") << "],\n";
         out << indent << "  \"Radius\": " << jsonSafe(button->radius, "UITouchButton") << ",\n";
@@ -1185,6 +1190,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (image->textureSize.x != 0.0f || image->textureSize.y != 0.0f) {
             out << indent << "  \"TextureSize\": [" << jsonSafe(image->textureSize.x, "UIImage") << ", " << jsonSafe(image->textureSize.y, "UIImage") << "],\n";
         }
+        if (image->border.tiled) out << indent << "  \"Tiled\": true,\n";
         // HK15: only when true, so a scene that fills nothing saves byte for byte as before.
         if (image->fillWidth) out << indent << "  \"FillWidth\": true,\n";
         if (image->fillHeight) out << indent << "  \"FillHeight\": true,\n";
@@ -1488,7 +1494,9 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Border\": [" << jsonSafe(slice->border.left, "NineSliceComponent.border") << ", " << jsonSafe(slice->border.top, "NineSliceComponent.border")
             << ", " << jsonSafe(slice->border.right, "NineSliceComponent.border") << ", " << jsonSafe(slice->border.bottom, "NineSliceComponent.border") << "],\n";
         out << indent << "  \"PixelsPerUnit\": " << jsonSafe(slice->pixelsPerUnit, "NineSliceComponent.pixelsPerUnit") << ",\n";
-        out << indent << "  \"Pivot\": [" << jsonSafe(slice->pivot.x, "NineSliceComponent.pivot") << ", " << jsonSafe(slice->pivot.y, "NineSliceComponent.pivot") << "]\n";
+        out << indent << "  \"Pivot\": [" << jsonSafe(slice->pivot.x, "NineSliceComponent.pivot") << ", " << jsonSafe(slice->pivot.y, "NineSliceComponent.pivot") << "]";
+        if (slice->tiled) out << ",\n" << indent << "  \"Tiled\": true";   // only when set, so a slice saves as before
+        out << "\n";
         out << indent << "},\n";
     }
 
@@ -2458,6 +2466,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
                 button.skin.border.bottom = border[3].AsFloat(0.0f);
             }
             button.skin.textureSize = readVec2(sk["TextureSize"], glm::vec2(0.0f));
+            button.skin.border.tiled = sk["Tiled"].AsBool(false);
         }
         button.textKey = b["TextKey"].AsString("");
         button.args = readArgs(b["Args"]);
@@ -2487,6 +2496,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         field.textKey = f["TextKey"].AsString("");
         field.args = readArgs(f["Args"]);
         field.direction = readWord(f["Direction"], kDirectionWords, UIText::Direction::Auto);
+        field.bidiEditing = f["BidiEditing"].AsBool(false);
         field.visible = f["Visible"].AsBool(true);
 
         // The caret follows the text rather than being restored: a scene that
@@ -2500,6 +2510,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         const auto& t = node["UIToggle"];
         auto& toggle = registry.emplace_or_replace<UIToggleComponent>(entity);
         toggle.label = t["Label"].AsString("Option");
+        toggle.textKey = t["TextKey"].AsString("");
+        toggle.args = readArgs(t["Args"]);
         toggle.anchor = readAnchor(t["Anchor"], toggle.anchor);
         toggle.offset = readVec2(t["Offset"], toggle.offset);
         toggle.size = readVec2(t["Size"], toggle.size);
@@ -2565,6 +2577,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         button.name = n["Name"].AsString(button.name);
         button.action = n["Action"].AsString(button.action);
         button.label = n["Label"].AsString("");
+        button.textKey = n["TextKey"].AsString("");
+        button.args = readArgs(n["Args"]);
         button.anchor = readAnchor(n["Anchor"], button.anchor);
         button.offset = readVec2(n["Offset"], button.offset);
         button.radius = n["Radius"].AsFloat(button.radius);
@@ -2650,6 +2664,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             image.border.right = border[2].AsFloat(0.0f);
             image.border.bottom = border[3].AsFloat(0.0f);
         }
+        image.border.tiled = im["Tiled"].AsBool(false);
         image.textureSize = readVec2(im["TextureSize"], glm::vec2(0.0f));   // absent is zero: the file's own size is asked of the store at draw time
         image.visible = im["Visible"].AsBool(true);
         image.fillWidth = im["FillWidth"].AsBool(false);
@@ -2981,6 +2996,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
 
             const glm::vec2 pivot = readVec2(n["Pivot"], defaults.pivot);
             slice.pivot = glm::vec2(finiteOr(pivot.x, defaults.pivot.x), finiteOr(pivot.y, defaults.pivot.y));
+            slice.tiled = n["Tiled"].AsBool(false);
         }
     }
 

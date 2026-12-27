@@ -47,6 +47,8 @@ struct NineSliceComponent {
         bool operator==(const Border&) const = default;
     };
     Border border;
+    // The edges and the middle are repeated at the size they have in the picture instead of stretched (UICanvas::TileNine); with no border the whole picture is.
+    bool tiled{false};
 
     // Texture pixels per world unit: a corner of `border` pixels is
     // border / pixelsPerUnit units wide. 16 is what the Tiled import uses.
@@ -78,7 +80,8 @@ public:
     // What one bake did, for the log and the inspector.
     struct BakeReport {
         // Quads written: 9 for a box with room for all of its corners, fewer
-        // when an edge has no border (a strip is 3 or 6), 1 for a plain quad.
+        // when an edge has no border (a strip is 3 or 6), 1 for a plain quad,
+        // and as many as there are tiles when `tiled`.
         uint32_t patches{0};
 
         // A border was asked for and the box could not hold it: the box is
@@ -87,6 +90,8 @@ public:
         // symptom (the picture smeared); shrinking the corners to fit would
         // silently redesign the art. UICanvas::SliceNine refuses the same cases.
         bool stretched{false};
+        // `tiled`, and the box would need more than UICanvas::kMaxTiledPatches: drawn stretched.
+        bool tileCapped{false};
     };
 
     // The geometry. `textureWidth` and `textureHeight` are the texture's pixel

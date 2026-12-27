@@ -1,14 +1,20 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <span>
+#include <string>
 #include <vector>
 
 #include <entt/entt.hpp>
 
 #include "core/Input.hpp"
 #include "core/UICanvas.hpp"
+#include "core/UIFieldText.hpp"
 
 namespace Supersonic {
+
+struct UITextFieldComponent;
 
 // Runs the pointer over the scene's interactive UI.
 //
@@ -61,10 +67,16 @@ namespace UIInput {
 // `stacked` is where the layout pass put anything inside a container. An
 // element in it is hit-tested against THAT rectangle rather than against the
 // anchor it is no longer using; anything absent places itself as before.
+//
+// `fields` lays out the line of a text field with bidiEditing (core/UIFieldText.hpp), for its caret and for where a click lands in it. UISystem::Render passes one
+// measured in the field's own face; without one every character is taken as half the font size wide (the order on the screen is the same).
+using FieldLayouter = std::function<UIFieldText::Line(const UITextFieldComponent&, const std::string&)>;
+
 void Update(entt::registry& registry, const UIRect& gameRect,
             const UICanvas::UIPointer& pointer,
             const UICanvas::UIKeyboard& keyboard,
-            const UICanvas::StackedLayout& stacked);
+            const UICanvas::StackedLayout& stacked,
+            const FieldLayouter& fields = {});
 
 // Hand this tick the clicks nothing has consumed yet.
 //
@@ -220,6 +232,28 @@ bool PointerOwnerNeeded(const entt::registry& registry);
 void ResolvePointerOwner(entt::registry& registry, const UIRect& gameRect,
                          const UICanvas::UIPointer& pointer,
                          const UICanvas::StackedLayout& stacked);
+
+// --- A second finger (HU14, UICanvas::UIMultiTouchSettings) ------------------------------------------------------------------------------------------------
+
+// A finger other than the pointer's holding a widget, from its landing until Update has seen it lift.
+struct UIFinger {
+    int contact{-1};
+    entt::entity element{entt::null};   // the button, toggle or slider it landed on
+    int kind{0};                        // which of the entity's widgets (internal)
+    glm::vec2 position{0.0f};
+    bool down{true};
+    bool wasDown{false};                // as of the last Update
+};
+struct UIFingers {
+    std::vector<UIFinger> held;         // in the registry's context
+};
+
+// The frame's work for the other fingers, before the ticks (UISystem::ResolvePointerOwner calls it): follows the fingers that hold a widget, and gives a finger that
+// has just landed (Began) the enabled button, toggle or slider it is on, unless something holds that already or `skip` answers true for the contact (the pointer's own
+// finger, or one already claimed). Returns the contacts the game must not see: those that landed on any element that takes the game's tap. With the setting off, the
+// HUD hidden or no rectangle it forgets every finger and returns none. Update then drives each held widget with its finger in place of the pointer.
+std::vector<int> UpdateFingers(entt::registry& registry, const UIRect& gameRect, const UICanvas::StackedLayout& stacked, std::span<const Contact> contacts,
+                               const std::function<bool(const Contact&)>& skip = {});
 
 // --- Toggles and sliders: the values the UI changes (S14) -------------------------------------------------------------------------------
 //

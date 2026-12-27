@@ -38,6 +38,7 @@ compile error announces itself, and a changed picture does not.
 ## What an entry carries
 
 ```
+
 ### <short title>            <commit hash(es)>            <date>
 Level:      Behaviour | Data | Compile | Build   (more than one is fine)
 Changed:    what is different, in one or two sentences
@@ -91,6 +92,77 @@ written for the game that was on the other line: a game on `main` (Penumbra) rea
 cover, not the merge commit, because a commit cannot name its own hash; the follow-up commit that records
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
+
+### The caret passes a lam-alef that has a mark on its alef (HU5)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (only a `bidiEditing` text field)
+Changed:    A lam and an alef with a mark on the alef (a tanween, as in many common Arabic words) left the alef in two places on the screen, and the arrows went back and forth
+            between them and never passed the word. Each letter now has one place: the mark's width counts with the lam's half of the ligature.
+Affects:    Nobody until a field sets `bidiEditing`. What is drawn does not change; where the arrows stop and where a click puts the caret in such a word do.
+To do:      Nothing.
+Fallout:    None: no scene, picture, hash or replay changes.
+Migrator:   none
+Switch:     none
+Verified:   `test_textlayout`, `test_uiinput`, `test_uilayer` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux, no device). Not run on Windows or MSVC.
+
+### A nine-slice can repeat its edges and middle instead of stretching them (S15)    the commit that carries this entry, 27 December 2026
+Level:      Compile | Data (additive)
+Changed:    New: `UICanvas::TileNine` and `kMaxTiledPatches`; `NineSliceComponent::tiled` and `BakeReport::tileCapped`; `UIImageComponent::Border::tiled` (a HUD image and a button
+            skin); the scene key `Tiled`, written only when set; an inspector checkbox for each.
+Affects:    Nobody until something sets it. A `UIImageComponent::Border` built with four values in braces keeps compiling.
+To do:      Nothing. Half a texel of the border can show at a tile's edge under linear sampling: give a tiled picture the Nearest filter, or art whose middle runs into itself.
+Fallout:    None: a scene without the key is read, saved and drawn as before.
+Migrator:   none
+Switch:     Leave `tiled` false.
+Verified:   `test_uicanvas`, `test_sprite`, `test_uilayer` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux, no device). Its look on a GPU is the local-testing queue row BK.S15.01.
+
+### On-screen controls can be resized and put back as authored (HU14)    the commit that carries this entry, 27 December 2026
+Level:      Compile | Data (additive)
+Changed:    New: `TouchControls::Resize`, `Selected`, `ResetLayout`, `kMinRadius`, `kMaxRadius`; `TouchControlSettings::resize` (a second finger pinches the held widget in the
+            edit mode, and the selected widget is ringed); `ControlPlacement::knob`, written as `Knob` only for a resized stick; `UIVirtualStickComponent` and
+            `UITouchButtonComponent` gained the runtime `authored`; `TouchState` gained `resize`, `selected` and the pinch's fields.
+Affects:    A game that builds a `ControlPlacement` or a `TouchControlSettings` with braces keeps compiling (the new members have defaults).
+To do:      Nothing. A game with a layout screen sets `resize`, and gives it buttons for `Resize` and `ResetLayout`.
+Fallout:    None: a layout that never resized is written byte for byte as before, and `resize` is off.
+Migrator:   none
+Switch:     Leave `resize` false.
+Verified:   `test_touch` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux, no device). Real fingers are the local-testing queue row BK.HU14.10.
+
+### A second finger presses HUD buttons and drags sliders, when a game asks (HU14)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (opt-in) | Compile
+Changed:    With `UICanvas::UIMultiTouchSettings{true}` in the registry's context, every finger but the pointer's takes the button, toggle or slider it lands on until it lifts, and a
+            finger that lands on anything that takes the game's tap is claimed, so the game and a recording do not see it. A click from it is latched and recorded as any click.
+            New: `Input::ClaimContacts`, `UIInput::UpdateFingers`, `UIInput::UIFinger` and `UIFingers`. `PlayMode`'s Stop puts the setting back.
+Affects:    Nobody until a game sets it.
+To do:      Nothing. A game that wants two thumbs on its own buttons sets it once, in `OnAttach`.
+Fallout:    None: the default is off, and a desktop has no finger but the mouse's.
+Migrator:   none
+Switch:     Leave it unset.
+Verified:   `test_uiinput`, `test_uilayer`, `test_touch` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux, no device). Real fingers are the local-testing queue row BK.HU14.09. Not run
+            on a phone, Windows or MSVC.
+
+### A text field can be edited on the screen: right to left, with a caret and a selection (HU5)    the commit that carries this entry, 27 December 2026
+Level:      Data (opt-in) | Compile
+Changed:    `UITextFieldComponent::bidiEditing` (`"BidiEditing": true`, off by default, a checkbox in the inspector) draws what is typed shaped and in reading order, at the right of its
+            box when it reads right to left or the HUD is mirrored, with a caret that the arrows move on the screen, a selection (drag, Shift, Ctrl+A) and a line that scrolls.
+            A field without it is unchanged. New: `core/UIFieldText.hpp`; `UIKeyboard::extendSelection` and `selectAll`; `UIInput::Update` takes an optional field layouter;
+            `TextShaping::DecodeUtf8`, `ShapeArabic` and `ReorderLine` take optional out-parameters that say where each code point came from.
+Affects:    Nobody until a field sets it. A game that fills `UIKeyboard` itself and wants selections sets the two new members.
+To do:      Nothing.
+Fallout:    None: no scene, picture, hash or replay changes. The runtime members `caretAfter`, `selectionAnchor`, `textScroll` and `selecting` are not saved or hashed.
+Migrator:   none
+Switch:     Leave `bidiEditing` off.
+Verified:   `test_textlayout`, `test_uiinput`, `test_textshaping`, `test_uinav`, `test_scriptabi`, `test_serialize` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux, no device). How it
+            looks and feels with a real mouse and keyboard is the local-testing queue rows BK.HU5.06. Not run on Windows or MSVC.
+
+### A toggle and a touch button can show a string from the game's tables    the commit that carries this entry, 27 December 2026
+Level:      Data (new optional keys), Behaviour (a script's `setText` reaches two more elements) and Compile (only additions)
+Changed:    `UIToggleComponent` and `UITouchButtonComponent` carry `textKey` and `args`, as a label, a button and a field do: with a key and tables loaded, the caption is the key's string (and a caption with a key draws when `label` is empty). Scenes and prefabs write `TextKey` and `Args` for them only when set, and `--check-strings` sees those keys. The script ABI's `ui->setTextKey` and `ui->setTextArg` reach them too, and `ui->setText` now writes a toggle's and a touch button's caption and takes their key back; before, it did nothing for either. The ABI version is unchanged.
+Affects:    A script that calls `setText` on an entity that has a toggle or a touch button now changes its caption. No saved file without a key on those two moves.
+To do:      Nothing. A script that must write only another element of the same entity puts that element on an entity of its own.
+Fallout:    none expected: nothing here is in the state hash or a recording.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game (no game sources here); `test_localisation`'s drawing and round-trip cases and `test_scriptabi`'s `setText` case (both seen to fail first).
 
 ### References inside a duplicated subtree or a prefab instance name the copy's own entities (S14 and the other EntityRefs)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour, and one optional key in prefab files
@@ -3478,6 +3550,7 @@ Fallout:    None moved. No replay pin, corpus line, golden, picture or bench che
 Migrator:   none.
 Switch:     none (do not press Apply).
 Verified:   Cloud only (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux). `test_assetdatabase` 245 to 298 checks, failing first against stubs with the final signatures (`SetTextureSettings` and `PixelArtPreset` returning nothing, `ReadTextureSettings` returning false, `TextureImportPanel::Apply` returning an empty sentence): 20 failures on the setter's cases and 14 more on the reader's and the panel's, then 0. The panel's look, the click on a tile and the tooltips are an owner's-machine item (docs/planning/2026-12-18-s15-local-handoff.md); not run: Windows. The closing gates (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`): a build of every target, `ctest` 92 of 92 (`test_inputmap` and `test_hotreload` Skipped as expected), `tools/check.sh docs`, `replay` (the eleven pins and every control), `frames`, `speed` (counts equal `counts.json` exactly), the corpus against the Wave 1 base (29 of 29 lines identical), `python3 tools/fixtures.py diff` against the pre-change engine (11 of 11 identical, `MainScene` and `AllPasses` included), and Clang 18.1.3 (every touched target warning-free, the seven extended suites passing with GCC's counts); 39 of 39 hand mutants killed, and the review pass's 35 more (the finite check, the owner of the scratch, the removal listener, the gather and the panel's kept edits): 33 killed and 2 argued equivalent (docs/planning/2026-12-18-s15-mutants/README.md). Final suite counts: `test_draworder` 159, `test_serialize` 1200, `test_undo` 379, `test_sprite` 291, `test_renderplan` 148, `test_assetdatabase` 336, `test_device` 141. No game suite was run: Penumbra (pin `1a05128`) and Magic Portals (pin `1fc77be`) are not on the cloud box.
+
 ### S18, review pass: no skeletal read in the script ABI's animation block (14.12 is 11 slots, not 14); what an independent review of the step found is in the card's As built    S18 review commits recorded in the tracker row, 18 December 2026
 Level:      Compile (ABI MINOR 14.12, which no game or plugin has been built against: the block is narrower than the first form of it) and Behaviour (none for a game that never used the block). `SupersonicScriptAnimationEx` is an `opaque` and ELEVEN slots (12 pointers, was 15): `skeletalEventCount`, `skeletalEventAt` and `animatorIsFinished`, the last three, are gone; the constants `SUPERSONIC_ANIM_EVENT_SKELETAL_KEY` and `SUPERSONIC_ANIM_EVENT_SKELETAL_FINISHED` (2 and 3) are gone with them. The context is unchanged (`animationEx` is still ONE pointer after `widgets`; the context is 56 plus fifteen pointers at 14.12, and 56 plus seventeen, 192 bytes, with X6's `emitter` and S16's `camera` after it, which is the tree at 14.14; S27's `effects` then makes it 56 plus eighteen, 200 bytes), and every other slot, number and offset is where step 5 put it. `SupersonicAnimationEvent` keeps its 32 bytes, and its `clip` and `time` fields read 0 (they were a skeletal entry's).
 Changed:    A script runs only inside a tick, and skeletal animation runs on the FRAME clock (`AnimationSystem::Advance`, once a frame, after the frame's ticks), outside the state hash and the replay, absent from the headless host. So what a tick script read of it was the list of the previous frame: a frame that ran no tick (a display faster than the tick) showed its events to nobody, a frame that ran two (a slower one) showed them twice, and a recording replayed headless or at another pacing saw other lists. Worse, what a script DID with the answer entered state the hash holds: a sound played from it entered the audio ledger (`StateHash` folds it), so the hash became a function of the frame rate, and `TokenOf` on the entity of an event minted a stable id (also hashed) for an entity that had none. The header had advertised exactly that use ("a footstep sound"). `test_scriptabi` now holds two worlds the hash cannot tell apart, one with a skeletal event pending and a clip finished, to the same answers from everything the block can be asked and the same hash after a script plays a sound on them; it failed first (two failures) against the 14-slot block. Skeletal events and `AnimatorComponent::finished` are for a LAYER, in `OnUpdate` (`FindAnimationEvents(registry)->skeletal`); a footstep from a model's clip is a layer's. Nothing else moved: the replay pin of `AnimationDemo` (`PIN_ANIMATIONDEMO`) is the same four values, because `AnimationDemoScript` never called the three.
@@ -4208,6 +4281,7 @@ Fallout:    None at the defaults, and measured on the cloud box against records 
 Migrator:   none.
 Switch:     Leave the fields at their defaults (they are the old constants), or delete the keys from a scene. There is no global off switch because nothing changes until a setting is set.
 Verified:   Cloud only, 5 December 2026, GCC 13.3 and Clang 18.1.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe 25.2.8 under Xvfb: a build of every target with no warning on both (Clang: 354 steps, at the review pass's tip); all 79 ctest entries pass on GCC (`test_hotreload` Skipped: the box is root), the six suites S32 touches pass with the same check counts on GCC and Clang (`test_physics` 813, `test_serialize` 846, `test_determinism` 321, `test_scenemanager` 57, `test_undo` 186, `test_simdriver` 1822: the counts after a review pass that fixed a frame-partition leak in (5), see the card's "Review and fix pass"); `physics_bench`, `kCanonical`, both trails, the eleven pinned replays and the 29-line corpus as under Fallout; `tools/check.sh docs`, `replay`, `headless`, `corpus` and `frames` pass (all of them, and the speed and fixtures runs below, again at the review pass's tip); the four speed scenes' counts equal `counts.json`; the eleven fixtures render identically with the old and the new engine (`tools/fixtures.py diff`: the committed baseline is for another Mesa and says NOT CHECKED here); 182 deliberate defects and deletions of the new code (170 of the first sitting, 12 of the review pass): 163 caught by a test (one, a fourteenth field added alone, by the compiler's `static_assert`), 18 that do not compile under `-Werror` and each have a variant that does and is caught, and 1 equivalent, a dead statement that was removed; no row has a bench checksum as its catcher (`docs/planning/2026-12-05-s32-mutants/`). The final tests were also run against a stub of the whole change, and every suite failed on assertions (161 of 813, 69 of 845, 44 of 321, 1 of 57, 9 of 186, 18 of 1822). NOT RUN: MSVC, a second CPU, a real GPU, PowerShell, `tools/check.sh asan`, `validation` and `options`, a person at the Inspector (an agent looked at it once through `--screenshot-ui`), and either game's suites (no game repository is in the container; the games are read-only data). Local steps: [docs/planning/2026-12-05-s32-local-handoff.md](docs/planning/2026-12-05-s32-local-handoff.md).
+
 ### The editor's Collider tool (S22b): `C` draws the selected collider and drags its faces, corners, radius and ends; picking honours a collider's `center`, covers capsules and, on request, selects a collider with nothing to draw; `core/ColliderGeometry.hpp`, `PickOptions`, `ColliderEdit`, `ColliderGizmo`    42f1aa0, 0a3fcb2, c73901f, c58685b, cba34f6, 2e79f9d, 5c74f18, aaefa09, bb70014, d50d6fb (the code and its cases), 3132fcf, 5194cae, 6b62685 (the record), and the review and fix pass 45e2ee5, 572cde1, cecff14, c6129d8, 35abbed, 5b8af6d, 795b680 (a case for the five overflow guards of `ApplyDrag`, and the raised floors), 72f434e (`tools/count_colour.py`) and 9fc4a48 (the mutants and the sweep) and its record (named in the card's "As built (running)")    6 December 2026
 Level:      Behaviour (`Raycast::PickEntity` answers differently for an entity whose collider has a `center` offset, and for a Capsule collider; nothing else a game sees: no scene, prefab, hash, replay or picture changes), Compile (additive: new symbols and files, one defaulted parameter)
 Changed:    The viewport has a fourth tool beside the transform gizmo's three (key `C`, Gizmo Mode > Collider): the selected entity's collider outline (the one the solver collides as: Box, then Capsule, then Sphere, then Hull, then Heightfield), with handles on a box's faces (and, in a 2D view looking down one of its axes, its four corners), a sphere's radius, and a capsule's radius and two ends, correct under rotation, non-uniform scale and parenting, in perspective or orthographic. A drag is ONE undo step, and a click that does not move is none (it writes every number back to the bit). A capsule's end dragged inward stops where the capsule becomes a ball, and the other end stays where it is; `ColliderEdit::DragState` gains `startRadius` and `authoredHeight`.  The inspector's Box, Sphere and Capsule sections gain "Fit to mesh bounds" and "Reset center", and a collider the solver ignores (a Sphere under a Box) says so. `Raycast::PickEntity` now (1) tests a Box or Sphere collider at its `center` offset, which it ignored (a collider with `center` 0 is tested with the same bits as before), (2) tests a Capsule collider by its own local bounds (radius wide, `max(height / 2, radius)` tall, at its `center`) and takes the three colliders in the solver's order, Box, then Capsule, then Sphere: an entity with a Capsule and no Box was tested at its MESH bounds, and one with a Capsule and a Sphere and no Box at the Sphere's cube, and neither is any more, and (3) takes a third parameter, `PickOptions options = PickOptions{}`: with `includeColliderOnly` it also picks entities that have a Box, Capsule or Sphere collider and no `RenderableComponent`, by the oriented box or the exact sphere or capsule the solver collides as (the editor passes it while Debug Draw > Colliders is on). New public symbols: `ColliderGeometry::` (core/ColliderGeometry.hpp: `Kind`, `KindOf`, `IsTrigger`, `PlaceBox`, `PlaceSphere`, `PlaceCapsule`, `PlaceField` and `ColliderCentre`, which were `DebugDraw.cpp`'s own and are moved: byte for byte but for `IsTrigger`, which reads each component with `try_get` and answers false for an entity that lacks it, where `DebugDraw.cpp`'s `isTriggerOf` read it with `get<>`; no valid call differs; and the new `World`, `Describe`, `DescribeEffective`), `ColliderEdit::` (editor/ColliderEdit.hpp), `ColliderGizmo` (editor/ColliderGizmo.hpp), `PickOptions`, `Raycast::IntersectRaySphere` and `IntersectRayCapsule`, `DebugDraw::EmitColliderOf`, `ViewportTool` and `ViewportToolRules::` (editor/ViewportTool.hpp, including `ReleaseTransformGizmo`, which ends an ImGuizmo drag the editor stopped calling; it is the one function there that touches ImGuizmo; `EditorLayer::ViewportTool` is an alias, with `GetViewportTool` / `SetViewportTool`), `InspectorPanel::SetViewIs2D`, `SupersonicApp::Editor()`. New files enter `SupersonicCore` by the source glob; the build also gains the suite `test_collideredit` and the host `collider_tool_host` (a program that runs the real editor with the tool on; not a suite).
@@ -4538,6 +4612,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): each new cas
             WINDOWED game started with `--cursor-mode hidden` and `confined` that must log the request, take hold and never be changed behind the engine's back (it can fail: with the one `ApplyCursorShapeOwnership` call
             removed it reports 58 changes in 60 frames, with the `Input::SetCursorMode` line removed the mode never takes hold, and with the whole `--cursor-mode` block disabled the request line is missing). Not run: MSVC,
             a laptop, both games' suites.
+
 ### `CursorMode::Confined`, the visible pointer fenced in the window; `SUPERSONIC_CURSOR_CONFINED` and script ABI 14.4; `--cursor-mode`    S9: 2b426de    28 November 2026
 Level:      Compile (a new enumerator: a game that `switch`es over `CursorMode` without a default now has a missed case, an error under `-Werror=switch`; additive otherwise), Behaviour (none by default), Build (none).
             The script plugin ABI is 14.4: a minor, no struct and no slot changed.
@@ -4568,6 +4643,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_input`
             `--cursor-mode confined` logged `Cursor confined (asked for confined)` and, over 600 frames, found the mode changed behind its back 0 times; the same run without the previous commit's shape claim found it
             changed 598 times, for Hidden and for Confined alike, which is the ImGui finding measured at GLFW's stored value on X11. Not run: Windows, where GLFW's capture is a clip rectangle and is what a person sees
             (the f1 steps in `docs/planning/2026-11-28-s9-local-handoff.md`), Wayland, macOS, MSVC, a laptop, both games' suites, the plugin DLL on any platform.
+
 ### The engine owns the pointer's shape whenever its mode is not Normal: ImGui no longer writes the cursor mode over a Hidden pointer    S9: f657f27    28 November 2026
 Level:      Behaviour (on desktop, a Hidden pointer starts to hide: see Affects; nothing else moves).
 Changed:    S9 step 7, commit two of two. ImGui's GLFW backend, run from `NewImGuiFrame` every iteration, wrote `GLFW_CURSOR_NORMAL` over any cursor mode but `GLFW_CURSOR_DISABLED` (a locked pointer), which is why a
@@ -4591,6 +4667,7 @@ Switch:     There is none short of not asking for Hidden: the flag is set only w
 Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_input` 196 checks and `test_gpupass` 492 (with `SUPERSONIC_REQUIRE_DEVICE=1`) pass; both new cases did not compile before. A hidden window has no focus
             under Xvfb, so `test_gpupass` shows the shape at GLFW's stored value only; a WINDOWED packaged game under Xvfb is focused, and a run of one with this commit's claim and without it (598 against 0 changes behind the
             engine's back) is in the `2b426de` entry's Verified, where `--cursor-mode` first existed. Not run: Windows (the OS pointer, which is what a person sees), MSVC, a laptop, both games' suites.
+
 ### The engine asks the window what cursor mode it holds, and counts, says and corrects it when something else changed it: a diagnostic for the ImGui cursor finding    S9: 5fb8ad0    28 November 2026
 Level:      Behaviour (a log line, and a pointer that something else changed is put back; by the source reading below this makes a Hidden pointer flicker on THIS commit and no other).
 Changed:    S9 step 7, commit one of two. The engine applied the cursor mode once, remembered what it applied and never looked again (`InputPolling::ApplyCursorMode`: `glfwSetInputMode` is not free). By a reading of the
@@ -4617,6 +4694,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_gpupas
             until the `2b426de` commit, so this commit has no run of its own. The count it makes was measured later, on the head with the next commit's claim removed (which is this commit's behaviour): a windowed
             packaged game under Xvfb IS focused, and found the mode changed behind its back 598 times in 600 frames (the `2b426de` entry). Whether the same holds on the owner's machines is
             `docs/planning/2026-11-28-s9-local-handoff.md` (step F0). Not run: Windows, MSVC, a laptop.
+
 ### The present mode and the frame limit, part two (the wiring): `--present`, `--max-fps`, a request that rebuilds the swapchain once, and a limiter at the end of the frame    S9: bdff8af    28 November 2026
 Level:      Behaviour (opt-in: a game or a flag that asks for nothing gets what it always got; a --frames run that had a limit prints one more line), Compile (none beyond part one).
 Changed:    `SupersonicApp` now acts on part one. THE START: the swapchain is built with the command line's `--present` (else `GameManifest::presentPreference`, else Auto), so a game that starts Vsync pays no
@@ -4653,6 +4731,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2): the 
             synchronization validation, each exactly one more `Swapchain recreated` than a control run, every owed capture written, the clean-exit line; `--max-fps 15` over 31 frames spanning 2.000 s; the controls hold.
             All 78 ctest entries pass (`SUPERSONIC_REQUIRE_DEVICE=1`). Not run: MSVC, a real swapchain, both laptops' modes and tearing, both games' suites. The commands, with the
             result expected before each, are in `docs/planning/2026-11-28-s9-local-handoff.md`.
+
 ### The present mode and the frame limit, part one (the API underneath): a present preference on the swapchain, a second latch on `WindowControl`, two manifest fields, two flags, `FrameLimiter` and `PreciseSleep`    S9: 421711e, cbac137    28 November 2026
 Level:      Compile (additive: new members and files, one new defaulted constructor argument, new fields on `GameManifest` (appended) and `LaunchOptions` (inserted before `recordPath`)), Behaviour (one added log line; two lines unchanged). Nothing a game draws, ticks, hashes or
             records moves, and nothing is applied yet: the commit after this one (the wiring in `SupersonicApp`) is what makes the flags and the requests act, and has its own entry.
@@ -4691,6 +4770,7 @@ Verified:   Cloud only (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2):
             final spin; a sleep that returns early) each fail the case that pins them. lavapipe's X11 surface offers all four modes (Immediate, Mailbox, Fifo, FifoRelaxed), so the rebuild test runs a different
             mode for each preference. Not run: MSVC (the Windows half of `PreciseSleep` was written from memory of the documentation and has never been compiled), a real swapchain on either laptop, both games'
             suites, the validation-layer tree, ASan. All of it is the owner's PC's list, in `docs/planning/2026-11-28-s9-local-handoff.md`.
+
 ### The shader build path: one job table, a compiler pin, a lock beside the blobs, `tools/shaders.sh`, and a `Shaders` target that writes only the pinned compiler's bytes into the source tree    9c3d157, dca37ee, 9d61d95, 9639dce, ae6fce3    28 November 2026
 Level:      Build (additive: new files and commands, one CMake option, the job table moved out of `CMakeLists.txt`; and a changed default for a shader compiler that is not the pin, which takes
             effect only once `assets/shaders/shaders.lock` has rows, so not yet). Nothing a game draws, prints or hashes moves: no GLSL, no `.spv`, and no blob's modification time changed.
@@ -4759,6 +4839,7 @@ Verified:   Cloud only (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2, 
             Windows, under Git Bash and under Visual Studio's CMake, MSVC, the second laptop, any GPU other than lavapipe, and both games' suites (this changes nothing a game's suite reads;
             Magic Portals' and Penumbra's were not run). The replay round trip was not run: nothing here touches the tick, the hash, a recording or physics. All of it is the owner's PC's list,
             step by step with the result expected first, in `docs/planning/2026-11-28-f3-local-handoff.md`.
+
 ### The physics debug view: `--debug-draw`, `DebugDraw`, an overlay list and six primitives in `WorldShapes`, an offset `UploadData`, and three small corrections    882c994, db70cbd, 281ff70    28 November 2026
 Level:      Compile (additive: new headers, new members, one trailing field, one new function, one overload, one new launch flag), Behaviour (one new stdout
             block under the flag only; three small corrections: `WorldShapes::Clear()` now also zeroes `DroppedVertices()`, the editor's `Contacts: N` no
@@ -5058,6 +5139,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR): `test_speed` passes (81 checks), 
             (`Colliders: 4`, `Transform passes: 2`, `Transforms resolved: 30`, `Scripts run: 1`); `physics_bench`
             checksums before and after: `d4249878ec95c880`, `cbcced82187a528c`, `1742f35dae6322aa` (unchanged). Not run: MSVC,
             a real GPU, the games' suites.
+
 ### S8 fix pass: a recording keeps the seed a game claimed and not the root it derived from it, `Range` loses a clamp that could not fire, the hash's fold order and three missing checks are pinned    ca6d21b    28 November 2026
 Level:      Behaviour (a game that derives its root from a claimed seed now replays: the recording keeps the claim; `ClaimRunSeed` after the first claim, or under a pin, returns the claim and not
             the root; a `Range` over a span past `FLT_MAX`, a precondition violation, gives an infinity and not `hi`), Compile (additive: `RandomService::ClaimedSeed()`), Data

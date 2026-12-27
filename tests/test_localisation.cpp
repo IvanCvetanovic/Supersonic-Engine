@@ -20,6 +20,7 @@
 #include "core/PluralRules.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/StringTable.hpp"
+#include "core/TouchControls.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UISystem.hpp"
 
@@ -28,6 +29,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -529,6 +531,12 @@ static void testKeysAndArgumentsGoIntoASceneAndComeBack() {
     field.text = "typed by the player";
     field.textKey = "name.prompt";
     authored.emplace<UITextComponent>(named(authored, "Plain"));
+    auto& toggle = authored.emplace<UIToggleComponent>(named(authored, "Toggle"));
+    toggle.label = "literal toggle";
+    toggle.textKey = "options.sound";
+    toggle.args = {{"state", "on"}};
+    auto& touch = authored.emplace<UITouchButtonComponent>(named(authored, "Touch"));
+    touch.textKey = "controls.jump";
 
     const std::string scene = SceneSerializer::SerializeToString(authored);
     entt::registry back;
@@ -547,6 +555,16 @@ static void testKeysAndArgumentsGoIntoASceneAndComeBack() {
     SAME(readField->textKey, "name.prompt");
     SAME(readField->text, "typed by the player");
     CHECK(readField->args.empty());
+    const UIToggleComponent* readToggle = back.try_get<UIToggleComponent>(byTag(back, "Toggle"));
+    const UITouchButtonComponent* readTouch = back.try_get<UITouchButtonComponent>(byTag(back, "Touch"));
+    CHECK(readToggle != nullptr && readTouch != nullptr);
+    if (readToggle != nullptr && readTouch != nullptr) {
+        SAME(readToggle->textKey, "options.sound");
+        SAME(readToggle->label, "literal toggle");
+        SAME(shown(readToggle->args), "state=on;");
+        SAME(readTouch->textKey, "controls.jump");
+        CHECK(readTouch->args.empty());
+    }
     const UITextComponent* plain = back.try_get<UITextComponent>(byTag(back, "Plain"));
     CHECK(plain != nullptr && plain->textKey.empty() && plain->args.empty());
     SAME(SceneSerializer::SerializeToString(back), scene);
@@ -567,6 +585,8 @@ static void testAComponentWithNoKeySavesWhatItAlwaysDid() {
     registry.emplace<UITextComponent>(named(registry, "Label"));
     registry.emplace<UIButtonComponent>(named(registry, "Button"));
     registry.emplace<UITextFieldComponent>(named(registry, "Field"));
+    registry.emplace<UIToggleComponent>(named(registry, "Toggle"));
+    registry.emplace<UITouchButtonComponent>(named(registry, "Touch"));
     const std::string scene = SceneSerializer::SerializeToString(registry);
     CHECK_MSG(scene.find("\"TextKey\"") == std::string::npos && scene.find("\"Args\"") == std::string::npos, scene);
 }
@@ -616,6 +636,8 @@ Ink inkOf(ImU32 colour) {
 constexpr ImU32 kTextColour = IM_COL32(11, 222, 33, 255);
 constexpr ImU32 kButtonColour = IM_COL32(33, 11, 222, 255);
 constexpr ImU32 kFieldColour = IM_COL32(222, 33, 11, 255);
+constexpr ImU32 kToggleColour = IM_COL32(44, 144, 244, 255);
+constexpr ImU32 kTouchColour = IM_COL32(244, 144, 44, 255);
 
 glm::vec4 toVec4(ImU32 color) {
     return glm::vec4(static_cast<float>((color >> IM_COL32_R_SHIFT) & 0xFF) / 255.0f, static_cast<float>((color >> IM_COL32_G_SHIFT) & 0xFF) / 255.0f,
@@ -742,6 +764,67 @@ static void testAKeyedElementDrawsTheCurrentLanguagesString() {
     build(typed);
     typed.registry.get<UITextFieldComponent>(typed.field).text = "Ada";
     CHECK(std::abs(widths(screen).field - widths(typed).field) < 0.01f);
+}
+
+// A toggle's caption and an on-screen touch button's, and a label placed in the world, which is a UITextComponent like any other.
+static void testAToggleATouchButtonAndAWorldLabelDrawTheirKeys() {
+    HeadlessImGui imgui;
+    struct Shown {
+        float toggle, touch, world;
+    };
+    const auto draws = [](const std::string& literal, const std::string& key, Localisation** out = nullptr) {
+        auto registry = std::make_unique<entt::registry>();
+        auto& toggle = registry->emplace<UIToggleComponent>(registry->create());
+        toggle.label = literal;
+        toggle.textKey = key;
+        toggle.textColor = toVec4(kToggleColour);
+        toggle.offset = glm::vec2(0.0f, -200.0f);
+        auto& touch = registry->emplace<UITouchButtonComponent>(registry->create());
+        touch.label = literal;
+        touch.textKey = key;
+        touch.textColor = toVec4(kTouchColour);
+        touch.radius = 200.0f;
+        const entt::entity name = registry->create();
+        registry->emplace<TransformComponent>(name);
+        auto& label = registry->emplace<UITextComponent>(name);
+        label.text = literal;
+        label.textKey = key;
+        label.worldSpace = true;
+        label.shadow = false;
+        label.color = toVec4(kTextColour);
+        if (out != nullptr) *out = &publish(*registry);
+        return registry;
+    };
+    const auto measured = [](entt::registry& registry) {
+        draw(registry);
+        return Shown{inkOf(kToggleColour).width(), inkOf(kTouchColour).width(), inkOf(kTextColour).width()};
+    };
+    const auto same = [](const Shown& a, const Shown& b) {
+        return std::abs(a.toggle - b.toggle) < 0.01f && std::abs(a.touch - b.touch) < 0.01f && std::abs(a.world - b.world) < 0.01f;
+    };
+    const auto text = [](const Shown& w) { return std::to_string(w.toggle) + " " + std::to_string(w.touch) + " " + std::to_string(w.world); };
+
+    const Shown literal = measured(*draws("literal", ""));
+    CHECK_MSG(literal.toggle > 0.0f && literal.touch > 0.0f && literal.world > 0.0f, text(literal));
+    const Shown play = measured(*draws("Play", ""));
+    const Shown german = measured(*draws("Spiel jetzt starten", ""));
+
+    // The control: no table, the literal draws whatever the key says.
+    CHECK(same(measured(*draws("literal", "menu.play")), literal));
+
+    Localisation* strings = nullptr;
+    const auto keyed = draws("literal", "menu.play", &strings);
+    CHECK_MSG(same(measured(*keyed), play), text(measured(*keyed)));
+    CHECK(strings->SetLanguage("de"));
+    CHECK_MSG(same(measured(*keyed), german), text(measured(*keyed)));
+
+    // A keyed caption with no literal is drawn: the key, not the literal, says whether there is something to show. A key with an empty string draws nothing.
+    Localisation* other = nullptr;
+    const auto bare = draws("", "menu.play", &other);
+    CHECK_MSG(same(measured(*bare), play), text(measured(*bare)));
+    const auto blank = draws("literal", "blank", &other);
+    const Shown nothing = measured(*blank);
+    CHECK_MSG(nothing.toggle == 0.0f && nothing.touch == 0.0f && nothing.world == 0.0f, text(nothing));
 }
 
 static void testAStackMakesRoomForTheLongerString() {
@@ -1006,6 +1089,7 @@ static void runTests() {
     testKeysAndArgumentsGoIntoASceneAndComeBack();
     testAComponentWithNoKeySavesWhatItAlwaysDid();
     testAKeyedElementDrawsTheCurrentLanguagesString();
+    testAToggleATouchButtonAndAWorldLabelDrawTheirKeys();
     testAStackMakesRoomForTheLongerString();
     testTheCheckerFindsWhatIsPlantedAndNothingElse();
     testTheCheckerFollowsARegionsFallbackToItsLanguage();

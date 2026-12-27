@@ -129,6 +129,14 @@ struct UIHudSettings {
     bool visible{true};
 };
 
+// A SECOND FINGER (HU14). The HUD has one pointer, the mouse, which on a phone is the first finger. With `enabled` in the registry's context every other finger
+// (Input::DeviceContacts) presses a button or a toggle and drags a slider of its own, at the same time as the first: it keeps the element it landed on until it lifts,
+// and one that lands on an element that takes the game's tap is claimed (Input::ClaimContacts), so the game and a recording do not see it. Off unless a game asks.
+// Like the HUD's other settings: not saved, not hashed, and PlayMode's Stop puts back what Play found.
+struct UIMultiTouchSettings {
+    bool enabled{false};
+};
+
 // The registry context's UIHudSettings::visible, or true when none is published.
 bool HudVisible(const entt::registry& registry);
 
@@ -481,6 +489,10 @@ struct UIKeyboard {
     bool submit{false};   // Enter
     bool cancel{false};   // Escape
 
+    // A field with bidiEditing (core/UIFieldText.hpp) reads these; every other field ignores them.
+    bool extendSelection{false};   // Shift: an arrow, Home, End or a click moves one end of the selection
+    bool selectAll{false};         // Ctrl+A
+
     // False when something else owns the keyboard - an ImGui text box, or an
     // editor that is not playing. Nothing is typed and nothing takes focus, but
     // focus already held is KEPT: moving the mouse off the viewport must not
@@ -546,6 +558,17 @@ struct UIPatch {
 // arithmetic that is off by one edge and looks almost right.
 int SliceNine(const UIRect& box, const glm::vec2& textureSize, float left, float top,
               float right, float bottom, float scale, UIPatch out[9]);
+
+// SliceNine with the edges and the middle REPEATED instead of stretched: each tile has the size that part of the picture has at `scale`, they start at the top left,
+// and the last one of a row or a column is cut and shows that much of the picture. The corners are SliceNine's. With no border at all the whole picture (the window
+// uvMin to uvMax, which may be mirrored; a framed picture ignores it, as SliceNine does) is repeated over the box.
+//
+// Fills `out` and returns how many patches it holds; 0 means one quad, where SliceNine says so. A box that would need more than kMaxTiledPatches is not tiled:
+// `capped` is set and the answer is SliceNine's (0 with no border). Half a texel of the border can show at a tile's edge under linear sampling, so a tiled
+// picture wants Nearest, or art whose middle runs into itself.
+inline constexpr int kMaxTiledPatches = 4096;
+int TileNine(const UIRect& box, const glm::vec2& textureSize, float left, float top, float right, float bottom, float scale, std::vector<UIPatch>& out,
+             const glm::vec2& uvMin = glm::vec2(0.0f), const glm::vec2& uvMax = glm::vec2(1.0f), bool* capped = nullptr);
 
 // ---- Focus navigation (S14, stage 4) --------------------------------------
 //

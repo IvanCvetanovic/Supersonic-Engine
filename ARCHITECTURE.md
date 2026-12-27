@@ -1524,7 +1524,9 @@ forgets the path and the next draw reads it, and its `.meta`, again. `UploadRGBA
 and a fake texture registry (neither can be built without a device). The picture is the entity's `MaterialComponent` albedo; the entity needs a `RenderableComponent` and no `MeshComponent`.
 `RenderSystem::SyncResources` calls `NineSliceSystem::Sync` after its resolve loop, which leaves a nine-slice entity's mesh alone (it would otherwise hand it the built-in cube), because `Sync` reads the albedo id
 that loop resolves; run before it, a slice's first frame would bake against the white texture's 1x1. The patches come from `UICanvas::SliceNine` (the HUD's own, in y-down space, so the two nine-slices cut
-the same way) flipped into the mesh's y-up space about the pivot; a patch that shares an edge with its neighbour shares it exactly (the seams are computed once per line, not per patch). A box too small for
+the same way) flipped into the mesh's y-up space about the pivot; a patch that shares an edge with its neighbour shares it exactly (the seams are computed once per line, not per patch). `tiled` (the component's, and `UIImageComponent::Border::tiled` for a HUD image or a
+button skin; off by default) goes through `UICanvas::TileNine` instead: the edges and the middle are repeated at the size they have in the picture, from the top left, the last tile cut, with no border the
+whole picture; more than 4096 quads is drawn stretched (`tileCapped`). A box too small for
 its own corners, or a border wider than the texture, is ONE stretched quad with `stretched` set (the inspector warns), a texture whose size is not known yet or an all-zero border is a plain quad, and a size that
 is not finite and positive draws nothing, and so does a box whose finite numbers overflow a float between them (a pivot of 3e38); no NaN or infinity reaches a vertex, a tangent or a bound. **Size is the box and scale is not**: the entity's scale multiplies the whole mesh, corners included, so the scale gizmo
 (`InspectorPanel::RenderGizmo`) writes `size` for an entity that has the component (`NineSliceSystem::SizeAfterScale`: per axis the ratio of the absolute lengths of the world axes before and after, a zero or
@@ -6143,8 +6145,10 @@ A game on a phone needs swipes and pinches, and a stick and buttons on the scree
 | The widgets | `UIVirtualStickComponent` and `UITouchButtonComponent` (`core/TouchControls.hpp`): circles at an anchor inside the view less the safe area. `TouchControls::Update` runs once a frame, after the poll and before the ticks: a finger takes a widget only where it lands, keeps it until it lifts, the one drawn on top of the free ones wins, a finger on a held widget with no free one under it is claimed and does nothing (the game sees no tap through a button), and a blocking HUD element above wins over it. Release does not give the finger back. A button with `haptic` calls `Input::Vibrate`. `contact` and `value` are runtime state, not saved or hashed: they reach the simulation only as recorded names |
 | Drawn | `UISystem::Render`, in the HUD's layer and z order (after fields, under loose text) with ImGui's circles and text: no shader |
 | Player layouts | `TouchControls::CurrentLayout`/`ApplyLayout`/`LayoutToJson`/`LayoutFromJson` and `TouchControlSettings{editing}` (a widget follows its finger, inside the safe area, writing nothing). A game keeps the JSON in `PlayerSettings` |
-| Held by | `test_touch` (recogniser, ticks, record and replay, the virtual source, the widgets, drawing, layouts, inspector); `test_selection` (HS11's events unchanged). Touch hardware and haptics are not checked by any suite (the local testing queue, BK.HU14) |
-| Not built | iOS impact feedback; a display density service; a second finger on the existing `UIButton`/`UISlider`; a layout editor screen; a D-pad widget; a script ABI for gestures or widgets |
+| Resize and reset | `Resize(registry, widget, radius)` sizes a widget about its centre (24 to 400 authored units; a stick's knob keeps its share and is then saved as `Knob`), `Selected` is the widget a finger took last in the edit mode, and `ResetLayout` puts every moved or sized widget back to what the scene authored. With `TouchControlSettings{editing, resize}` a second finger pinches the held widget, and the selected one is ringed. The screen itself (its buttons) is the game's HUD |
+| A second finger on the HUD | `UICanvas::UIMultiTouchSettings{enabled}` in the registry's context, off by default. Every finger but the pointer's (the one where the mouse is) presses a button or a toggle and drags a slider of its own, keeps the widget it landed on until it lifts, and is claimed when it landed on anything that takes the game's tap (`Input::ClaimContacts`, `UIInput::UpdateFingers`, run by `UISystem::ResolvePointerOwner` before the ticks; `UIInput::Update` then drives the held widgets). Text fields and navigation stay with the one pointer |
+| Held by | `test_uiinput` and `test_uilayer` (the second finger); `test_touch` (recogniser, ticks, record and replay, the virtual source, the widgets, drawing, layouts, inspector); `test_selection` (HS11's events unchanged). Touch hardware and haptics are not checked by any suite (the local testing queue, BK.HU14) |
+| Not built | iOS impact feedback; a display density service; an engine-owned layout editor screen (a game builds it from HUD buttons and the calls above); a D-pad widget; a script ABI for gestures or widgets |
 
 ### 8z. Accessibility (HU10)
 
@@ -6695,10 +6699,10 @@ Play is not the editor's afterwards). `plugins/sample_scripts` holds `SettingsMe
 
 #### Text from string tables (HU4)
 
-A `UITextComponent`, a `UIButtonComponent` and a `UITextFieldComponent` carry, beside their literal, a `textKey` and `args` (`core/TextArg.hpp`). With no key, or
+A `UITextComponent`, a `UIButtonComponent`, a `UIToggleComponent`, a `UITouchButtonComponent` and a `UITextFieldComponent` carry, beside their literal, a `textKey` and `args` (`core/TextArg.hpp`). With no key, or
 no `Localisation` in the registry context, the literal is drawn and nothing is allocated; with both, the string of the key is what layout, hit areas and drawing use
 (a field's key translates its placeholder; what a player typed is never looked up). A UI click is recorded in a replay by the button's id and not by a position, and
-the three components are in no `StateHash` domain, so the language of a run changes neither.
+these components are in no `StateHash` domain, so the language of a run changes neither.
 
 The tables are one JSON file per language (`{"language": "de", "strings": {"key": "text", "other": {"one": "...", "other": "..."}}}`, `core/StringTable.hpp`). A key
 is opaque. Lookup follows the tag, its language subtag, `en`, then shows the key itself; `{name}` and `{1}` are placeholders and `{{`, `}}` braces; a plural string
@@ -6725,8 +6729,17 @@ sizes down to `minFontScale`), and aligns each line (`Align::Start` is the right
 **The canvas takes this path only when a label needs it** (`UIText::NeedsLayout`: a right-to-left or Arabic character, a direction set to right to left, CJK with a wrap
 width, a line limit, an overflow with a width, an alignment other than start or left, or a right-to-left canvas with a wrap width or a line break); every other label is measured and drawn by the same ImGui calls as
 before HU5, which `test_textlayout` holds vertex for vertex. `MeasureText` and the stack layout measure through the same function the draw does. Captions, toggle labels
-and placeholders are shaped too, and each has a `direction` of its own (`AsIs` draws it as stored); a text field's typed contents are drawn as stored, because its caret is counted in the order typed. World-space `BitmapFont` text (10e) is
+and placeholders are shaped too, and each has a `direction` of its own (`AsIs` draws it as stored). World-space `BitmapFont` text (10e) is
 not shaped.
+
+**A text field's typed contents are drawn as stored** (its caret counted in the order typed) unless the field asks with `bidiEditing` (`"BidiEditing"`, off by default).
+Then what was typed is shaped and ordered like any line, by the field's `direction`; it stands at the right of its box when its paragraph reads right to left or the HUD is
+mirrored; a line longer than the box scrolls to keep the caret in view; and the caret and a selection live on the screen (`core/UIFieldText.hpp`, pure over the metrics):
+the left and right arrows move one letter on the screen (where two runs meet, one byte position has two places, and `caretAfter` says which), Home and End go to the
+start and end of what was typed, a click puts the caret, a drag or Shift selects, Ctrl+A takes all, and typing, Backspace or Delete replaces a selection. `UIInput` places
+the caret from clicks with the field's own face, which `UISystem::Render` hands it (without one it counts every letter as half the font wide). A letter with its marks is
+one step, and a lam-alef ligature is two halves; a mark on the alef is drawn after the ligature, so its width counts with the lam's half and each letter keeps one place. No
+clipboard, no word jumps and no IME.
 
 **Right to left is one reflection** (`UICanvas::UIDirectionSettings` in the registry context, or `"UIDirection"` in the manifest and `--ui-direction`): the layout is made
 left to right and the screen-space rectangles are reflected about the game rectangle's vertical middle, for both passes (`StackedLayout::mirrored`). A panel fills from the

@@ -668,6 +668,83 @@ int SliceNine(const UIRect& box, const glm::vec2& textureSize, float left, float
     return count;
 }
 
+int TileNine(const UIRect& box, const glm::vec2& textureSize, float left, float top, float right, float bottom, float scale, std::vector<UIPatch>& out,
+             const glm::vec2& uvMin, const glm::vec2& uvMax, bool* capped) {
+    out.clear();
+    if (capped != nullptr) *capped = false;
+    const glm::vec2 boxSize = box.max - box.min;
+    if (!(textureSize.x > 0.0f && textureSize.y > 0.0f && boxSize.x > 0.0f && boxSize.y > 0.0f && scale > 0.0f)) return 0;
+
+    const bool framed = left > 0.0f || top > 0.0f || right > 0.0f || bottom > 0.0f;
+    UIPatch base[9];
+    int parts = 1;
+    base[0] = UIPatch{box, uvMin, uvMax};
+    if (framed) {
+        parts = SliceNine(box, textureSize, left, top, right, bottom, scale, base);
+        if (parts == 0) return 0;
+    }
+
+    // The middle of the picture, as fractions of it (SliceNine's own numbers) and as the size one repeat of it has in the box.
+    const glm::vec2 cutMin(std::max(left, 0.0f) / textureSize.x, std::max(top, 0.0f) / textureSize.y);
+    const glm::vec2 cutMax(1.0f - std::max(right, 0.0f) / textureSize.x, 1.0f - std::max(bottom, 0.0f) / textureSize.y);
+    const glm::vec2 tile = framed ? textureSize * (cutMax - cutMin) * scale : textureSize * glm::abs(uvMax - uvMin) * scale;
+
+    // Which parts repeat, and how often, counted before anything is written so that a huge box costs nothing.
+    struct Repeats {
+        bool x{false};
+        bool y{false};
+        int across{1};
+        int down{1};
+    };
+    Repeats repeats[9];
+    const auto times = [](float length, float step) {
+        if (!(step > 0.0f)) return static_cast<double>(kMaxTiledPatches) + 1.0;
+        // A hair over a whole number of tiles is that number, not one more tile of no width.
+        return std::max(std::ceil(static_cast<double>(length) / static_cast<double>(step) - 1e-4), 1.0);
+    };
+    double total = 0.0;
+    for (int i = 0; i < parts; ++i) {
+        Repeats& r = repeats[i];
+        r.x = !framed || (base[i].uvMin.x == cutMin.x && base[i].uvMax.x == cutMax.x);
+        r.y = !framed || (base[i].uvMin.y == cutMin.y && base[i].uvMax.y == cutMax.y);
+        const double across = r.x ? times(base[i].rect.max.x - base[i].rect.min.x, tile.x) : 1.0;
+        const double down = r.y ? times(base[i].rect.max.y - base[i].rect.min.y, tile.y) : 1.0;
+        total += across * down;
+        if (!(total <= static_cast<double>(kMaxTiledPatches))) {
+            if (capped != nullptr) *capped = true;
+            if (framed) out.assign(base, base + parts);
+            return static_cast<int>(out.size());
+        }
+        r.across = static_cast<int>(across);
+        r.down = static_cast<int>(down);
+    }
+
+    // One axis of one tile: its two edges and the part of the picture between them. An edge two tiles share is computed the same way for both.
+    struct Cut {
+        float from, to, uvFrom, uvTo;
+    };
+    const auto cut = [](bool repeats, int index, int count, float from, float to, float uvFrom, float uvTo, float step) {
+        if (!repeats) return Cut{from, to, uvFrom, uvTo};
+        const float start = from + static_cast<float>(index) * step;
+        const float end = index + 1 == count ? to : from + static_cast<float>(index + 1) * step;
+        const float shown = (end - start) / step;
+        return Cut{start, end, uvFrom, shown >= 1.0f - 1e-5f ? uvTo : uvFrom + (uvTo - uvFrom) * shown};
+    };
+    out.reserve(static_cast<std::size_t>(total));
+    for (int i = 0; i < parts; ++i) {
+        const UIPatch& part = base[i];
+        const Repeats& r = repeats[i];
+        for (int row = 0; row < r.down; ++row) {
+            const Cut y = cut(r.y, row, r.down, part.rect.min.y, part.rect.max.y, part.uvMin.y, part.uvMax.y, tile.y);
+            for (int column = 0; column < r.across; ++column) {
+                const Cut x = cut(r.x, column, r.across, part.rect.min.x, part.rect.max.x, part.uvMin.x, part.uvMax.x, tile.x);
+                out.push_back(UIPatch{UIRect{{x.from, y.from}, {x.to, y.to}}, {x.uvFrom, y.uvFrom}, {x.uvTo, y.uvTo}});
+            }
+        }
+    }
+    return static_cast<int>(out.size());
+}
+
 // ---- Focus navigation (S14, stage 4) --------------------------------------
 
 namespace {

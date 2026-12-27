@@ -436,6 +436,34 @@ static void testFocusPutsTheCaretAtTheEnd() {
               registry.get<UITextFieldComponent>(field).text);
 }
 
+// A field that is edited on the screen (bidiEditing) is drawn against the right of its box under a mirrored HUD, whatever the direction of what is in it, and a click is
+// read against the text where it is drawn. UISystem draws it there; this is the other half of that rule.
+static void testAClickInAMirroredFieldLandsOnTheLetterThatIsDrawnThere() {
+    entt::registry registry;
+    const auto entity = addField(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    auto& field = registry.get<UITextFieldComponent>(entity);
+    field.text = "abc";
+    field.bidiEditing = true;
+    UICanvas::StackedLayout mirrored;
+    mirrored.mirrored = true;
+
+    // The box, 40 from the left, is reflected to 1580..1880 and the line stands against its right padding. With no layouter a letter is half the font size wide.
+    const float one = field.fontSize * 0.5f;
+    const float left = 1880.0f - UIFieldText::kPadding - 3.0f * one;
+    const auto tap = [&](float x) {
+        const glm::vec2 at(x, 70.0f);
+        UIInput::Update(registry, screen(), pointerAt(at, false, false), noKeyboard(), mirrored);
+        UIInput::Update(registry, screen(), pointerAt(at, true, false), noKeyboard(), mirrored);
+        UIInput::Update(registry, screen(), pointerAt(at, false, true), noKeyboard(), mirrored);
+        return field.caret;
+    };
+    CHECK_EQ(tap(left + one + 1.0f), 1);
+    CHECK_EQ(tap(left + 2.0f * one - 1.0f), 2);
+    CHECK_EQ(tap(left + 1.0f), 0);
+    CHECK_EQ(tap(left + 3.0f * one - 1.0f), 3);
+    CHECK(field.focused);
+}
+
 // --- overlap ----------------------------------------------------------------
 //
 // Every case above has elements that do not touch, so each one could answer
@@ -2890,7 +2918,306 @@ static void testZDoesNotChangeTheWayTheRingWalks() {
     CHECK_MSG(press(up) == upper, "and back");
 }
 
+// --- a field edited on the screen (UITextFieldComponent::bidiEditing). With no layouter every letter is half the font wide: 13 at the field's 26. ------------
+
+namespace {
+
+// A field at (40, 40), 300 by 60: its text starts at x = 50 and has 280 to stand in.
+entt::entity addScreenField(entt::registry& registry, const std::string& text) {
+    const auto entity = addField(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    auto& field = registry.get<UITextFieldComponent>(entity);
+    field.text = text;
+    field.bidiEditing = true;
+    return entity;
+}
+
+void pointerFrame(entt::registry& registry, float x, bool down, bool wasDown, const UICanvas::UIKeyboard& keyboard = noKeyboard()) {
+    UIInput::Update(registry, screen(), pointerAt(glm::vec2(x, 70.0f), down, wasDown), keyboard, kNoStacks);
+}
+
+void keys(entt::registry& registry, const UICanvas::UIKeyboard& keyboard) { pointerFrame(registry, 1500.0f, false, false, keyboard); }
+
+void tapAt(entt::registry& registry, float x, const UICanvas::UIKeyboard& keyboard = noKeyboard()) {
+    pointerFrame(registry, x, false, false);
+    pointerFrame(registry, x, true, false, keyboard);
+    pointerFrame(registry, x, false, true);
+}
+
+std::string caretAndAnchor(const UITextFieldComponent& field) { return std::to_string(field.caret) + " " + std::to_string(field.selectionAnchor); }
+
+} // namespace
+
+static void testAScreenFieldTakesTheCaretFromTheClick() {
+    entt::registry registry;
+    const auto entity = addScreenField(registry, "abcdef");
+    auto& field = registry.get<UITextFieldComponent>(entity);
+    tapAt(registry, 50.0f + 13.0f * 2.0f + 1.0f);
+    CHECK(field.focused && !field.selecting);
+    CHECK(caretAndAnchor(field) == "2 -1");
+    tapAt(registry, 300.0f);
+    CHECK(caretAndAnchor(field) == "6 -1");
+
+    // A drag from after the fourth letter back to after the first, and typing over it.
+    pointerFrame(registry, 50.0f + 13.0f * 4.0f, false, false);
+    pointerFrame(registry, 50.0f + 13.0f * 4.0f, true, false);
+    CHECK(field.selecting);
+    pointerFrame(registry, 50.0f + 13.0f, true, true);
+    pointerFrame(registry, 50.0f + 13.0f, false, true);
+    CHECK(!field.selecting);
+    CHECK(caretAndAnchor(field) == "1 4");
+    const unsigned int x = 'X';
+    keys(registry, typing(&x, 1));
+    CHECK(field.text == "aXef");
+    CHECK(caretAndAnchor(field) == "2 -1");
+
+    // Shift and a click moves one end; a keyboard that is not this field's (an editor box) leaves focus and selection alone.
+    UICanvas::UIKeyboard shift;
+    shift.extendSelection = true;
+    tapAt(registry, 50.0f, shift);
+    CHECK(caretAndAnchor(field) == "0 2");
+    UICanvas::UIKeyboard elsewhere;
+    elsewhere.active = false;
+    elsewhere.backspace = true;
+    keys(registry, elsewhere);
+    CHECK(field.focused && field.text == "aXef" && field.selectionAnchor == 2);
+    UICanvas::UIKeyboard erase;
+    erase.backspace = true;
+    keys(registry, erase);
+    CHECK(field.text == "ef");
+    CHECK(caretAndAnchor(field) == "0 -1");
+
+    // Ctrl+A, then Enter submits what is there; leaving the field drops the selection.
+    UICanvas::UIKeyboard all;
+    all.selectAll = true;
+    keys(registry, all);
+    CHECK(caretAndAnchor(field) == "2 0");
+    UICanvas::UIKeyboard enter;
+    enter.submit = true;
+    keys(registry, enter);
+    CHECK(field.submitted && field.text == "ef");
+    pressAt(registry, glm::vec2(1500.0f, 900.0f));
+    CHECK(!field.focused);
+    CHECK_EQ(field.selectionAnchor, -1);
+}
+
+static void testARightToLeftScreenFieldIsClickedFromItsRight() {
+    entt::registry registry;
+    const auto entity = addScreenField(registry, "\xD7\x90\xD7\x91");   // two Hebrew letters, 26 wide, at the right: from 304 to 330
+    auto& field = registry.get<UITextFieldComponent>(entity);
+    tapAt(registry, 329.0f);
+    CHECK(caretAndAnchor(field) == "0 -1");
+    tapAt(registry, 305.0f);
+    CHECK(caretAndAnchor(field) == "4 -1");
+    tapAt(registry, 317.0f);
+    CHECK(caretAndAnchor(field) == "2 -1");
+}
+
+static void testAHiddenHudAndAPlainFieldKeepNoSelection() {
+    entt::registry registry;
+    const auto entity = addScreenField(registry, "abc");
+    auto& field = registry.get<UITextFieldComponent>(entity);
+    tapAt(registry, 50.0f);
+    UICanvas::UIKeyboard all;
+    all.selectAll = true;
+    keys(registry, all);
+    CHECK_EQ(field.selectionAnchor, 0);
+    hideHud(registry, true);
+    keys(registry, noKeyboard());
+    CHECK(!field.focused && field.selectionAnchor == -1 && !field.selecting);
+    hideHud(registry, false);
+
+    // Without bidiEditing a click focuses with the caret at the end, wherever it lands, and neither Shift nor Ctrl+A does anything.
+    field.bidiEditing = false;
+    field.caret = 0;
+    tapAt(registry, 50.0f);
+    CHECK(caretAndAnchor(field) == "3 -1");
+    UICanvas::UIKeyboard shiftLeft;
+    shiftLeft.caretLeft = true;
+    shiftLeft.extendSelection = true;
+    keys(registry, shiftLeft);
+    keys(registry, all);
+    CHECK(caretAndAnchor(field) == "2 -1");
+}
+
+// --- a second finger (HU14, UICanvas::UIMultiTouchSettings) ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+struct Fingers {
+    entt::registry registry;
+    entt::entity jump, fire;   // (40,40)-(240,100) and (40,200)-(240,260)
+    Fingers() {
+        jump = addButton(registry, "Jump", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        fire = addButton(registry, "Fire", UIAnchor::TopLeft, glm::vec2(40.0f, 200.0f));
+        registry.ctx().insert_or_assign(UICanvas::UIMultiTouchSettings{true});
+    }
+    // One frame: the fingers, then the pass with the mouse (the first finger). Returns what was claimed.
+    std::vector<int> frame(std::initializer_list<Contact> contacts, const UICanvas::UIPointer& mouse = pointerAt(glm::vec2(1500.0f, 900.0f), false, false),
+                           const std::function<bool(const Contact&)>& skip = {}) {
+        const std::vector<Contact> list(contacts);
+        std::vector<int> claimed = UIInput::UpdateFingers(registry, screen(), kNoStacks, list, skip);
+        UIInput::Update(registry, screen(), mouse, noKeyboard(), kNoStacks);
+        return claimed;
+    }
+    const UIButtonComponent& of(entt::entity button) const { return registry.get<UIButtonComponent>(button); }
+};
+
+Contact landed(int id, const glm::vec2& at) { return Contact{id, at, glm::vec2(0.0f), ContactPhase::Began}; }
+Contact moved(int id, const glm::vec2& at) { return Contact{id, at, glm::vec2(0.0f), ContactPhase::Moved}; }
+Contact lifted(int id, const glm::vec2& at) { return Contact{id, at, glm::vec2(0.0f), ContactPhase::Ended}; }
+
+const glm::vec2 kOnJump(140.0f, 70.0f), kOnFire(140.0f, 230.0f), kAway(900.0f, 700.0f);
+
+} // namespace
+
+static void testASecondFingerPressesWhileTheFirstHolds() {
+    Fingers f;
+    const auto held = pointerAt(kOnJump, true, true);
+    f.frame({}, pointerAt(kOnJump, true, false));
+    CHECK(f.of(f.jump).pressed);
+    CHECK(f.frame({landed(7, kOnFire)}, held) == std::vector<int>{7});
+    CHECK_MSG(f.of(f.jump).pressed && f.of(f.fire).pressed && !f.of(f.fire).clicked, "both at once");
+    CHECK(f.frame({moved(7, kOnFire)}, held).empty());
+    CHECK(f.of(f.fire).pressed);
+    f.frame({lifted(7, kOnFire)}, held);
+    CHECK_MSG(f.of(f.fire).clicked && f.of(f.fire).clickPending && f.of(f.jump).pressed && !f.of(f.jump).clicked, "the second's click, the first still held");
+    f.frame({}, pointerAt(kOnJump, false, true));
+    CHECK(f.of(f.jump).clicked && !f.of(f.fire).clicked && !f.of(f.fire).pressed);
+    const auto* fingers = f.registry.ctx().find<UIInput::UIFingers>();
+    CHECK(fingers != nullptr && fingers->held.empty());
+}
+
+static void testAFingerKeepsWhatItLandedOn() {
+    Fingers f;
+    // Slid off before it lifts: no click. Slid on from elsewhere: nothing.
+    f.frame({landed(1, kOnFire)});
+    f.frame({moved(1, kAway)});
+    CHECK(f.of(f.fire).pressed);
+    f.frame({lifted(1, kAway)});
+    CHECK(!f.of(f.fire).clicked && !f.of(f.fire).pressed);
+    CHECK(f.frame({landed(2, kAway)}).empty());
+    f.frame({moved(2, kOnFire)});
+    f.frame({lifted(2, kOnFire)});
+    CHECK(!f.of(f.fire).clicked);
+    // A finger that is simply gone has lifted where it was.
+    f.frame({landed(3, kOnFire)});
+    f.frame({});
+    CHECK(f.of(f.fire).clicked);
+    // The pointer's own finger, or one a widget has, is left alone.
+    CHECK(f.frame({landed(4, kOnFire)}, pointerAt(kAway, false, false), [](const Contact& c) { return c.id == 4; }).empty());
+    CHECK(!f.of(f.fire).pressed);
+    // A finger on what the mouse holds adds no second click.
+    f.frame({}, pointerAt(kOnJump, true, false));
+    CHECK(f.frame({landed(5, kOnJump)}, pointerAt(kOnJump, true, true)) == std::vector<int>{5});
+    f.frame({lifted(5, kOnJump)}, pointerAt(kOnJump, true, true));
+    CHECK(f.of(f.jump).pressed && !f.of(f.jump).clicked);
+}
+
+static void testASecondFingerOnTogglesSlidersAndWhatCovers() {
+    Fingers f;
+    const auto toggle = f.registry.create();
+    auto& t = f.registry.emplace<UIToggleComponent>(toggle);
+    t.anchor = UIAnchor::TopLeft;
+    t.offset = glm::vec2(400.0f, 40.0f);
+    t.size = glm::vec2(200.0f, 60.0f);
+    const auto slider = f.registry.create();
+    auto& s = f.registry.emplace<UISliderComponent>(slider);
+    s.anchor = UIAnchor::TopLeft;
+    s.offset = glm::vec2(400.0f, 200.0f);
+    s.size = glm::vec2(400.0f, 40.0f);
+    const auto held = pointerAt(kOnJump, true, true);
+    f.frame({}, pointerAt(kOnJump, true, false));
+
+    f.frame({landed(1, glm::vec2(500.0f, 70.0f))}, held);
+    f.frame({lifted(1, glm::vec2(500.0f, 70.0f))}, held);
+    CHECK(f.registry.get<UIToggleComponent>(toggle).checked);
+
+    f.frame({landed(2, glm::vec2(500.0f, 220.0f))}, held);
+    const float first = f.registry.get<UISliderComponent>(slider).value;
+    f.frame({moved(2, glm::vec2(790.0f, 600.0f))}, held);
+    CHECK_MSG(f.registry.get<UISliderComponent>(slider).value > first && f.registry.get<UISliderComponent>(slider).dragging, "the drag is the finger's");
+    CHECK(f.of(f.jump).pressed);
+    f.frame({lifted(2, glm::vec2(790.0f, 600.0f))}, held);
+    CHECK(!f.registry.get<UISliderComponent>(slider).dragging);
+
+    // A button that lets the game's tap through is pressed and not claimed; a disabled one and a panel cover.
+    f.registry.get<UIButtonComponent>(f.fire).blocksGame = false;
+    CHECK(f.frame({landed(3, kOnFire)}, held).empty());
+    CHECK(f.of(f.fire).pressed);
+    f.frame({lifted(3, kOnFire)}, held);
+    f.registry.get<UIButtonComponent>(f.fire).blocksGame = true;
+    f.registry.get<UIButtonComponent>(f.fire).enabled = false;
+    CHECK(f.frame({landed(4, kOnFire)}, held) == std::vector<int>{4});
+    f.frame({lifted(4, kOnFire)}, held);
+    CHECK(!f.of(f.fire).clicked);
+    const auto panel = f.registry.create();
+    auto& p = f.registry.emplace<UIPanelComponent>(panel);
+    p.anchor = UIAnchor::TopLeft;
+    p.offset = glm::vec2(1000.0f, 40.0f);
+    p.size = glm::vec2(300.0f, 300.0f);
+    CHECK_MSG(f.frame({landed(8, glm::vec2(1100.0f, 100.0f))}, held).empty(), "a panel that lets the game's tap through covers nothing");
+    p.blocksGame = true;
+    CHECK(f.frame({landed(5, glm::vec2(1100.0f, 100.0f))}, held) == std::vector<int>{5});
+}
+
+static void testSecondFingersAreOffUntilAsked() {
+    Fingers f;
+    f.registry.ctx().erase<UICanvas::UIMultiTouchSettings>();
+    CHECK(f.frame({landed(1, kOnFire)}).empty());
+    CHECK(!f.of(f.fire).pressed);
+    f.registry.ctx().insert_or_assign(UICanvas::UIMultiTouchSettings{false});
+    CHECK(f.frame({landed(2, kOnFire)}).empty());
+    CHECK(!f.of(f.fire).pressed);
+    // Switched off, or the HUD hidden, with a finger down: it is forgotten and clicks nothing.
+    f.registry.ctx().insert_or_assign(UICanvas::UIMultiTouchSettings{true});
+    f.frame({landed(3, kOnFire)});
+    hideHud(f.registry, true);
+    f.frame({moved(3, kOnFire)});
+    hideHud(f.registry, false);
+    f.frame({lifted(3, kOnFire)});
+    CHECK(!f.of(f.fire).clicked && !f.of(f.fire).pressed);
+}
+
+static void testStopPutsSecondFingersBack() {
+    Fingers f;
+    f.registry.ctx().erase<UICanvas::UIMultiTouchSettings>();
+    EntityIds::Attach(f.registry);
+    PlayMode play;
+    CHECK(play.Play(f.registry).ok);
+    f.registry.ctx().insert_or_assign(UICanvas::UIMultiTouchSettings{true});
+    f.frame({landed(1, kOnFire)});
+    CHECK(play.Stop(f.registry).ok);
+    CHECK_MSG(f.registry.ctx().find<UICanvas::UIMultiTouchSettings>() == nullptr && f.registry.ctx().find<UIInput::UIFingers>() == nullptr, "absent stays absent");
+}
+
+static void testAClaimedContactIsNotTheGames() {
+    Input::ClearBindings();
+    RawInputState two;
+    two.contacts[0] = RawContact{0, glm::vec2(10.0f)};
+    two.contacts[1] = RawContact{5, glm::vec2(50.0f)};
+    two.contactCount = 2;
+    Input::Update(two);
+    CHECK(Input::ContactCount() == 2);
+    Input::ClaimContacts({5, 99});
+    CHECK(Input::ContactCount() == 1 && Input::GetContact(0).id == 0 && Input::ContactClaimed(5) && !Input::ContactClaimed(99) && !Input::PointerClaimed());
+    Input::Update(two);
+    CHECK(Input::ContactCount() == 1);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    CHECK(!Input::ContactClaimed(5));
+    Input::ClearBindings();
+}
+
 static void runTests() {
+    testASecondFingerPressesWhileTheFirstHolds();
+    testAFingerKeepsWhatItLandedOn();
+    testASecondFingerOnTogglesSlidersAndWhatCovers();
+    testSecondFingersAreOffUntilAsked();
+    testAClaimedContactIsNotTheGames();
+    testStopPutsSecondFingersBack();
+    testAScreenFieldTakesTheCaretFromTheClick();
+    testARightToLeftScreenFieldIsClickedFromItsRight();
+    testAHiddenHudAndAPlainFieldKeepNoSelection();
     testASubmitIsHandedToOneTick();
     testASubmitNoTickIsComingForIsDroppedAndAReplayedTickHearsNone();
     testAButtonWithNoIdKeysItsClickByIndexAsBefore();
@@ -2928,6 +3255,7 @@ static void runTests() {
     testHidingAFocusedFieldGivesTheKeyboardBack();
     testSubmitIsTrueForExactlyOneFrame();
     testFocusPutsTheCaretAtTheEnd();
+    testAClickInAMirroredFieldLandsOnTheLetterThatIsDrawnThere();
 
     testTwoOverlappingButtonsDoNotBothFire();
     testAButtonOnAHigherLayerTakesTheClick();
@@ -3006,5 +3334,5 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-// (Wave 6 integration: the av lane's z and element cases bring the count to 513.)
-TEST_MAIN("test_uiinput", 513)
+// (Wave 6 integration: the av lane's z and element cases bring the count to 513.) HU5's field edited on the screen brings it to 536, HU14's second finger to 575.
+TEST_MAIN("test_uiinput", 575)

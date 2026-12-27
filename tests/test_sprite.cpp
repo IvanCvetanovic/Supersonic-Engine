@@ -36,6 +36,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "core/SceneSerializer.hpp"
 
 using namespace Supersonic;
 
@@ -1219,6 +1220,53 @@ bool allFinite(const MeshData& mesh) {
 
 } // namespace
 
+// S15, tiled: the same box with the edges and the middle repeated.
+static void testATiledNineSliceRepeatsItsMiddle() {
+    NineSliceComponent slice = frame(4.0f, 2.0f);   // 32x32 picture, 8 of border, 16 pixels a unit: a corner is half a unit, the middle tile 1 by 1
+    MeshData plain;
+    CHECK(NineSliceSystem::Bake(slice, 32, 32, plain));
+    const uint64_t before = NineSliceSystem::ContentHash(slice, 32, 32);
+    slice.tiled = true;
+    CHECK(NineSliceSystem::ContentHash(slice, 32, 32) != before);
+    MeshData mesh;
+    NineSliceSystem::BakeReport report;
+    CHECK(NineSliceSystem::Bake(slice, 32, 32, mesh, &report));
+    CHECK_MSG(report.patches == 4 + 3 + 3 + 1 + 1 + 3 && !report.stretched && !report.tileCapped, "three tiles across and one down");
+    CHECK(mesh.vertices.size() == report.patches * 4 && mesh.indices.size() == report.patches * 6);
+    CHECK(vec3Near(mesh.boundsMin, plain.boundsMin) && vec3Near(mesh.boundsMax, plain.boundsMax));
+    for (const Vertex& v : mesh.vertices) {
+        // Every cut is on a border line of the picture or at its edge: the box is a whole number of tiles.
+        CHECK(test::nearly(std::fmod(v.texCoord.x, 0.25f), 0.0f, 1e-5f) && test::nearly(std::fmod(v.texCoord.y, 0.25f), 0.0f, 1e-5f));
+    }
+
+    // No border: the whole picture, repeated. A 32-pixel picture at 16 a unit is 2 by 2 units.
+    NineSliceComponent ground = frame(5.0f, 2.0f, 0.0f);
+    ground.tiled = true;
+    CHECK(NineSliceSystem::Bake(ground, 32, 32, mesh, &report));
+    CHECK(report.patches == 3 && !report.stretched);
+    CHECK_MSG(vec2Near(patchAt(mesh, 2).uvBr, glm::vec2(0.5f, 1.0f)), "the third tile is half a picture");
+
+    // Too many tiles is the stretched frame, and says so.
+    NineSliceComponent huge = frame(100000.0f, 100000.0f);
+    huge.tiled = true;
+    CHECK(NineSliceSystem::Bake(huge, 32, 32, mesh, &report));
+    CHECK(report.patches == 9 && report.tileCapped);
+
+    // Saved only when set, and read back.
+    entt::registry registry;
+    const entt::entity e = registry.create();
+    registry.emplace<NineSliceComponent>(e, frame(4.0f, 2.0f));
+    const std::string without = SceneSerializer::SerializeToString(registry);
+    CHECK(without.find("\"Tiled\"") == std::string::npos);
+    registry.get<NineSliceComponent>(e).tiled = true;
+    const std::string with = SceneSerializer::SerializeToString(registry);
+    CHECK(with.find("\"Tiled\": true") != std::string::npos);
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, with).ok);
+    for (auto [entity, read] : loaded.view<NineSliceComponent>().each()) CHECK(read.tiled);
+    CHECK(loaded.view<NineSliceComponent>().size() == 1);
+}
+
 static void testANineSliceBakesNinePatchesAtHandComputedPlaces() {
     MeshData mesh;
     NineSliceSystem::BakeReport report;
@@ -2063,6 +2111,7 @@ static void runTests() {
     testRemovingTheLastTrackEmptiesTheListAndABudgetCutIsCounted();
     // S15: the world nine-slice.
     testANineSliceBakesNinePatchesAtHandComputedPlaces();
+    testATiledNineSliceRepeatsItsMiddle();
     testTheCornersKeepTheirSizeWhateverTheBox();
     testTheBorderIsInTexturePixelsAndTheScaleIsPixelsPerUnit();
     testAdjacentPatchesShareTheirEdgesExactly();
@@ -2090,4 +2139,4 @@ static void runTests() {
     testALostSliceHandsTheRenderableBackToTheResourceLoopWithoutADevice();
 }
 
-TEST_MAIN("test_sprite", 411)
+TEST_MAIN("test_sprite", 487)
