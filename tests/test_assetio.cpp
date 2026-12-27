@@ -630,8 +630,8 @@ void packRefusals() {
     // Long enough a table that three entries could be in it, so the count passes the cheap bound and the parse finds the table ended.
     refused(with([](PackSpec& s) { s.rows[0].path = "a/a-name-long-enough-that-three-could-fit.txt"; s.count = 3; }), "cut short");
     refused(with([](PackSpec& s) { s.trailing = "x"; }), "after its last entry");
-    refused(with([](PackSpec& s) { s.rows[0].length = 0; }), "cut short");
-    refused(with([](PackSpec& s) { s.rows[1].length = 4000; }), "cut short");
+    refused(with([](PackSpec& s) { s.rows[0].length = std::uint16_t{0}; }), "cut short");
+    refused(with([](PackSpec& s) { s.rows[1].length = std::uint16_t{4000}; }), "cut short");
     refused(with([](PackSpec& s) { s.rows[0].path = "../escape"; }), "not one inside a game");
     refused(with([](PackSpec& s) { s.rows[0].path = "/etc/passwd"; }), "not one inside a game");
     refused(with([](PackSpec& s) { s.rows[0].path = "a\\one.txt"; }), "not one inside a game");

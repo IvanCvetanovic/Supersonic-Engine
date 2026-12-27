@@ -2509,7 +2509,7 @@ ProofResult runProof(const ProofSetup& setup) {
         links.push_back(std::make_unique<LinkSimulator>(*endpoints[i], time, profile, setup.seed + i));
         Transport* transport = links[i].get();
         if (setup.tamperTick >= 0 && i == 1) {
-            tampers.push_back(std::make_unique<TamperTransport>(*links[i], 0, uint64_t(setup.tamperTick)));
+            tampers.push_back(std::make_unique<TamperTransport>(*links[i], uint8_t{0}, uint64_t(setup.tamperTick)));
             transport = tampers.back().get();
         }
         clocks.push_back(std::make_unique<OffsetTime>(time, i < setup.clockOffsets.size() ? setup.clockOffsets[i] : 0));

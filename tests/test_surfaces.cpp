@@ -345,7 +345,12 @@ bool sidesMatch(const std::vector<PhysicsSystem::Contact>& contacts, const entt:
 }
 
 static void testContactsCarryBothSurfaces() {
-    for (const auto& [floorSurface, crateSurface] : {std::pair<SurfaceId, SurfaceId>{2, 7}, {7, 2}, {0, 7}}) {
+    // An aggregate and not a std::pair: a pair built from int literals narrows inside <utility>, which MSVC reports.
+    struct Surfaces {
+        SurfaceId floor;
+        SurfaceId crate;
+    };
+    for (const auto& [floorSurface, crateSurface] : {Surfaces{2, 7}, Surfaces{7, 2}, Surfaces{0, 7}}) {
         Drop w(floorSurface, crateSurface);
         std::size_t seenContacts = 0;
         for (int i = 0; i < 30; ++i) {
