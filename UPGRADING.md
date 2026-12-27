@@ -93,6 +93,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A mesh key uploaded after its entity was first drawn is drawn    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (only `MeshComponent::meshKey` entities that were resolved before their key was uploaded)
+Changed:    An entity whose `meshKey` named nothing on its first frame drew the built-in cube and never took the geometry uploaded later (`RenderableComponent::meshID` starts at 0, the cube, and uploading a new key moved nothing that asked for another resolve). It now draws nothing until the key is there, and draws the geometry on the first frame after the upload; one that switches from a key to another not uploaded yet keeps what it drew.
+Affects:    A game that creates an entity before it uploads the entity's mesh (a fog overlay, generated text). One that uploads first sees no change.
+To do:      Nothing. A game that relied on the cube as a placeholder names a primitive instead.
+Fallout:    none expected: meshKey is in no scene, save, replay or hash, and no shipped scene uses it.
+Migrator:   none
+Switch:     none
+Verified:   not run against a game; `test_device`'s `testAMeshKeyUploadedAfterTheFirstSyncIsDrawnThen`, seen to fail first (six checks).
+
 ### Undo and redo wait while the left button is held (X2 review)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (the editor only)
 Changed:    `EditorLayer::Undo` and `Redo` (Ctrl+Z, Ctrl+Y) return false and change nothing while the left mouse button is held: a transform gizmo drag, a brush stroke or a collider or path handle is an edit being made. With the selection now kept, a step taken in the middle of a gizmo drag was written over on the next frame and the redo stack was lost. The Edit menu is unchanged.

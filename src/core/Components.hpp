@@ -1224,10 +1224,10 @@ struct MeshComponent {
     // engine offered and could not reach.
     //
     // Resolved through Find rather than Acquire, because the geometry already
-    // exists: the game uploaded it. A key naming nothing yet leaves meshID
-    // ALONE rather than falling back to the cube - a game that uploads on its
-    // second frame should draw nothing on its first, not a cube it never asked
-    // for.
+    // exists: the game uploaded it. A key naming nothing yet draws NOTHING on an
+    // entity that has drawn nothing else (never the cube), keeps what was drawn
+    // on one that switches keys, and is drawn on the first frame after it is
+    // uploaded.
     //
     // Takes precedence over both fields above when set, so a component carrying
     // a key is unambiguous rather than a race between three answers.

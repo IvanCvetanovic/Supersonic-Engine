@@ -472,6 +472,52 @@ xvfb-run -a -s "-screen 0 1280x1024x24" <copy>/minimap_host --scene assets/scene
 what a composition and an upload cost a real machine.
 
 ```bash
+# A strategy view (HS5, HS6, HS7, HS11, HS12, HS19, DrawPath): a terrain with a walled gap, two teams, the RTS camera, selection by tap and marquee, orders, formations, routes,
+# crowd avoidance and, on request, fog of war. A packaged game whose world the layer builds, so it reads no scene and needs no copy beside a manifest.
+xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" build/tests/strategy_view_host --window 1280x720
+# LMB tap: select (double: all of a kind on screen; Shift adds or removes); drag: pan; hold then drag: marquee. RMB click: order; drag: turn. WASD, arrows, edges, wheel, middle drag: camera.
+# Z X C V B: line, column, wedge, box, circle; N break, M reform, F formations off or on, G crowd; K cross, L one point, J gap; R routes; T marquee as lines or HUD; U other team;
+# Y fog drawn; H HUD off and on (the "Select blue" button goes with it); Ctrl+1..9 and 1..9: groups.
+# SUPERSONIC_STRATEGY_HOST_AUTO=1 (orders by the tick's count, so --record and --replay reproduce them; the pointer's orders are not recorded), _FOG=1 (vision, an overlay, hidden
+# enemies, one shooting from inside the fog), _STRESS=1 (with FOG: a 256 x 256 grid and 300 more watchers), _DRAG=1 (a marquee held for a picture), _SHAPE=<line|column|wedge|box|circle> (the formation
+# the AUTO order uses). One `[StrategyHost]` line.
+
+# A player's view (HP10, HP2, HP3, HP4, HU18): a room, a walking body with PlayerAimSystem, a recoil pattern and camera feel, a weapon drawn by a second camera with view sway,
+# shots with a muzzle flash, shell casings and decals, and a scope that is a third camera's picture. A packaged game, as above.
+xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" build/tests/player_view_host --cursor-mode locked --window 1280x720
+# Mouse or right stick look; left button or right bumper fire; right button or left bumper scope; WASD or left stick walk; P, Escape or Start pause; I invert pitch; V view sway;
+# O the weapon clips into walls; L decals at 6 m or not at all. SUPERSONIC_PLAYER_HOST_AUTO=1 (walks, turns and fires by itself), _INTERPOLATE=1, _RIG=1 (a FirstPerson camera rig).
+
+# A menu to drive with a pad and the keyboard (S14): buttons, a slider, a text field, one named neighbour, and a cube that the left stick or WASD moves while no focus ring shows.
+xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" build/tests/menu_host --window 1280x720
+
+# One peer of a match of turns as a process (HS16): a SimulationHost, a real UDP socket, the handshake and a TurnSession. No display. Two terminals on one machine:
+SUPERSONIC_TURN_ROLE=host SUPERSONIC_TURN_PORT=47000 build/tests/turn_peer_host
+SUPERSONIC_TURN_ROLE=join SUPERSONIC_TURN_PEER=127.0.0.1:47000 build/tests/turn_peer_host
+# Type a line and press Enter: p pause, r resume, f faster, s slower, m <x> <z> send your units, k <slot> drop a player (the host), q quit. SUPERSONIC_TURN_BIND is the host's and the
+# joiner's LAN address for two machines. The file's header lists the rest (_PLAYERS, _TICKS, _LINK, _DROP_MS, _DROP_AI, _BOT, _CORRUPT and the others).
+
+# A data asset read in a tick (HU16): record on one machine, replay on another; no display. A changed file diverges and is named.
+build/tests/data_tick_host --scene assets/scenes/MainScene.scene --frames 600 --record data.replay
+build/tests/data_tick_host --scene assets/scenes/MainScene.scene --replay data.replay
+
+# The AI debugger in front of the real window (HS9, and the HS8 AI it runs on): six walkers with a panel open. A --scene is needed, since a layer's ticks run in Play.
+xvfb-run -a -s "-screen 0 1600x900x24" build/tests/ai_debug_host --scene assets/scenes/MainScene.scene --debug-draw ai
+```
+
+`tests/strategy_view_host.cpp`, `tests/player_view_host.cpp`, `tests/menu_host.cpp`, `tests/turn_peer_host.cpp`, `tests/data_tick_host.cpp` and `tests/ai_debug_host.cpp` are built with the suites and are not ones, and
+assert no time: the suites hold what the calls they make compute; these are for a person's eyes and hands, and the [local testing queue](docs/planning/2026-12-05-local-testing-queue.md)
+names them in the rows they show. `level_change_host` also takes `SUPERSONIC_LEVEL_HOST_SKY=1` (BK.S21.02): the first level is given an HDRI and the next one another, with a reflection
+probe (run it packaged, as `tools/verify-prefetch-host.sh` does, to see it as a game, and with no `--frames` or `--fixed-step`, either of which bakes the sky on the main thread), and `_ROUNDS=<n>` with `_BUDGET_MB=<n>` (BK.HU13.04): the two levels by turns under a scene load budget,
+with the longest frame at each change.
+
+```bash
+tools/verify-turn-udp.sh --exe build-check/release/tests/turn_peer_host [--ticks 600]   # two processes over 127.0.0.1: equal hashes plain and behind a wifi simulator, a corrupted one found at tick 201, a killed joiner dropped
+```
+
+`tools/verify-turn-udp.sh` is the turns' counterpart of `tools/verify-net-udp.sh`, with its own judge controls run first; NOT CHECKED (exit 77) where no UDP socket can be had. It is not part of `tools/check.sh`.
+
+```bash
 # How frames reach the screen, a ceiling on the frame rate, and the pointer a run starts asking for.
 ./build/Debug/SupersonicEngine.exe --hidden --fixed-step --frames 60 --present auto,vsync   # one switch mid-run
 ./build/Debug/SupersonicEngine.exe --hidden --window 640x360 --frames 601 --max-fps 60

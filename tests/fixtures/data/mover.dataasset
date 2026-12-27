@@ -1,0 +1,1 @@
+{ "type": "mover", "fields": { "speed": 0.5, "turn": 0.75 } }
