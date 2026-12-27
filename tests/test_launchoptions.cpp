@@ -819,8 +819,8 @@ static void testAPresentSwitchAlwaysHasAFrameToHappenIn() {
             for (int paths = 0; paths < 4; ++paths) {   // none, screenshot, screenshot-ui, both
                 LaunchOptions o;
                 o.presentSwitchGiven = true;
-                o.maxFrames = frames;
-                o.screenshotEvery = every;
+                o.maxFrames = static_cast<int>(frames);
+                o.screenshotEvery = static_cast<int>(every);
                 if (paths & 1) o.screenshotPath = "a.png";
                 if (paths & 2) o.screenshotUiPath = "b.png";
                 long long expected = 0;

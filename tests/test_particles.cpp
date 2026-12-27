@@ -510,7 +510,7 @@ static void testPlayDiscardsWhatTheEditorPreviewLeftInTheEmitter() {
 
     // Resuming a paused game is not entering Play: a pool in the air stays.
     for (int i = 0; i < 20; ++i) ParticleSystem::Update(registry, 1.0f / 60.0f);
-    const uint32_t counted = live.spawnCount;
+    const uint64_t counted = live.spawnCount;
     play.Pause();
     CHECK_MSG(play.Play(registry).ok && live.spawnCount == counted && counted > 0, "Play out of a pause is a resume and keeps the pool");
     CHECK_MSG(play.Stop(registry).ok, "Stop");

@@ -1026,7 +1026,7 @@ struct MeshPartHook {
     bool Ask(ShapeCastHit& candidate) const {
         candidate.entity = target->entity;
         candidate.isTrigger = target->isTrigger;
-        candidate.surface = surfaceOfTriangle(*target, candidate.part, surface);
+        candidate.surface = surfaceOfTriangle(*target, candidate.part, static_cast<SurfaceId>(surface));
         return options->acceptPart(options->acceptUser, candidate);
     }
 
@@ -2030,7 +2030,7 @@ bool castAgainst(const entt::registry& registry, const QueryShape& target, const
     const uint32_t surface = surfaceOfShape(registry, target);
     if (target.kind != QueryShape::Kind::TileGrid || options.acceptPart == nullptr) {
         if (!castAgainstOnce(target, probe, caster, motion, length, options, out, nullptr, 0, surface)) return false;
-        out.surface = surfaceOfTriangle(target, out.part, surface);
+        out.surface = surfaceOfTriangle(target, out.part, static_cast<SurfaceId>(surface));
         if (target.part != kNoPart) out.part = target.part;
         return true;
     }
@@ -2039,7 +2039,7 @@ bool castAgainst(const entt::registry& registry, const QueryShape& target, const
     for (;;) {
         ShapeCastHit hit;
         if (!castAgainstOnce(target, probe, caster, motion, length, options, hit, refused, refusedCount, surface)) return false;
-        hit.surface = surface;
+        hit.surface = static_cast<SurfaceId>(surface);
         if (hit.part == kNoPart || options.acceptPart(options.acceptUser, hit)) {
             out = hit;
             return true;

@@ -858,12 +858,12 @@ Delivery deliverBothWays(const std::string& preset, uint32_t count, uint64_t see
         rig.step();
         Bytes m;
         while (rig.b->Receive(m)) {
-            const uint32_t i = gotB.size();
+            const uint32_t i = static_cast<uint32_t>(gotB.size());
             CHECK_MSG(m == messageNumber(i, maxFiller), preset + ": b's message " + std::to_string(i) + " is the one a sent, in its place");
             gotB.push_back(i);
         }
         while (rig.a->Receive(m)) {
-            const uint32_t i = gotA.size();
+            const uint32_t i = static_cast<uint32_t>(gotA.size());
             CHECK_MSG(m == messageNumber(i, maxFiller), preset + ": a's message " + std::to_string(i) + " is the one b sent, in its place");
             gotA.push_back(i);
         }
