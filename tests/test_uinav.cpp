@@ -1448,11 +1448,15 @@ static void testAHeldDirectionRepeatsOnlyWhenAskedAfterTheDelayAtTheInterval() {
 static void testTheLeftStickNavigatesOnlyWhenAskedAndIsHeldBackFromTheGame() {
     resetInput();
     Input::BindAxisPad("MoveX", Pad::LeftX);
-    const auto stick = [](float x, float y) {
+    Input::BindActionPadAxis("StickRight", Pad::LeftX);   // the same stick as actions, and the right stick as the control
+    Input::BindActionPadAxis("StickDown", Pad::LeftY);
+    Input::BindActionPadAxis("LookRight", Pad::RightX);
+    const auto stick = [](float x, float y, float rightX = 0.0f) {
         RawInputState state{};
         state.pads[2].connected = true;   // not the first slot: any pad
         state.pads[2].axes[Pad::LeftX] = x;
         state.pads[2].axes[Pad::LeftY] = y;
+        state.pads[2].axes[Pad::RightX] = rightX;
         state.pads[2].axes[Pad::LeftTrigger] = -1.0f;
         state.pads[2].axes[Pad::RightTrigger] = -1.0f;
         Input::Update(state);
@@ -1504,6 +1508,16 @@ static void testTheLeftStickNavigatesOnlyWhenAskedAndIsHeldBackFromTheGame() {
     Input::SetNavigationStickCapture(false);
     stick(1.0f, 0.0f);
     CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+    // The actions too, on either axis of the left stick, and the right stick's is the game's still.
+    stick(1.0f, 1.0f, 1.0f);
+    CHECK(Input::IsDown("StickRight") && Input::IsDown("StickDown") && Input::IsDown("LookRight"));
+    Input::SetNavigationStickCapture(true);
+    stick(1.0f, 1.0f, 1.0f);
+    CHECK_MSG(!Input::IsDown("StickRight") && !Input::IsDown("StickDown"), "a captured left stick drives no action of the game");
+    CHECK_MSG(Input::IsDown("LookRight"), "the right stick is not captured");
+    Input::SetNavigationStickCapture(false);
+    stick(1.0f, 1.0f, 1.0f);
+    CHECK(Input::IsDown("StickRight") && Input::IsDown("StickDown"));
     registry.ctx().get<UINavigationSettings>().captureGameInput = false;
     CHECK(!UIInput::NavigationCapturesStick(registry));
 
