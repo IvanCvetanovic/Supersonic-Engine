@@ -54,8 +54,8 @@ struct DecalSpawn {
 
 // A DECAL AS AN ENTITY. The entity's transform is the pose: the square lies in its XY plane, +Z out of the surface, `size` metres on a side times the entity's scale, and it rides a parent
 // (HierarchyComponent). It is drawn biased and blended, as a pool record is, and shows the `.material`'s albedo times `color`. Its life counts in world ticks from `born`; -1 is "from the
-// first time it can be drawn" (switched on, not hidden by the fog, its surface there and its material read), so that a level loaded beside a running one, or a prefab spawned late, lives its whole life. It is never destroyed for being over: it is not drawn, and Decals::Place
-// takes it first when it needs one. Saved with the scene ("Decal", only what differs from a fresh one).
+// first time it can be drawn" (switched on, not hidden by the fog, its surface there and its material read), so that a level loaded beside a running one, or a prefab spawned late, lives its
+// whole life. It is never destroyed for being over: it is not drawn, and Decals::Place takes it first when it needs one. Saved with the scene ("Decal", only what differs from a fresh one).
 //
 // A LOAD THAT STARTS THE WORLD'S CLOCK AGAIN keeps what a decal has lived: what a Switch keeps (PersistOnLoad) has its age carried over in a `born` below -1 (Decals::CarryAge), and a `born`
 // ahead of the loaded clock, which is a scene written mid-level and read back, is born now (Decals::ClampBorn). A checkpoint restore does neither: it puts the clock back.
