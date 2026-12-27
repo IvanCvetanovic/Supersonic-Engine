@@ -21,11 +21,11 @@ Exact commands for building, testing and running **Supersonic Engine**.
   [docs/planning/2026-11-28-measured-determinism-legs.md](docs/planning/2026-11-28-measured-determinism-legs.md). GCC 11
   and Clang 13 are the stated floor. GCC 11 was measured on 27 December 2026 (GCC 11.5.0 and its libstdc++ 11 from Ubuntu 24.04's packages, CMake 3.20.2,
   Release, `SUPERSONIC_BUILD_BENCHMARKS=ON`, `SUPERSONIC_PRECOMPILE_HEADERS=OFF`): every target builds, also with `SUPERSONIC_WERROR=ON`, `ctest` passes 154 of
-  its 155 entries with `test_hotreload` Skipped (the run was as root; the two device suites on lavapipe), `SupersonicHeadless` reproduces the eight pinned
-  checkpoint sets of `tools/check.sh`, and `physics_bench`, `audio_bench` and `skin_bench` print their recorded checksums. Not run with GCC 11: the windowed
-  replay and corpus, `net`, `terrain`, the sanitizers, and a build with the precompiled header (the default), of which only the header and two of the engine's
-  files were compiled. `test_speed` has no allocation ceiling recorded for it and says so (what it measured equals GCC 13's). Clang 13 has not been tested:
-  Ubuntu 24.04 has no `clang-13` package (its oldest is `clang-14`).
+  its 155 entries with `test_hotreload` Skipped (the run was as root; the two device suites on lavapipe), the window-less programs reproduce every checkpoint
+  pin of `tools/check.sh` (the nine `PIN_` sets and the seven corpus worlds), `physics_bench`, `audio_bench` and `skin_bench` print their recorded checksums, and
+  the scripts of the `net` and `terrain` checks pass. With the precompiled header (the default) the engine library also builds, with `SUPERSONIC_WERROR=ON`; no
+  suite was run on that build. Not run with GCC 11: the windowed replay and corpus, and the sanitizers. `test_speed` has no allocation ceiling recorded for it
+  and says so (what it measured equals GCC 13's). Clang 13 has not been tested: Ubuntu 24.04 has no `clang-13` package (its oldest is `clang-14`).
 - **CMake**: 3.20+. The floor was built and tested with 3.20.2, in the GCC 11 run above.
 - **A JDK** (optional; 9 or newer for `javac --release`, measured on 17 only): only for
   `test_reporttext`, which is Skipped without one (see Test below).

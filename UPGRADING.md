@@ -93,7 +93,7 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### The engine compiles with GCC 11 again    the commit that carries this entry, 27 December 2026
+### The engine compiles with GCC 11    the commit that carries this entry, 27 December 2026
 Level:      Build (GCC 11 only)
 Changed:    `src/core/HeightfieldCache.cpp` asked for the collider's defaults from a `HeightfieldColliderComponent{}` in a `static_assert`, which GCC 11's library
             cannot do (the component holds a `std::string`, `sourcePath`, since heightmaps), so the engine's own library did not compile. The defaults are now
