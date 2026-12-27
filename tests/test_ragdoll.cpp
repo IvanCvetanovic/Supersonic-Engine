@@ -13,12 +13,15 @@
 #include "core/AnimationSystem.hpp"
 #include "core/CameraRig3D.hpp"
 #include "core/CameraRig3DSystem.hpp"
+#include "core/CharacterController.hpp"
 #include "core/Decals.hpp"
 #include "core/Ragdoll.hpp"
 #include "core/RagdollSystem.hpp"
+#include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/StateHash.hpp"
 #include "core/Skeleton.hpp"
+#include "core/PhysicsQueryIndex.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/ProjectileSystem.hpp"
@@ -598,7 +601,20 @@ void found(Town& town, bool floor = true) {
     const glm::quat down = glm::angleAxis(radians(-90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
     channel.values = {glm::vec4(down.x, down.y, down.z, down.w), glm::vec4(down.x, down.y, down.z, down.w)};
     droop.channels = {channel};
-    town.rig = town.library.Insert("test://humanoid", town.skeleton, {droop});
+    AnimationClip raise = droop;
+    raise.name = "Raise";  // the left arm up and out, where gravity takes it from (straight up it would balance)
+    const glm::quat up = glm::angleAxis(radians(60.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+    raise.channels[0].values = {glm::vec4(up.x, up.y, up.z, up.w), glm::vec4(up.x, up.y, up.z, up.w)};
+    AnimationClip walk;
+    walk.name = "Walk";
+    walk.duration = 1.0f;
+    AnimChannel stride;
+    stride.joint = 0;  // hips
+    stride.path = AnimPath::Translation;
+    stride.times = {0.0f, 1.0f};
+    stride.values = {glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(0.0f, 1.0f, 3.0f, 0.0f)};
+    walk.channels = {stride};
+    town.rig = town.library.Insert("test://humanoid", town.skeleton, {droop, raise, walk});
     town.registry.ctx().emplace<AnimationLibrary*>(&town.library);
     town.registry.ctx().emplace<PhysicsSettings>();
     EntityIds::Attach(town.registry);
@@ -2206,6 +2222,787 @@ void testTheInspectorShowsARagdollAndAFrameChangesNothing() {
 
 } // namespace
 
+// ---- a partial ragdoll, and the blend into one -----------------------------------------------------------------------------------
+
+// The tick's order for a character: the anchors of a partial ragdoll moved, the solver, the ragdolls, then the simulated animator.
+void tickAll(Town& town, int steps) {
+    for (int i = 0; i < steps; ++i) {
+        RagdollSystem::Drive(town.registry, kStep);
+        PhysicsSystem::Update(town.registry, kStep);
+        RagdollSystem::Tick(town.registry, kStep);
+        SimAnimationSystem::Tick(town.registry, kStep);
+    }
+}
+
+// A person with a simulated animator holding `clip`, ticked once.
+entt::entity soldier(Town& town, const glm::vec3& at, const char* clip = "Raise") {
+    const entt::entity character = person(town, at);
+    auto& animator = town.registry.get<AnimatorComponent>(character);
+    animator.clipName = clip;
+    animator.simulated = true;
+    animator.playing = true;
+    SimAnimationSystem::Tick(town.registry, kStep);
+    return character;
+}
+
+// Every joint as the tick reads it: the ragdoll's when there is one, else the animator's.
+std::vector<glm::mat4> jointsOf(Town& town, entt::entity character) {
+    std::vector<std::uint32_t> all(town.skeleton.joints.size());
+    for (std::uint32_t i = 0; i < all.size(); ++i) all[i] = i;
+    std::vector<glm::mat4> out(all.size(), glm::mat4(1.0f));
+    CHECK_EQ(SimAnimationSystem::JointModelMatrices(town.registry, character, all.data(), all.size(), out.data()), all.size());
+    return out;
+}
+
+float matrixApart(const glm::mat4& a, const glm::mat4& b) {
+    float apart = 0.0f;
+    for (int c = 0; c < 4; ++c) apart = std::max(apart, glm::length(a[c] - b[c]));
+    return apart;
+}
+
+float angleBetween(const glm::mat4& a, const glm::mat4& b) {
+    const glm::mat3 turn = glm::transpose(Ragdoll::RotationOf(a)) * Ragdoll::RotationOf(b);
+    return std::acos(std::clamp((turn[0][0] + turn[1][1] + turn[2][2] - 1.0f) * 0.5f, -1.0f, 1.0f));
+}
+
+glm::mat4 localOf(const Skeleton& skeleton, const std::vector<glm::mat4>& pose, std::size_t j) {
+    const int parent = skeleton.joints[j].parent;
+    return parent >= 0 ? glm::inverse(pose[static_cast<std::size_t>(parent)]) * pose[j] : pose[j];
+}
+
+const glm::vec3 jointAt(const std::vector<glm::mat4>& pose, std::size_t j) { return glm::vec3(pose[j][3]); }
+
+void testAPartialRagdollSimulatesOnlyWhatHangsBelowItsJoint() {
+    Town town;
+    found(town);
+    const entt::entity character = soldier(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    const entt::entity control = soldier(town, glm::vec3(8.0f, 0.01f, 0.0f));  // the same animation and no ragdoll
+    town.registry.emplace<SkinnedMeshComponent>(character).skeletonID = town.rig;
+    town.registry.emplace<RagdollComponent>(character).freezeAfter = 0.05f;    // and it is never frozen for all that
+
+    RagdollActivation activation;
+    activation.from = "arm.L";
+    CHECK(RagdollSystem::Activate(town.registry, character, activation));
+    CHECK(RagdollSystem::IsRagdoll(town.registry, character));
+    CHECK(RagdollSystem::IsPartial(town.registry, character));
+    CHECK_MSG(town.registry.get<AnimatorComponent>(character).playing, "the animator plays on");
+    CHECK_EQ(bodiesOf(town, character), 3u);  // the arm, the forearm, and the chest they hang from
+
+    const entt::entity chest = bodyOf(town, character, 2);
+    const entt::entity upper = bodyOf(town, character, 7);
+    const entt::entity lower = bodyOf(town, character, 8);
+    CHECK(chest != entt::null && upper != entt::null && lower != entt::null);
+    if (chest == entt::null || upper == entt::null || lower == entt::null) return;
+    CHECK_MSG(town.registry.get<RigidBodyComponent>(chest).isKinematic, "the chest is moved by the animation");
+    CHECK((!town.registry.any_of<CapsuleColliderComponent, BoxColliderComponent, JointComponent>(chest)));
+    CHECK(!town.registry.get<RigidBodyComponent>(upper).isKinematic);
+    CHECK((town.registry.any_of<CapsuleColliderComponent, BoxColliderComponent>(upper)));
+    CHECK(town.registry.all_of<JointComponent>(upper) && town.registry.get<JointComponent>(upper).connectedBody == chest);
+    CHECK(town.registry.all_of<JointComponent>(lower) && town.registry.get<JointComponent>(lower).connectedBody == upper);
+
+    // Before a step it is the pose it was in.
+    CHECK(matrixApart(jointsOf(town, character)[8], jointsOf(town, control)[8]) < 1.0e-5f);
+
+    tickAll(town, 90);
+    const std::vector<glm::mat4> shown = jointsOf(town, character);
+    const std::vector<glm::mat4> animated = jointsOf(town, control);
+    bool rest = true;
+    for (std::size_t j = 0; j < town.skeleton.joints.size(); ++j) {
+        if (j >= 7 && j <= 10) continue;  // the left arm and what hangs from it
+        rest = rest && matrixApart(shown[j], animated[j]) == 0.0f;
+    }
+    CHECK_MSG(rest, "every joint outside the arm is the animation's, to the bit");
+    CHECK_MSG(jointAt(animated, 8).y > jointAt(animated, 7).y + 0.2f, "CONTROL: the animation holds the arm up");
+    CHECK_MSG(jointAt(shown, 8).y < jointAt(animated, 8).y - 0.2f, "the arm fell: " + std::to_string(jointAt(shown, 8).y));
+    // Attached where the animation has its root, at the length the rig gives, turned as its body is.
+    CHECK(glm::distance(jointAt(shown, 7), jointAt(animated, 7)) < 1.0e-5f);
+    CHECK_NEAR(glm::distance(jointAt(shown, 7), jointAt(shown, 8)), 0.3f);
+    CHECK_NEAR(glm::distance(jointAt(shown, 8), jointAt(shown, 9)), 0.26f);
+    const RagdollStateComponent& state = town.registry.get<RagdollStateComponent>(character);
+    CHECK_EQ(state.links.size(), 2u);
+    CHECK_EQ(state.anchors.size(), 1u);
+    const glm::mat4 toModel = glm::inverse(TransformSystem::CurrentWorldMatrix(town.registry, character));
+    for (const RagdollLink& link : state.links) {
+        const glm::mat4 bone = toModel * town.registry.get<TransformComponent>(link.body).getModelMatrix() * link.bind;
+        CHECK_MSG(angleBetween(shown[link.joint], bone) < 2.0e-3f, town.skeleton.joints[link.joint].name);
+    }
+    // The hand, which has no body, hangs from the forearm as it does in the animation.
+    CHECK(matrixApart(localOf(town.skeleton, shown, 9), localOf(town.skeleton, animated, 9)) < 1.0e-4f);
+
+    AnimationSystem::EvaluatePoses(town.registry, town.library);
+    CHECK_MSG(paletteApart(town, character) < 1.0e-4f, "and the picture is that pose");
+
+    // The character walks away and the arm goes with it.
+    for (int i = 0; i < 60; ++i) {
+        town.registry.get<TransformComponent>(character).position.x += 0.05f;
+        tickAll(town, 1);
+    }
+    const float x = town.registry.get<TransformComponent>(character).position.x;
+    CHECK_MSG(std::fabs(town.registry.get<TransformComponent>(chest).position.x - x) < 0.1f, "the anchor follows the character");
+    CHECK_MSG(std::fabs(town.registry.get<TransformComponent>(lower).position.x - x) < 0.8f,
+              "and the forearm with it: " + std::to_string(town.registry.get<TransformComponent>(lower).position.x - x));
+    // The anchor is put where it goes and the bodies arrive a step later, so a walk of 0.05 a tick shows as about that much.
+    CHECK_MSG(worstJoint(town) < 0.08f, "the joints hold: " + std::to_string(worstJoint(town)));
+    tickAll(town, 30);
+    CHECK_MSG(worstJoint(town) < 0.02f, "and close once it stands: " + std::to_string(worstJoint(town)));
+
+    tickAll(town, 200);
+    CHECK_MSG(!town.registry.get<RagdollStateComponent>(character).frozen, "a partial ragdoll is not frozen");
+    CHECK(!RagdollSystem::Freeze(town.registry, character));
+
+    // The game pauses the animator while the arm hangs; letting go does not undo that.
+    town.registry.get<AnimatorComponent>(character).playing = false;
+    CHECK(RagdollSystem::Deactivate(town.registry, character));
+    CHECK_EQ(allBones(town), 0u);
+    CHECK(!town.registry.get<AnimatorComponent>(character).playing);
+    CHECK(matrixApart(jointsOf(town, character)[8], jointsOf(town, control)[8]) < 1.0e-5f);
+}
+
+void testWhatAPartialRagdollRefuses() {
+    Town town;
+    found(town);
+    const entt::entity character = soldier(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    RagdollActivation activation;
+    activation.from = "tail";
+    CHECK_MSG(!RagdollSystem::Activate(town.registry, character, activation), "no such joint");
+    activation.from = "toe.L";
+    CHECK_MSG(!RagdollSystem::Activate(town.registry, character, activation), "nothing with a body at or below it");
+    CHECK(!RagdollSystem::IsRagdoll(town.registry, character) && allBones(town) == 0u);
+
+    // A frame-clock animator's pose is not read on the tick, so the rest of the figure would have nothing to follow.
+    const entt::entity drawn = person(town, glm::vec3(8.0f, 0.01f, 0.0f));
+    activation.from = "arm.L";
+    CHECK(!RagdollSystem::Activate(town.registry, drawn, activation));
+
+    // Without an animator it is the spawn pose the rest keeps.
+    const entt::entity statue = person(town, glm::vec3(-8.0f, 0.01f, 0.0f));
+    town.registry.remove<AnimatorComponent>(statue);
+    CHECK(RagdollSystem::Activate(town.registry, statue, activation));
+    tickAll(town, 30);
+    std::vector<glm::mat4> pose;
+    CHECK(RagdollSystem::ModelPose(town.registry, statue, pose));
+    CHECK(glm::distance(jointAt(pose, 4), glm::vec3(0.0f, 1.76f, 0.0f)) < 1.0e-4f);
+    CHECK(jointAt(pose, 8).y < 1.55f - 0.1f);
+
+    // From the root it is a whole ragdoll.
+    activation.from = "hips";
+    CHECK(RagdollSystem::Activate(town.registry, character, activation));
+    CHECK(!RagdollSystem::IsPartial(town.registry, character));
+    CHECK_EQ(bodiesOf(town, character), 15u);
+    CHECK(!town.registry.get<AnimatorComponent>(character).playing);
+}
+
+void testAPartialRagdollGivesWayToAWholeOne() {
+    Town town;
+    found(town);
+    const entt::entity character = soldier(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    RagdollActivation arm;
+    arm.from = "arm.L";
+    CHECK(RagdollSystem::Activate(town.registry, character, arm));
+    tickAll(town, 60);
+    std::vector<glm::mat4> before;
+    CHECK(RagdollSystem::ModelPose(town.registry, character, before));
+    CHECK_MSG(!RagdollSystem::Activate(town.registry, character, arm), "another partial one is refused while it is one");
+
+    CHECK(RagdollSystem::Activate(town.registry, character));
+    CHECK(!RagdollSystem::IsPartial(town.registry, character));
+    CHECK_EQ(bodiesOf(town, character), 15u);
+    CHECK_EQ(allBones(town), 15u);
+    CHECK(!town.registry.get<AnimatorComponent>(character).playing);
+    std::vector<glm::mat4> after;
+    CHECK(RagdollSystem::ModelPose(town.registry, character, after));
+    CHECK_MSG(glm::distance(jointAt(after, 8), jointAt(before, 8)) < 1.0e-3f, "it spawns in the pose shown, the arm down");
+    CHECK(RagdollSystem::Deactivate(town.registry, character));
+    CHECK(town.registry.get<AnimatorComponent>(character).playing);
+}
+
+void testTheCapLetsAPartialRagdollGo() {
+    Town town;
+    found(town);
+    town.registry.ctx().emplace<RagdollSettings>().maxBodies = 16;
+    const entt::entity first = soldier(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    const entt::entity second = soldier(town, glm::vec3(8.0f, 0.01f, 0.0f));
+    RagdollActivation arm;
+    arm.from = "arm.L";
+    CHECK(RagdollSystem::Activate(town.registry, first, arm));
+    CHECK(RagdollSystem::Activate(town.registry, second));
+    CHECK_MSG(!RagdollSystem::IsRagdoll(town.registry, first), "it is let go, not frozen");
+    CHECK(town.registry.get<AnimatorComponent>(first).playing);
+    CHECK_EQ(allBones(town), 15u);
+
+    // The character switched off takes its partial ragdoll with it.
+    const entt::entity third = soldier(town, glm::vec3(16.0f, 0.01f, 0.0f));
+    CHECK(RagdollSystem::Deactivate(town.registry, second));
+    CHECK(RagdollSystem::Activate(town.registry, third, arm));
+    Activation::SetActive(town.registry, third, false);
+    tickAll(town, 1);
+    CHECK(!RagdollSystem::IsRagdoll(town.registry, third));
+    CHECK_EQ(allBones(town), 0u);
+}
+
+void testAZonedPartialRagdollIsPushedWhereItWasHit() {
+    Town town;
+    found(town);
+    const entt::entity character = soldier(town, glm::vec3(0.0f));
+    zoneTheHumanoid(town, character);
+    RagdollActivation arm;
+    arm.from = "arm.L";
+    CHECK(RagdollSystem::Activate(town.registry, character, arm));
+    const entt::entity upper = bodyOf(town, character, 7);
+    const entt::entity lower = bodyOf(town, character, 8);
+    CHECK(upper != entt::null && lower != entt::null);
+    if (upper == entt::null || lower == entt::null) return;
+
+    // At the right thigh: a zone of the character's and no body of the ragdoll's. The arm does not move for it.
+    std::vector<ProjectileHit> hits = shoot(town, glm::vec3(-0.1f, 0.72f, 3.0f), glm::vec3(0.0f, 0.0f, -300.0f), 0, entt::null, 0.05f);
+    CHECK_EQ(hits.size(), 1u);
+    CHECK(town.registry.get<RigidBodyComponent>(upper).velocity.z == 0.0f && town.registry.get<RigidBodyComponent>(lower).velocity.z == 0.0f);
+
+    // At the raised forearm: its body is pushed.
+    hits = shoot(town, glm::vec3(0.415f, 1.92f, 3.0f), glm::vec3(0.0f, 0.0f, -300.0f), 0, entt::null, 0.05f);
+    CHECK_EQ(hits.size(), 1u);
+    if (!hits.empty()) CHECK_MSG(hits[0].other == character, "the character, not one of its bones");
+    CHECK_MSG(town.registry.get<RigidBodyComponent>(lower).velocity.z < -0.5f,
+              "the forearm is knocked back: " + std::to_string(town.registry.get<RigidBodyComponent>(lower).velocity.z));
+}
+
+void testABlendGoesFromTheAnimationIntoTheBodies() {
+    Town town;
+    found(town);
+    Town twin;  // the same, switched at once
+    found(twin);
+    const entt::entity character = soldier(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    const entt::entity other = soldier(twin, glm::vec3(0.0f, 0.01f, 0.0f));
+    town.registry.emplace<SkinnedMeshComponent>(character).skeletonID = town.rig;
+    const std::vector<glm::mat4> animated = jointsOf(town, character);
+
+    RagdollActivation activation;
+    activation.impulse = glm::vec3(0.0f, 0.0f, 80.0f);
+    CHECK(RagdollSystem::Activate(twin.registry, other, activation));
+    activation.blendSeconds = 30.0f * kStep;
+    CHECK(RagdollSystem::Activate(town.registry, character, activation));
+    CHECK_EQ(bodiesOf(town, character), 15u);
+    CHECK_MSG(town.registry.get<AnimatorComponent>(character).playing, "the animator plays on for the blend");
+    CHECK_MSG(matrixApart(jointsOf(town, character)[8], animated[8]) < 1.0e-5f, "at first it is the animation");
+
+    tickAll(town, 15);
+    tickAll(twin, 15);
+    bool sameBodies = true;
+    for (std::uint32_t j = 0; j < town.skeleton.joints.size(); ++j) {
+        const entt::entity a = bodyOf(town, character, j);
+        const entt::entity b = bodyOf(twin, other, j);
+        if (a == entt::null) continue;
+        sameBodies = sameBodies && b != entt::null &&
+                     town.registry.get<TransformComponent>(a).position == twin.registry.get<TransformComponent>(b).position;
+    }
+    CHECK_MSG(sameBodies, "the blend is a matter of the pose: the bodies go as they would");
+    std::vector<glm::mat4> shown = jointsOf(town, character);
+    const std::vector<glm::mat4> limp = jointsOf(twin, other);
+    CHECK_MSG(glm::distance(jointAt(limp, 0), jointAt(animated, 0)) > 0.02f, "CONTROL: the bodies have moved off the animation");
+    CHECK_MSG(glm::distance(jointAt(shown, 0), (jointAt(animated, 0) + jointAt(limp, 0)) * 0.5f) < 1.0e-4f, "half way: the root");
+    const float whole = angleBetween(localOf(town.skeleton, animated, 7), localOf(town.skeleton, limp, 7));
+    CHECK_MSG(whole > 0.1f, "CONTROL: the arm has turned " + std::to_string(whole));
+    CHECK_MSG(std::fabs(angleBetween(localOf(town.skeleton, animated, 7), localOf(town.skeleton, shown, 7)) - 0.5f * whole) < 2.0e-2f &&
+                  std::fabs(angleBetween(localOf(town.skeleton, shown, 7), localOf(town.skeleton, limp, 7)) - 0.5f * whole) < 2.0e-2f,
+              "half way: the arm, turned in its own joint's frame");
+    AnimationSystem::EvaluatePoses(town.registry, town.library);
+    CHECK_MSG(paletteApart(town, character) < 1.0e-4f, "the picture is the blend");
+
+    tickAll(town, 15);
+    tickAll(twin, 15);
+    CHECK_MSG(!town.registry.get<AnimatorComponent>(character).playing, "and then the animator is stopped, as for any ragdoll");
+    CHECK_EQ(town.registry.get<RagdollStateComponent>(character).blendSeconds, 0.0f);
+    shown = jointsOf(town, character);
+    CHECK_MSG(matrixApart(shown[8], jointsOf(twin, other)[8]) < 1.0e-4f, "the bodies' pose");
+    CHECK(RagdollSystem::Deactivate(town.registry, character));
+    CHECK(town.registry.get<AnimatorComponent>(character).playing);
+
+    // A blend cut short: what is shown is what is kept, and the animator stops.
+    const entt::entity cut = soldier(town, glm::vec3(8.0f, 0.01f, 0.0f));
+    CHECK(RagdollSystem::Activate(town.registry, cut, activation));
+    tickAll(town, 10);
+    const std::vector<glm::mat4> at = jointsOf(town, cut);
+    CHECK(RagdollSystem::Freeze(town.registry, cut));
+    CHECK(!town.registry.get<AnimatorComponent>(cut).playing);
+    CHECK(matrixApart(jointsOf(town, cut)[8], at[8]) < 1.0e-5f);
+
+    // Without a simulated animator there is no pose to leave: the switch is at once.
+    const entt::entity drawn = person(town, glm::vec3(-8.0f, 0.01f, 0.0f));
+    town.registry.get<AnimatorComponent>(drawn).playing = true;
+    CHECK(RagdollSystem::Activate(town.registry, drawn, activation));
+    CHECK_EQ(town.registry.get<RagdollStateComponent>(drawn).blendSeconds, 0.0f);
+    CHECK(!town.registry.get<AnimatorComponent>(drawn).playing);
+}
+
+void testAWalkingCorpseIsNotWalkedOnByItsRootMotion() {
+    Town town;
+    found(town);
+    const entt::entity character = soldier(town, glm::vec3(0.0f, 0.01f, 0.0f), "Walk");
+    const entt::entity walking = soldier(town, glm::vec3(8.0f, 0.01f, 0.0f), "Walk");  // the control
+    town.registry.emplace<RootMotionComponent>(character);
+    town.registry.emplace<RootMotionComponent>(walking);
+    const auto walk = [&](int steps) {
+        for (int i = 0; i < steps; ++i) {
+            tickAll(town, 1);
+            RootMotionSystem::Tick(town.registry, kStep);
+        }
+    };
+    walk(10);
+    const float at = town.registry.get<TransformComponent>(character).position.z;
+    CHECK_MSG(at > 0.2f, "CONTROL: root motion walks it: " + std::to_string(at));
+    RagdollActivation activation;
+    activation.blendSeconds = 30.0f * kStep;
+    CHECK(RagdollSystem::Activate(town.registry, character, activation));
+    walk(20);
+    CHECK_EQ(town.registry.get<TransformComponent>(character).position.z, at);
+    CHECK(town.registry.get<TransformComponent>(walking).position.z > at + 0.5f);
+
+    // A partial one walks on.
+    CHECK(RagdollSystem::Deactivate(town.registry, character));
+    activation = {};
+    activation.from = "arm.L";
+    CHECK(RagdollSystem::Activate(town.registry, character, activation));
+    walk(20);
+    CHECK(town.registry.get<TransformComponent>(character).position.z > at + 0.5f);
+}
+
+// The body a character hangs in: a kinematic capsule and controller on a parent of the mesh entity (HP6's usual layout), or with `capsule` off the same parent
+// with nothing on it.
+struct Walker {
+    entt::entity body{entt::null};
+    entt::entity model{entt::null};
+};
+
+Walker walker(Town& town, const glm::vec3& at, bool capsule = true) {
+    Walker out;
+    out.body = town.registry.create();
+    town.registry.emplace<TransformComponent>(out.body, at + glm::vec3(0.0f, 0.9f, 0.0f));
+    town.registry.emplace<TagComponent>(out.body).tag = "body";
+    if (capsule) {
+        town.registry.emplace<RigidBodyComponent>(out.body).isKinematic = true;
+        auto& shape = town.registry.emplace<CapsuleColliderComponent>(out.body);
+        shape.radius = 0.35f;
+        shape.height = 1.8f;
+        town.registry.emplace<CharacterControllerComponent>(out.body);
+    }
+    out.model = soldier(town, at, "Droop");
+    CHECK(TransformSystem::SetParent(town.registry, out.model, out.body));
+    return out;
+}
+
+// The simulated bodies of a partial ragdoll of `owner` (the anchors have no collider) the solver is told to let pass `other`, of how many.
+std::pair<std::size_t, std::size_t> limbsPassing(const Town& town, entt::entity owner, entt::entity other) {
+    std::size_t passing = 0;
+    std::size_t limbs = 0;
+    for (const auto [body, bone] : town.registry.view<const RagdollBoneComponent>().each()) {
+        if (bone.owner != owner || town.registry.get<RigidBodyComponent>(body).isKinematic) continue;
+        ++limbs;
+        passing += PhysicsSystem::IsCollisionIgnored(town.registry, body, other) ? 1 : 0;
+    }
+    return {passing, limbs};
+}
+
+void testAPartialRagdollPassesThroughTheBodyItsCharacterHangsIn() {
+    Town town;
+    found(town);
+    Town bare;  // the same figure, its parent with nothing on it
+    found(bare);
+    const Walker walking = walker(town, glm::vec3(0.0f, 0.02f, 0.0f));
+    const Walker plain = walker(bare, glm::vec3(0.0f, 0.02f, 0.0f), false);
+    RagdollActivation upper;
+    upper.from = "chest";
+    CHECK(RagdollSystem::Activate(town.registry, walking.model, upper));
+    CHECK(RagdollSystem::Activate(bare.registry, plain.model, upper));
+    const auto passing = limbsPassing(town, walking.model, walking.body);
+    CHECK_MSG(passing.second > 3 && passing.first == passing.second,
+              "every limb passes the capsule: " + std::to_string(passing.first) + " of " + std::to_string(passing.second));
+
+    tickAll(town, 180);
+    tickAll(bare, 180);
+    const float held = jointAt(jointsOf(town, walking.model), 4).y;
+    const float hung = jointAt(jointsOf(bare, plain.model), 4).y;
+    CHECK_MSG(std::fabs(held - hung) < 0.02f, "the head hangs as with no capsule about it: " + std::to_string(held) + " against " + std::to_string(hung));
+
+    const float from = town.registry.get<TransformComponent>(walking.body).position.x;
+    for (int i = 0; i < 60; ++i) {
+        CharacterController::Move(town.registry, walking.body, glm::vec3(-1.0f, -0.1f, 0.0f), kStep);
+        tickAll(town, 1);
+    }
+    const float walked = town.registry.get<TransformComponent>(walking.body).position.x - from;
+    CHECK_MSG(walked < -0.95f, "and its controller walks past its own limbs: " + std::to_string(walked));
+
+    // Root motion's body, named and not a parent, is the character's too. What the body itself is carried on is not.
+    Town ship;
+    found(ship);
+    const entt::entity deck = ship.registry.create();
+    ship.registry.emplace<TransformComponent>(deck, glm::vec3(20.0f, -0.5f, 0.0f));
+    ship.registry.emplace<BoxColliderComponent>(deck).size = glm::vec3(4.0f, 1.0f, 4.0f);
+    const Walker aboard = walker(ship, glm::vec3(20.0f, 0.02f, 0.0f));
+    CHECK(TransformSystem::SetParent(ship.registry, aboard.body, deck));
+    const entt::entity named = ship.registry.create();
+    ship.registry.emplace<TransformComponent>(named, glm::vec3(30.0f, 1.0f, 0.0f));
+    ship.registry.emplace<SphereColliderComponent>(named);
+    ship.registry.emplace<RootMotionComponent>(aboard.model).body = EntityRef{EntityIds::Assign(ship.registry, named)};
+    CHECK(RagdollSystem::Activate(ship.registry, aboard.model, upper));
+    const auto body = limbsPassing(ship, aboard.model, aboard.body);
+    const auto other = limbsPassing(ship, aboard.model, named);
+    const auto under = limbsPassing(ship, aboard.model, deck);
+    CHECK_EQ(body.first, body.second);
+    CHECK_MSG(other.first == other.second, "the body root motion moves: " + std::to_string(other.first));
+    CHECK_MSG(under.first == 0, "CONTROL: the deck its body stands on is still the world: " + std::to_string(under.first));
+
+    // A whole ragdoll is as it was: it passes its own entity's collider alone.
+    const Walker dead = walker(ship, glm::vec3(40.0f, 0.02f, 0.0f));
+    CHECK(RagdollSystem::Activate(ship.registry, dead.model));
+    CHECK_EQ(limbsPassing(ship, dead.model, dead.body).first, 0u);
+
+    // A Switch empties the exceptions; a kept partial ragdoll has these back too.
+    const fs::path folder = scratch("parent_switch");
+    const std::string next = (folder / "next.scene").string();
+    {
+        entt::registry empty;
+        const entt::entity ground = empty.create();
+        empty.emplace<TransformComponent>(ground, glm::vec3(0.0f, -0.5f, 0.0f));
+        empty.emplace<BoxColliderComponent>(ground).size = glm::vec3(60.0f, 1.0f, 60.0f);
+        CHECK(SceneSerializer::Serialize(empty, next).ok);
+    }
+    town.registry.emplace<PersistOnLoadComponent>(walking.body);
+    const auto before = limbsPassing(town, walking.model, walking.body);
+    const SerializationResult result = SceneSerializer::Deserialize(town.registry, next, LoadMode::Switch);
+    CHECK_MSG(result.ok, result.message);
+    CHECK(town.registry.valid(walking.body) && town.registry.valid(walking.model));
+    CHECK_MSG(limbsPassing(town, walking.model, walking.body) == before, "kept: " + std::to_string(limbsPassing(town, walking.model, walking.body).first));
+}
+
+// A character's own queries (QueryFilter::ignore naming it, or the body it hangs in) do not meet the limbs of its partial ragdoll. Another's do, and a whole
+// ragdoll is met as before.
+void testACharactersQueriesPassThroughItsPartialRagdoll() {
+    for (const bool onParent : {false, true}) {
+        const std::string where = onParent ? "capsule on a parent: " : "capsule on the mesh: ";
+        Town town;
+        found(town);
+        entt::entity self{entt::null};
+        entt::entity model{entt::null};
+        if (onParent) {
+            const Walker w = walker(town, glm::vec3(0.0f, 0.02f, 0.0f));
+            self = w.body;
+            model = w.model;
+        } else {
+            model = soldier(town, glm::vec3(0.0f, 0.02f, 0.0f), "Droop");
+            town.registry.emplace<RigidBodyComponent>(model).isKinematic = true;
+            auto& capsule = town.registry.emplace<CapsuleColliderComponent>(model);
+            capsule.radius = 0.35f;
+            capsule.height = 1.8f;
+            capsule.center = glm::vec3(0.0f, 0.9f, 0.0f);
+            self = model;
+        }
+        // The character's capsule on a layer the queries below do not ask for, so that a ray can reach its limbs inside it.
+        town.registry.get<CapsuleColliderComponent>(self).layer = 2u;
+        const entt::entity enemy = town.registry.create();
+        town.registry.emplace<TransformComponent>(enemy, glm::vec3(5.0f, 1.3f, 0.0f));
+        town.registry.emplace<BoxColliderComponent>(enemy).size = glm::vec3(1.0f);
+
+        RagdollActivation arm;
+        arm.from = "arm.L";
+        CHECK(RagdollSystem::Activate(town.registry, model, arm));
+        tickAll(town, 30);
+        const entt::entity forearm = bodyOf(town, model, 8);
+        CHECK(forearm != entt::null);
+        if (forearm == entt::null) continue;
+        const glm::vec3 at = town.registry.get<TransformComponent>(forearm).position;
+        const glm::vec3 from = at + glm::vec3(0.0f, 0.0f, 3.0f);
+        const glm::vec3 towards(0.0f, 0.0f, -1.0f);
+
+        const auto limb = [&](entt::entity e) {
+            const auto* bone = town.registry.valid(e) ? town.registry.try_get<RagdollBoneComponent>(e) : nullptr;
+            return bone != nullptr && bone->owner == model;
+        };
+        const auto anyLimb = [&](const std::vector<entt::entity>& found) { return std::any_of(found.begin(), found.end(), limb); };
+
+        QueryFilter theirs;
+        theirs.layerMask = CollisionLayer::kDefault;
+        QueryFilter own = theirs;
+        own.ignore = self;
+
+        CHECK_MSG(limb(PhysicsSystem::Raycast(town.registry, from, towards, 6.0f, theirs).entity), where + "CONTROL: a ray meets the arm");
+        CHECK_MSG(!limb(PhysicsSystem::Raycast(town.registry, from, towards, 6.0f, own).entity), where + "its own ray does not");
+        CHECK_MSG(PhysicsSystem::Raycast(town.registry, glm::vec3(0.0f, 1.3f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 10.0f, own).entity == enemy,
+                  where + "its shot reaches the enemy");
+
+        std::vector<PhysicsSystem::RayHit> all;
+        PhysicsSystem::RaycastAll(town.registry, from, towards, 6.0f, own, all);
+        CHECK_MSG(std::none_of(all.begin(), all.end(), [&](const PhysicsSystem::RayHit& hit) { return limb(hit.entity); }), where + "every hit of a ray");
+
+        std::vector<entt::entity> found;
+        PhysicsSystem::OverlapSphere(town.registry, at, 0.1f, found, theirs);
+        CHECK_MSG(anyLimb(found), where + "CONTROL: a sphere finds the arm");
+        found.clear();
+        PhysicsSystem::OverlapSphere(town.registry, at, 0.1f, found, own);
+        CHECK_MSG(!anyLimb(found), where + "its own sphere does not");
+        found.clear();
+        PhysicsSystem::OverlapPoint(town.registry, at, found, own);
+        CHECK_MSG(!anyLimb(found), where + "nor a point");
+        CHECK_MSG(limb(PhysicsSystem::ShapeCast(town.registry, PhysicsShape::MakeSphere(from, 0.05f), towards * 6.0f, theirs).entity),
+                  where + "CONTROL: a cast meets the arm");
+        CHECK_MSG(!limb(PhysicsSystem::ShapeCast(town.registry, PhysicsShape::MakeSphere(from, 0.05f), towards * 6.0f, own).entity),
+                  where + "its own cast does not");
+        QueryFilter old = own;
+        old.approximateShapes = true;
+        CHECK_MSG(!limb(PhysicsSystem::Raycast(town.registry, from, towards, 6.0f, old).entity), where + "with the old shapes too");
+
+        PhysicsQueryIndex index;
+        index.Build(town.registry);
+        CHECK_MSG(limb(index.Raycast(from, towards, 6.0f, theirs).entity), where + "CONTROL: the index's ray meets the arm");
+        CHECK_MSG(!limb(index.Raycast(from, towards, 6.0f, own).entity), where + "the index's own ray does not");
+
+        // A whole ragdoll's bodies are met by the character's queries as they were.
+        CHECK(RagdollSystem::Activate(town.registry, model));
+        const entt::entity whole = bodyOf(town, model, 8);
+        const glm::vec3 there = town.registry.get<TransformComponent>(whole).position;
+        CHECK_MSG(limb(PhysicsSystem::Raycast(town.registry, there + glm::vec3(0.0f, 0.0f, 3.0f), towards, 6.0f, own).entity),
+                  where + "a whole one is met");
+    }
+}
+
+// The killing shot over a flinch with a blend: the blend turns from what was shown, so no joint jumps at the switch.
+void testAKillingShotOverABlendDoesNotJump() {
+    for (const bool midBlend : {false, true}) {
+        Town town;
+        found(town);
+        const entt::entity character = soldier(town, glm::vec3(0.0f, 0.01f, 0.0f));
+        RagdollActivation arm;
+        arm.from = "arm.L";
+        if (midBlend) arm.blendSeconds = 1.0f;  // killed half way into the flinch's own blend
+        CHECK(RagdollSystem::Activate(town.registry, character, arm));
+        tickAll(town, midBlend ? 30 : 60);
+        const std::vector<glm::mat4> before = jointsOf(town, character);
+        CHECK_MSG(jointAt(before, 8).y < 1.75f, "CONTROL: the arm has fallen from the animation's: " + std::to_string(jointAt(before, 8).y));
+
+        RagdollActivation kill;
+        kill.blendSeconds = 0.3f;
+        CHECK(RagdollSystem::Activate(town.registry, character, kill));
+        CHECK(!RagdollSystem::IsPartial(town.registry, character));
+        CHECK_EQ(town.registry.get<RagdollStateComponent>(character).blendSeconds, 0.3f);  // it is blended into
+        std::vector<glm::mat4> last = jointsOf(town, character);
+        float jumped = 0.0f;
+        for (std::size_t j = 0; j < before.size(); ++j) jumped = std::max(jumped, matrixApart(last[j], before[j]));
+        CHECK_MSG(jumped < 1.0e-4f, std::string(midBlend ? "mid blend" : "settled") + ": no joint jumps at the switch: " + std::to_string(jumped));
+
+        float step = 0.0f;
+        for (int i = 0; i < 18; ++i) {
+            tickAll(town, 1);
+            const std::vector<glm::mat4> now = jointsOf(town, character);
+            for (std::size_t j = 0; j < now.size(); ++j) step = std::max(step, glm::distance(jointAt(now, j), jointAt(last, j)));
+            last = now;
+        }
+        CHECK_MSG(step < 0.1f, "nor in a tick of the blend: " + std::to_string(step));
+        CHECK_EQ(town.registry.get<RagdollStateComponent>(character).blendSeconds, 0.0f);
+        CHECK(town.registry.get<RagdollStateComponent>(character).blendFrom.empty());
+    }
+}
+
+// A character turning on the spot with a limp arm: the anchor the arm hangs from carries the turn as its angular velocity, which the joints' solve reads, and
+// loses it when the character stops.
+void testAnAnchorTurnsWithItsCharacter() {
+    Town town;
+    found(town);
+    const entt::entity character = soldier(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    RagdollActivation arm;
+    arm.from = "arm.L";
+    CHECK(RagdollSystem::Activate(town.registry, character, arm));
+    tickAll(town, 60);
+    const entt::entity chest = bodyOf(town, character, 2);
+    CHECK(chest != entt::null);
+    if (chest == entt::null) return;
+    const auto spin = [&] { return town.registry.get<RigidBodyComponent>(chest).angularVelocity; };
+    const auto told = [](const glm::vec3& v) { return std::to_string(v.x) + " " + std::to_string(v.y) + " " + std::to_string(v.z); };
+
+    constexpr float kRate = 6.0f;  // radians a second
+    float yaw = 0.0f;
+    for (int i = 0; i < 30; ++i) {
+        yaw += kRate * kStep;
+        town.registry.get<TransformComponent>(character).rotation = glm::vec3(0.0f, yaw, 0.0f);
+        tickAll(town, 1);
+    }
+    CHECK_MSG(glm::distance(spin(), glm::vec3(0.0f, kRate, 0.0f)) < 0.05f, "the anchor turns as its character does: " + told(spin()));
+    tickAll(town, 2);
+    CHECK_MSG(glm::length(spin()) < 0.05f, "and stops when it does: " + told(spin()));
+}
+
+void testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll() {
+    const fs::path folder = scratch("partial_slot");
+    fs::path scene = folder / "partial.scene";
+    {
+        entt::registry registry;
+        const entt::entity ground = registry.create();
+        registry.emplace<TransformComponent>(ground, glm::vec3(0.0f, -0.5f, 0.0f));
+        registry.emplace<BoxColliderComponent>(ground).size = glm::vec3(60.0f, 1.0f, 60.0f);
+        const entt::entity character = registry.create();
+        registry.emplace<TagComponent>(character).tag = "person";
+        registry.emplace<TransformComponent>(character, glm::vec3(0.0f, 0.2f, 0.0f));
+        registry.emplace<MeshComponent>(character).filePath = "test://humanoid";
+        auto& animator = registry.emplace<AnimatorComponent>(character);
+        animator.clipName = "Raise";
+        animator.simulated = true;
+        std::ofstream(scene, std::ios::binary) << SceneSerializer::SerializeSnapshot(registry);
+    }
+    const auto clips = [](SimulationHost& host) {
+        Town town;
+        found(town, false);
+        AnimationLibrary* const* library = host.Registry().ctx().find<AnimationLibrary*>();
+        CHECK(library != nullptr && *library != nullptr);
+        if (library != nullptr) (*library)->Insert("test://humanoid", town.skeleton, *town.library.GetClips(town.rig));
+    };
+    const auto position = [](entt::registry& registry, std::uint32_t joint, entt::entity character) {
+        for (const auto [body, bone] : registry.view<const RagdollBoneComponent>().each()) {
+            if (bone.owner == character && bone.joint == joint) return registry.get<TransformComponent>(body).position;
+        }
+        return glm::vec3(-1000.0f);
+    };
+
+    std::uint64_t atEnd = 0;
+    std::uint64_t midBlend = 0;
+    float savedBlendFor = 0.0f;
+    {
+        restProcess();
+        SimulationHost host(headlessOptions(scene));
+        clips(host);
+        host.RunFrames(2);
+        const entt::entity character = tagged(host.Registry(), "person");
+        RagdollActivation activation;
+        activation.from = "arm.L";
+        activation.blendSeconds = 0.5f;
+        CHECK(RagdollSystem::Activate(host.Registry(), character, activation));
+        host.RunFrames(10);
+        // The hash sees what a partial or blending ragdoll holds beyond a whole one's.
+        const std::uint64_t plain = host.Hash();
+        RagdollStateComponent& state = host.Registry().get<RagdollStateComponent>(character);
+        state.blendFor += 0.01f;
+        CHECK(host.Hash() != plain);
+        state.blendFor -= 0.01f;
+        state.anchors[0].bind[3].x += 0.01f;
+        CHECK(host.Hash() != plain);
+        state.anchors[0].bind[3].x -= 0.01f;
+
+        // The driver moves the anchors: the character goes, and the chest the arm hangs from goes with it.
+        host.Registry().get<TransformComponent>(character).position.x += 1.0f;
+        host.RunFrames(2);
+        CHECK_MSG(std::fabs(position(host.Registry(), 2, character).x - 1.0f) < 0.05f,
+                  "the anchor is at " + std::to_string(position(host.Registry(), 2, character).x));
+
+        sg::WriteOptions options;
+        options.mode = sg::SnapshotMode::Runtime;
+        options.slot.name = "checkpoint";
+        options.slot.savedAt = 1798000000.0;
+        const sg::WriteResult written = sg::Write(folder, "checkpoint", host.Registry(), options);
+        CHECK_MSG(written.ok, written.error);
+        savedBlendFor = host.Registry().get<RagdollStateComponent>(character).blendFor;
+        CHECK(savedBlendFor > 0.1f && savedBlendFor < 0.4f);  // in the middle of the blend
+        host.RunFrames(5);
+        midBlend = host.Hash();
+        host.RunFrames(55);
+        atEnd = host.Hash();
+        // A Gameplay slot takes no ragdoll along, and keeps the animator of a partial one as the game has it: it was never stopped.
+        host.Registry().get<AnimatorComponent>(character).playing = false;
+        options.mode = sg::SnapshotMode::Gameplay;
+        const sg::WriteResult gameplay = sg::Write(folder / "plain", "checkpoint", host.Registry(), options);
+        CHECK_MSG(gameplay.ok, gameplay.error);
+    }
+    {
+        restProcess();
+        SimulationHost host(headlessOptions(scene));
+        clips(host);
+        sg::RestoreOptions options;
+        options.mode = sg::SnapshotMode::Gameplay;
+        options.recover = false;
+        const sg::RestoreResult result = sg::Restore(host.Registry(), folder / "plain", "checkpoint", options);
+        CHECK_MSG(result.queued, result.error);
+        host.RunFrames(2);
+        const entt::entity character = tagged(host.Registry(), "person");
+        CHECK(character != entt::null && !RagdollSystem::IsRagdoll(host.Registry(), character));
+        CHECK(character != entt::null && !host.Registry().get<AnimatorComponent>(character).playing);
+    }
+    {
+        restProcess();
+        SimulationHost host(headlessOptions(scene));
+        clips(host);
+        sg::RestoreOptions options;
+        options.mode = sg::SnapshotMode::Runtime;
+        options.recover = false;
+        const sg::RestoreResult result = sg::Restore(host.Registry(), folder, "checkpoint", options);
+        CHECK_MSG(result.queued, result.error);
+        host.RunFrames(1);
+        const entt::entity character = tagged(host.Registry(), "person");
+        CHECK(RagdollSystem::IsPartial(host.Registry(), character));
+        CHECK(RagdollSystem::IsRagdoll(host.Registry(), character) && host.Registry().get<RagdollStateComponent>(character).blendSeconds == 0.5f);
+        // The blend goes on from where it was, and not from its start: what a run at the end would not show.
+        CHECK(RagdollSystem::IsRagdoll(host.Registry(), character) && host.Registry().get<RagdollStateComponent>(character).blendFor == savedBlendFor);
+        host.RunFrames(5);
+        CHECK_EQ(host.Hash(), midBlend);
+        host.RunFrames(55);
+        CHECK_EQ(host.Hash(), atEnd);
+    }
+
+    // Killed over that blend: how the limb showed is state too, hashed and carried.
+    std::uint64_t killedMid = 0;
+    std::uint64_t killedEnd = 0;
+    std::size_t held = 0;
+    {
+        restProcess();
+        SimulationHost host(headlessOptions(scene));
+        clips(host);
+        host.RunFrames(2);
+        const entt::entity character = tagged(host.Registry(), "person");
+        RagdollActivation activation;
+        activation.from = "arm.L";
+        activation.blendSeconds = 0.5f;
+        CHECK(RagdollSystem::Activate(host.Registry(), character, activation));
+        host.RunFrames(10);
+        activation.from.clear();
+        CHECK(RagdollSystem::Activate(host.Registry(), character, activation));
+        host.RunFrames(5);
+        RagdollStateComponent& state = host.Registry().get<RagdollStateComponent>(character);
+        held = state.blendFrom.size();
+        CHECK_EQ(held, std::size_t{2});  // arm.L and forearm.L
+        const std::uint64_t plain = host.Hash();
+        if (!state.blendFrom.empty()) {
+            state.blendFrom[0].local[3].x += 0.01f;
+            CHECK(host.Hash() != plain);
+            state.blendFrom[0].local[3].x -= 0.01f;
+        }
+        CHECK_EQ(host.Hash(), plain);
+
+        sg::WriteOptions options;
+        options.mode = sg::SnapshotMode::Runtime;
+        options.slot.name = "checkpoint";
+        options.slot.savedAt = 1798000000.0;
+        const sg::WriteResult written = sg::Write(folder / "killed", "checkpoint", host.Registry(), options);
+        CHECK_MSG(written.ok, written.error);
+        host.RunFrames(5);
+        killedMid = host.Hash();
+        host.RunFrames(60);
+        killedEnd = host.Hash();
+    }
+    {
+        restProcess();
+        SimulationHost host(headlessOptions(scene));
+        clips(host);
+        sg::RestoreOptions options;
+        options.mode = sg::SnapshotMode::Runtime;
+        options.recover = false;
+        const sg::RestoreResult result = sg::Restore(host.Registry(), folder / "killed", "checkpoint", options);
+        CHECK_MSG(result.queued, result.error);
+        host.RunFrames(1);
+        const entt::entity character = tagged(host.Registry(), "person");
+        CHECK(RagdollSystem::IsRagdoll(host.Registry(), character) && host.Registry().get<RagdollStateComponent>(character).blendFrom.size() == held);
+        host.RunFrames(5);
+        CHECK_EQ(host.Hash(), killedMid);
+        host.RunFrames(60);
+        CHECK_EQ(host.Hash(), killedEnd);
+    }
+    restProcess();
+}
+
 static void runTests() {
     testSwingAndTwistOfKnownRotations();
     testTheOvershoots();
@@ -2252,7 +3049,19 @@ static void runTests() {
     testAShotPushesAZonedCorpse();
     testACorpseIsOneTargetAndItsOwnersNeverOne();
     testABoneIsOfItsCharactersSurfaceAndTakesNoDecal();
+    testAPartialRagdollSimulatesOnlyWhatHangsBelowItsJoint();
+    testWhatAPartialRagdollRefuses();
+    testAPartialRagdollGivesWayToAWholeOne();
+    testTheCapLetsAPartialRagdollGo();
+    testAZonedPartialRagdollIsPushedWhereItWasHit();
+    testABlendGoesFromTheAnimationIntoTheBodies();
+    testAWalkingCorpseIsNotWalkedOnByItsRootMotion();
+    testAPartialRagdollPassesThroughTheBodyItsCharacterHangsIn();
+    testACharactersQueriesPassThroughItsPartialRagdoll();
+    testAKillingShotOverABlendDoesNotJump();
+    testAnAnchorTurnsWithItsCharacter();
+    testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll();
     testADeadCharactersColliderStaysUntilTheGameSwitchesItOff();
 }
 
-TEST_MAIN("test_ragdoll", 595)
+TEST_MAIN("test_ragdoll", 720)

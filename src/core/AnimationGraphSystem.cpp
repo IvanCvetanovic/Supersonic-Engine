@@ -44,11 +44,18 @@ double wrapped(const AnimGraphState& state, double phase) {
     return phase - std::floor(phase);
 }
 
+// One clip's pose at `phase` of its own length, through the caller's filter.
+void sampleOne(const Skeleton& skeleton, const AnimationClip& clip, double phase, const std::vector<std::uint8_t>* needed,
+               const AnimationGraphSystem::SampleFilter* filter, std::vector<JointPose>& out) {
+    const float time = static_cast<float>(phase * static_cast<double>(clip.duration));
+    AnimationSystem::SamplePoseDet(skeleton, clip, time, out, needed);
+    if (filter != nullptr) (*filter)(clip, time, out);
+}
+
 // The mix at `phase` of each clip's own length. One clip is that clip's pose to the bit.
 void sampleMix(const Skeleton& skeleton, const std::vector<Mixed>& mix, double phase, const std::vector<std::uint8_t>* needed,
-               std::vector<JointPose>& scratch, std::vector<JointPose>& out) {
-    AnimationSystem::SamplePoseDet(skeleton, *mix.front().clip, static_cast<float>(phase * static_cast<double>(mix.front().clip->duration)),
-                                   out, needed);
+               const AnimationGraphSystem::SampleFilter* filter, std::vector<JointPose>& scratch, std::vector<JointPose>& out) {
+    sampleOne(skeleton, *mix.front().clip, phase, needed, filter, out);
     if (mix.size() == 1) return;
 
     double total = 0.0;
@@ -60,10 +67,7 @@ void sampleMix(const Skeleton& skeleton, const std::vector<Mixed>& mix, double p
     // q and -q are one orientation: every sample is taken on the side of the heaviest one's, or the sum would cancel. The heaviest, not
     // the first, so that a sample whose weight goes to nothing takes nothing with it.
     std::vector<glm::quat> reference(out.size());
-    if (heaviest != 0) {
-        AnimationSystem::SamplePoseDet(skeleton, *mix[heaviest].clip,
-                                       static_cast<float>(phase * static_cast<double>(mix[heaviest].clip->duration)), scratch, needed);
-    }
+    if (heaviest != 0) sampleOne(skeleton, *mix[heaviest].clip, phase, needed, filter, scratch);
     const float first = static_cast<float>(mix.front().weight / total);
     for (size_t j = 0; j < out.size(); ++j) {
         reference[j] = heaviest != 0 ? scratch[j].rotation : out[j].rotation;
@@ -73,8 +77,7 @@ void sampleMix(const Skeleton& skeleton, const std::vector<Mixed>& mix, double p
         out[j].rotation = out[j].rotation * side;
     }
     for (size_t i = 1; i < mix.size(); ++i) {
-        AnimationSystem::SamplePoseDet(skeleton, *mix[i].clip, static_cast<float>(phase * static_cast<double>(mix[i].clip->duration)),
-                                       scratch, needed);
+        sampleOne(skeleton, *mix[i].clip, phase, needed, filter, scratch);
         const float w = static_cast<float>(mix[i].weight / total);
         for (size_t j = 0; j < out.size(); ++j) {
             out[j].translation += scratch[j].translation * w;
@@ -100,7 +103,7 @@ struct LayerPose {
 
 LayerPose poseOfLayer(const AnimationGraph& graph, const Skeleton& skeleton, const std::vector<AnimationClip>& clips,
                       const AnimationGraphComponent& component, const AnimGraphLayer& layer, const AnimationGraphLayerState* at,
-                      const std::vector<std::uint8_t>* needed) {
+                      const std::vector<std::uint8_t>* needed, const AnimationGraphSystem::SampleFilter* filter) {
     const bool additive = layer.mode == AnimGraphLayerMode::Additive;
     int current = at != nullptr ? layer.findState(at->state) : -1;
     double phase = at != nullptr ? at->phase : 0.0;
@@ -117,8 +120,8 @@ LayerPose poseOfLayer(const AnimationGraph& graph, const Skeleton& skeleton, con
         const AnimGraphState& state = layer.states[static_cast<size_t>(index)];
         const std::vector<Mixed> mix = mixOf(graph, component, clips, state);
         if (mix.empty()) return false;
-        sampleMix(skeleton, mix, wrapped(state, p), needed, scratch, pose);
-        if (additive) sampleMix(skeleton, mix, 0.0, needed, scratch, reference);
+        sampleMix(skeleton, mix, wrapped(state, p), needed, filter, scratch, pose);
+        if (additive) sampleMix(skeleton, mix, 0.0, needed, filter, scratch, reference);
         return true;
     };
 
@@ -190,6 +193,17 @@ void addJoint(JointPose& out, const JointPose& layer, const JointPose& reference
         if (reference.scale[axis] != 0.0f) ratio[axis] = layer.scale[axis] / reference.scale[axis];
     }
     out.scale *= glm::mix(glm::vec3(1.0f), ratio, m);
+}
+
+// How much of layer `l` there is: all of the first, its weight times its parameter (held in [0, 1]) for the others.
+float layerWeight(const AnimationGraph& graph, const AnimationGraphComponent& component, size_t l) {
+    if (l == 0) return 1.0f;
+    const AnimGraphLayer& layer = graph.layers[l];
+    float weight = layer.weight;
+    if (layer.weightParameter >= 0) {
+        weight *= static_cast<float>(std::clamp(AnimationGraphSystem::ParameterValue(graph, component, layer.weightParameter), 0.0, 1.0));
+    }
+    return weight;
 }
 
 double speedOf(const AnimationGraph& graph, const AnimationGraphComponent& component, const AnimGraphState& state, double speed) {
@@ -335,6 +349,7 @@ void AnimationGraphSystem::Step(const AnimationGraph& graph, const std::vector<A
     if (!(dt > 0.0)) return;
     component.layers.resize(graph.layers.size());
     component.previous = component.layers;
+    component.moved.assign(graph.layers.size(), {});
 
     std::vector<int> usedTriggers;
     for (size_t l = 0; l < graph.layers.size(); ++l) {
@@ -362,13 +377,7 @@ void AnimationGraphSystem::Step(const AnimationGraph& graph, const std::vector<A
             at.entered = 0.0;
         }
 
-        float weight = 1.0f;
-        if (l > 0) {
-            weight = layer.weight;
-            if (layer.weightParameter >= 0) {
-                weight *= static_cast<float>(std::clamp(ParameterValue(graph, component, layer.weightParameter), 0.0, 1.0));
-            }
-        }
+        const float weight = layerWeight(graph, component, l);
 
         const AnimGraphState& state = layer.states[static_cast<size_t>(current)];
         const std::vector<Mixed> mix = mixOf(graph, component, clips, state);
@@ -376,11 +385,18 @@ void AnimationGraphSystem::Step(const AnimationGraph& graph, const std::vector<A
         at.phase += dt * speedOf(graph, component, state, speed) / lengthOf(mix);
         if (!state.loop) at.phase = std::min(at.phase, 1.0);
         if (events != nullptr && weight > 0.0f) report(state, mix, l, before, at.phase, *events);
+        AnimationGraphStretch& stretch = component.moved[l];
+        stretch = {current, before, at.phase, -1, 0.0, 0.0, 1.0};
 
         if (fading >= 0) {
             const AnimGraphState& old = layer.states[static_cast<size_t>(fading)];
+            const double oldBefore = at.fromPhase;
             at.fromPhase += dt * speedOf(graph, component, old, speed) / lengthOf(mixOf(graph, component, clips, old));
             if (!old.loop) at.fromPhase = std::min(at.fromPhase, 1.0);
+            stretch.old = fading;
+            stretch.oldFrom = oldBefore;
+            stretch.oldTo = at.fromPhase;
+            stretch.mix = std::clamp(at.elapsed / at.duration, 0.0, 1.0);
             continue;  // a cross-fade is not interrupted
         }
 
@@ -406,6 +422,9 @@ void AnimationGraphSystem::Step(const AnimationGraph& graph, const std::vector<A
                 at.fromPhase = at.phase;
                 at.duration = transition.duration;
                 at.entered = transition.startPhase;
+                // This step's time was the state left's: the one entered has not moved, and has none of the share yet. An instant
+                // transition leaves the stretch as it is, which is the same thing.
+                stretch = {transition.to, transition.startPhase, transition.startPhase, current, before, at.phase, 0.0};
             }
             at.elapsed = 0.0;
             at.state = layer.states[static_cast<size_t>(transition.to)].name;
@@ -424,7 +443,7 @@ void AnimationGraphSystem::Step(const AnimationGraph& graph, const std::vector<A
 
 void AnimationGraphSystem::Pose(const AnimationGraph& graph, const Skeleton& skeleton, const std::vector<AnimationClip>& clips,
                                 const AnimationGraphComponent& component, const std::vector<AnimationGraphLayerState>& layers,
-                                std::vector<JointPose>& out, const std::vector<std::uint8_t>* needed) {
+                                std::vector<JointPose>& out, const std::vector<std::uint8_t>* needed, const SampleFilter* filter) {
     out.resize(skeleton.joints.size());
     for (size_t j = 0; j < skeleton.joints.size(); ++j) {
         out[j].translation = skeleton.joints[j].restTranslation;
@@ -434,15 +453,10 @@ void AnimationGraphSystem::Pose(const AnimationGraph& graph, const Skeleton& ske
 
     for (size_t l = 0; l < graph.layers.size(); ++l) {
         const AnimGraphLayer& layer = graph.layers[l];
-        float weight = 1.0f;
-        if (l > 0) {
-            weight = layer.weight;
-            if (layer.weightParameter >= 0) {
-                weight *= static_cast<float>(std::clamp(ParameterValue(graph, component, layer.weightParameter), 0.0, 1.0));
-            }
-            if (!(weight > 0.0f)) continue;
-        }
-        const LayerPose here = poseOfLayer(graph, skeleton, clips, component, layer, l < layers.size() ? &layers[l] : nullptr, needed);
+        const float weight = layerWeight(graph, component, l);
+        if (l > 0 && !(weight > 0.0f)) continue;
+        const LayerPose here =
+            poseOfLayer(graph, skeleton, clips, component, layer, l < layers.size() ? &layers[l] : nullptr, needed, filter);
         if (!here.any) continue;
         if (l == 0) {
             // The base layer is the whole body; a fade to or from an empty state is from or to the rest pose.
@@ -461,6 +475,80 @@ void AnimationGraphSystem::Pose(const AnimationGraph& graph, const Skeleton& ske
             else addJoint(out[j], here.pose[j], here.reference[j], m);
         }
     }
+}
+
+bool AnimationGraphSystem::Travel(const AnimationGraph& graph, const Skeleton& skeleton, const std::vector<AnimationClip>& clips,
+                                  const AnimationGraphComponent& component, std::size_t joint, const ClipTravel& travel, float& yaw,
+                                  glm::vec3& offset) {
+    yaw = 0.0f;
+    offset = glm::vec3(0.0f);
+    bool any = false;
+    if (joint >= skeleton.joints.size()) return false;
+
+    // One state over its stretch: each sample's clip over its own length, by the sample's weight.
+    const auto stateTravel = [&](const AnimGraphState& state, double from, double to, float& outYaw, glm::vec3& outOffset) {
+        outYaw = 0.0f;
+        outOffset = glm::vec3(0.0f);
+        const std::vector<Mixed> mix = mixOf(graph, component, clips, state);
+        double total = 0.0;
+        for (const Mixed& m : mix) total += m.weight;
+        for (const Mixed& m : mix) {
+            const double length = static_cast<double>(m.clip->duration);
+            float clipYaw = 0.0f;
+            glm::vec3 clipOffset(0.0f);
+            travel(*m.clip, from * length, to * length, state.loop, clipYaw, clipOffset);
+            const float share = static_cast<float>(m.weight / total);
+            outYaw += clipYaw * share;
+            outOffset += clipOffset * share;
+        }
+        return !mix.empty();
+    };
+
+    for (size_t l = 0; l < graph.layers.size() && l < component.moved.size(); ++l) {
+        const AnimGraphLayer& layer = graph.layers[l];
+        const AnimationGraphStretch& stretch = component.moved[l];
+        // The first layer is the whole body; a later one reaches the joint by its weight and its mask, and an additive one adds no motion.
+        float weight = layerWeight(graph, component, l);
+        if (l > 0) {
+            if (layer.mode != AnimGraphLayerMode::Override) continue;
+            weight *= maskOf(skeleton, layer)[joint];
+            if (!(weight > 0.0f)) continue;
+        }
+        const auto stateAt = [&layer](int index) { return index >= 0 && static_cast<size_t>(index) < layer.states.size(); };
+        float frontYaw = 0.0f, oldYaw = 0.0f;
+        glm::vec3 frontOffset(0.0f), oldOffset(0.0f);
+        const bool front = stateAt(stretch.state) && stateTravel(layer.states[static_cast<size_t>(stretch.state)], stretch.from, stretch.to,
+                                                                 frontYaw, frontOffset);
+        const bool old = stateAt(stretch.old) && stateTravel(layer.states[static_cast<size_t>(stretch.old)], stretch.oldFrom, stretch.oldTo,
+                                                             oldYaw, oldOffset);
+        if (!front && !old) continue;
+        // As the pose: a fade to or from an empty state is a share of the layer.
+        const float a = static_cast<float>(stretch.mix);
+        float here = 1.0f;
+        float layerYaw = frontYaw;
+        glm::vec3 layerOffset = frontOffset;
+        if (front && old) {
+            layerYaw = oldYaw + (frontYaw - oldYaw) * a;
+            layerOffset = oldOffset + (frontOffset - oldOffset) * a;
+        } else if (old) {
+            here = 1.0f - a;
+            layerYaw = oldYaw;
+            layerOffset = oldOffset;
+        } else if (stretch.old >= 0) {
+            here = a;
+        }
+        const float m = std::min(weight * here, 1.0f);
+        if (!(m > 0.0f)) continue;
+        if (m >= 1.0f) {
+            yaw = layerYaw;
+            offset = layerOffset;
+        } else {
+            yaw += (layerYaw - yaw) * m;
+            offset += (layerOffset - offset) * m;
+        }
+        any = true;
+    }
+    return any;
 }
 
 std::vector<AnimationGraphLayerState> AnimationGraphSystem::Between(const AnimationGraphComponent& component, float alpha) {

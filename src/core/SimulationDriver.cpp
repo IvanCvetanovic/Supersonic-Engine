@@ -186,6 +186,8 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             MovingPlatformSystem::Update(m_p.registry, gameTick);
             // AND THE PATH FOLLOWERS (HU8), in the same place for the same reasons: a held tick moves none, and whatever stands on a kinematic one is carried by the move.
             PathFollowerSystem::Update(m_p.registry, gameTick);
+            // THE ANCHORS OF PARTIAL RAGDOLLS (HP8), likewise before the solver's steps: the bodies a simulated limb hangs from go where the animation has them.
+            RagdollSystem::Drive(m_p.registry, gameTick);
 
             // THIS TICK'S SOLVER PLAN, from the settings as the tick finds them (see the note above on why not once a frame). Inside the
             // physics step's own block: a held tick runs no solver and needs none. The settings are looked up afresh every tick and no pointer

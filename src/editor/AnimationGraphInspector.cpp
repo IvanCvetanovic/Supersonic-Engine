@@ -153,7 +153,17 @@ void Draw(entt::registry& registry, entt::entity entity, const AnimationLibrary*
     AnimationGraphComponent* driven = registry.try_get<AnimationGraphComponent>(entity);
     if (driven == nullptr) return;
 
-    if (pathBox(driven->graphPath)) {
+    bool another = pathBox(driven->graphPath);
+    // A .animgraph dragged out of the content browser.
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SUPERSONIC_ANIMGRAPH")) {
+            const std::string dropped(static_cast<const char*>(payload->Data));
+            another = another || dropped != driven->graphPath;
+            driven->graphPath = dropped;
+        }
+        ImGui::EndDragDropTarget();
+    }
+    if (another) {
         // Another graph starts from its entry states.
         driven->layers.clear();
         driven->previous.clear();

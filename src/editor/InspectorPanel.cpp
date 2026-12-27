@@ -1,4 +1,5 @@
 #include "editor/InspectorPanel.hpp"
+#include "editor/ContentBrowserPanel.hpp"
 #include "core/Localisation.hpp"
 #include "core/TouchControls.hpp"
 #include "editor/AnimationGraphInspector.hpp"
@@ -779,8 +780,7 @@ public:
         std::string path = value.path;
         bool changed = drawPathBox(name, path);
         if (ImGui::BeginDragDropTarget()) {
-            for (const char* payloadType : { "SUPERSONIC_DATA", "SUPERSONIC_TEXTURE", "SUPERSONIC_MESH", "SUPERSONIC_AUDIO", "SUPERSONIC_MATERIAL",
-                                             "SUPERSONIC_PREFAB", "SUPERSONIC_SCENE", "SUPERSONIC_CUE", "SUPERSONIC_SURFACES" }) {
+            for (const char* payloadType : FileFieldPayloads()) {
                 if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(payloadType)) {
                     path.assign(static_cast<const char*>(payload->Data));
                     changed = path != value.path;
@@ -3215,6 +3215,8 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::Checkbox("Turn", &motion.turn);
             ImGui::Checkbox("Vertical", &motion.vertical);
             ImGui::Checkbox("Use Gravity", &motion.useGravity);
+            ImGui::Checkbox("From Graph", &motion.fromGraph);
+            ImGui::TextDisabled("Without From Graph, an animator that an Animation Graph drives gives no root motion.");
             ImGui::TextDisabled("Vertical motion adds to gravity: a climb or a scripted jump wants Use Gravity off.");
             ImGui::TextDisabled("Last tick: %.3f, %.3f, %.3f m; turned %.1f degrees", motion.motion.x, motion.motion.y, motion.motion.z,
                                 glm::degrees(motion.turned));

@@ -7,6 +7,7 @@
 #include "core/Activation.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/ColliderGeometry.hpp"
+#include "core/CollisionSAT.hpp"
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
 #include "core/Skeleton.hpp"
@@ -110,6 +111,39 @@ HitboxHit hitOf(const HitShape& shape, const RayGeometry::Hit& hit, const glm::v
     out.point = origin + unit * hit.t;
     out.normal = hit.normal;
     out.startsInside = hit.startsInside;
+    return out;
+}
+
+// The point of a zone nearest `from`.
+struct Nearest {
+    glm::vec3 point{0.0f};
+    glm::vec3 normal{0.0f, 1.0f, 0.0f};
+    float distance{0.0f};
+    bool inside{true};
+};
+
+Nearest nearestTo(const HitShape& shape, const glm::vec3& from) {
+    // The nearest point of the shape's core (a segment for a sphere or a capsule, the whole box), and how far out of the core the surface is.
+    glm::vec3 core;
+    float skin = 0.0f;
+    if (shape.shape == HitboxShape::Box) {
+        const glm::vec3 local = glm::transpose(shape.axes) * (from - shape.centre);
+        const glm::vec3 held = glm::clamp(local, -shape.halfExtent, shape.halfExtent);
+        // A point the clamp leaves where it is is inside; asked so, and not of the distance, which a turned box's rounding leaves above 0.
+        core = local == held ? from : shape.centre + shape.axes * held;
+    } else {
+        core = CollisionSAT::ClosestPointOnSegment(shape.endA, shape.endB, from);
+        skin = shape.radius;
+    }
+    Nearest out;
+    out.point = from;
+    const glm::vec3 away = from - core;
+    const float length = glm::length(away);
+    if (!(length > skin)) return out;
+    out.inside = false;
+    out.normal = away / length;
+    out.point = core + out.normal * skin;
+    out.distance = length - skin;
     return out;
 }
 
@@ -226,6 +260,36 @@ void HitboxSystem::RaycastHitboxesAll(entt::registry& registry, const glm::vec3&
                                       const QueryFilter& filter, std::vector<HitboxHit>& out) {
     const std::size_t from = out.size();
     CastAll(zonesFor(registry, filter), origin, direction, maxDistance, filter, out);
+    for (std::size_t i = from; i < out.size(); ++i) out[i].surface = PhysicsSystem::SurfaceOf(registry, out[i].entity);
+}
+
+void HitboxSystem::Overlap(const std::vector<HitShape>& shapes, const glm::vec3& centre, float radius, const QueryFilter& filter,
+                           std::vector<HitboxOverlap>& out) {
+    if (!finite3(centre) || !(radius > 0.0f)) return;
+    const std::size_t from = out.size();
+    for (const HitShape& shape : shapes) {
+        if (!seen(shape, filter)) continue;
+        const Nearest nearest = nearestTo(shape, centre);
+        if (!(nearest.distance <= radius)) continue;
+        HitboxOverlap found;
+        found.entity = shape.entity;
+        found.hitbox = shape.index;
+        found.group = shape.group;
+        found.damage = shape.damage;
+        found.point = nearest.point;
+        found.normal = nearest.normal;
+        found.distance = nearest.distance;
+        found.inside = nearest.inside;
+        out.push_back(found);
+    }
+    std::stable_sort(out.begin() + static_cast<std::ptrdiff_t>(from), out.end(),
+                     [](const HitboxOverlap& a, const HitboxOverlap& b) { return a.distance < b.distance; });
+}
+
+void HitboxSystem::OverlapSphereHitboxes(entt::registry& registry, const glm::vec3& centre, float radius, const QueryFilter& filter,
+                                         std::vector<HitboxOverlap>& out) {
+    const std::size_t from = out.size();
+    Overlap(zonesFor(registry, filter), centre, radius, filter, out);
     for (std::size_t i = from; i < out.size(); ++i) out[i].surface = PhysicsSystem::SurfaceOf(registry, out[i].entity);
 }
 

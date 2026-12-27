@@ -92,6 +92,76 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A blend that replaces a partial ragdoll starts from what was shown    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (partial ragdolls only, new in this batch), Data and Compile (only additions)
+Changed:    Activating a whole ragdoll with `blendSeconds` over a partial one turns the limb from how the partial one showed it; before, the first tick showed the animation's limb, so a limp arm snapped back up and then fell again. New `RagdollStateComponent::blendFrom` (`RagdollBlendJoint`: a joint and its matrix in its parent's frame), hashed while such a blend goes and carried in the `RagdollMixes` record of a Runtime checkpoint, which gains a count and the entries after the anchors.
+Affects:    No game that replaces no partial ragdoll with a blend. A Runtime checkpoint of a partial or blending ragdoll made by a build between this and the partial ragdoll entry below is not read.
+To do:      Nothing.
+Fallout:    none: no hash or recording of a ragdoll that replaces nothing moves.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game (no game sources here); `test_ragdoll`'s killing-shot case and the checkpoint of a kill over a blend (seen to fail first).
+
+### A query that ignores a character ignores its partial ragdoll's limbs too    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (partial ragdolls only, new in this batch) and Compile (only additions)
+Changed:    `QueryFilter::ignore` also covers the bones of a partial ragdoll of the ignored entity or of anything under it (`RagdollSystem::IsPartialLimbOf`, new): every ray, sweep and overlap, `PhysicsQueryIndex` included. Before, a character's own hitscan, explosion or sight ray met its own limp limb. `ignore` still names one entity otherwise, and a whole ragdoll is met as before.
+Affects:    No game that has no partial ragdoll. A query that names a character, or an ancestor of it, in `ignore` and wants to meet its partial ragdoll's limbs no longer does.
+To do:      Nothing. A query that must meet them leaves `ignore` empty and filters the hits itself.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game (no game sources here); `test_ragdoll`'s queries case (seen to fail first).
+
+### A partial ragdoll passes through the body its character hangs in    the commit that carries this entry, 26 December 2026
+Level:      Behaviour (partial ragdolls only, new in this batch) and Compile (only additions)
+Changed:    A partial ragdoll's limbs no longer collide with a capsule or controller on a PARENT of the mesh entity: they pass `RagdollSystem::OwnColliders` (new: the character's own entity, the colliders of its parents up to the first with a rigid body or a character controller, and the body `RootMotionComponent::body` names), and a Switch gives a kept one those pairs back. Before, the capsule held the limbs up and the controller was stopped by them.
+Affects:    No game that has no partial ragdoll. A whole ragdoll is as before: it passes its own entity's collider alone, so with the capsule on a parent a game switches that capsule off (or calls `PhysicsSystem::IgnoreCollision`).
+To do:      Nothing. A game that added those `IgnoreCollision` calls for a partial ragdoll itself may drop them.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game (no game sources here); `test_ragdoll`'s case of a capsule on a parent (seen to fail first).
+
+### An animation graph file is an asset, and a sample script drives one    the commit that carries this entry, 26 December 2026
+Level:      Data and Compile (only additions)
+Changed:    `.animgraph` is an asset (`AssetDatabase::IsAssetPath`), as a material or a surface table is: an import gives it an identity (a `.animgraph.meta` beside it), a scene or prefab written after that carries `"AssetGuid"` beside `"Asset"`, and a renamed graph is found by it. The content browser drags it (`SUPERSONIC_ANIMGRAPH`) onto the Animation Graph section's Graph box and onto a data asset's file field. New sample script `GraphCharacterScript` in `GameScripts` (the stick's length as `speed`, Jump as the trigger `jump`).
+Affects:    A game with `.animgraph` files under `assets/`: the editor counts them as unidentified until an import (`--import-assets` or the editor's), which writes the new `.meta` files; scenes saved afterwards gain the identity line. A scene with no identity is read and written as before.
+To do:      Nothing. Commit the new `.meta` files after an import, as for other assets.
+Fallout:    none: no hash, picture or recording moves; a scene saved after an import differs by the `AssetGuid` key.
+Migrator:   none (an import mints the identity).
+Switch:     none.
+Verified:   not run against a game (no game sources here); `test_animgraph`'s identity and drop cases and `test_scripts`' sample case (seen to fail first).
+
+### A ragdoll can be partial, and blended into from the animation    the commit that carries this entry, 26 December 2026
+Level:      Compile (only additions) and Data (a new optional part of a Runtime checkpoint)
+Changed:    New `RagdollActivation::from` (a joint: bodies only at and below it, a limb or the upper body; the bones they hang from are kinematic anchors the animation moves) and `RagdollActivation::blendSeconds` (the pose read goes from the animation to the bodies over that long while a simulated animator plays on). New `RagdollSystem::Drive` (the tick calls it in its `physics` step before the solver), `RagdollSystem::IsPartial`, `SimAnimationSystem::AnimatedModelMatrices`, and `RagdollStateComponent::anchors`, `blendSeconds`, `blendFor`. A partial ragdoll is never frozen (`Freeze` answers false; the cap and a switched-off character let it go), an activation with no `from` replaces it, and a zone hit pushes one of its bones only where the bone's collider reaches the point. An activation without the two new fields is bit for bit what it was. Deactivate gives back only an animator the ragdoll itself stopped.
+Affects:    No game until it sets one of the two: no hash, picture, recording or saved scene moves. A Runtime checkpoint of a partial or blending ragdoll has a `RagdollMixes` list, which an engine before this one does not read. A game that builds `RagdollStateComponent` with positional braces sees new members after `links`.
+To do:      Nothing. To use them: a partial one needs a `simulated` animator (8l) or none; a blend needs a `simulated` animator (without one it switches at once, said once in the log). A physics loop of a game's own that calls `RagdollSystem::Tick` must call `Drive` before the solver for partial ragdolls to follow.
+Fallout:    none for existing ragdolls.
+Migrator:   none.
+Switch:     leave `from` empty and `blendSeconds` 0 (the defaults).
+Verified:   not run against a game (no game sources here); `test_ragdoll`'s partial and blend cases (seen to fail first), `test_checkpoint`, `test_simdriver`, `test_determinism`, `test_orderindependence`, `test_savegame` (its own skip), the headless replay pins.
+
+### A sphere can be asked which hit zones it reaches    the commit that carries this entry, 26 December 2026
+Level:      Compile (only additions)
+Changed:    New `HitboxSystem::OverlapSphereHitboxes(registry, centre, radius, filter, out)` and `HitboxSystem::Overlap(shapes, centre, radius, filter, out)` (any snapshot, the history's too), with `HitboxOverlap`: every zone within `radius` (a touch counts), one entry a zone, with the nearest point of the zone, its distance from the centre (0 inside) and the direction out, ordered by distance, then stable id, then zone index. For an explosion's damage.
+Affects:    No game until it calls them: nothing else changed, and no hash, picture or file moved.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game (no game sources here); `test_hitboxes` (the new cases seen to fail against a stub first).
+
+### Root motion can come from an animation graph    the commit that carries this entry, 26 December 2026
+Level:      Compile (only additions) and Data (a new scene key, only for a component that turns it on)
+Changed:    New `RootMotionComponent::fromGraph` (scene key `"FromGraph"`, off; the Inspector's From Graph). On, the root motion of a `simulated` animator that an `AnimationGraphComponent` drives is read from the graph: every clip the tick's step advanced, mixed as the pose is (blend space samples, a cross-fade, an override layer by its weight and its mask on the root joint; an additive layer gives none), and those clips are posed in place. `AnimationGraphSystem::Pose` takes a new last argument (a per-sample filter, default none), `AnimationGraphSystem::Travel` and `AnimationGraphComponent::moved` (runtime only) are new. Off, a graph-driven animator gives no motion, as before; the one log line for that now says to set FromGraph.
+Affects:    No game until it sets the switch: no hash, picture, recording or saved scene moves. A game that builds `AnimationGraphComponent` with positional braces sees a new member after `previous`.
+To do:      Nothing. To use it, set `FromGraph` on the Root Motion component of a character whose graph's clips walk in their root.
+Fallout:    a character with the switch on is moved by its graph, and is hashed with the switch, so its recordings differ from ones made without it.
+Migrator:   none.
+Switch:     `FromGraph` off (the default).
+Verified:   not run against a game (no game sources here); `test_rootmotion`'s graph cases (seen to fail with the switch ignored), `test_animgraph`, `test_checkpoint`, the headless replay pins.
+
 ### A picture taken from the editor shows the scene's own materials    the commit that carries this entry, 26 December 2026
 Level:      Behaviour
 Changed:    A `--frames` run of the engine binary that is not a packaged game checks itself at frame N/2, which included making two of the scene's materials half transparent and one emissive. A run that takes a picture (`--screenshot`, `--screenshot-ui`) no longer touches materials: every such capture of 2 frames or more used to show them rewritten (one object cream, two translucent with the editor's grid through them). A run with no picture does as before.

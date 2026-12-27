@@ -1044,6 +1044,8 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
                 chain.f32("RootMotion.verticalSpeed", motion->verticalSpeed);
                 // The velocity it has yet to take back, folded only when there is one, so that a body it never carried hashes as before.
                 if (motion->givenVelocity != glm::vec3(0.0f)) chain.vec3("RootMotion.givenVelocity", motion->givenVelocity);
+                // Only when set, so a component from before it hashes as it did.
+                if (motion->fromGraph) chain.u8("RootMotion.fromGraph", 1u);
             }
         }
 
@@ -1124,6 +1126,28 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
             chain.u64("RagdollState.frozenPose.count", state->frozenPose.size());
             for (size_t i = 0; i < state->frozenPose.size(); ++i) {
                 matrix([&] { return "RagdollState.frozenPose[" + std::to_string(i) + "]"; }, state->frozenPose[i]);
+            }
+            // Only a partial or a blending one has these, so that a whole ragdoll hashes as it did.
+            if (!state->anchors.empty()) {
+                chain.u64("RagdollState.anchors.count", state->anchors.size());
+                for (std::size_t i = 0; i < state->anchors.size(); ++i) {
+                    const RagdollLink& link = state->anchors[i];
+                    chain.u32([&] { return "RagdollState.anchors[" + std::to_string(i) + "].joint"; }, link.joint);
+                    chain.u64([&] { return "RagdollState.anchors[" + std::to_string(i) + "].body"; }, identityOf(link.body));
+                    matrix([&] { return "RagdollState.anchors[" + std::to_string(i) + "].bind"; }, link.bind);
+                }
+            }
+            if (state->blendSeconds > 0.0f) {
+                chain.f32("RagdollState.blendSeconds", state->blendSeconds);
+                chain.f32("RagdollState.blendFor", state->blendFor);
+                // Only a blend that replaced a partial ragdoll has these.
+                if (!state->blendFrom.empty()) {
+                    chain.u64("RagdollState.blendFrom.count", state->blendFrom.size());
+                    for (std::size_t i = 0; i < state->blendFrom.size(); ++i) {
+                        chain.u32([&] { return "RagdollState.blendFrom[" + std::to_string(i) + "].joint"; }, state->blendFrom[i].joint);
+                        matrix([&] { return "RagdollState.blendFrom[" + std::to_string(i) + "].local"; }, state->blendFrom[i].local);
+                    }
+                }
             }
         }
 

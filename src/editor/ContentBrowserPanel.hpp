@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <span>
 #include <string>
 
 #include "imgui.h"
@@ -13,6 +14,9 @@ class MaterialLibrary;
 // The drag payload type a file of this name carries when it is dragged out of the content browser, or nullptr for a file nothing accepts. The inspector's boxes accept
 // these; declared here so a suite can hold the two to each other (tests/test_surfaces.cpp).
 const char* DragPayloadFor(const std::filesystem::path& path);
+
+// The payloads a field that names any project file takes (an AssetLink: the inspector's and the Data Asset panel's).
+std::span<const char* const> FileFieldPayloads();
 
 class ContentBrowserPanel {
 public:

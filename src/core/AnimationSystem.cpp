@@ -537,8 +537,8 @@ AnimationGraphComponent* drivenByGraph(entt::registry& registry, entt::entity en
 
 // The pose of a graph (HP13) where its layers stand: between the last two ticks for one on the tick. False when the graph cannot be read, and the
 // mesh stays in bind pose.
-bool poseByGraph(entt::registry& registry, const AnimationLibrary& library, AnimationGraphComponent& driven, std::uint32_t skeletonID,
-                 const Skeleton& skeleton, bool onTick, float alpha, std::vector<JointPose>& pose) {
+bool poseByGraph(entt::registry& registry, const AnimationLibrary& library, entt::entity entity, AnimationGraphComponent& driven,
+                 std::uint32_t skeletonID, const Skeleton& skeleton, bool onTick, float alpha, std::vector<JointPose>& pose) {
     AnimationGraphLibrary& graphs = AnimationGraphLibrary::For(registry);
     const AnimationGraph* graph = graphs.Acquire(driven.graphPath);
     if (graph == nullptr) {
@@ -560,7 +560,15 @@ bool poseByGraph(entt::registry& registry, const AnimationLibrary& library, Anim
         }
         driven.checkedClips = digest;
     }
-    AnimationGraphSystem::Pose(*graph, skeleton, clips, driven, onTick ? AnimationGraphSystem::Between(driven, alpha) : driven.layers, pose);
+    // A clip whose root moves its body (HP6) is drawn in place, sample by sample.
+    AnimationGraphSystem::SampleFilter inPlace;
+    if (onTick && registry.all_of<RootMotionComponent>(entity)) {
+        inPlace = [&](const AnimationClip& sampled, float time, std::vector<JointPose>& out) {
+            RootMotionSystem::PoseInPlace(registry, library, entity, skeletonID, sampled, time, out);
+        };
+    }
+    AnimationGraphSystem::Pose(*graph, skeleton, clips, driven, onTick ? AnimationGraphSystem::Between(driven, alpha) : driven.layers, pose,
+                               nullptr, inPlace ? &inPlace : nullptr);
     return true;
 }
 
@@ -1060,7 +1068,7 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
                 keep(entity, skin);
                 continue;
             }
-            if (poseByGraph(registry, library, *driven, skin.skeletonID, *skeleton, animator.simulated, alpha, pose)) {
+            if (poseByGraph(registry, library, entity, *driven, skin.skeletonID, *skeleton, animator.simulated, alpha, pose)) {
                 finishPose(registry, library, entity, *skeleton, skin, pose, locals, sim);
                 if (budget != nullptr) {
                     ++budget->stats.evaluated;

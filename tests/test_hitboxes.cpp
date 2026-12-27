@@ -1034,6 +1034,127 @@ void testTheInspectorEditsTheZones() {
 
 // ---- the run ----------------------------------------------------------------------------------------------------------------------------
 
+// ---- the overlap of a sphere (an explosion's question) --------------------------------------------------------------------------------
+
+std::vector<HitboxOverlap> overlapOf(const std::vector<HitShape>& shapes, const glm::vec3& centre, float radius, const QueryFilter& filter = {}) {
+    std::vector<HitboxOverlap> out;
+    HitboxSystem::Overlap(shapes, centre, radius, filter, out);
+    return out;
+}
+
+void testASphereAgainstEachShape() {
+    const float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const std::vector<HitShape> sphere{roundShape(glm::vec3(0.0f), glm::vec3(0.0f), 1.0f, HitboxShape::Sphere)};
+    std::vector<HitboxOverlap> found = overlapOf(sphere, glm::vec3(-5.0f, 0.0f, 0.0f), 4.0f);
+    CHECK_MSG(found.size() == 1 && std::abs(found[0].distance - 4.0f) < 1e-5f && near3(found[0].point, glm::vec3(-1.0f, 0.0f, 0.0f)) &&
+                  near3(found[0].normal, glm::vec3(-1.0f, 0.0f, 0.0f)) && !found[0].inside,
+              "a touch counts " + std::to_string(found.size()));
+    CHECK_MSG(overlapOf(sphere, glm::vec3(-5.0f, 0.0f, 0.0f), 3.999f).empty(), "a sphere that stops short");
+    found = overlapOf(sphere, glm::vec3(0.0f, 3.0f, 4.0f), 4.5f);
+    CHECK_MSG(found.size() == 1 && std::abs(found[0].distance - 4.0f) < 1e-5f && near3(found[0].normal, glm::vec3(0.0f, 0.6f, 0.8f)) &&
+                  near3(found[0].point, glm::vec3(0.0f, 0.6f, 0.8f)),
+              "off the axes " + std::to_string(found.empty() ? -1.0f : found[0].distance));
+    found = overlapOf(sphere, glm::vec3(0.25f, 0.0f, 0.0f), 0.01f);
+    CHECK_MSG(found.size() == 1 && found[0].distance == 0.0f && found[0].inside && near3(found[0].point, glm::vec3(0.25f, 0.0f, 0.0f)) &&
+                  near3(found[0].normal, glm::vec3(0.0f, 1.0f, 0.0f)),
+              "a centre inside is at distance 0, pushed up");
+    CHECK_MSG(overlapOf(sphere, glm::vec3(100.0f, 0.0f, 0.0f), inf).size() == 1, "an unbounded sphere reaches everything");
+    CHECK_MSG(overlapOf(sphere, glm::vec3(0.0f), 0.0f).empty() && overlapOf(sphere, glm::vec3(0.0f), -1.0f).empty() &&
+                  overlapOf(sphere, glm::vec3(0.0f), nan).empty() && overlapOf(sphere, glm::vec3(0.0f), -inf).empty(),
+              "no radius, nothing");
+    CHECK_MSG(overlapOf(sphere, glm::vec3(nan, 0.0f, 0.0f), 4.0f).empty() && overlapOf(sphere, glm::vec3(inf, 0.0f, 0.0f), inf).empty(),
+              "no centre, nothing");
+
+    const std::vector<HitShape> capsule{roundShape(glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0.5f, HitboxShape::Capsule)};
+    found = overlapOf(capsule, glm::vec3(-3.0f, 0.5f, 0.0f), 2.6f);
+    CHECK_MSG(found.size() == 1 && std::abs(found[0].distance - 2.5f) < 1e-5f && near3(found[0].point, glm::vec3(-0.5f, 0.5f, 0.0f)),
+              "a capsule's side");
+    found = overlapOf(capsule, glm::vec3(0.0f, 4.0f, 0.0f), 2.6f);
+    CHECK_MSG(found.size() == 1 && std::abs(found[0].distance - 2.5f) < 1e-5f && near3(found[0].point, glm::vec3(0.0f, 1.5f, 0.0f)), "its cap");
+    CHECK_MSG(overlapOf(capsule, glm::vec3(0.0f, 4.0f, 0.0f), 2.4f).empty(), "short of the cap");
+
+    HitShape box;
+    box.shape = HitboxShape::Box;
+    const float r = std::sqrt(0.5f);
+    box.axes = glm::mat3(glm::vec3(r, r, 0.0f), glm::vec3(-r, r, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));   // turned 45 degrees about Z
+    box.halfExtent = glm::vec3(1.0f);
+    found = overlapOf({box}, glm::vec3(-3.0f, 0.0f, 0.0f), 1.6f);
+    CHECK_MSG(found.size() == 1 && std::abs(found[0].distance - (3.0f - std::sqrt(2.0f))) < 1e-4f &&
+                  near3(found[0].point, glm::vec3(-std::sqrt(2.0f), 0.0f, 0.0f)),
+              "a turned box's edge " + std::to_string(found.empty() ? -1.0f : found[0].distance));
+    // Off the face whose normal is (-1, 1, 0)/sqrt2: 3.5/sqrt2 - 1. A box round the turned box would be nearer than 0.6.
+    const float face = 3.5f * r - 1.0f;
+    CHECK_MSG(overlapOf({box}, glm::vec3(-2.0f, 1.5f, 0.0f), 1.4f).empty(), "the box is turned: not its bounds");
+    found = overlapOf({box}, glm::vec3(-2.0f, 1.5f, 0.0f), 1.5f);
+    CHECK_MSG(found.size() == 1 && std::abs(found[0].distance - face) < 1e-4f && near3(found[0].normal, glm::vec3(-r, r, 0.0f)),
+              "its face " + std::to_string(found.empty() ? -1.0f : found[0].distance));
+    found = overlapOf({box}, glm::vec3(0.5f, 0.0f, 0.0f), 0.01f);
+    CHECK_MSG(found.size() == 1 && found[0].inside && found[0].distance == 0.0f, "inside a box");
+}
+
+void testWhatAnOverlapFindsAndInWhatOrder() {
+    Rig rig;
+    const std::vector<Hitbox> twins{sphereOn("j0", glm::vec3(0.0f), 0.2f, 7), sphereOn("j0", glm::vec3(0.0f), 0.2f, 8)};
+    const entt::entity b = rig.walker("B", glm::vec3(0.0f), twins);
+    const entt::entity a = rig.walker("A", glm::vec3(0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f, 9)});
+    const entt::entity far = rig.walker("Far", glm::vec3(2.0f, 0.0f, 0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f, 4)});
+    const glm::vec3 centre(-1.0f, 0.0f, 0.0f);
+    std::vector<HitboxOverlap> found;
+    HitboxSystem::OverlapSphereHitboxes(rig.registry, centre, 5.0f, {}, found);
+    // By distance, then the stable id (B was made first), then the zone's index; appended to what is there.
+    CHECK_MSG(found.size() == 4 && found[0].entity == b && found[0].hitbox == 0 && found[1].entity == b && found[1].hitbox == 1 &&
+                  found[2].entity == a && found[3].entity == far && found[3].group == 4,
+              "the order " + std::to_string(found.size()));
+    CHECK_MSG(found.size() == 4 && std::abs(found[0].distance - 0.8f) < 1e-5f && std::abs(found[3].distance - 2.8f) < 1e-5f, "distances");
+    HitboxSystem::OverlapSphereHitboxes(rig.registry, centre, 1.0f, {}, found);
+    CHECK_MSG(found.size() == 7, "appended, and a smaller sphere leaves the far one out: " + std::to_string(found.size()));
+
+    // The same scene made the other way round orders A before B.
+    Rig other;
+    const entt::entity a2 = other.walker("A", glm::vec3(0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f)});
+    const entt::entity b2 = other.walker("B", glm::vec3(0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f)});
+    found.clear();
+    HitboxSystem::OverlapSphereHitboxes(other.registry, centre, 5.0f, {}, found);
+    CHECK_MSG(found.size() == 2 && found[0].entity == a2 && found[1].entity == b2, "the smaller id first");
+
+    // What a filter leaves: the layer mask, the ignored entity and what hangs under it, a switched-off one. The surface is the entity's.
+    Rig seen;
+    Hitbox body = sphereOn("j0", glm::vec3(0.0f), 0.2f);
+    body.layer = 1u << 4;
+    body.damage = 2.0f;
+    const entt::entity hero = seen.walker("Hero", glm::vec3(0.0f), {body});
+    seen.registry.emplace<PhysicsMaterialComponent>(hero).surface = 7;
+    const entt::entity owner = makeNamed(seen.registry, "Owner", glm::vec3(0.0f));
+    const auto count = [&](const QueryFilter& filter) {
+        std::vector<HitboxOverlap> out;
+        HitboxSystem::OverlapSphereHitboxes(seen.registry, glm::vec3(-1.0f, 0.0f, 0.0f), 5.0f, filter, out);
+        return out.size();
+    };
+    std::vector<HitboxOverlap> one;
+    HitboxSystem::OverlapSphereHitboxes(seen.registry, centre, 5.0f, {}, one);
+    CHECK_MSG(one.size() == 1 && one[0].surface == SurfaceId{7} && one[0].damage == 2.0f, "surface and damage");
+    QueryFilter filter;
+    filter.layerMask = 1u << 3;
+    CHECK_MSG(count(filter) == 0, "another layer");
+    filter.layerMask = 1u << 4;
+    CHECK(count(filter) == 1);
+    filter = QueryFilter{};
+    filter.hitFromInside = false;   // a ray's switch: an overlap has no start
+    std::vector<HitboxOverlap> within;
+    HitboxSystem::OverlapSphereHitboxes(seen.registry, glm::vec3(0.0f), 1.0f, filter, within);
+    CHECK_MSG(within.size() == 1 && within[0].inside, "hitFromInside is not read");
+    filter.ignore = hero;
+    CHECK_MSG(count(filter) == 0, "the ignored entity");
+    filter.ignore = owner;
+    CHECK(count(filter) == 1);
+    TransformSystem::SetParent(seen.registry, hero, owner);
+    CHECK_MSG(count(filter) == 0, "nor what hangs under the ignored one");
+    filter.ignore = entt::null;
+    Activation::SetActive(seen.registry, hero, false);
+    CHECK_MSG(count(filter) == 0, "a switched-off character has no zones");
+}
+
 void restProcess() {
     Input::IgnoreLiveDevices(false);
     Input::ClearBindings();
@@ -1237,6 +1358,8 @@ void runTests() {
     testARayAgainstEachShape();
     testTheOrderOfATie();
     testWhatAQuerySees();
+    testASphereAgainstEachShape();
+    testWhatAnOverlapFindsAndInWhatOrder();
     testTheHistoryKeepsTheLastTicks();
     testTheTickRecordsTheHistory();
     testAHeadlessRunIsTheSameTwice();
@@ -1251,4 +1374,4 @@ void runTests() {
     testTheInspectorEditsTheZones();
 }
 
-TEST_MAIN("test_hitboxes", 180)
+TEST_MAIN("test_hitboxes", 235)

@@ -109,6 +109,11 @@ AnimationClip cornerClip() {
     return clip;
 }
 
+// Two and a half metres along +Z in half a second: 5 m/s, and a lap half as long as the walk's.
+AnimationClip runClip() {
+    return clipOf("Run", 0.5f, {channel(0, AnimPath::Translation, {0.0f, 0.5f}, {glm::vec4(0.0f), glm::vec4(0.0f, 0.0f, 2.5f, 0.0f)})});
+}
+
 // Up half a metre and down again on the way.
 AnimationClip hopClip() {
     return clipOf("Hop", 1.0f, {channel(0, AnimPath::Translation, {0.0f, 0.5f, 1.0f},
@@ -409,7 +414,7 @@ struct World {
     entt::registry registry;
     std::shared_ptr<AnimationLibrary> library{std::make_shared<AnimationLibrary>()};
     World() {
-        library->Insert("walker", walker(), {walkClip(), cornerClip(), idleClip()});
+        library->Insert("walker", walker(), {walkClip(), cornerClip(), idleClip(), runClip()});
         registry.ctx().insert_or_assign<AnimationLibrary*>(library.get());
         EntityIds::Attach(registry);
     }
@@ -1234,6 +1239,249 @@ void testARuntimeCheckpointCarriesTheGivenVelocity() {
     CHECK_EQ(StateHash::Compute(back.registry), expected);
 }
 
+// ---- through an animation graph (HP13) --------------------------------------------------------------------------------------------
+
+std::string graphOf(const std::string& states, const std::string& transitions = "", const std::string& parameters = "",
+                    const std::string& layers = "") {
+    return "{ \"Version\": 1, \"Parameters\": [ " + parameters + " ], \"Layers\": [ { \"Name\": \"Base\", \"States\": [ " + states +
+           " ], \"Transitions\": [ " + transitions + " ] }" + (layers.empty() ? std::string() : ", " + layers) + " ] }";
+}
+
+std::string clipState(const std::string& name, const std::string& clip, bool loop = true) {
+    return "{ \"Name\": \"" + name + "\", \"Clip\": \"" + clip + "\"" + (loop ? "" : ", \"Loop\": false") + " }";
+}
+
+// An actor (or a hero's model) posed by the graph `text`, asking for root motion from it.
+AnimationGraphComponent& graphed(World& world, entt::entity entity, const std::string& text, bool fromGraph = true) {
+    static int next = 0;
+    const std::string key = "mem/rootmotion" + std::to_string(next++) + ".animgraph";
+    CHECK_MSG(AnimationGraphLibrary::For(world.registry).Insert(key, text), AnimationGraphLibrary::For(world.registry).ErrorOf(key));
+    auto& graph = world.registry.emplace<AnimationGraphComponent>(entity);
+    graph.graphPath = key;
+    world.motion(entity).fromGraph = fromGraph;
+    return graph;
+}
+
+void testAGraphStateMovesTheBodyAsItsClipDoes() {
+    World world;
+    const entt::entity clip = actor(world, glm::vec3(0.0f), "Walk");
+    const entt::entity graph = actor(world, glm::vec3(5.0f, 0.0f, 0.0f), "Walk");
+    graphed(world, graph, graphOf(clipState("Go", "Walk")));
+    world.run(90);
+    CHECK_MSG(close(world.position(graph) - glm::vec3(5.0f, 0.0f, 0.0f), world.position(clip), 2.0e-4f),
+              std::to_string(world.position(graph).z) + " against " + std::to_string(world.position(clip).z));
+    CHECK(close(world.motion(graph).motion, glm::vec3(0.0f, 0.0f, 2.0f * kTick), 1.0e-5f));
+    CHECK(!world.motion(graph).warned);
+
+    // CONTROL: the same graph without the flag moves nothing, and says why once.
+    World without;
+    const entt::entity b = actor(without, glm::vec3(5.0f, 0.0f, 0.0f), "Walk");
+    graphed(without, b, graphOf(clipState("Go", "Walk")), false);
+    without.run(90);
+    CHECK(without.position(b) == glm::vec3(5.0f, 0.0f, 0.0f));
+    CHECK(without.motion(b).warned);
+}
+
+void testABlendSpaceMovesAtItsStridesSpeed() {
+    const std::string blend = R"({ "Name": "Move", "Blend1D": { "Parameter": "speed", "Points": [
+        { "Clip": "Walk", "At": 0 }, { "Clip": "Run", "At": 1 } ] } })";
+    const std::string text = graphOf(blend, "", R"({ "Name": "speed", "Type": "Float" })");
+    // Walk is 2 m a 1 s lap, Run 2.5 m a half-second lap. At the middle the lap is 0.75 s long and goes 2.25 m: 3 m/s.
+    const std::pair<double, float> cases[] = {{0.0, 2.0f}, {1.0, 5.0f}, {0.5, 3.0f}, {0.25, static_cast<float>(2.125 / 0.875)}};
+    for (const auto& [speed, metres] : cases) {
+        World world;
+        const entt::entity a = actor(world, glm::vec3(0.0f), "Walk");
+        AnimationGraphSystem::SetParameter(graphed(world, a, text), "speed", speed);
+        world.run(120);
+        CHECK_MSG(std::fabs(world.position(a).z - metres * 2.0f) < 2.0e-3f,
+                  std::to_string(speed) + ": " + std::to_string(world.position(a).z) + " of " + std::to_string(metres * 2.0f));
+        CHECK(std::fabs(world.position(a).x) < 1.0e-4f);
+        CHECK_MSG(std::fabs(world.motion(a).motion.z - metres * kTick) < 1.0e-5f, std::to_string(world.motion(a).motion.z / kTick));
+    }
+}
+
+void testACrossFadeBetweenStatesMixesTheirMotions() {
+    const std::string text = graphOf(clipState("Stand", "Idle") + ", " + clipState("Go", "Walk"),
+                                     R"({ "From": "Stand", "To": "Go", "When": [ { "Param": "moving" } ], "Duration": 0.25 },
+                                        { "From": "Go", "To": "Stand", "When": [ { "Param": "moving", "Value": false, "Op": "==" } ], "Duration": 0.25 })",
+                                     R"({ "Name": "moving", "Type": "Bool" })");
+    World world;
+    const entt::entity a = actor(world, glm::vec3(0.0f), "Walk");
+    AnimationGraphComponent& graph = graphed(world, a, text);
+    world.run(10);
+    CHECK(world.position(a) == glm::vec3(0.0f));
+    for (const bool moving : {true, false}) {
+        AnimationGraphSystem::SetParameter(graph, "moving", moving ? 1.0 : 0.0);
+        double worst = 0.0;
+        bool fading = false;
+        for (int i = 0; i < 30; ++i) {
+            world.tick();
+            const AnimationGraphLayerState& at = world.registry.get<AnimationGraphComponent>(a).layers.at(0);
+            const double weight = at.from.empty() ? 1.0 : at.elapsed / at.duration;
+            fading = fading || (!at.from.empty() && weight > 0.2 && weight < 0.8);
+            const double expected = (at.state == "Go" ? weight : 1.0 - weight) * 2.0 * kTick;
+            worst = std::max(worst, std::fabs(static_cast<double>(world.motion(a).motion.z) - expected));
+        }
+        CHECK(fading);
+        CHECK_MSG(worst < 1.0e-5, std::to_string(worst));
+    }
+
+    // An instant transition: the tick that takes it has moved by the state it left, the next by the one it entered.
+    const std::string instant = graphOf(clipState("Go", "Walk") + ", " + clipState("Stand", "Idle"),
+                                        R"({ "From": "Go", "To": "Stand", "When": [ { "Param": "stop" } ] })",
+                                        R"({ "Name": "stop", "Type": "Trigger" })");
+    World other;
+    const entt::entity b = actor(other, glm::vec3(0.0f), "Walk");
+    AnimationGraphComponent& stops = graphed(other, b, instant);
+    other.run(10);
+    AnimationGraphSystem::SetParameter(stops, "stop", 1.0);
+    other.tick();
+    CHECK(other.registry.get<AnimationGraphComponent>(b).layers.at(0).state == "Stand");
+    CHECK(close(other.motion(b).motion, glm::vec3(0.0f, 0.0f, 2.0f * kTick), 1.0e-5f));
+    other.tick();
+    CHECK(other.motion(b).motion == glm::vec3(0.0f));
+}
+
+void testAnOverrideLayerOnTheRootTakesTheMotionAndAnAdditiveOneDoesNot() {
+    const auto top = [](const std::string& mask, const std::string& extra, const std::string& clip = "Idle") {
+        return "{ \"Name\": \"Top\", \"Mask\": [ { \"Joint\": \"" + mask + "\" } ], " + extra + "\"States\": [ { \"Name\": \"T\", \"Clip\": \"" + clip + "\" } ] }";
+    };
+    const std::string parameters = R"({ "Name": "w", "Type": "Float", "Default": 1 })";
+    const std::string base = clipState("Go", "Walk");
+    const struct {
+        std::string layer;
+        double weight;
+        float metres;  // a second
+    } cases[] = {
+        {top("hips", ""), 1.0, 2.0f},                                          // an upper body leaves the legs walking
+        {top("root", "\"WeightParameter\": \"w\", "), 1.0, 0.0f},               // the whole body stands
+        {top("root", "\"WeightParameter\": \"w\", "), 0.5, 1.0f},               // half of it
+        {top("root", "\"WeightParameter\": \"w\", ", "Run"), 0.5, 3.5f},        // half a run over a walk, of their own lap lengths
+        {top("root", "\"Mode\": \"Additive\", ", "Run"), 1.0, 2.0f},            // an additive layer gives no root motion
+    };
+    int which = 0;
+    for (const auto& one : cases) {
+        World world;
+        const entt::entity a = actor(world, glm::vec3(0.0f), "Walk");
+        AnimationGraphSystem::SetParameter(graphed(world, a, graphOf(base, "", parameters, one.layer)), "w", one.weight);
+        world.run(60);
+        CHECK_MSG(std::fabs(world.position(a).z - one.metres) < 2.0e-3f,
+                  std::to_string(which) + ": " + std::to_string(world.position(a).z) + " of " + std::to_string(one.metres));
+        ++which;
+    }
+}
+
+void testAGraphClipIsDrawnInPlaceAndTheTickPosesTheSame() {
+    World world;
+    const entt::entity a = actor(world, glm::vec3(0.0f), "Walk");
+    graphed(world, a, graphOf(R"({ "Name": "Move", "Blend1D": { "Parameter": "speed", "Points": [
+        { "Clip": "Walk", "At": 0 }, { "Clip": "Corner", "At": 1 } ] } })", "", R"({ "Name": "speed", "Type": "Float", "Default": 0.5 })"));
+    const std::uint32_t id = world.library->Acquire("walker");
+    world.registry.emplace<SkinnedMeshComponent>(a).skeletonID = id;
+    world.run(40);
+    AnimationSystem::EvaluatePoses(world.registry, *world.library);
+    const std::uint32_t joints[2] = {0, 1};
+    glm::mat4 asked[2];
+    CHECK_EQ(SimAnimationSystem::JointModelMatrices(world.registry, a, joints, 2, asked), static_cast<std::size_t>(2));
+    const auto& drawn = world.registry.get<SkinnedMeshComponent>(a).jointMatrices;
+    CHECK(drawn.size() == 2 && std::memcmp(drawn.data(), asked, sizeof asked) == 0);
+    CHECK_MSG(std::hypot(asked[0][3].x, asked[0][3].z) < 1.0e-4f, std::to_string(asked[0][3].z));
+    CHECK(std::fabs(asked[0][2].x) < 1.0e-4f);   // the corner's turn is taken out too
+
+    // CONTROL: without the flag the graph's pose carries the walk and the turn.
+    world.motion(a).fromGraph = false;
+    AnimationSystem::EvaluatePoses(world.registry, *world.library);
+    const glm::mat4 carried = world.registry.get<SkinnedMeshComponent>(a).jointMatrices[0];
+    CHECK(std::hypot(carried[3].x, carried[3].z) > 0.3f);
+}
+
+void testAGraphsTurnGoesRoundAndAOnceStateStops() {
+    World world;
+    const entt::entity a = actor(world, glm::vec3(0.0f), "Walk");
+    graphed(world, a, graphOf(clipState("Go", "Corner")));
+    world.run(240);   // four laps of a quarter turn
+    CHECK_MSG(glm::length(world.position(a)) < 5.0e-3f, std::to_string(world.position(a).x) + " " + std::to_string(world.position(a).z));
+    CHECK_MSG(std::fabs(world.registry.get<TransformComponent>(a).rotation.y - static_cast<float>(2.0 * kPi)) < 2.0e-3f,
+              std::to_string(world.registry.get<TransformComponent>(a).rotation.y));
+
+    World once;
+    const entt::entity b = actor(once, glm::vec3(0.0f), "Walk");
+    graphed(once, b, graphOf(clipState("Go", "Walk", false)));
+    once.run(200);
+    CHECK_MSG(std::fabs(once.position(b).z - 2.0f) < 2.0e-3f, std::to_string(once.position(b).z));
+    CHECK(once.motion(b).motion == glm::vec3(0.0f));
+
+    // A paused animator and a held tick move nothing.
+    World paused;
+    const entt::entity c = actor(paused, glm::vec3(0.0f), "Walk");
+    graphed(paused, c, graphOf(clipState("Go", "Walk")));
+    paused.run(5);
+    const glm::vec3 where = paused.position(c);
+    paused.registry.get<AnimatorComponent>(c).playing = false;
+    paused.run(5);
+    CHECK(paused.position(c) == where);
+    CHECK(paused.motion(c).motion == glm::vec3(0.0f));
+}
+
+void testAGraphDrivenComponentIsSavedHashedAndCheckpointed() {
+    World world;
+    const entt::entity a = actor(world, glm::vec3(0.0f));
+    const std::string plain = SceneSerializer::SerializeToString(world.registry);
+    CHECK(plain.find("FromGraph") == std::string::npos);
+    const std::uint64_t before = StateHash::Compute(world.registry);
+    world.motion(a).fromGraph = true;
+    CHECK(StateHash::Compute(world.registry) != before);
+    const std::string text = SceneSerializer::SerializeToString(world.registry);
+    CHECK(text.find("\"FromGraph\": true") != std::string::npos);
+    entt::registry back;
+    CHECK(SceneSerializer::DeserializeFromString(back, text).ok);
+    for (auto [entity, loaded] : back.view<RootMotionComponent>().each()) CHECK(loaded.fromGraph);
+
+    // Two runs alike, and a checkpoint taken mid-fade goes on as the unbroken run.
+    const std::string graph = graphOf(clipState("Stand", "Idle") + ", " + clipState("Go", "Walk"),
+                                      R"({ "From": "Stand", "To": "Go", "When": [ { "Param": "moving" } ], "Duration": 0.5 })",
+                                      R"({ "Name": "moving", "Type": "Bool" })");
+    const auto build = [&](World& w) {
+        const entt::entity e = actor(w, glm::vec3(0.0f), "Walk");
+        AnimationGraphSystem::SetParameter(graphed(w, e, graph), "moving", 1.0);
+        w.registry.ctx().emplace<PhysicsSettings>();
+        w.registry.ctx().emplace<RuntimeState::DriverHooks>(
+            RuntimeState::DriverHooks{[]() { return RuntimeState::DriverState{}; }, []() { return false; }});
+        return e;
+    };
+    World first;
+    const entt::entity e = build(first);
+    first.run(15);
+    CHECK(!first.registry.get<AnimationGraphComponent>(e).layers.at(0).from.empty());
+    std::string why;
+    const std::string captured = RuntimeState::Capture(first.registry, why);
+    CHECK_MSG(!captured.empty(), why);
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(first.registry);
+    first.run(30);
+    const std::uint64_t expected = StateHash::Compute(first.registry);
+
+    World second;
+    build(second);
+    second.run(45);
+    CHECK_EQ(StateHash::Compute(second.registry), expected);
+
+    Json::Value block;
+    Json::Value scene;
+    std::string error;
+    CHECK(Json::Parse(captured, block, error) && Json::Parse(snapshot, scene, error));
+    const auto parsed = RuntimeState::Parse(block, scene, why);
+    CHECK_MSG(parsed != nullptr, why);
+    if (parsed == nullptr) return;
+    World resumed;
+    // The graph's text travels by path, so the restored world is given it under the same key first.
+    const std::string key = first.registry.get<AnimationGraphComponent>(e).graphPath;
+    CHECK(AnimationGraphLibrary::For(resumed.registry).Insert(key, graph));
+    CHECK(SceneSerializer::DeserializeSnapshot(resumed.registry, scene, true, "slot", parsed.get()).ok);
+    RuntimeState::ApplyRegistry(resumed.registry, *parsed);
+    resumed.run(30);
+    CHECK_EQ(StateHash::Compute(resumed.registry), expected);
+}
+
 void restProcess() {
     Input::IgnoreLiveDevices(false);
     Input::ClearBindings();
@@ -1360,9 +1608,16 @@ void runTests() {
     testTheHashHoldsTheComponentOnlyWhereThereIsOne();
     testARuntimeCheckpointCarriesTheFall();
     testARuntimeCheckpointCarriesTheGivenVelocity();
+    testAGraphStateMovesTheBodyAsItsClipDoes();
+    testABlendSpaceMovesAtItsStridesSpeed();
+    testACrossFadeBetweenStatesMixesTheirMotions();
+    testAnOverrideLayerOnTheRootTakesTheMotionAndAnAdditiveOneDoesNot();
+    testAGraphClipIsDrawnInPlaceAndTheTickPosesTheSame();
+    testAGraphsTurnGoesRoundAndAOnceStateStops();
+    testAGraphDrivenComponentIsSavedHashedAndCheckpointed();
     testAHeadlessRunMovesTheBodyAndAReplayReproducesIt();
 }
 
 } // namespace
 
-TEST_MAIN("rootmotion", 1350)
+TEST_MAIN("rootmotion", 1420)
