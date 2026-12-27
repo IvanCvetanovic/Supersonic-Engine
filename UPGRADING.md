@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Script ABI 14.19: surfaces, hit zones, projectiles and first-person aim for a script    the commit that carries this entry, 27 December 2026
+Level:      Additive (seven calls appended to the physics block after `shapeCast`; two new blocks after the context's last pointer, `projectiles` and `aim`); a plugin rebuilt against it is refused by an older engine
+Changed:    The physics block grows from 10 to 17 slots: `surfaceOf`, `surfaceId`, `contactSurface`, `raycastSurface`, `shapeCastSurface`, `raycastHitboxes`, `overlapHitboxes`. `projectiles` has `spawn`, `hitCount`, `hitAt`; `aim` has `angles`, `look`, `kick`, `fire`, `direction`, `spread`. New records `SupersonicScriptHitboxHit` (56 bytes) and `SupersonicScriptProjectileHit` (88 bytes). The context grows from 216 to 232 bytes (64-bit). A save slot's default `EngineVersion` reads `14.19`, and two turn-based peers, one of them 14.18, disagree on the terms and refuse each other.
+Affects:    No plugin built against 14.18 or earlier. A game that compares a slot's `EngineVersion` text (it is information only). A lockstep session needs both machines on the same engine.
+To do:      Nothing. A script that uses `contactSurface` gets the collider's surface (a compound part's own), not a mesh triangle's: the solver's contacts carry no triangle. `raycastHitboxes` needs a finite range. `aim`'s recoil springs back only when the game's C++ calls `PlayerAimSystem::Update`.
+Fallout:    none. No pinned value of the engine's suites moved.
+Migrator:   none.
+Switch:     a plugin that calls the new slots.
+Verified:   `test_scriptabi`, `test_scripts`, `test_surfaces`, `test_hitboxes`, `test_projectiles`, `test_playeraim`; no game suite run.
+
 ### A rigged model with clips answers ragdolls and decals alike in a windowed and a headless run    the commit that carries this entry, 27 December 2026
 Level:      Behaviour
 Changed:    The windowed app adds a frame-clock `AnimatorComponent` (playing) to every rigged model whose file has clips and no animator; a headless run adds none. The two answered differently, and now do not: a partial ragdoll is refused for a rig with clips unless its animator is simulated (headless used to make one, and so did the windowed app on the tick the character was spawned); `Decals::Place` and `DecalPool::Spawn` refuse a mesh whose rig has clips, the surface's or a child's (headless used to place one); a ragdoll of a character with no animator records `wasPlaying` true when its rig has clips (it was false headless and true windowed, so the two state hashes differed); and a placed decal's roll is turned with `DetMath` (it was libm's `sin` and `cos`).

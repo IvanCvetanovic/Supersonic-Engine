@@ -50,6 +50,8 @@ public:
         SupersonicScriptEffects effects;   // 14.15
         SupersonicScriptGlobals globals;   // 14.16
         SupersonicScriptAnimationGraph animGraph;   // 14.18
+        SupersonicScriptProjectiles projectiles;   // 14.19
+        SupersonicScriptAim aim;   // 14.19
     };
 
     // What the random block draws through (ScriptPluginApi.h, SupersonicScriptRandom): the world and the entity
@@ -115,6 +117,14 @@ public:
     static int QueueEffectStop(entt::registry& registry, SupersonicEntity token);
     static EntityIds::Id IdFromToken(const entt::registry& registry, SupersonicEntity token);
 
+    // 14.19. The id a queued call keeps for `token`: that of a live entity, or one that a spawn queued earlier in this tick will have (so what a script made a moment ago can be named), kNone for
+    // anything else. The entity is looked for again when the call is applied.
+    static EntityIds::Id QueuedIdOf(const entt::registry& registry, SupersonicEntity token);
+
+    // 14.19, the projectiles block's spawn: QueueEffect's queue, cap and reserved id, with the velocity and the shooter the projectile is given when it is made. SUPERSONIC_ENTITY_NONE for an empty
+    // path, the cap and ids that have run out. The vectors are the caller's to check.
+    static SupersonicEntity QueueProjectile(entt::registry& registry, const char* prefabPath, const glm::vec3& position, const glm::vec3& velocity, SupersonicEntity owner);
+
     // Deferred entity commands.
     //
     // spawn and destroy both mutate the registry, and scripts run inside a view
@@ -134,6 +144,10 @@ public:
             // spawn, which is what spawnPrefab and spawnPrefabEx always queued.
             bool hasParameters{false};
             Effects::Parameters parameters{};
+            // A projectile (14.19): the root is given a ProjectileComponent (and a transform) if the prefab has none, with this velocity and shooter.
+            bool projectile{false};
+            glm::vec3 velocity{0.0f};
+            EntityIds::Id owner{EntityIds::kNone};
         };
 
         // A stopEffect, queued (14.15): the effect's root by its stable id, resolved when the op is applied (so an effect played in the same

@@ -9,6 +9,7 @@
 #include "core/EntityLookup.hpp"
 #include "core/EventQueue.hpp"
 #include "core/SimCounts.hpp"
+#include "core/SurfaceTable.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/TimeControl.hpp"
@@ -32,6 +33,10 @@
 #include "core/ScriptEffectsBlock.hpp"
 #include "core/ScriptAnimationGraphBlock.hpp"
 #include "core/ScriptGlobalsBlock.hpp"
+#include "core/ScriptAimBlock.hpp"
+#include "core/ScriptProjectilesBlock.hpp"
+#include "core/ProjectileSystem.hpp"
+#include "core/HitboxSystem.hpp"
 #include "core/ScriptRegistry.hpp"
 
 #include <cmath>
@@ -330,9 +335,9 @@ int scriptOverlap(void* opaque, const SupersonicScriptShape* shape, SupersonicEn
     return count;
 }
 
-// 14.7 (X1). The first collider a shape touches along a motion, with the engine's defaults for the resting band and no accept hook.
-int scriptShapeCast(void* opaque, const SupersonicScriptShape* shape, const float motion[3], SupersonicEntity ignoreEntity,
-                    unsigned int layerMask, unsigned int flags, SupersonicScriptShapeHit* outHit) {
+// 14.7 (X1). The first collider a shape touches along a motion, with the engine's defaults for the resting band and no accept hook. 14.19's shapeCastSurface is the same cast and its surface.
+int scriptShapeCastSurface(void* opaque, const SupersonicScriptShape* shape, const float motion[3], SupersonicEntity ignoreEntity,
+                           unsigned int layerMask, unsigned int flags, SupersonicScriptShapeHit* outHit, unsigned int* outSurface) {
     auto* registry = static_cast<entt::registry*>(opaque);
     if (!registry || !shape || !motion || !outHit) return 0;
 
@@ -345,6 +350,7 @@ int scriptShapeCast(void* opaque, const SupersonicScriptShape* shape, const floa
                                                       scriptFilter(*registry, ignoreEntity, layerMask, flags), options);
     if (!hit.hit) return 0;
 
+    if (outSurface) *outSurface = hit.surface;
     outHit->point[0] = hit.point.x; outHit->point[1] = hit.point.y; outHit->point[2] = hit.point.z;
     outHit->normal[0] = hit.normal.x; outHit->normal[1] = hit.normal.y; outHit->normal[2] = hit.normal.z;
     outHit->distance = hit.distance;
@@ -354,6 +360,109 @@ int scriptShapeCast(void* opaque, const SupersonicScriptShape* shape, const floa
                     (hit.converged ? 0u : SUPERSONIC_SHAPE_HIT_NOT_CONVERGED);
     outHit->entity = ScriptEngine::TokenOf(*registry, hit.entity);
     return 1;
+}
+
+int scriptShapeCast(void* opaque, const SupersonicScriptShape* shape, const float motion[3], SupersonicEntity ignoreEntity,
+                    unsigned int layerMask, unsigned int flags, SupersonicScriptShapeHit* outHit) {
+    return scriptShapeCastSurface(opaque, shape, motion, ignoreEntity, layerMask, flags, outHit, nullptr);
+}
+
+// 14.19 (HP14). What a collider is made of.
+unsigned int scriptSurfaceOf(void* opaque, SupersonicEntity entity) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return 0;
+    return PhysicsSystem::SurfaceOf(*registry, ScriptEngine::EntityOf(*registry, entity));
+}
+
+unsigned int scriptSurfaceId(void* opaque, const char* name) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !name || name[0] == '\0') return 0;
+    const SurfaceEntry* entry = SurfaceLibrary::For(*registry).Table().Named(name);
+    return entry != nullptr ? entry->id : 0u;
+}
+
+int scriptRaycastSurface(void* opaque, const float origin[3], const float direction[3], float maxDistance,
+                         SupersonicEntity ignoreEntity, unsigned int layerMask, unsigned int flags,
+                         SupersonicScriptRayHit* outHit, unsigned int* outSurface) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !origin || !direction) return 0;
+
+    const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(*registry, glm::vec3(origin[0], origin[1], origin[2]),
+                                                             glm::vec3(direction[0], direction[1], direction[2]), maxDistance,
+                                                             scriptFilter(*registry, ignoreEntity, layerMask, flags));
+    if (!hit.hit) return 0;
+
+    if (outSurface) *outSurface = hit.surface;
+    if (outHit) {
+        outHit->point[0] = hit.point.x; outHit->point[1] = hit.point.y; outHit->point[2] = hit.point.z;
+        outHit->normal[0] = hit.normal.x; outHit->normal[1] = hit.normal.y; outHit->normal[2] = hit.normal.z;
+        outHit->distance = hit.distance;
+        outHit->flags = (hit.startsInside ? SUPERSONIC_HIT_STARTS_INSIDE : 0u) | (hit.isTrigger ? SUPERSONIC_HIT_TRIGGER : 0u);
+        outHit->entity = ScriptEngine::TokenOf(*registry, hit.entity);
+    }
+    return 1;
+}
+
+// 14.19 (HP7). The hit zones are not colliders: these are HitboxSystem's queries, and only the filter's layer mask and ignore mean anything to them.
+int scriptRaycastHitboxes(void* opaque, const float origin[3], const float direction[3], float maxDistance,
+                          SupersonicEntity ignoreEntity, unsigned int layerMask, unsigned int flags,
+                          SupersonicScriptHitboxHit* outHit) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !origin || !direction || !outHit) return 0;
+    const glm::vec3 from(origin[0], origin[1], origin[2]);
+    const glm::vec3 along(direction[0], direction[1], direction[2]);
+    // What HitboxSystem's ray refuses: a number that is not finite and a range that is not above 0. An unbounded range is refused too, because the zone test needs a finite end.
+    // A zero direction is HitboxSystem's to refuse.
+    if (!std::isfinite(from.x) || !std::isfinite(from.y) || !std::isfinite(from.z) || !std::isfinite(along.x) || !std::isfinite(along.y) ||
+        !std::isfinite(along.z) || !std::isfinite(maxDistance) || !(maxDistance > 0.0f)) {
+        return 0;
+    }
+
+    const HitboxHit hit = HitboxSystem::RaycastHitboxes(*registry, from, along, maxDistance, scriptFilter(*registry, ignoreEntity, layerMask, flags));
+    if (!hit.hit) return 0;
+
+    SupersonicScriptHitboxHit record{};
+    record.entity = ScriptEngine::TokenOf(*registry, hit.entity);
+    record.hitbox = hit.hitbox;
+    record.group = hit.group;
+    record.damage = hit.damage;
+    record.distance = hit.distance;
+    record.point[0] = hit.point.x; record.point[1] = hit.point.y; record.point[2] = hit.point.z;
+    record.normal[0] = hit.normal.x; record.normal[1] = hit.normal.y; record.normal[2] = hit.normal.z;
+    record.flags = hit.startsInside ? SUPERSONIC_HIT_STARTS_INSIDE : 0u;
+    record.surface = hit.surface;
+    *outHit = record;
+    return 1;
+}
+
+int scriptOverlapHitboxes(void* opaque, const float centre[3], float radius,
+                          SupersonicEntity ignoreEntity, unsigned int layerMask, unsigned int flags,
+                          SupersonicScriptHitboxHit* outHits, int capacity) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !centre || !outHits || capacity <= 0) return 0;
+    const glm::vec3 at(centre[0], centre[1], centre[2]);
+    if (!std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.z) || !std::isfinite(radius) || !(radius > 0.0f)) return 0;
+
+    std::vector<HitboxOverlap> found;
+    HitboxSystem::OverlapSphereHitboxes(*registry, at, radius, scriptFilter(*registry, ignoreEntity, layerMask, flags), found);
+
+    // Nearest first, and tokens made in that order, as raycastAll makes them.
+    const int count = static_cast<int>(std::min(found.size(), static_cast<size_t>(capacity)));
+    for (int i = 0; i < count; ++i) {
+        const HitboxOverlap& zone = found[static_cast<size_t>(i)];
+        SupersonicScriptHitboxHit record{};
+        record.entity = ScriptEngine::TokenOf(*registry, zone.entity);
+        record.hitbox = zone.hitbox;
+        record.group = zone.group;
+        record.damage = zone.damage;
+        record.distance = zone.distance;
+        record.point[0] = zone.point.x; record.point[1] = zone.point.y; record.point[2] = zone.point.z;
+        record.normal[0] = zone.normal.x; record.normal[1] = zone.normal.y; record.normal[2] = zone.normal.z;
+        record.flags = zone.inside ? SUPERSONIC_HIT_STARTS_INSIDE : 0u;
+        record.surface = zone.surface;
+        outHits[i] = record;
+    }
+    return count;
 }
 
 // The engine side of SupersonicScriptAnimation. `opaque` is the registry the
@@ -990,6 +1099,22 @@ int scriptContactAtEx(void* opaque, SupersonicEntity entity, int index,
                       int* outPhase, int* outIsTrigger,
                       float outPoint[3], float* outImpulse, float* outApproachSpeed) {
     return contactAtDetail(opaque, entity, index, outOther, outNormal, outPhase, outIsTrigger, outPoint, outImpulse, outApproachSpeed);
+}
+
+// 14.19 (HP14). The surface of the other side of a contact, the same event contactAt reads at that index.
+unsigned int scriptContactSurface(void* opaque, SupersonicEntity entity, int index) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || index < 0) return 0;
+
+    auto* tracker = trackerFor(*registry);
+    if (!tracker) return 0;
+
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return 0;
+
+    const auto* events = tracker->For(handle);
+    if (!events || static_cast<size_t>(index) >= events->size()) return 0;
+    return (*events)[static_cast<size_t>(index)].surface;
 }
 
 // Bounded. A script spawning every frame without meaning to would otherwise
@@ -1801,6 +1926,43 @@ int ScriptEngine::QueueEffectStop(entt::registry& registry, SupersonicEntity tok
     return 1;
 }
 
+EntityIds::Id ScriptEngine::QueuedIdOf(const entt::registry& registry, SupersonicEntity token) {
+    const EntityIds::Id id = IdFromToken(registry, token);
+    if (id == EntityIds::kNone) return EntityIds::kNone;
+    if (EntityIds::Find(registry, id) != entt::null) return id;
+    // Not yet made: a spawn of this tick that will have it.
+    if (const auto* queue = registry.ctx().find<PendingCommands>()) {
+        for (const PendingCommands::Spawn& spawn : queue->spawns) {
+            if (spawn.reservedId == id) return id;
+        }
+    }
+    return EntityIds::kNone;
+}
+
+SupersonicEntity ScriptEngine::QueueProjectile(entt::registry& registry, const char* prefabPath, const glm::vec3& position, const glm::vec3& velocity, SupersonicEntity owner) {
+    if (!prefabPath || !*prefabPath) return SUPERSONIC_ENTITY_NONE;
+
+    ScriptEngine::PendingCommands& queue = commandsFor(registry);
+    if (queue.spawns.size() >= kMaxSpawnsPerFrame) return SUPERSONIC_ENTITY_NONE;
+
+    // Before the reserve, which this spawn's own id must not be one of.
+    const EntityIds::Id shooter = QueuedIdOf(registry, owner);
+
+    EntityIds::Attach(registry);
+    const EntityIds::Id reserved = EntityIds::Reserve(registry);
+    if (reserved == EntityIds::kNone) return SUPERSONIC_ENTITY_NONE;
+
+    ScriptEngine::PendingCommands::Spawn spawn;
+    spawn.prefabPath = prefabPath;
+    spawn.position = position;
+    spawn.reservedId = reserved;
+    spawn.projectile = true;
+    spawn.velocity = velocity;
+    spawn.owner = shooter;
+    queue.spawns.push_back(std::move(spawn));
+    return ScriptEngine::TokenFromId(registry, reserved);
+}
+
 ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBinding* random, CharacterBinding* character) {
     // Positional, as it always was, and every member written: the header's order is the order
     // here. A member the header gains and this does not is a missing initialiser (-Wextra on
@@ -1812,7 +1974,9 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
                               scriptPadConnected, scriptRumble, scriptVibrate},
         SupersonicScriptPhysics{&registry, scriptRaycast, scriptIsGrounded,
                                 scriptRaycastEx, scriptIsGroundedEx, scriptLayerMask, scriptIgnoreCollision,
-                                scriptRaycastAll, scriptOverlap, scriptShapeCast},
+                                scriptRaycastAll, scriptOverlap, scriptShapeCast,
+                                scriptSurfaceOf, scriptSurfaceId, scriptContactSurface, scriptRaycastSurface, scriptShapeCastSurface,
+                                scriptRaycastHitboxes, scriptOverlapHitboxes},
         SupersonicScriptAnimation{&registry, scriptPlayClip, scriptIsPlayingClip},
         SupersonicScriptUI{&registry, scriptUiWasClicked, scriptUiIsHovered,
                            scriptUiSetText, scriptUiSetVisible, scriptUiSetFill,
@@ -1850,6 +2014,8 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
         ScriptEffectsBlock::Make(registry),   // 14.15
         ScriptGlobalsBlock::Make(registry),   // 14.16
         ScriptAnimationGraphBlock::Make(registry),   // 14.18
+        ScriptProjectilesBlock::Make(registry),   // 14.19
+        ScriptAimBlock::Make(registry),   // 14.19
     };
 }
 
@@ -2051,6 +2217,8 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.effects = &blocks.effects;
         ctx.globals = &blocks.globals;
         ctx.animGraph = &blocks.animGraph;
+        ctx.projectiles = &blocks.projectiles;
+        ctx.aim = &blocks.aim;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {
@@ -2134,7 +2302,13 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
                 << "spawnPrefab failed for " << spawn.prefabPath << ": " << result.message;
             continue;
         }
-        if (auto* transform = registry.try_get<TransformComponent>(entity)) {
+        if (spawn.projectile) {
+            // A projectile has a place and a ProjectileComponent, whatever the prefab gave its root.
+            registry.get_or_emplace<TransformComponent>(entity).position = spawn.position;
+            auto& projectile = registry.get_or_emplace<ProjectileComponent>(entity);
+            projectile.velocity = spawn.velocity;
+            projectile.owner = EntityRef{spawn.owner};
+        } else if (auto* transform = registry.try_get<TransformComponent>(entity)) {
             transform->position = spawn.position;
         }
         ++spawned;
