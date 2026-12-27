@@ -158,22 +158,22 @@ entt::entity EffectsWorld::Tracer(const glm::vec3& from, const glm::vec3& to, fl
     return entity;
 }
 
-bool EffectsWorld::Follow(entt::entity effect, entt::entity target, std::string joint) {
+bool EffectsWorld::Follow(const entt::registry& simulation, entt::entity effect, entt::entity target, std::string joint) {
     for (Effect& live : m_effects) {
         if (live.root != effect) continue;
         live.target = target;
         live.joint = std::move(joint);
-        live.targetUnseen = false;
+        live.targetUnseen = FogHides(simulation, target);   // the target may be gone before the next Advance asks
         return true;
     }
     return false;
 }
 
-bool EffectsWorld::SetOwner(entt::entity effect, entt::entity owner) {
+bool EffectsWorld::SetOwner(const entt::registry& simulation, entt::entity effect, entt::entity owner) {
     for (Effect& live : m_effects) {
         if (live.root != effect) continue;
         live.owner = owner;
-        live.ownerUnseen = false;
+        live.ownerUnseen = FogHides(simulation, owner);   // as above: a killing hit, a shooter that dies as it fires
         return true;
     }
     return false;

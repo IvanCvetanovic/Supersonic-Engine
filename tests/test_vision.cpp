@@ -1574,9 +1574,9 @@ static void testTheFogHidesEffectsThatFollowOrBelongToAHiddenUnit() {
     const entt::entity owned = effects.Tracer(at(1, 2), at(3, 2), 0.001f, style);      // only belongs to it
     const entt::entity loose = effects.Tracer(at(1, 3), at(3, 3), 0.001f, style);      // nobody's
     CHECK(followed != entt::null && owned != entt::null && loose != entt::null);
-    CHECK(effects.Follow(followed, scene.far));
-    CHECK(effects.SetOwner(owned, scene.child));
-    CHECK(!effects.SetOwner(entt::null, scene.far));
+    CHECK(effects.Follow(registry, followed, scene.far));
+    CHECK(effects.SetOwner(registry, owned, scene.child));
+    CHECK(!effects.SetOwner(registry, entt::null, scene.far));
     EffectsWorld::Advance(registry, 0.01f);
     for (const entt::entity root : {followed, owned, loose}) {
         addOneParticle(effects.Registry(), root);
@@ -1628,11 +1628,37 @@ static void testTheFogHidesEffectsThatFollowOrBelongToAHiddenUnit() {
     registry.destroy(scene.far);
     CHECK((effects.HiddenByFog(registry, &FogExtras::lights) == std::vector<entt::entity>{followed, owned}));
     CHECK(effects.HiddenByFog(registry, &FogExtras::particles).empty());
-    CHECK(effects.Follow(followed, scene.mine));
+    CHECK(effects.Follow(registry, followed, scene.mine));
     CHECK(effects.HiddenByFog(registry, &FogExtras::lights) == std::vector<entt::entity>{owned});
     EffectsWorld::Advance(registry, 0.01f);
     registry.destroy(scene.mine);
     CHECK(effects.HiddenByFog(registry, &FogExtras::lights) == std::vector<entt::entity>{owned});
+}
+
+// A unit that dies between the tick that made its effect and the next Advance (a killing hit, a shooter that dies as it fires) leaves its effect unseen too: the fog is asked when the
+// owner or the target is given, not only at an Advance.
+static void testAnEffectOfAUnitThatDiesBeforeTheNextAdvanceStaysUnseen() {
+    FogScene scene;
+    entt::registry& registry = scene.registry;
+    EffectsWorld& effects = EffectsWorld::For(registry);
+    FogExtras extras;
+    extras.particles = true;
+    scene.apply(extras);
+
+    BeamComponent style;
+    const entt::entity followed = effects.Tracer(at(1, 1), at(3, 1), 0.001f, style);   // follows the far unit
+    const entt::entity owned = effects.Tracer(at(1, 2), at(3, 2), 0.001f, style);      // only belongs to it
+    const entt::entity ofMine = effects.Tracer(at(1, 3), at(3, 3), 0.001f, style);     // the control: a seen unit's
+    CHECK(effects.Follow(registry, followed, scene.far));
+    CHECK(effects.SetOwner(registry, owned, scene.child));
+    CHECK(effects.SetOwner(registry, ofMine, scene.mine));
+    registry.destroy(scene.child);
+    registry.destroy(scene.far);
+    registry.destroy(scene.mine);
+    CHECK((effects.HiddenByFog(registry, &FogExtras::particles) == std::vector<entt::entity>{followed, owned}));
+    EffectsWorld::Advance(registry, 0.01f);
+    scene.hider.Apply(registry, 0);
+    CHECK((effects.HiddenByFog(registry, &FogExtras::particles) == std::vector<entt::entity>{followed, owned}));
 }
 
 static void testAMuzzleFlashBelongsToItsShooter() {
@@ -1690,6 +1716,31 @@ static void testAMuzzleFlashBelongsToItsShooter() {
     const std::vector<entt::entity> hidden = effects->HiddenByFog(registry, &FogExtras::particles);
     CHECK(std::find(hidden.begin(), hidden.end(), onUnit) != hidden.end());
     CHECK(std::find(hidden.begin(), hidden.end(), onGround) == hidden.end());
+
+    // A shooter that dies on the tick it fires, and a unit that the hit kills in that tick, both before the effects world has advanced once: neither effect is shown.
+    FogScene dying;
+    dying.apply(extras);   // the last frame's: the far unit is hidden
+    const entt::entity second = dying.registry.create();
+    dying.registry.emplace<TransformComponent>(second).position = at(24, 16);
+    ProjectileComponent& again = dying.registry.emplace<ProjectileComponent>(second);
+    again.velocity = glm::vec3(10.0f, 0.0f, 0.0f);
+    again.owner = EntityRef{EntityIds::Of(dying.registry, dying.far)};
+    dying.registry.emplace<WeaponFeedbackComponent>(second).muzzlePrefab = path.generic_string();
+    EntityIds::Assign(dying.registry, second);
+    WeaponEffects::BeforeProjectiles(dying.registry, 1.0f / 60.0f);
+    site.on = dying.far;
+    const entt::entity killed = WeaponEffects::Impact(dying.registry, site);
+    site.on = entt::null;
+    const entt::entity spared = WeaponEffects::Impact(dying.registry, site);
+    dying.registry.destroy(dying.far);
+    EffectsWorld* theirs = EffectsWorld::Find(dying.registry);
+    CHECK(theirs != nullptr && killed != entt::null && spared != entt::null);
+    if (theirs == nullptr) return;
+    CHECK_EQ(theirs->Live(), size_t{3});
+    const std::vector<entt::entity> left = theirs->HiddenByFog(dying.registry, &FogExtras::particles);
+    CHECK_EQ(left.size(), size_t{2});   // the flash and the hit on the unit
+    CHECK(std::find(left.begin(), left.end(), killed) != left.end());
+    CHECK(std::find(left.begin(), left.end(), spared) == left.end());
 }
 
 static void testTheFogHidesWorldUi() {
@@ -1856,6 +1907,7 @@ void runTests() {
     testNothingElseIsHiddenUntilAGameAsks();
     testTheFogHidesParticlesBeamsAndLights();
     testTheFogHidesEffectsThatFollowOrBelongToAHiddenUnit();
+    testAnEffectOfAUnitThatDiesBeforeTheNextAdvanceStaysUnseen();
     testAMuzzleFlashBelongsToItsShooter();
     testTheFogHidesWorldUi();
     testTheFogHidesSelectionRingsAndUnitHealthBars();

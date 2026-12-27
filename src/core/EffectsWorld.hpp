@@ -66,16 +66,18 @@ public:
     // ending there. entt::null for a path that is not one: a speed not above 0, an end equal to the start, or one of those numbers or the trail not finite.
     entt::entity Tracer(const glm::vec3& from, const glm::vec3& to, float speed, const BeamComponent& style);
 
-    // Keeps the root of `effect` where `target` (an entity of the SIMULATION registry) is, and turned as it is, or as its joint `joint` is (S18's JointWorld, one frame behind): at the
-    // next Advance and every one after. A target that dies leaves it where it was. False when `effect` is not one of this world's.
-    bool Follow(entt::entity effect, entt::entity target, std::string joint = {});
+    // Keeps the root of `effect` where `target` (an entity of the SIMULATION registry `simulation`) is, and turned as it is, or as its joint `joint` is (S18's JointWorld, one frame
+    // behind): at the next Advance and every one after. A target that dies leaves it where it was. What the fog of war says of `target` is asked of `simulation` now (HiddenByFog), so a
+    // unit that dies before that Advance still leaves its effect unseen. False when `effect` is not one of this world's.
+    bool Follow(const entt::registry& simulation, entt::entity effect, entt::entity target, std::string joint = {});
 
-    // Whose `effect` is, for the fog of war (HiddenByFog): a unit of the SIMULATION registry, as a muzzle flash is its shooter's. It moves nothing. False when `effect` is not one of
-    // this world's.
-    bool SetOwner(entt::entity effect, entt::entity owner);
+    // Whose `effect` is, for the fog of war (HiddenByFog): a unit of the SIMULATION registry `simulation`, as a muzzle flash is its shooter's. It moves nothing. What the fog says of
+    // `owner` is asked now, as Follow asks of its target. False when `effect` is not one of this world's.
+    bool SetOwner(const entt::registry& simulation, entt::entity effect, entt::entity owner);
 
     // Every entity, ascending, of the live effects that follow or belong to a unit of `simulation` that the fog of war hides `part` of (core/FogExtras.hpp): what draws the effects
-    // world leaves them out. Empty when the game asked for no such part. A unit that is gone counts as the last Advance saw it: an effect left where a unit died unseen stays unseen.
+    // world leaves them out. Empty when the game asked for no such part. A unit that is gone counts as it was last seen, at Follow, SetOwner or an Advance: an effect left where a unit
+    // died unseen stays unseen.
     std::vector<entt::entity> HiddenByFog(const entt::registry& simulation, bool FogExtras::*part) const;
 
     void Clear();
@@ -106,7 +108,7 @@ private:
         float length{0.0f};
         bool shown{false};           // a tracer drawn once
         entt::entity owner{entt::null};
-        bool targetUnseen{false};    // whether the fog hid the target, and the owner, at the last Advance that found them: kept for when they are gone
+        bool targetUnseen{false};    // whether the fog hid the target, and the owner, when last asked (when given, then each Advance that finds them): kept for when they are gone
         bool ownerUnseen{false};
     };
 

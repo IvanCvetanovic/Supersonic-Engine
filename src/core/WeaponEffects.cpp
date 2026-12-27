@@ -74,7 +74,7 @@ entt::entity Impact(entt::registry& simulation, const ImpactSite& site) {
     const glm::vec3 rotation = RotationFromUp(site.normal);
     EffectsWorld& effects = EffectsWorld::For(simulation);
     const entt::entity effect = effects.Play(entry.impactEffect, site.point, &rotation);
-    if (effect != entt::null && site.on != entt::null) effects.SetOwner(effect, site.on);   // a hit on a unit the fog of war hides is hidden with it
+    if (effect != entt::null && site.on != entt::null) effects.SetOwner(simulation, effect, site.on);   // a hit on a unit the fog of war hides is hidden with it
     return effect;
 }
 
@@ -102,7 +102,7 @@ void BeforeProjectiles(entt::registry& simulation, float dt) {
     }
     for (const Flash& flash : flashes) {
         const entt::entity effect = Muzzle(simulation, flash.prefab, flash.position, flash.direction);
-        if (effect != entt::null && flash.owner != entt::null) EffectsWorld::For(simulation).SetOwner(effect, flash.owner);
+        if (effect != entt::null && flash.owner != entt::null) EffectsWorld::For(simulation).SetOwner(simulation, effect, flash.owner);
     }
 }
 

@@ -515,8 +515,8 @@ void testAnEffectFollowsItsTarget() {
     CHECK(root != entt::null);
     if (root == entt::null) return;
     effects.Registry().get<TransformComponent>(root).scale = glm::vec3(2.0f);
-    CHECK(effects.Follow(root, gun));
-    CHECK(!effects.Follow(entt::null, gun));
+    CHECK(effects.Follow(sim, root, gun));
+    CHECK(!effects.Follow(sim, entt::null, gun));
     EffectsWorld::Advance(sim, 0.1f);
     CHECK(nearVec(effects.Registry().get<TransformComponent>(root).position, {1.0f, 2.0f, 3.0f}));
     CHECK(nearVec(effects.Registry().get<TransformComponent>(root).scale, glm::vec3(2.0f)));

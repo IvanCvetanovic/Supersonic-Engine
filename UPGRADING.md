@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A hidden unit's effect stays hidden when the unit dies before the effects advance (HS12)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (only with `FogHider::extras` set), Compile (`EffectsWorld::Follow` and `SetOwner` take the simulation registry first).
+Changed:    The fog was asked about an effect's owner or target only at `EffectsWorld::Advance`, so a unit that died between the tick that made its muzzle flash or impact and that call (a killing hit, a shooter that dies as it fires) left the effect drawn at the hidden spot for its whole life. It is now asked when the owner or the target is given, as well as at each Advance.
+Affects:    A game with fog of war that sets `extras`; and any game that calls `EffectsWorld::Follow` or `SetOwner` itself.
+To do:      Pass the simulation registry first: `effects.Follow(registry, effect, target)`, `effects.SetOwner(registry, effect, unit)`.
+Fallout:    none in hashes or pictures.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_vision`, `test_weaponfx`, `test_accessibility`. No game suite run.
+
 ### A networked (lockstep) run can be recorded to a replay (S26)    the commit that carries this entry, 26 December 2026
 Level:      Additive: a game that wants it calls another function.
 Changed:    `RecordingSession::SetRecordableInputProvider` (new) puts a queue in as `SetInputProvider` does, and on a session that is RECORDING it wraps it in `RecordedInputProvider` (`core/TickInputProvider.hpp`), which writes down the `TickInput` the queue fed for each tick; the file replays with no network. `TickInputProvider` gains two virtuals with defaults, `Recordable()` (false) and `LastHanded()` (null); `QueuedInputProvider` answers both. An axis the file has named and a fed tick does not is written as 0, and a tick the queue refused leaves no tick and no checkpoint. A recording at its limit goes on with the queue. `tests/net_peer_host.cpp` uses the new call.
