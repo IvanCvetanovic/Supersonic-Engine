@@ -308,7 +308,8 @@ static void testApiVersionIsPinned() {
     CHECK_EQ(sizeof(SupersonicScriptInput), 11 * sizeof(void*));   // 8 through 14.9; 14.10 appended padConnected, rumble and vibrate
     CHECK_EQ(sizeof(SupersonicScriptUI), 10 * sizeof(void*));   // 8 through 14.16; 14.17 appended setTextKey and setTextArg
     // The widgets block (14.11): the opaque and eleven slots. It is a block of its own, so the ui block above did not grow for it.
-    CHECK_EQ(sizeof(SupersonicScriptWidgets), 12 * sizeof(void*));
+    CHECK_EQ(sizeof(SupersonicScriptWidgets), 13 * sizeof(void*));   // 14.19 appended setNavigationOptions
+    CHECK_EQ(sizeof(SupersonicNavigationOptions), size_t{12});
     // The animation gameplay block (14.12): the opaque and eleven slots (the review pass took out the three skeletal reads: a tick script must not read the frame clock), again a
     // block of its own, and the 32-byte event it reads into.
     CHECK_EQ(sizeof(SupersonicScriptAnimationEx), 12 * sizeof(void*));

@@ -109,6 +109,7 @@
  *       decals (HP4): place (QUEUED, Decals::Place, before the destroys so that a surface going at the same boundary takes its mark) and setMaxDistance (presentation; Stop puts back what Play found), and
  *       the record SupersonicDecal.
  *       debug (S22a step 6): line, circle, box, sphere, capsule, setDepthTested, the lines of the last tick in every windowed run; all void, nothing hashed, nothing in a run with no window.
+ *       The widgets block gains setNavigationOptions (wrap, the capture, the left stick, text fields and the repeat of a held direction) with the record SupersonicNavigationOptions.
  *       A plugin built against an earlier minor loads in an engine of 14.19 and has none of them; one built against 14.19 is refused by an older engine.
  *  14.18 (HP13; after HU4's 14.17) - the animation graph block: one new BLOCK, SupersonicScriptAnimationGraph, after the last pointer of the context (`animGraph`), four calls on an entity whose animator an
  *       animation graph drives (an AnimationGraphComponent with a graph asset, core/AnimationGraphSystem.hpp). IMMEDIATE (scope: tick): a parameter set in a tick is what this tick's animation step reads.
@@ -1450,6 +1451,19 @@ typedef struct SupersonicScriptAudio {
     void (*setGroupVolume)(void* opaque, int group, float volume, float fadeSeconds);
 } SupersonicScriptAudio;
 
+/* What setNavigationOptions (14.19) writes. The bits of `flags`. */
+#define SUPERSONIC_NAV_WRAP               1u   /* past the last element in a direction, go to the far side */
+#define SUPERSONIC_NAV_CAPTURE_GAME_INPUT 2u   /* while the ring shows, keys and pad buttons of other actions are held back from the game */
+#define SUPERSONIC_NAV_LEFT_STICK         4u   /* a pad's left stick moves the focus too */
+#define SUPERSONIC_NAV_TEXT_FIELDS        8u   /* text fields are places the focus can rest */
+#define SUPERSONIC_NAV_DEFAULT_FLAGS SUPERSONIC_NAV_CAPTURE_GAME_INPUT   /* the engine's own defaults: wrap, the stick and text fields are off */
+
+typedef struct SupersonicNavigationOptions {   /* 12 bytes on every ABI */
+    unsigned int flags;      /* offset 0: SUPERSONIC_NAV_* */
+    float repeatDelay;       /* offset 4: seconds before a held direction presses again; 0 is no repeat (the default) */
+    float repeatInterval;    /* offset 8: seconds between repeats after that (the engine's default is 0.1) */
+} SupersonicNavigationOptions;
+
 /* The widgets block, appended in 14.11, see the history: the value widgets of the engine's UI, a few writes the player's own settings need, and the
  * navigation switch. A toggle and a slider are entities with UIToggle and UISlider components, named by the same SupersonicEntity token as everything else, and
  * every call that takes one answers 0 (or does nothing) for 0, for a token of an entity that is gone, and for an entity that is not what the call is about.
@@ -1516,6 +1530,12 @@ typedef struct SupersonicScriptWidgets {
      * retained). An empty path makes the element draw its runtime texture handle again, or nothing. A null path, and an entity that is not an image, change nothing. A
      * file that cannot be read draws nothing and says so once in the log. Frame scope: presentation. */
     void (*setImage)(void* opaque, SupersonicEntity entity, const char* path);
+
+    /* The rest of the navigation's settings (14.19, S14): each bit of `flags` is the value of one of them, so a bit left clear turns it off, and the two times are the repeat of a held direction.
+     * 1 when set, 0 (nothing written) for a null record, a bit that is none of these, or a time that is not finite. A negative time is 0; a repeat delay or an interval of 0 is no repeat. It writes wrap,
+     * captureGameInput, leftStick, textFields, repeatDelay and repeatInterval of UINavigationSettings, which is made with its defaults if the game has none; it does not turn navigation on or off
+     * (setNavigation does) and leaves the ring's look alone. Frame scope: presentation, in no recording and no hash, and Stop in the editor gives back what Play found. */
+    int (*setNavigationOptions)(void* opaque, const SupersonicNavigationOptions* options);
 } SupersonicScriptWidgets;
 
 /* Tweens, flipbook control and animation events (14.12, S18). The block's `opaque` is the registry, as the widgets block's is. Every entity parameter is a token; a token that names
@@ -2097,7 +2117,7 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptCharacter) == 6 * sizeof(void*),
     "SupersonicScriptCharacter changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAudio) == 11 * sizeof(void*),
     "SupersonicScriptAudio changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
-SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWidgets) == 12 * sizeof(void*),
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWidgets) == 13 * sizeof(void*),
     "SupersonicScriptWidgets changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAnimationEx) == 12 * sizeof(void*),
     "SupersonicScriptAnimationEx changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
@@ -2382,6 +2402,11 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, sphere) == 4 * sizeof(void
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, capsule) == 5 * sizeof(void*), "14.19 debug layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, setDepthTested) == 6 * sizeof(void*), "14.19 debug layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, debug) == 56 + 24 * sizeof(void*), "14.19 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setNavigationOptions) == 12 * sizeof(void*), "14.19 widgets layout changed");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicNavigationOptions) == 12 && offsetof(SupersonicNavigationOptions, flags) == 0 && offsetof(SupersonicNavigationOptions, repeatDelay) == 4 &&
+                      offsetof(SupersonicNavigationOptions, repeatInterval) == 8, "14.19 navigation options layout changed");
+SUPERSONIC_ABI_ASSERT(SUPERSONIC_NAV_WRAP == 1u && SUPERSONIC_NAV_CAPTURE_GAME_INPUT == 2u && SUPERSONIC_NAV_LEFT_STICK == 4u && SUPERSONIC_NAV_TEXT_FIELDS == 8u &&
+                      SUPERSONIC_NAV_DEFAULT_FLAGS == SUPERSONIC_NAV_CAPTURE_GAME_INPUT, "14.19 numbers changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(

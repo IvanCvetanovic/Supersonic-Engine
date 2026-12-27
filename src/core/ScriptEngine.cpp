@@ -790,6 +790,24 @@ void scriptWidgetsSetNavigation(void* opaque, int enabled) {
     settings->enabled = enabled != 0;
 }
 
+int scriptWidgetsSetNavigationOptions(void* opaque, const SupersonicNavigationOptions* options) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !options) return 0;
+    constexpr unsigned int kKnown = SUPERSONIC_NAV_WRAP | SUPERSONIC_NAV_CAPTURE_GAME_INPUT | SUPERSONIC_NAV_LEFT_STICK | SUPERSONIC_NAV_TEXT_FIELDS;
+    if ((options->flags & ~kKnown) != 0u || !std::isfinite(options->repeatDelay) || !std::isfinite(options->repeatInterval)) return 0;
+
+    // As setNavigation: the settings are made with their defaults when the game has none. Neither `enabled` nor the ring's look is written here.
+    auto* settings = registry->ctx().find<UICanvas::UINavigationSettings>();
+    if (!settings) settings = &registry->ctx().emplace<UICanvas::UINavigationSettings>();
+    settings->wrap = (options->flags & SUPERSONIC_NAV_WRAP) != 0u;
+    settings->captureGameInput = (options->flags & SUPERSONIC_NAV_CAPTURE_GAME_INPUT) != 0u;
+    settings->leftStick = (options->flags & SUPERSONIC_NAV_LEFT_STICK) != 0u;
+    settings->textFields = (options->flags & SUPERSONIC_NAV_TEXT_FIELDS) != 0u;
+    settings->repeatDelay = std::max(0.0f, options->repeatDelay);
+    settings->repeatInterval = std::max(0.0f, options->repeatInterval);
+    return 1;
+}
+
 float scriptWidgetsUiScale(void* opaque) {
     const auto* registry = static_cast<const entt::registry*>(opaque);
     if (!registry) return 1.0f;
@@ -2038,7 +2056,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
                               scriptAudioPause, scriptAudioSeek, scriptAudioIsPlaying, scriptAudioWasFinished, scriptAudioSetGroupVolume},
         SupersonicScriptWidgets{&registry, scriptWidgetsIsChecked, scriptWidgetsSetChecked, scriptWidgetsGetValue, scriptWidgetsSetValue,
                                 scriptWidgetsWasChanged, scriptWidgetsSetEnabled, scriptWidgetsSetFocus, scriptWidgetsSetNavigation,
-                                scriptWidgetsUiScale, scriptWidgetsSetUiScale, scriptWidgetsSetImage},
+                                scriptWidgetsUiScale, scriptWidgetsSetUiScale, scriptWidgetsSetImage, scriptWidgetsSetNavigationOptions},
         SupersonicScriptAnimationEx{&registry, scriptAnimExTweenStart, scriptAnimExTweenStop, scriptAnimExTweenIsActive, scriptAnimExTweenIsFinished,
                                     scriptAnimExSpritePlay, scriptAnimExSpriteStop, scriptAnimExSpriteRestart, scriptAnimExSpriteSetFrame, scriptAnimExSpriteIsFinished,
                                     scriptAnimExSpriteEventCount, scriptAnimExSpriteEventAt},

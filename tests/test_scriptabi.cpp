@@ -316,7 +316,7 @@ constexpr SlotCounts kSlotsByMinor[] = {
     /* 14.16 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 0, 0, 0, 0, 0, 0}, // S19: the globals block, a new block after the effects block: opaque, hasGlobal, getGlobal, setGlobal, getGlobalString, setGlobalString, loadSceneMode and lastLoadFailed
     /* 14.17 */ {11, 10, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 0, 0, 0, 0, 0, 0}, // HU4: setTextKey and setTextArg appended to the ui block after wasSubmitted
     /* 14.18 */ {11, 10, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 5, 0, 0, 0, 0, 0}, // HP13: the animation graph block, a new block after the globals block: opaque, setParameter, setTrigger, getParameter and isInState
-    /* 14.19 */ {11, 17, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 5, 4, 7, 5, 3, 7}, // the physics block's seven (surfaces, hit zones), then the projectiles and aim blocks
+    /* 14.19 */ {11, 17, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 13, 12, 6, 5, 3, 8, 5, 4, 7, 5, 3, 7}, // the physics block's seven (surfaces, hit zones), then the projectiles and aim blocks
 };
 
 std::string readFile(const char* path) {
@@ -726,6 +726,10 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptDebug, capsule), size_t{5} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptDebug, setDepthTested), size_t{6} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, debug), size_t{56} + 24 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWidgets, setNavigationOptions), size_t{12} * kPointer);
+    CHECK_EQ(sizeof(SupersonicNavigationOptions), size_t{12});
+    CHECK_EQ(offsetof(SupersonicNavigationOptions, repeatDelay), size_t{4});
+    CHECK_EQ(offsetof(SupersonicNavigationOptions, repeatInterval), size_t{8});
     // 14.19 puts it at 56 plus twenty-five pointers (the projectiles, aim, ragdoll, decals and debug blocks): 256 bytes on a 64-bit build.
     // 14.18 put it at 56 plus twenty pointers (HP13's animation graph block): 216 bytes on a 64-bit build (14.17's two slots grew the ui block, not the context).
     // 14.16 puts it at 56 plus nineteen pointers (the animation block's 14.12, the emitter block's 14.13, the camera block's 14.14, the effects block's 14.15 and the globals block's 14.16), rounded to its own alignment: 208 bytes on a 64-bit
@@ -3321,6 +3325,61 @@ static void testTheWidgetsBlocksChangeIsTheTicksAndNeverTheScriptsOwnWrite() {
     CHECK_EQ(changed(ScriptEngine::TokenOf(registry, plain)), 0);
 }
 
+// 14.19's setNavigationOptions: each bit is its setting's value, the times are written and clamped, a refused record writes nothing, `enabled` and the ring's look are never touched, and Stop gives back what
+// Play found.
+static void testTheWidgetsBlockWritesTheNavigationOptions() {
+    entt::registry registry;
+    registry.emplace<TransformComponent>(registry.create());
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptWidgets& w = blocks.widgets;
+    const auto settings = [&] { return registry.ctx().find<UICanvas::UINavigationSettings>(); };
+
+    SupersonicNavigationOptions options{};
+    options.flags = 0x10u;
+    CHECK_EQ(w.setNavigationOptions(w.opaque, &options), 0);
+    options.flags = 0u;
+    options.repeatDelay = std::numeric_limits<float>::infinity();
+    CHECK_EQ(w.setNavigationOptions(w.opaque, &options), 0);
+    options.repeatDelay = 0.0f;
+    options.repeatInterval = std::numeric_limits<float>::quiet_NaN();
+    CHECK_EQ(w.setNavigationOptions(w.opaque, &options), 0);
+    CHECK_EQ(w.setNavigationOptions(w.opaque, nullptr), 0);
+    options.repeatInterval = 0.1f;
+    CHECK_EQ(w.setNavigationOptions(nullptr, &options), 0);
+    CHECK_MSG(settings() == nullptr, "a refused record makes no settings");
+
+    UICanvas::UINavigationSettings mine;
+    mine.enabled = true;
+    mine.ringThickness = 7.0f;
+    registry.ctx().insert_or_assign(mine);
+    const auto applied = [&](unsigned int flags) {
+        SupersonicNavigationOptions o{flags, 0.25f, 0.05f};
+        CHECK_EQ(w.setNavigationOptions(w.opaque, &o), 1);
+    };
+    for (const unsigned int bit : {0u, SUPERSONIC_NAV_WRAP, SUPERSONIC_NAV_CAPTURE_GAME_INPUT, SUPERSONIC_NAV_LEFT_STICK, SUPERSONIC_NAV_TEXT_FIELDS}) {
+        applied(bit);
+        const auto* s = settings();
+        CHECK_MSG(s->wrap == (bit == SUPERSONIC_NAV_WRAP) && s->captureGameInput == (bit == SUPERSONIC_NAV_CAPTURE_GAME_INPUT) && s->leftStick == (bit == SUPERSONIC_NAV_LEFT_STICK) &&
+                      s->textFields == (bit == SUPERSONIC_NAV_TEXT_FIELDS),
+                  "each bit is its own setting's value, the rest cleared: " + std::to_string(bit));
+        CHECK_EQ(s->repeatDelay, 0.25f);
+        CHECK_EQ(s->repeatInterval, 0.05f);
+        CHECK_MSG(s->enabled && s->ringThickness == 7.0f, "navigation on or off and the ring are the game's");
+    }
+    SupersonicNavigationOptions negative{SUPERSONIC_NAV_DEFAULT_FLAGS, -1.0f, -2.0f};
+    CHECK_EQ(w.setNavigationOptions(w.opaque, &negative), 1);
+    CHECK(settings()->repeatDelay == 0.0f && settings()->repeatInterval == 0.0f && settings()->captureGameInput && !settings()->wrap);
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    const ScriptEngine::Blocks running = ScriptEngine::MakeBlocks(registry);
+    SupersonicNavigationOptions stick{SUPERSONIC_NAV_LEFT_STICK | SUPERSONIC_NAV_WRAP, 0.5f, 0.2f};
+    CHECK_EQ(running.widgets.setNavigationOptions(running.widgets.opaque, &stick), 1);
+    CHECK(settings()->leftStick && settings()->wrap);
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(!settings()->leftStick && !settings()->wrap && settings()->repeatDelay == 0.0f && settings()->enabled, "Stop gives back what Play found");
+}
+
 // What a script writes with setNavigation and setUiScale lives in the registry's context (UINavigationSettings, UIScaleSettings): in no scene and in no snapshot, so Stop's
 // restore of the scene left it where the play session put it, and the editor, and the next Play, started from the last run's navigation and scale.
 static void testStopGivesBackTheNavigationAndTheScaleAScriptSetDuringPlay() {
@@ -5372,6 +5431,7 @@ static void runTests() {
     testTheWidgetsBlockEnablesFocusesAndSwitchesNavigationOn();
     testAScriptReadsTheRecordedLevelOnEveryReplayedTickWhateverTheLivePointerDid();
     testStopGivesBackTheNavigationAndTheScaleAScriptSetDuringPlay();
+    testTheWidgetsBlockWritesTheNavigationOptions();
     testTheUiScaleOfTheWidgetsBlockIsTheSettingsUserScale();
     testTheWidgetsBlockRefusesATokenThatNamesNothing();
     testTheWidgetsBlockToleratesAnOpaqueOfNull();
