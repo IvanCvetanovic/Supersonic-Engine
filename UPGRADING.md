@@ -93,6 +93,20 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Terrain queries and contacts of a place that is not a number are defined (arm64 now answers as x86 did)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (arm64 only, and only for a place no `int` holds)
+Changed:    `Heightfield` turned a grid coordinate into a cell index with a conversion that is undefined for a NaN or a value beyond `int` (a diverged
+            body, a ray from a NaN point). The answers are now defined and are the ones x86 gave: a collider there touches nothing, a ray from a NaN point
+            misses, and `HeightAt`/`TriangleAt` of a NaN point still read the first cell. arm64's conversion saturates and makes 0 of a NaN, so there the
+            same inputs could answer differently (a sphere at NaN made contacts with the first cell). Found by UBSan (`float-cast-overflow`).
+Affects:    Nothing on x86-64. On arm64, a game whose simulation produces such a place (it was already broken there) sees x86's answer.
+To do:      Nothing.
+Fallout:    none expected
+Migrator:   none
+Switch:     none
+Verified:   An existing case of `test_heightfield` (a ray from a NaN point) stopped under UBSan before the change. The new case passes after it, and
+            with the guard taken out of any one of the sphere, box, hull, ray or `HeightAt` paths UBSan stops it there. arm64 was NOT run. No game suite.
+
 ### Windows: every program that links the engine runs with UTF-8 as its ANSI code page    the commit that carries this entry, 27 December 2026
 Level:      Behaviour, Build (Windows only)
 Changed:    A new option `SUPERSONIC_UTF8_MANIFEST`, ON by default, adds `cmake/windows/supersonic-utf8.manifest` (`activeCodePage` UTF-8) to every
