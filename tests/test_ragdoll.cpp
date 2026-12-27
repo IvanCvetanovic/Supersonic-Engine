@@ -1570,11 +1570,13 @@ void testAGameplaySlotLeavesNothingOfARagdoll() {
     collider.height = 1.8f;
     collider.center = glm::vec3(0.0f, 0.9f, 0.0f);
     stage.emplace<RigidBodyComponent>(built).useGravity = false;
-    stage.emplace<AnimatorComponent>(built).simulated = true;
+    auto& animator = stage.emplace<AnimatorComponent>(built);
     const fs::path scene = folder / "body.scene";
-    std::ofstream(scene, std::ios::binary) << SceneSerializer::SerializeSnapshot(stage);
 
-    for (const bool limp : {false, true}) {
+    // A tick animator and a frame-clock one (which the windowed app gives a rigged model): a ragdoll stops both, and neither may come back stopped.
+    for (const auto& [limp, simulated] : {std::pair{false, true}, std::pair{true, true}, std::pair{true, false}}) {
+        animator.simulated = simulated;
+        std::ofstream(scene, std::ios::binary) << SceneSerializer::SerializeSnapshot(stage);
         glm::vec3 savedAt(0.0f);
         {
             restProcess();
@@ -1607,8 +1609,8 @@ void testAGameplaySlotLeavesNothingOfARagdoll() {
         const glm::vec3 at = host.Registry().get<TransformComponent>(character).position;
         const float moved = glm::length(at - savedAt);
         const float speed = glm::length(host.Registry().get<RigidBodyComponent>(character).velocity);
-        CHECK_MSG(moved < 1.0e-4f && speed < 1.0e-4f, std::string(limp ? "limp: " : "standing: ") + "moved " + std::to_string(moved) + ", at speed " + std::to_string(speed));
-        CHECK_MSG(host.Registry().get<AnimatorComponent>(character).playing, limp ? "limp: the animator is left stopped" : "standing: the animator is left stopped");
+        CHECK_MSG(moved < 1.0e-4f && speed < 1.0e-4f, std::string(limp ? (simulated ? "limp: " : "limp, frame clock: ") : "standing: ") + "moved " + std::to_string(moved) + ", at speed " + std::to_string(speed));
+        CHECK_MSG(host.Registry().get<AnimatorComponent>(character).playing, limp ? (simulated ? "limp: the animator is left stopped" : "limp, frame clock: the animator is left stopped") : "standing: the animator is left stopped");
     }
     restProcess();
 }
@@ -2220,8 +2222,6 @@ void testTheInspectorShowsARagdollAndAFrameChangesNothing() {
     CHECK_MSG(ragdolled > shown, "and says it is one (" + std::to_string(ragdolled) + " against " + std::to_string(shown) + ")");
 }
 
-} // namespace
-
 // ---- a partial ragdoll, and the blend into one -----------------------------------------------------------------------------------
 
 // The tick's order for a character: the anchors of a partial ragdoll moved, the solver, the ragdolls, then the simulated animator.
@@ -2374,9 +2374,14 @@ void testWhatAPartialRagdollRefuses() {
     activation.from = "arm.L";
     CHECK(!RagdollSystem::Activate(town.registry, drawn, activation));
 
-    // Without an animator it is the spawn pose the rest keeps.
+    // No animator, but a rig with clips: the windowed app gives it a frame-clock animator a frame later, so the answer is the same here.
     const entt::entity statue = person(town, glm::vec3(-8.0f, 0.01f, 0.0f));
     town.registry.remove<AnimatorComponent>(statue);
+    CHECK(!RagdollSystem::Activate(town.registry, statue, activation));
+
+    // Without an animator and with a rig that has no clips, it is the spawn pose the rest keeps.
+    town.library.Insert("test://statue", town.skeleton, {});
+    town.registry.get<MeshComponent>(statue).filePath = "test://statue";
     CHECK(RagdollSystem::Activate(town.registry, statue, activation));
     tickAll(town, 30);
     std::vector<glm::mat4> pose;
@@ -3003,6 +3008,56 @@ void testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll() {
     restProcess();
 }
 
+// AnimationSystem::SyncSkeletons gives every rigged model whose file has clips a frame-clock animator, and only the windowed app calls it (a frame after the spawn). What the tick answers about such
+// a model, and what it hashes, must not depend on whether that animator is there.
+void testTheTickAnswersAlikeWithAndWithoutTheFrameAnimator() {
+    const auto make = [](Town& town, bool synced) {
+        found(town);
+        const entt::entity character = town.registry.create();
+        town.registry.emplace<TransformComponent>(character, glm::vec3(0.0f, 0.01f, 0.0f));
+        town.registry.emplace<MeshComponent>(character).filePath = "test://humanoid";
+        if (synced) AnimationSystem::SyncSkeletons(town.registry, town.library);
+        return character;
+    };
+    Town bare;
+    Town drawn;
+    const entt::entity unsynced = make(bare, false);
+    const entt::entity synced = make(drawn, true);
+    CHECK(!bare.registry.all_of<AnimatorComponent>(unsynced));
+    CHECK(drawn.registry.all_of<AnimatorComponent>(synced) && drawn.registry.get<AnimatorComponent>(synced).playing);
+    CHECK_EQ(StateHash::Compute(bare.registry), StateHash::Compute(drawn.registry));
+
+    // A partial ragdoll needs the animation the rest of the figure follows: a rig with clips has none the tick may read unless its animator is simulated.
+    RagdollActivation limb;
+    limb.from = "arm.L";
+    CHECK_EQ(RagdollSystem::Activate(bare.registry, unsynced, limb), RagdollSystem::Activate(drawn.registry, synced, limb));
+    CHECK(!RagdollSystem::IsRagdoll(bare.registry, unsynced) && !RagdollSystem::IsRagdoll(drawn.registry, synced));
+    CHECK_EQ(StateHash::Compute(bare.registry), StateHash::Compute(drawn.registry));
+
+    // A whole one: made in both, and the same world to the bit.
+    CHECK(RagdollSystem::Activate(bare.registry, unsynced));
+    CHECK(RagdollSystem::Activate(drawn.registry, synced));
+    CHECK_EQ(StateHash::Compute(bare.registry), StateHash::Compute(drawn.registry));
+    run(bare, 30);
+    run(drawn, 30);
+    CHECK_EQ(StateHash::Compute(bare.registry), StateHash::Compute(drawn.registry));
+    CHECK(RagdollSystem::Deactivate(bare.registry, unsynced));
+    CHECK(RagdollSystem::Deactivate(drawn.registry, synced));
+    CHECK_EQ(StateHash::Compute(bare.registry), StateHash::Compute(drawn.registry));
+    // The frame animator the ragdoll stopped is given back playing.
+    CHECK(drawn.registry.get<AnimatorComponent>(synced).playing);
+
+    // The windowed app may add it only after the ragdoll was made: it must not come back stopped.
+    Town late;
+    const entt::entity character = make(late, false);
+    CHECK(RagdollSystem::Activate(late.registry, character));
+    AnimationSystem::SyncSkeletons(late.registry, late.library);
+    CHECK(RagdollSystem::Deactivate(late.registry, character));
+    CHECK(late.registry.get<AnimatorComponent>(character).playing);
+}
+
+} // namespace
+
 static void runTests() {
     testSwingAndTwistOfKnownRotations();
     testTheOvershoots();
@@ -3062,6 +3117,7 @@ static void runTests() {
     testAnAnchorTurnsWithItsCharacter();
     testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll();
     testADeadCharactersColliderStaysUntilTheGameSwitchesItOff();
+    testTheTickAnswersAlikeWithAndWithoutTheFrameAnimator();
 }
 
 TEST_MAIN("test_ragdoll", 720)

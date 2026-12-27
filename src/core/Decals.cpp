@@ -5,6 +5,8 @@
 #include <utility>
 
 #include "core/Activation.hpp"
+#include "core/AnimationLibrary.hpp"
+#include "core/DetMath.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/PresentationRandom.hpp"
 #include "core/RagdollSystem.hpp"
@@ -46,10 +48,20 @@ Surface surfaceOf(const entt::registry& registry, entt::entity on, EntityIds::Id
 constexpr std::uint64_t kRollStream = 0x48503464u;   // "HP4d"
 
 // A flat quad cannot follow a skin. What has one, or has one below it (a character whose capsule is its root and whose mesh is a child), or has hit zones (which only a character has), takes
-// no decal. Neither does a bone of a ragdoll (HP8): nothing draws it, so a mark on it would hang in the air beside the skin. Only the animated are walked up, which is a few entities:
-// nothing else is read.
+// no decal. Neither does a bone of a ragdoll (HP8): nothing draws it, so a mark on it would hang in the air beside the skin. A model whose file has a rig with clips is refused by the RIG too,
+// not only by the animator it carries: AnimationSystem::SyncSkeletons gives such a model a frame-clock animator in the windowed app and in no headless one, and both must say the same.
+// A rig is read for the surface and for what hangs below it, which is walked up to first: nothing else is read.
 bool carriesASkin(const entt::registry& registry, entt::entity on) {
     if (registry.any_of<SkinnedMeshComponent, AnimatorComponent, HitboxSetComponent, RagdollBoneComponent>(on)) return true;
+    AnimationLibrary* const* held = registry.ctx().find<AnimationLibrary*>();
+    AnimationLibrary* const library = held != nullptr ? *held : nullptr;
+    const auto rigged = [&registry, library](entt::entity entity) {
+        const auto* mesh = library != nullptr ? registry.try_get<MeshComponent>(entity) : nullptr;
+        if (mesh == nullptr || mesh->filePath.empty()) return false;
+        const std::vector<AnimationClip>* clips = library->GetClips(library->Acquire(mesh->filePath));
+        return clips != nullptr && !clips->empty();
+    };
+    if (rigged(on)) return true;
     const auto under = [&registry, on](entt::entity entity) {
         for (int depth = 0; depth < 64; ++depth) {   // bounded: a malformed hierarchy may loop
             const auto* link = registry.try_get<HierarchyComponent>(entity);
@@ -64,6 +76,11 @@ bool carriesASkin(const entt::registry& registry, entt::entity on) {
     }
     for (const entt::entity entity : registry.view<const HierarchyComponent, const SkinnedMeshComponent>()) {
         if (under(entity)) return true;
+    }
+    if (library != nullptr) {
+        for (const entt::entity entity : registry.view<const HierarchyComponent, const MeshComponent>()) {
+            if (under(entity) && rigged(entity)) return true;
+        }
     }
     return false;
 }
@@ -473,8 +490,9 @@ std::optional<glm::mat4> Placement(const glm::vec3& point, const glm::vec3& norm
     // Level and up on a wall; on a floor or a ceiling, where there is no up, the world's +X laid into the surface.
     const glm::vec3 level = std::fabs(n.y) > 0.99f ? glm::normalize(glm::vec3(1.0f, 0.0f, 0.0f) - n * n.x) : glm::normalize(glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), n));
     const glm::vec3 up = glm::cross(n, level);
-    const float c = std::cos(roll);
-    const float s = std::sin(roll);
+    // DetMath: a placed decal's transform is hashed state.
+    float s = 0.0f, c = 1.0f;
+    DetMath::sincos(roll, s, c);
     glm::mat4 model(1.0f);
     model[0] = glm::vec4((level * c + up * s) * size, 0.0f);
     model[1] = glm::vec4((up * c - level * s) * size, 0.0f);

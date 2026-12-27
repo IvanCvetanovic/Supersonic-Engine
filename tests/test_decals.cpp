@@ -5,7 +5,10 @@
 #include "TestHarness.hpp"
 
 #include "core/Activation.hpp"
+#include "core/AnimationLibrary.hpp"
+#include "core/AnimationSystem.hpp"
 #include "core/Components.hpp"
+#include "core/DetMath.hpp"
 #include "core/Decals.hpp"
 #include "core/EntityIds.hpp"
 #include "core/HitboxSystem.hpp"
@@ -130,6 +133,10 @@ void testWhichWayUpAndTheRoll() {
     CHECK_MSG(turned && nearVec(axis(*turned, 0), {0.0f, 1.0f, 0.0f}) && nearVec(axis(*turned, 1), {-1.0f, 0.0f, 0.0f}),
               turned ? show(axis(*turned, 0)) : std::string("nothing"));
     CHECK(turned && nearVec(axis(*turned, 2), {0.0f, 0.0f, 1.0f}));
+    // The turn is DetMath's, bit for bit, as the tick that places a decal needs: 47/1024 is a roll at which glibc's sinf and DetMath's differ in the last bit.
+    const float odd = 47.0f / 1024.0f;
+    const auto rolled = Decals::Placement(glm::vec3(0.0f), {0.0f, 0.0f, 1.0f}, 1.0f, odd, 0.0f);
+    CHECK(rolled && axis(*rolled, 0).x == DetMath::cos(odd) && axis(*rolled, 0).y == DetMath::sin(odd));
     // The control: the normal turned round faces the decal the other way, so the face check of the case above would fail.
     const auto back = Decals::Placement(glm::vec3(0.0f), {0.0f, 0.0f, -1.0f}, 1.0f, 0.0f, 0.0f);
     CHECK(back && !nearVec(axis(*back, 2), {0.0f, 0.0f, 1.0f}));
@@ -1284,6 +1291,81 @@ void testDecalsAreOutsideTheStateHash() {
     CHECK(StateHash::Compute(registry) != before);
 }
 
+// A rig two joints tall, with a clip or without one, under a key of its own in `library`.
+void insertRig(AnimationLibrary& library, const std::string& key, bool clipped) {
+    Skeleton skeleton;
+    Joint root;
+    root.name = "root";
+    Joint tip;
+    tip.name = "tip";
+    tip.parent = 0;
+    tip.restTranslation = glm::vec3(0.0f, 1.0f, 0.0f);
+    skeleton.joints = {root, tip};
+    std::vector<AnimationClip> clips;
+    if (clipped) {
+        AnimationClip idle;
+        idle.name = "Idle";
+        idle.duration = 1.0f;
+        clips.push_back(idle);
+    }
+    library.Insert(key, skeleton, clips);
+}
+
+// The frame-clock animator AnimationSystem::SyncSkeletons gives a rigged model (windowed only) must not decide what a decal does: both builds refuse the model, and neither refuses a model that
+// has no clips, which no build gives an animator.
+void testARiggedModelTakesNoDecalWithOrWithoutTheFrameAnimator() {
+    struct World {
+        entt::registry registry;
+        AnimationLibrary library;
+        entt::entity model{entt::null};
+        entt::entity body{entt::null};  // a character's own collider, its model a child
+        entt::entity rigid{entt::null};  // a rig with no clips
+    };
+    const auto build = [](World& world, bool synced) {
+        insertRig(world.library, "test://walker", true);
+        insertRig(world.library, "test://statue", false);
+        world.registry.ctx().emplace<AnimationLibrary*>(&world.library);
+        EntityIds::Attach(world.registry);
+        const auto rigged = [&world](const std::string& path, const glm::vec3& at) {
+            const entt::entity e = makeEntity(world.registry, at);
+            world.registry.emplace<MeshComponent>(e).filePath = path;
+            return e;
+        };
+        world.model = rigged("test://walker", glm::vec3(0.0f));
+        world.body = makeEntity(world.registry, glm::vec3(4.0f, 0.0f, 0.0f));
+        world.registry.emplace<HierarchyComponent>(rigged("test://walker", glm::vec3(0.0f)), world.body);
+        world.rigid = rigged("test://statue", glm::vec3(8.0f, 0.0f, 0.0f));
+        if (synced) AnimationSystem::SyncSkeletons(world.registry, world.library);
+    };
+    World bare;
+    World drawn;
+    build(bare, false);
+    build(drawn, true);
+    CHECK(!bare.registry.all_of<AnimatorComponent>(bare.model));
+    CHECK(drawn.registry.all_of<AnimatorComponent>(drawn.model));
+    CHECK_EQ(StateHash::Compute(bare.registry), StateHash::Compute(drawn.registry));
+
+    const auto placeOn = [](World& world, entt::entity on) {
+        DecalSpawn spawn = plain({0.0f, 1.0f, 0.0f});
+        spawn.on = on;
+        return Decals::Place(world.registry, spawn) != entt::null;
+    };
+    CHECK_EQ(placeOn(bare, bare.model), placeOn(drawn, drawn.model));
+    CHECK(!placeOn(bare, bare.model));
+    CHECK_EQ(placeOn(bare, bare.body), placeOn(drawn, drawn.body));
+    CHECK(!placeOn(bare, bare.body));
+    CHECK_EQ(StateHash::Compute(bare.registry), StateHash::Compute(drawn.registry));
+    // CONTROL: a rig with no clips takes one in both builds.
+    CHECK(placeOn(bare, bare.rigid));
+    CHECK(placeOn(drawn, drawn.rigid));
+    CHECK_EQ(StateHash::Compute(bare.registry), StateHash::Compute(drawn.registry));
+
+    // The pool, which only draws, refuses the same surfaces.
+    DecalSpawn onModel = plain({0.0f, 1.0f, 0.0f});
+    onModel.on = bare.model;
+    CHECK(!DecalPool::For(bare.registry).Spawn(bare.registry, onModel));
+}
+
 } // namespace
 
 static void runTests() {
@@ -1324,6 +1406,7 @@ static void runTests() {
     testWhatAPlaceKeepsIsInTheStateHash();
     testADecalBeyondTheCullDistanceIsNotDrawn();
     testDecalsAreOutsideTheStateHash();
+    testARiggedModelTakesNoDecalWithOrWithoutTheFrameAnimator();
 }
 
 TEST_MAIN("test_decals", 335)

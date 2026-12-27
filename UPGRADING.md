@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A rigged model with clips answers ragdolls and decals alike in a windowed and a headless run    the commit that carries this entry, 27 December 2026
+Level:      Behaviour
+Changed:    The windowed app adds a frame-clock `AnimatorComponent` (playing) to every rigged model whose file has clips and no animator; a headless run adds none. The two answered differently, and now do not: a partial ragdoll is refused for a rig with clips unless its animator is simulated (headless used to make one, and so did the windowed app on the tick the character was spawned); `Decals::Place` and `DecalPool::Spawn` refuse a mesh whose rig has clips, the surface's or a child's (headless used to place one); a ragdoll of a character with no animator records `wasPlaying` true when its rig has clips (it was false headless and true windowed, so the two state hashes differed); and a placed decal's roll is turned with `DetMath` (it was libm's `sin` and `cos`).
+Affects:    A game with rigged characters that have clips and no simulated animator that it gives partial ragdolls or decals; a headless run that ragdolls a rigged model with no animator; any run that places rolled decals.
+To do:      mark the animator simulated on a character that is to have a partial ragdoll.
+Fallout:    a headless recording that ragdolled such a model, or made such a partial ragdoll or decal, reports a divergence. A rolled decal can differ in the last bit, so a state hash that holds one can move. No pinned value of the engine's suites moved.
+Migrator:   none
+Switch:     none
+Verified:   `test_ragdoll` (with and without the frame animator: the same answers and the same state hash) and `test_decals` (the same for decals, and the roll); they failed before the change.
+
 ### References inside a duplicated subtree or a prefab instance name the copy's own entities (S14 and the other EntityRefs)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour, and one optional key in prefab files
 Changed:    An `EntityRef` (a menu's explicit neighbours, a socket's skinned entity, a camera follow or rig target, a game's described reference fields) that names an entity inside the subtree being copied now names the copy's own, after `EntityListCodec::CloneSubtree` (the editor's duplicate) and after `PrefabSerializer::InstantiatePrefab`. Before, a duplicate's references still named the original's entities, and a prefab instance kept the saved number, which could name an unrelated entity of the scene. `SavePrefab` writes `PrefabId` on each entity such a reference names; a prefab with none is byte for byte as before. References to entities outside the subtree are unchanged.
