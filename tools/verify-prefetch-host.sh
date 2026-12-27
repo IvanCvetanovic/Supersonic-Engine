@@ -89,7 +89,8 @@ judge() {
     if [ -z "$requested" ]; then echo "no 'decode cache:' line"; return; fi
     if [ "$mode" = "prepared" ]; then
         local asked
-        asked="$(sed -n 's/^\[LevelHost\] run tick [0-9]*: Prepare: Preparing .*: \([0-9]*\) decode(s) asked for\.$/\1/p' "$out" | head -n 1)"
+        # A Windows build writes CR LF to a redirected stream, and this pattern ends at the end of a line.
+        asked="$(tr -d '\r' < "$out" | sed -n 's/^\[LevelHost\] run tick [0-9]*: Prepare: Preparing .*: \([0-9]*\) decode(s) asked for\.$/\1/p' | head -n 1)"
         if [ -z "$asked" ]; then echo "no 'Preparing ...: N decode(s) asked for' line"; elif [ "$asked" -lt "$pictures" ]; then echo "Prepare asked for $asked decodes, fewer than the $pictures pictures"; fi
         [ "$requested" -ge "$pictures" ] || echo "the cache says $requested requested, fewer than the $pictures pictures"
         [ "$taken" -ge "$pictures" ] || echo "the cache says $taken taken, fewer than the $pictures pictures"
