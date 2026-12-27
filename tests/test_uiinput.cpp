@@ -436,6 +436,34 @@ static void testFocusPutsTheCaretAtTheEnd() {
               registry.get<UITextFieldComponent>(field).text);
 }
 
+// A field that is edited on the screen (bidiEditing) is drawn against the right of its box under a mirrored HUD, whatever the direction of what is in it, and a click is
+// read against the text where it is drawn. UISystem draws it there; this is the other half of that rule.
+static void testAClickInAMirroredFieldLandsOnTheLetterThatIsDrawnThere() {
+    entt::registry registry;
+    const auto entity = addField(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    auto& field = registry.get<UITextFieldComponent>(entity);
+    field.text = "abc";
+    field.bidiEditing = true;
+    UICanvas::StackedLayout mirrored;
+    mirrored.mirrored = true;
+
+    // The box, 40 from the left, is reflected to 1580..1880 and the line stands against its right padding. With no layouter a letter is half the font size wide.
+    const float one = field.fontSize * 0.5f;
+    const float left = 1880.0f - UIFieldText::kPadding - 3.0f * one;
+    const auto tap = [&](float x) {
+        const glm::vec2 at(x, 70.0f);
+        UIInput::Update(registry, screen(), pointerAt(at, false, false), noKeyboard(), mirrored);
+        UIInput::Update(registry, screen(), pointerAt(at, true, false), noKeyboard(), mirrored);
+        UIInput::Update(registry, screen(), pointerAt(at, false, true), noKeyboard(), mirrored);
+        return field.caret;
+    };
+    CHECK_EQ(tap(left + one + 1.0f), 1);
+    CHECK_EQ(tap(left + 2.0f * one - 1.0f), 2);
+    CHECK_EQ(tap(left + 1.0f), 0);
+    CHECK_EQ(tap(left + 3.0f * one - 1.0f), 3);
+    CHECK(field.focused);
+}
+
 // --- overlap ----------------------------------------------------------------
 //
 // Every case above has elements that do not touch, so each one could answer
@@ -3227,6 +3255,7 @@ static void runTests() {
     testHidingAFocusedFieldGivesTheKeyboardBack();
     testSubmitIsTrueForExactlyOneFrame();
     testFocusPutsTheCaretAtTheEnd();
+    testAClickInAMirroredFieldLandsOnTheLetterThatIsDrawnThere();
 
     testTwoOverlappingButtonsDoNotBothFire();
     testAButtonOnAHigherLayerTakesTheClick();
