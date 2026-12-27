@@ -61,6 +61,11 @@ NOTCHECKED=""
 fail() { echo "FAIL $*" >&2; FAILED=1; }
 broken() { echo "CONTROL BROKEN: $*" >&2; BROKEN=1; }
 
+# A Windows build writes CR LF to a redirected stream, and the patterns below end at the end of a line, so every log is made LF once its process has ended.
+lf_only() { tr -d '\r' < "$1" > "$1.lf" && mv "$1.lf" "$1"; }
+printf 'result=ok\r\n' > "$WORK/crlf.log"; lf_only "$WORK/crlf.log"
+grep -q '^result=ok$' "$WORK/crlf.log" || broken "a log with CR LF line ends was not made LF"
+
 # ---- The judge: pure functions of two logs and two exit statuses.
 ticks_of() { sed -n 's/^\[TurnTick\] \([0-9][0-9]*\) \([0-9a-f]\{16\}\)$/\1 \2/p' "$1"; }
 cmds_of() { grep '^\[TurnCmd\] ' "$1" || true; }
@@ -148,6 +153,7 @@ start_pair() {
     PIDS+=("$jp")
     wait "$jp"; JOIN_EXIT=$?
     wait "$hp"; HOST_EXIT=$?
+    lf_only "$hlog"; lf_only "$jlog"
     if [ "$HOST_EXIT" -eq 77 ] || [ "$JOIN_EXIT" -eq 77 ]; then NOTCHECKED="$NOTCHECKED $name"; return 1; fi
     return 0
 }
@@ -203,6 +209,7 @@ drop_leg() {
     kill -9 "$jp" 2>/dev/null
     wait "$jp" 2>/dev/null
     wait "$hp"; local code=$?
+    lf_only "$hlog"
     if [ "$code" -ne 0 ]; then fail "drop: the host exited $code after the joiner was killed: $(grep '^\[TurnPeer\]' "$hlog" | tail -n 3)"
     elif ! grep -q "^\[TurnPeer\] done slot=0 ticks=[0-9]* .* desync=no dropped=1 " "$hlog"; then fail "drop: the host's done line does not say it dropped player 1: $(grep '^\[TurnPeer\] done' "$hlog")"
     else echo "ok   drop: the host gave up on the killed player and finished its ticks"; fi
