@@ -870,7 +870,7 @@ std::string aMinimalImage() {
 
 static void testAFileThatIsNotAWholeImageIsNeverHandedToTheWindowsLoader() {
     // On Windows the loader answers a file that is not an image, or one cut short, with a modal "Bad Image" box, so the engine reads the headers first. The reading is the same
-    // code everywhere and is held here on every platform; that LoadLibraryW is not reached is what the case above it shows on Windows.
+    // code everywhere and is held here on every platform; that the engine asks it BEFORE the loader can only be seen on Windows, by the refusal's words (below).
     const fs::path folder = freshFolder("image_check");
     const auto verdict = [&folder](const std::string& bytes) {
         const fs::path file = folder / "candidate.dll";
@@ -902,6 +902,9 @@ static void testAFileThatIsNotAWholeImageIsNeverHandedToTheWindowsLoader() {
     fs::resize_file(half, fs::file_size(SUPERSONIC_TEST_PLUGIN_GOOD) / 2, ec);
     CHECK_MSG(!ec, "the half file was made");
     CHECK_MSG(mentions(HotReloadEngine::CheckImageFile(half), "cut short"), HotReloadEngine::CheckImageFile(half));
+    // The engine's load answers with the check's words, not with the loader's "OS error": without this an openLibrary that no longer asked passed every case here.
+    HotReloadEngine refusing;
+    CHECK_MSG(!refusing.LoadInPlace(half) && mentions(refusing.GetStatus(), "cut short"), "the half file is refused before the loader: " + refusing.GetStatus());
     // And loading leaves this thread's error mode as it found it.
     const DWORD mode = GetThreadErrorMode();
     HotReloadEngine engine;
@@ -1072,6 +1075,6 @@ static void runTests() {
     testWatchingSweepsTheCopiesADeadProcessLeftAndNothingElse();
 }
 
-// The floor is the count (197, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
-// of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_hotreload", 197)
+// The floor is the count (206, the same whether the read-only-folder case could make its contrast or said NOT CHECKED; Windows makes a few more): it was 8, and the six
+// LoadInPlace cases could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
+TEST_MAIN("test_hotreload", 206)

@@ -1365,12 +1365,12 @@ static void runTests() {
 // they leave out 13 checks, and the cases added by the review pass (the retried open, the kept head, the order of the sixteen copies, the sweep, AtomicFile's temp, the guard's rows)
 // need no privilege and make 31 more, and S20's second review pass added 23 (CopyAside, no privilege either), so that configuration is 363 - DERIVED from the per-case counts and not measured, since this box can do either - and the floor is 359: tight
 // enough that a case which falls out of runTests() fails, and under what a Skipped run still makes. The case of the file over the limit (never moved, cut or replaced) makes 97 more than the one
-// it replaced, none of them needing a privilege (473 measured), so the POSIX floor is 359 + 97. WINDOWS: not measured (no MSVC here): the pure cases and the replace-over-a-file
-// cases run and the POSIX-only legs say NOT CHECKED, which ends the suite Skipped (exit 77), never green; the floor stays at the old conservative 120 until the first MSVC run records
-// the real count (docs/planning/2026-12-19-s20-local-handoff.md says to, and to put it here).
+// it replaced, none of them needing a privilege (473 measured), and the case of a short name saved deep down makes 11 more that need none (488 measured with the cases added since), so
+// the POSIX floor is 359 + 97 + 11. WINDOWS: the first MSVC run (the CI job, 27 December 2026) made 449 checks before that case was added; the floor there stays at the old conservative
+// 120 until a run of the suite as it now is records its count (docs/planning/2026-12-19-s20-local-handoff.md says to, and to put it here).
 #if defined(_WIN32)
 constexpr int kMinChecks = 120;
 #else
-constexpr int kMinChecks = 456;
+constexpr int kMinChecks = 467;
 #endif
 TEST_MAIN("test_userdata", kMinChecks)
