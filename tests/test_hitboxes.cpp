@@ -1452,8 +1452,25 @@ void testAScriptAsksForTheZones() {
     CHECK(one.group == 55u);
 }
 
+// What hitAt says of a shot that met a zone: the zone's place in its set, its group and its multiplier, none of them a collider's defaults.
+void testAScriptReadsTheZoneAProjectileMet() {
+    Rig rig;
+    std::vector<Hitbox> zones{sphereOn("j0", glm::vec3(0.0f), 0.2f, 3), sphereOn("j2", glm::vec3(0.0f, 0.5f, 0.0f), 0.2f, 7)};
+    zones[1].damage = 2.5f;
+    const entt::entity hero = character(rig, "Hero", glm::vec3(0.0f), std::move(zones));
+    shot(rig, glm::vec3(-10.0f, 2.5f, 0.0f));
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(rig.registry);
+    CHECK_EQ(fire(rig).size(), std::size_t{1});
+    SupersonicScriptProjectileHit hit{};
+    CHECK_EQ(blocks.projectiles.hitAt(blocks.projectiles.opaque, 0, &hit), 1);
+    CHECK(hit.other == ScriptEngine::TokenOf(rig.registry, hero));
+    CHECK_MSG(hit.hitbox == 1u && hit.group == 7u && hit.damage == 2.5f,
+              "zone " + std::to_string(hit.hitbox) + ", group " + std::to_string(hit.group) + ", damage " + std::to_string(hit.damage));
+}
+
 void runTests() {
     testAScriptAsksForTheZones();
+    testAScriptReadsTheZoneAProjectileMet();
     testTheZonesRoundTripThroughAScene();
     testAHandWrittenSetReadsWithDefaultsAndBounds();
     testTheZonesSitOnTheJoints();
