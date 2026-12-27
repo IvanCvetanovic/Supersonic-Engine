@@ -18,13 +18,15 @@ Branch `claude/beautiful-cray-qs85oy`. Built and pushed, and **not verified on a
   each card in `docs/planning/2026-11-27-plan/cards/` says what it left out.
 - Backlog (`docs/planning/2026-11-27-plan/hidden-rows.md`): HS1 to HS21 (the strategy rows), HP1 to HP14 (the shooter
   rows), and HU4, HU5, HU8, HU10, HU12 to HU14, HU16 and HU18. HU17, the headless run, was Wave 0's and covers HS15 and
-  HP17. Their checks are under `### Backlog` in the testing queue (HU17's are in Phases 5, 8 and 12).
+  HP17. Their checks are under `### Backlog` in the testing queue. HU17 has no rows there: its rows are the ones of source
+  HU17 in Section 3, most of them in Phases 5, 8, 10 and 12 and a few in Phases 0, 1, 11, 13 and 15.
 - Script ABI 14.19: a hot-reloaded script's calls for surfaces, hit zones, projectiles, aim, ragdolls, decals, debug lines,
   navigation settings and an effect's fog owner.
 - The post stack (S21), group A: a CPU twin of the post shaders, the chain as a list of passes, and HDRIs and probes loaded
   in a job with a disk cache. No shader source changed. Its rows are W6.S21.01 to .06 in the testing queue.
 - Two shader batches: the GLSL, C++ and tests are written and are **not applied to the branch**, because they need blobs
-  that only the pinned compiler may make.
+  that only the pinned compiler may make. **Neither batch's full set of patches applies to this tree as it stands**
+  ("The order of work", item 2).
   - W6-1 (HK7, HK8, HK11, HK12): nine patches with the handoff `docs/handoffs/shaders/2026-12-25-wave-6-1.md`.
   - W6-2, which applies only after W6-1 has landed: six patches with `docs/handoffs/shaders/wave-6-2/HANDOFF.md`. They hold
     HK9's three sample surface shaders, S21 group B (the finishing composite with the tone-map operators, and FXAA), HK6's
@@ -57,16 +59,24 @@ held patches). What is not built is listed under "The order of work", item 3.
 2. **Implement what only these machines can**, as the queue reaches it:
    - Shader blobs: the pinned compiler session (Phase 3, then Phase 4). Never compile a committed `.spv` with another
      `glslc`.
-   - Then batch W6-1, by `docs/handoffs/shaders/2026-12-25-wave-6-1.md`. It needs the lock that Phase 3 writes; its step 1
-     makes the branch from the patches. After it has landed, batch W6-2, by `docs/handoffs/shaders/wave-6-2/HANDOFF.md`.
+   - Then batch W6-1, by `docs/handoffs/shaders/2026-12-25-wave-6-1.md`, and after it has landed batch W6-2, by
+     `docs/handoffs/shaders/wave-6-2/HANDOFF.md`. Both need the lock that Phase 3 writes. **Before starting either, tell the
+     owner that the patches on the branch are out of date and that a cloud session has to cut them again.** What
+     `git am -3` did on 27 December 2026:
+     - W6-1, all nine patches: stops at 0007 (HK8), on a check floor in `tests/test_launchoptions.cpp` that was raised
+       after the patches were made.
+     - W6-1 without HK8 (`000[1-69]`): applies, with the handoff's three hashes and three lists, but has not been built on
+       this tree. Run it from these patches only if the owner chooses to leave HK8 out (see the decisions below).
+     - W6-2 does not apply on top of those seven either: `docs/planning/2026-11-27-plan-tracker.md` and `README.md` have
+       moved under it.
    - Whatever MSVC rejects (Phase 5). Nothing here has ever been compiled with it. The Windows half of
      `src/core/net/UdpTransport.cpp`, the XAudio2 and XInput paths and round B's Windows branches (logging, hot
      reload, audio counters) were written blind.
 3. **Built nowhere yet. Ask the owner before starting any of these:**
    - Carrying the two games' Arabic shaping tests across and running them against the engine. HU5 built Arabic shaping and
      right-to-left text in the engine; the games' sources were not on the cloud box.
-   - Windows MP3 through `dr_mp3` for loose files (S11 step 8, `docs/planning/2026-11-27-plan/cards/S11.md`): only after the
-     measurement the queue asks for. A packed MP3 is already decoded with it (HU12).
+   - Windows MP3 through `dr_mp3` for loose files played whole (S11 step 8, `docs/planning/2026-11-27-plan/cards/S11.md`):
+     only after the measurement the queue asks for. Streamed MP3s (HK19) and packed ones (HU12) already use it on Windows.
    - Building and fixing the Android, iOS and macOS code, which is written and was never compiled.
    - What Wave 6 left out: HK4, HK16, HK14's soft particles, HK10's projected decal (stage B), HK9's lit hook, and the
      other parts each card names.
@@ -99,10 +109,10 @@ was expected, what you got and the machine, so that a cloud session can act on i
 
 The queue's Section 5 lists them (batch W6-1's patches add one about how the shadow maps are sampled). Also: whether batch
 W6-1 keeps HK8 step 3, four point lamps (patch 0008), which takes the last free sampled image of the scene's fragment stage.
-The tested way to leave it out is the handoff's, without HK8 altogether (0007 and 0008); 0008 alone also applies, but that
-set was never built. And whether to build HK4 (the plan says defer) and HK16 (the plan says not now) of
-Wave 6; the open backlog rows (HP15 a navigation mesh, HP16 enemy AI primitives, HP18 a server-authoritative netcode,
-HP19 lag compensation, HU6 compressed textures); those marked "not planned" (HU3, HU7, HU9, HU11, HU15); whether the
+The tested way to leave it out is the handoff's, without HK8 altogether (0007 and 0008); leaving out 0008 alone was never
+built, and 0007, which that keeps, is the patch that stops today. And whether to build HK4 (the plan says defer) and HK16
+(the plan says not now) of Wave 6; the open backlog rows (HP15 a navigation mesh, HP16 enemy AI primitives, HP18 a
+server-authoritative netcode, HP19 lag compensation, HU6 compressed textures); those marked "not planned" (HU3, HU7, HU9, HU11, HU15); whether the
 engine gets Lua scripting (HU1, HU2); the three questions the script calls of ABI 14.19 raised (who steps the aim and the
 camera feel in a game of scripts alone, whether projectile hits should be events, whether an effect's fog owner must
 survive a checkpoint); and the changes that would move pinned replay values (the S24 smoothing veto, S17 step 5, the HU17
