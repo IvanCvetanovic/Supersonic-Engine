@@ -976,7 +976,9 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             if (!skin.focused.empty())  writeAssetRef(out, inner, "Focused", skin.focused, ",\n");
             out << inner << "  \"Border\": [" << jsonSafe(skin.border.left, "UIButton.skin") << ", " << jsonSafe(skin.border.top, "UIButton.skin") << ", "
                 << jsonSafe(skin.border.right, "UIButton.skin") << ", " << jsonSafe(skin.border.bottom, "UIButton.skin") << "],\n";
-            out << inner << "  \"TextureSize\": [" << jsonSafe(skin.textureSize.x, "UIButton.skin") << ", " << jsonSafe(skin.textureSize.y, "UIButton.skin") << "]\n";
+            out << inner << "  \"TextureSize\": [" << jsonSafe(skin.textureSize.x, "UIButton.skin") << ", " << jsonSafe(skin.textureSize.y, "UIButton.skin") << "]";
+            if (skin.border.tiled) out << ",\n" << inner << "  \"Tiled\": true";
+            out << "\n";
             out << indent << "  },\n";
         }
         writeTextKey(out, indent, button->textKey, button->args);
@@ -1188,6 +1190,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (image->textureSize.x != 0.0f || image->textureSize.y != 0.0f) {
             out << indent << "  \"TextureSize\": [" << jsonSafe(image->textureSize.x, "UIImage") << ", " << jsonSafe(image->textureSize.y, "UIImage") << "],\n";
         }
+        if (image->border.tiled) out << indent << "  \"Tiled\": true,\n";
         // HK15: only when true, so a scene that fills nothing saves byte for byte as before.
         if (image->fillWidth) out << indent << "  \"FillWidth\": true,\n";
         if (image->fillHeight) out << indent << "  \"FillHeight\": true,\n";
@@ -1491,7 +1494,9 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Border\": [" << jsonSafe(slice->border.left, "NineSliceComponent.border") << ", " << jsonSafe(slice->border.top, "NineSliceComponent.border")
             << ", " << jsonSafe(slice->border.right, "NineSliceComponent.border") << ", " << jsonSafe(slice->border.bottom, "NineSliceComponent.border") << "],\n";
         out << indent << "  \"PixelsPerUnit\": " << jsonSafe(slice->pixelsPerUnit, "NineSliceComponent.pixelsPerUnit") << ",\n";
-        out << indent << "  \"Pivot\": [" << jsonSafe(slice->pivot.x, "NineSliceComponent.pivot") << ", " << jsonSafe(slice->pivot.y, "NineSliceComponent.pivot") << "]\n";
+        out << indent << "  \"Pivot\": [" << jsonSafe(slice->pivot.x, "NineSliceComponent.pivot") << ", " << jsonSafe(slice->pivot.y, "NineSliceComponent.pivot") << "]";
+        if (slice->tiled) out << ",\n" << indent << "  \"Tiled\": true";   // only when set, so a slice saves as before
+        out << "\n";
         out << indent << "},\n";
     }
 
@@ -2461,6 +2466,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
                 button.skin.border.bottom = border[3].AsFloat(0.0f);
             }
             button.skin.textureSize = readVec2(sk["TextureSize"], glm::vec2(0.0f));
+            button.skin.border.tiled = sk["Tiled"].AsBool(false);
         }
         button.textKey = b["TextKey"].AsString("");
         button.args = readArgs(b["Args"]);
@@ -2658,6 +2664,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             image.border.right = border[2].AsFloat(0.0f);
             image.border.bottom = border[3].AsFloat(0.0f);
         }
+        image.border.tiled = im["Tiled"].AsBool(false);
         image.textureSize = readVec2(im["TextureSize"], glm::vec2(0.0f));   // absent is zero: the file's own size is asked of the store at draw time
         image.visible = im["Visible"].AsBool(true);
         image.fillWidth = im["FillWidth"].AsBool(false);
@@ -2989,6 +2996,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
 
             const glm::vec2 pivot = readVec2(n["Pivot"], defaults.pivot);
             slice.pivot = glm::vec2(finiteOr(pivot.x, defaults.pivot.x), finiteOr(pivot.y, defaults.pivot.y));
+            slice.tiled = n["Tiled"].AsBool(false);
         }
     }
 

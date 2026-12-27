@@ -3210,6 +3210,8 @@ struct UIImageComponent {
         float top{0.0f};
         float right{0.0f};
         float bottom{0.0f};
+        // The edges and the middle are repeated instead of stretched (UICanvas::TileNine); with no border the picture is, over its uv window.
+        bool tiled{false};
 
         bool any() const { return left > 0.0f || top > 0.0f || right > 0.0f || bottom > 0.0f; }
     };

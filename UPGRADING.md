@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A nine-slice can repeat its edges and middle instead of stretching them (S15)    the commit that carries this entry, 27 December 2026
+Level:      Compile | Data (additive)
+Changed:    New: `UICanvas::TileNine` and `kMaxTiledPatches`; `NineSliceComponent::tiled` and `BakeReport::tileCapped`; `UIImageComponent::Border::tiled` (a HUD image and a button
+            skin); the scene key `Tiled`, written only when set; an inspector checkbox for each.
+Affects:    Nobody until something sets it. A `UIImageComponent::Border` built with four values in braces keeps compiling.
+To do:      Nothing. Half a texel of the border can show at a tile's edge under linear sampling: give a tiled picture the Nearest filter, or art whose middle runs into itself.
+Fallout:    None: a scene without the key is read, saved and drawn as before.
+Migrator:   none
+Switch:     Leave `tiled` false.
+Verified:   `test_uicanvas`, `test_sprite`, `test_uilayer` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux, no device). Its look on a GPU is the local-testing queue row BK.S15.01.
+
 ### On-screen controls can be resized and put back as authored (HU14)    the commit that carries this entry, 27 December 2026
 Level:      Compile | Data (additive)
 Changed:    New: `TouchControls::Resize`, `Selected`, `ResetLayout`, `kMinRadius`, `kMaxRadius`; `TouchControlSettings::resize` (a second finger pinches the held widget in the

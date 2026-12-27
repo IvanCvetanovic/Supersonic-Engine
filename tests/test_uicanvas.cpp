@@ -1753,6 +1753,74 @@ static void testTheTextureIsCutWhereTheBorderSaysInFractions() {
               "and the last patch reaches the far edge of the texture, not short of it");
 }
 
+// S15, tiled: the edges and the middle are REPEATED at the size they have in the picture, from the top left, the last one cut. A 64x64 picture with a 16-pixel
+// frame has a 32-pixel middle.
+static bool patchIs(const std::vector<UICanvas::UIPatch>& patches, const UIRect& rect, const glm::vec2& uvMin, const glm::vec2& uvMax) {
+    for (const UICanvas::UIPatch& p : patches) {
+        if (glm::length(p.rect.min - rect.min) < 1e-3f && glm::length(p.rect.max - rect.max) < 1e-3f && glm::length(p.uvMin - uvMin) < 1e-5f &&
+            glm::length(p.uvMax - uvMax) < 1e-5f) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static float areaOf(const std::vector<UICanvas::UIPatch>& patches) {
+    float area = 0.0f;
+    for (const UICanvas::UIPatch& p : patches) area += p.rect.size().x * p.rect.size().y;
+    return area;
+}
+
+static void testATiledFrameRepeatsItsEdgesAndItsMiddle() {
+    std::vector<UICanvas::UIPatch> patches;
+    const glm::vec2 picture(64.0f, 64.0f);
+    bool capped = true;
+    CHECK_EQ(UICanvas::TileNine(box(0.0f, 0.0f, 128.0f, 96.0f), picture, 16.0f, 16.0f, 16.0f, 16.0f, 1.0f, patches, glm::vec2(0.0f), glm::vec2(1.0f), &capped), 20);
+    CHECK_EQ(patches.size(), 20u);   // 4 corners, 3 + 3 along, 2 + 2 down, 6 in the middle
+    CHECK(!capped);
+    CHECK_NEAR(areaOf(patches), 128.0f * 96.0f);
+    CHECK(patchIs(patches, box(0.0f, 0.0f, 16.0f, 16.0f), {0.0f, 0.0f}, {0.25f, 0.25f}));
+    CHECK(patchIs(patches, box(16.0f, 0.0f, 32.0f, 16.0f), {0.25f, 0.0f}, {0.75f, 0.25f}));
+    CHECK(patchIs(patches, box(80.0f, 0.0f, 32.0f, 16.0f), {0.25f, 0.0f}, {0.75f, 0.25f}));
+    CHECK(patchIs(patches, box(0.0f, 48.0f, 16.0f, 32.0f), {0.0f, 0.25f}, {0.25f, 0.75f}));
+    CHECK(patchIs(patches, box(48.0f, 48.0f, 32.0f, 32.0f), {0.25f, 0.25f}, {0.75f, 0.75f}));
+    CHECK(patchIs(patches, box(112.0f, 80.0f, 16.0f, 16.0f), {0.75f, 0.75f}, {1.0f, 1.0f}));
+
+    // The last tile is cut, and shows that much of the picture.
+    UICanvas::TileNine(box(0.0f, 0.0f, 112.0f, 64.0f), picture, 16.0f, 16.0f, 16.0f, 16.0f, 1.0f, patches);
+    CHECK_EQ(patches.size(), 15u);   // the two sides and 3 tiles between them (the third half a tile), in 3 rows
+    CHECK(patchIs(patches, box(80.0f, 0.0f, 16.0f, 16.0f), {0.25f, 0.0f}, {0.5f, 0.25f}));
+    CHECK(patchIs(patches, box(80.0f, 16.0f, 16.0f, 32.0f), {0.25f, 0.25f}, {0.5f, 0.75f}));
+    CHECK_NEAR(areaOf(patches), 112.0f * 64.0f);
+
+    // At twice the scale a tile is twice as large, and cut from the same part of the picture.
+    UICanvas::TileNine(box(0.0f, 0.0f, 192.0f, 128.0f), picture, 16.0f, 16.0f, 16.0f, 16.0f, 2.0f, patches);
+    CHECK(patchIs(patches, box(32.0f, 0.0f, 64.0f, 32.0f), {0.25f, 0.0f}, {0.75f, 0.25f}));
+    CHECK_EQ(patches.size(), 12u);   // the two sides and 2 tiles between them, in 3 rows
+
+    // No border: the whole uv window is repeated, and a mirrored window stays mirrored.
+    CHECK_EQ(UICanvas::TileNine(box(10.0f, 20.0f, 160.0f, 32.0f), glm::vec2(64.0f, 32.0f), 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, patches), 3);
+    CHECK(patchIs(patches, box(10.0f, 20.0f, 64.0f, 32.0f), {0.0f, 0.0f}, {1.0f, 1.0f}));
+    CHECK(patchIs(patches, box(138.0f, 20.0f, 32.0f, 32.0f), {0.0f, 0.0f}, {0.5f, 1.0f}));
+    CHECK_EQ(UICanvas::TileNine(box(0.0f, 0.0f, 48.0f, 32.0f), glm::vec2(64.0f, 32.0f), 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, patches, {0.5f, 0.0f}, {0.0f, 1.0f}), 2);
+    CHECK(patchIs(patches, box(0.0f, 0.0f, 32.0f, 32.0f), {0.5f, 0.0f}, {0.0f, 1.0f}));
+    CHECK(patchIs(patches, box(32.0f, 0.0f, 16.0f, 32.0f), {0.5f, 0.0f}, {0.25f, 1.0f}));
+
+    // Declined where SliceNine declines, and nothing is left behind in the list.
+    CHECK_EQ(UICanvas::TileNine(box(0.0f, 0.0f, 20.0f, 300.0f), picture, 16.0f, 16.0f, 16.0f, 16.0f, 1.0f, patches), 0);
+    CHECK(patches.empty());
+    CHECK_EQ(UICanvas::TileNine(box(0.0f, 0.0f, 100.0f, 100.0f), glm::vec2(0.0f), 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, patches), 0);
+    CHECK_EQ(UICanvas::TileNine(box(0.0f, 0.0f, 100.0f, 100.0f), picture, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, patches), 0);
+
+    // More tiles than it will draw: the frame is stretched instead (no border: one quad), and it says so.
+    capped = false;
+    CHECK_EQ(UICanvas::TileNine(box(0.0f, 0.0f, 100000.0f, 100000.0f), picture, 16.0f, 16.0f, 16.0f, 16.0f, 1.0f, patches, glm::vec2(0.0f), glm::vec2(1.0f), &capped), 9);
+    CHECK(capped);
+    capped = false;
+    CHECK_EQ(UICanvas::TileNine(box(0.0f, 0.0f, 1e9f, 100.0f), picture, 0.0f, 0.0f, 0.0f, 0.0f, 1e-6f, patches, glm::vec2(0.0f), glm::vec2(1.0f), &capped), 0);
+    CHECK(capped && patches.empty());
+}
+
 static void testAnAsymmetricFrameCutsWhereEachEdgeSays() {
     // Four numbers rather than one, because a frame is rarely square: a title
     // bar is taller than its sides. One number here would make every one of
@@ -2545,6 +2613,7 @@ static void runTests() {
     testTheCornersKeepTheirSizeAndTheMiddleTakesTheRest();
     testTheTextureIsCutWhereTheBorderSaysInFractions();
     testAnAsymmetricFrameCutsWhereEachEdgeSays();
+    testATiledFrameRepeatsItsEdgesAndItsMiddle();
     testTheFrameScalesWithTheScreenAndTheTextureCutDoesNot();
     testABoxTooSmallForItsOwnFrameIsRefusedRatherThanFolded();
     testSlicingIsDeclinedWhenThereIsNothingToSliceBy();
@@ -2572,4 +2641,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uicanvas", 1490)
+TEST_MAIN("test_uicanvas", 1520)

@@ -109,19 +109,27 @@ bool NineSliceSystem::Bake(const NineSliceComponent& slice, uint32_t textureWidt
     const bool sizeKnown = textureWidth > 0 && textureHeight > 0;
     const bool borderAsked = sizeKnown && slice.border.any();
 
-    if (borderAsked) {
+    if (borderAsked || (sizeKnown && slice.tiled)) {
         // A border or a unit that is not a usable number cannot be turned into units: the same symptom as a box too small for its corners, and
         // for the same reason (shrinking, or guessing, would redesign the art). SliceNine reads a NaN as "fits", so it is refused here.
         const bool usable = std::isfinite(slice.pixelsPerUnit) && slice.pixelsPerUnit > 0.0f &&
                             std::isfinite(slice.border.left) && std::isfinite(slice.border.top) &&
                             std::isfinite(slice.border.right) && std::isfinite(slice.border.bottom);
-        UICanvas::UIPatch patches[9];
+        UICanvas::UIPatch nine[9];
+        std::vector<UICanvas::UIPatch> tiles;
+        const UICanvas::UIPatch* patches = nine;
         int count = 0;
         if (usable) {
             const UIRect box{glm::vec2(0.0f), size};
-            count = UICanvas::SliceNine(box, glm::vec2(static_cast<float>(textureWidth), static_cast<float>(textureHeight)),
-                                        slice.border.left, slice.border.top, slice.border.right, slice.border.bottom,
-                                        1.0f / slice.pixelsPerUnit, patches);
+            const glm::vec2 picture(static_cast<float>(textureWidth), static_cast<float>(textureHeight));
+            if (slice.tiled) {
+                count = UICanvas::TileNine(box, picture, slice.border.left, slice.border.top, slice.border.right, slice.border.bottom, 1.0f / slice.pixelsPerUnit,
+                                           tiles, glm::vec2(0.0f), glm::vec2(1.0f), &result.tileCapped);
+                patches = tiles.data();
+            } else {
+                count = UICanvas::SliceNine(box, picture, slice.border.left, slice.border.top, slice.border.right, slice.border.bottom, 1.0f / slice.pixelsPerUnit,
+                                            nine);
+            }
         }
 
         if (count > 0) {
@@ -138,7 +146,7 @@ bool NineSliceSystem::Bake(const NineSliceComponent& slice, uint32_t textureWidt
             out.computeTangents();
             return finishedOrNothing();
         }
-        result.stretched = true;
+        result.stretched = borderAsked;
     }
 
     // One quad over the whole box showing the whole picture: no border was asked for, the texture's size is not known yet, or the border
@@ -175,6 +183,7 @@ uint64_t NineSliceSystem::ContentHash(const NineSliceComponent& slice, uint32_t 
     mix(&slice.pivot.y, sizeof(float));
     mix(&textureWidth, sizeof(uint32_t));
     mix(&textureHeight, sizeof(uint32_t));
+    if (slice.tiled) mix(&slice.tiled, sizeof(slice.tiled));
 
     // Zero means "never baked", which is what a fresh component's bakedHash holds.
     return hash == 0 ? 1 : hash;

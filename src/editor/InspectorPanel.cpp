@@ -2523,6 +2523,11 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 ImGui::SetTooltip("How much of each edge of the TEXTURE is border, in texture pixels. The corners\n"
                                   "keep that size; the edges and the middle stretch. All zero is a plain quad.");
             }
+            ImGui::Checkbox("Tiled##nineslice", &slice.tiled);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Repeat the edges and the middle at the size they have in the picture instead of stretching them.\n"
+                                  "With no border the whole picture is repeated.");
+            }
             ImGui::DragFloat("Pixels Per Unit##nineslice", &slice.pixelsPerUnit, 0.1f, 0.01f, 8192.0f, "%.2f");
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Texture pixels per world unit: a corner of 16 pixels at 16 is one unit wide.");
@@ -3820,8 +3825,9 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat("Corner Radius##image", &image.cornerRadius, 0.5f, 0.0f, 200.0f);
             float border[4] = {image.border.left, image.border.top, image.border.right, image.border.bottom};
             if (ImGui::DragFloat4("Border (L T R B)##image", border, 0.5f, 0.0f, 2000.0f)) {
-                image.border = UIImageComponent::Border{border[0], border[1], border[2], border[3]};
+                image.border = UIImageComponent::Border{border[0], border[1], border[2], border[3], image.border.tiled};
             }
+            ImGui::Checkbox("Tiled##image", &image.border.tiled);
             ImGui::DragFloat2("Texture Size##image", glm::value_ptr(image.textureSize), 1.0f, 0.0f, 16000.0f);
             textDisabledWrapped("The border is in TEXTURE pixels and is cut against the file's own size. Texture Size is an override for a generated image or a "
                                 "file re-exported at another size; leave it at zero for a picture by path.");
@@ -3907,8 +3913,9 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 drawImagePathField("Focused##skin", button.skin.focused);
                 float border[4] = {button.skin.border.left, button.skin.border.top, button.skin.border.right, button.skin.border.bottom};
                 if (ImGui::DragFloat4("Border (L T R B)##skin", border, 0.5f, 0.0f, 2000.0f)) {
-                    button.skin.border = UIImageComponent::Border{border[0], border[1], border[2], border[3]};
+                    button.skin.border = UIImageComponent::Border{border[0], border[1], border[2], border[3], button.skin.border.tiled};
                 }
+                ImGui::Checkbox("Tiled##skin", &button.skin.border.tiled);
                 ImGui::DragFloat2("Texture Size##skin", glm::value_ptr(button.skin.textureSize), 1.0f, 0.0f, 16000.0f);
                 textDisabledWrapped("Drop a texture from the content browser on a box. How a file is sampled is its .meta's. The border is in TEXTURE pixels; Texture Size is "
                                     "an override and stays zero for the file's own size. The label is drawn over the picture, and a picture that cannot be read draws "

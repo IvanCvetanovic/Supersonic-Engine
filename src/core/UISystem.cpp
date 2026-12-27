@@ -25,6 +25,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -292,7 +293,19 @@ bool ringTargetOf(const entt::registry& registry, const UICanvas::StackedLayout&
 //   - `border` (texture pixels) cuts the picture nine ways against `textureSize`, or the file's own size when that is zero on either axis, and falls through to one quad
 //     when the cut is declined (a zero border, an unknown size, a box too small for its corners);
 //   - a file whose .meta asks for Nearest is drawn between the backend's two sampler switches, where it published them;
-//   - `uvMin` and `uvMax` crop one quad (a slider's fill shows the filled part of its picture).
+//   - `uvMin` and `uvMax` crop one quad (a slider's fill shows the filled part of its picture), and are what a tiled picture with no border repeats.
+// The quads a framed or tiled picture is cut into: nine at most when stretched, one per tile when the border says tiled. Empty: draw one quad.
+std::span<const UICanvas::UIPatch> framePatches(const UIRect& rect, const glm::vec2& textureSize, const UIImageComponent::Border& border, float scale,
+                                                const glm::vec2& uvMin, const glm::vec2& uvMax, UICanvas::UIPatch (&nine)[9], std::vector<UICanvas::UIPatch>& tiles) {
+    if (border.tiled) {
+        UICanvas::TileNine(rect, textureSize, border.left, border.top, border.right, border.bottom, scale, tiles, uvMin, uvMax);
+        return tiles;
+    }
+    if (!border.any()) return {};
+    const int count = UICanvas::SliceNine(rect, textureSize, border.left, border.top, border.right, border.bottom, scale, nine);
+    return std::span<const UICanvas::UIPatch>(nine, static_cast<std::size_t>(count));
+}
+
 bool drawPicture(entt::registry& registry, ImDrawList* draw, const std::string& path, const UIRect& rect, const UIImageComponent::Border& border,
                  const glm::vec2& textureSize, float scale, const glm::vec4& tint, const glm::vec2& uvMin = glm::vec2(0.0f), const glm::vec2& uvMax = glm::vec2(1.0f)) {
     if (path.empty()) return false;
@@ -308,12 +321,12 @@ bool drawPicture(entt::registry& registry, ImDrawList* draw, const std::string& 
     const bool crisp = info.nearest && platform.DrawCallback_SetSamplerNearest != nullptr && platform.DrawCallback_SetSamplerLinear != nullptr;
     if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerNearest, nullptr);
 
-    UICanvas::UIPatch patches[9];
-    const int sliced = border.any() ? UICanvas::SliceNine(rect, size, border.left, border.top, border.right, border.bottom, scale, patches) : 0;
-    if (sliced > 0) {
-        for (int i = 0; i < sliced; ++i) {
-            draw->AddImage(static_cast<ImTextureID>(info.texture), toVec(patches[i].rect.min), toVec(patches[i].rect.max), toVec(patches[i].uvMin), toVec(patches[i].uvMax),
-                           toColor(tint));
+    UICanvas::UIPatch nine[9];
+    std::vector<UICanvas::UIPatch> tiles;
+    const auto patches = framePatches(rect, size, border, scale, uvMin, uvMax, nine, tiles);
+    if (!patches.empty()) {
+        for (const UICanvas::UIPatch& patch : patches) {
+            draw->AddImage(static_cast<ImTextureID>(info.texture), toVec(patch.rect.min), toVec(patch.rect.max), toVec(patch.uvMin), toVec(patch.uvMax), toColor(tint));
         }
     } else {
         draw->AddImage(static_cast<ImTextureID>(info.texture), toVec(rect.min), toVec(rect.max), toVec(uvMin), toVec(uvMax), toColor(tint));
@@ -1102,17 +1115,14 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         const bool crisp = nearest && platform.DrawCallback_SetSamplerNearest != nullptr && platform.DrawCallback_SetSamplerLinear != nullptr;
         if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerNearest, nullptr);
 
-        UICanvas::UIPatch patches[9];
-        const int sliced = image.border.any()
-                               ? UICanvas::SliceNine(rect, textureSize, image.border.left,
-                                                     image.border.top, image.border.right,
-                                                     image.border.bottom, scale, patches)
-                               : 0;
-        if (sliced > 0) {
-            for (int i = 0; i < sliced; ++i) {
+        UICanvas::UIPatch nine[9];
+        std::vector<UICanvas::UIPatch> tiles;
+        const auto patches = framePatches(rect, textureSize, image.border, scale, image.uvMin, image.uvMax, nine, tiles);
+        if (!patches.empty()) {
+            for (const UICanvas::UIPatch& patch : patches) {
                 draw->AddImage(static_cast<ImTextureID>(texture),
-                               toVec(patches[i].rect.min), toVec(patches[i].rect.max),
-                               toVec(patches[i].uvMin), toVec(patches[i].uvMax),
+                               toVec(patch.rect.min), toVec(patch.rect.max),
+                               toVec(patch.uvMin), toVec(patch.uvMax),
                                toColor(image.tint));
             }
         } else if (image.cornerRadius > 0.0f) {

@@ -17,6 +17,7 @@
 
 #include "core/Components.hpp"
 #include "core/UIImageFiles.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/UIInput.hpp"
 #include "core/UISystem.hpp"
 #include "core/ViewportInfo.hpp"
@@ -1386,6 +1387,40 @@ DrawnBox drawImageBox(entt::registry& registry, const glm::vec2& screenSize) {
 }
 
 } // namespace
+
+// S15, tiled, on the HUD: an image and a button's skin repeat their middle when the border says so, and the scene keeps the switch.
+static void testATiledPictureIsRepeatedOnTheHud() {
+    HeadlessImGui imgui;
+    const auto quadsOf = [](bool tiled, float border) {
+        entt::registry registry;
+        const auto frame = registry.create();
+        auto& image = registry.emplace<UIImageComponent>(frame);
+        image.path = "assets/ui/frame.png";
+        image.anchor = UIAnchor::TopLeft;
+        image.offset = glm::vec2(100.0f, 100.0f);
+        image.size = glm::vec2(400.0f, 200.0f);
+        image.border = UIImageComponent::Border{border, border, border, border, tiled};
+        registry.ctx().emplace<UIImageResolver>([](const std::string&) { return UIImageInfo{0x1234, glm::vec2(64.0f, 64.0f)}; });
+        return drawImages(registry).quads;
+    };
+    CHECK_EQ(quadsOf(false, 16.0f), 9);
+    CHECK(quadsOf(true, 16.0f) > 40);
+    CHECK_EQ(quadsOf(false, 0.0f), 1);
+    CHECK(quadsOf(true, 0.0f) >= 12);
+
+    entt::registry registry;
+    registry.emplace<UIImageComponent>(registry.create()).border = UIImageComponent::Border{4.0f, 4.0f, 4.0f, 4.0f};
+    registry.emplace<UIButtonComponent>(registry.create()).skin.normal = "assets/ui/frame.png";
+    CHECK(SceneSerializer::SerializeToString(registry).find("\"Tiled\"") == std::string::npos);
+    for (auto [entity, image] : registry.view<UIImageComponent>().each()) image.border.tiled = true;
+    for (auto [entity, button] : registry.view<UIButtonComponent>().each()) button.skin.border.tiled = true;
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, SceneSerializer::SerializeToString(registry)).ok);
+    int kept = 0;
+    for (auto [entity, image] : loaded.view<UIImageComponent>().each()) kept += image.border.tiled ? 1 : 0;
+    for (auto [entity, button] : loaded.view<UIButtonComponent>().each()) kept += button.skin.border.tiled ? 1 : 0;
+    CHECK_EQ(kept, 2);
+}
 
 static void testAnImageByPathUsesTheResolverAndItsSize() {
     HeadlessImGui imgui;
@@ -3168,6 +3203,7 @@ static void runTests() {
     // S13.
     testTheDrawPassFollowsTheScaleSettings();
     testAnImageByPathUsesTheResolverAndItsSize();
+    testATiledPictureIsRepeatedOnTheHud();
 
     // S14.
     testThePreTickPassLaysOutOnlyWhenSomethingCanOwnThePointerAndHitsWhereTheStackPutIt();
