@@ -5,7 +5,7 @@
 //   turn_peer_host                               (no arguments; all of it from the environment)
 //   SUPERSONIC_TURN_ROLE=host|join       required. The host (slot 0) waits for the others; a joiner dials it
 //   SUPERSONIC_TURN_PEER=a.b.c.d:PORT    a joiner's: where the host is
-//   SUPERSONIC_TURN_PLAYERS=2            the host's player count, 2 to 4
+//   SUPERSONIC_TURN_PLAYERS=2            how many players, 2 to 4. EVERY peer sets the same: it is in the settings hash, and the host refuses a joiner whose number differs
 //   SUPERSONIC_TURN_BIND=127.0.0.1       the address to bind. The default is the loopback: two machines on a LAN set it to their own LAN address (the firewall may ask)
 //   SUPERSONIC_TURN_PORT=0               the port to bind (0: the system's choice)
 //   SUPERSONIC_TURN_PORT_FILE=<path>     a host writes "a.b.c.d:PORT" here once bound, so that a script knows where to send a joiner
