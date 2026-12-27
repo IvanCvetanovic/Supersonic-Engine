@@ -24,6 +24,7 @@ set -uo pipefail
 
 EXE=""
 TICKS=600
+INPUT=""   # a pair's stdin (leg 5 sets it): not a variable of the caller's shell that happens to have this name
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --exe) EXE="${2:?--exe needs a path}"; shift 2 ;;
