@@ -381,7 +381,7 @@ static void testOnceAndEveryNth() {
     CHECK_EQ(static_cast<int>(messagesOf("every").size()), 2);
 
     // An else after one binds to the if around it.
-    const bool no = false;
+    bool no = false; // not const: a constant condition is a warning under MSVC (C4127)
     if (no) SUPERSONIC_LOG_ONCE(INFO, "dangling") << "the if";
     else SUPERSONIC_LOG_INFO("dangling") << "the else";
     CHECK_MSG((messagesOf("dangling") == std::vector<std::string>{"the else"}), "the else ran, so it is the if's");

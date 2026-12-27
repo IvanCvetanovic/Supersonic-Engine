@@ -43,7 +43,8 @@ inline std::atomic<uint64_t>& Counter() {
 // Allocations so far, in this process, from any thread.
 inline uint64_t Count() { return Counter().load(std::memory_order_relaxed); }
 
-constexpr bool Countable() {
+// Not constexpr, so that `if (!Countable())` is not a constant condition to MSVC (C4127).
+inline bool Countable() {
 #ifdef SUPERSONIC_ALLOCATIONS_COUNTABLE
     return true;
 #else

@@ -1384,7 +1384,7 @@ static bool loaderOffersDebugUtils() {
 
 static void testDebugUtilsIsRequestedOnlyWhenAskedAndOffered(DeviceFixture& f) {
     const bool offered = loaderOffersDebugUtils();
-    const bool underValidation = SUPERSONIC_ENABLE_VALIDATION != 0;
+    bool underValidation = SUPERSONIC_ENABLE_VALIDATION != 0; // not const: a constant condition is a warning under MSVC (C4127)
 
     // Asked for: on when the loader offers it. Not asked: on only under validation, which has always requested it.
     VulkanContext asked(f.window->GetRequiredExtensions(), false, true);
