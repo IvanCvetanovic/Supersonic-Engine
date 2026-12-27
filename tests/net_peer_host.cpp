@@ -1,10 +1,11 @@
 // THE NET PEER HOST (S26, round 3, step 6): one peer of a lockstep game as a PROCESS. It is RunHeadless (what SupersonicHeadless is a main of) with the layers a game's own main would push, a real UDP
 // socket on 127.0.0.1, a wall clock, the handshake over the reliable channel and a LockstepSession, so that tools/verify-net-udp.sh can start two of them and compare what they computed. Not a suite.
+// A peer may be run with --record, and the same program replays that file (--replay, with SUPERSONIC_NET_ROLE still set): no socket, no handshake, no session.
 // It needs no display, no GPU and no audio device (it links no Vulkan loader on a toolchain that honours --as-needed), and it opens one UDP socket, on 127.0.0.1 and never another address.
 //
 //   net_peer_host --scene assets/scenes/MainScene.scene --frames <N>          (the engine's headless arguments; --headless is added)
 //   SUPERSONIC_NET_ROLE=host|join       required. A host (slot 0) waits for the other players; a joiner dials the host
-//   SUPERSONIC_NET_PLAYERS=2            a host's player count (2 to 3: three entities of MainScene have a player)
+//   SUPERSONIC_NET_PLAYERS=2            a host's player count (2 to 3: three entities of MainScene have a player), and a --replay run's: the count the recording was made with
 //   SUPERSONIC_NET_PEER=127.0.0.1:PORT  a joiner's: where the host is
 //   SUPERSONIC_NET_PORT=0               the port to bind, 0 to 65535 (0: the system's choice)
 //   SUPERSONIC_NET_BIND=127.0.0.1       the address to bind, a.b.c.d. THE DEFAULT IS THE LOOPBACK AND NOTHING IN THE REPOSITORY EVER SETS IT: it is for the owner's own two machines (a PC and an arm64
@@ -190,12 +191,24 @@ private:
     PeerState& m_state;
 };
 
+// The layer that answers the input: every run of this program has it, a replay too.
+void pushMover(PeerState& s, SimulationHost& host, unsigned players) {
+    host.PushLayer(std::make_unique<NetPeer::MoverLayer>(players, s.trail, [](uint64_t tick, uint64_t hash) {
+        std::printf("[NetTick] %llu %016llx\n", static_cast<unsigned long long>(tick), static_cast<unsigned long long>(hash));
+    }));
+}
+
 // The handshake and the session, run from the host's attach: bounded in wall time, and every failure is a sentence and an exception (RunHeadless turns it into exit 2).
 void attachPeer(PeerState& s, SimulationHost& host) {
     auto queue = std::make_unique<QueuedInputProvider>();
     QueuedInputProvider* const sink = queue.get();
-    // The recordable form, so that a game that copies this can run with --record; a plain run is the same either way. (A --replay run answers false, and starts no session.)
-    if (!host.Session().SetRecordableInputProvider(std::move(queue))) throw std::runtime_error("the host would not take a queue for its input");
+    // The recordable form, so that a game that copies this can run with --record; a plain run is the same either way.
+    if (!host.Session().SetRecordableInputProvider(std::move(queue))) {
+        // A --replay run answers false: the file holds what every player pressed, so there is nobody to meet and no session. Only the layer that answers the input is pushed.
+        if (!host.Session().Replaying()) throw std::runtime_error("the host would not take a queue for its input");
+        pushMover(s, host, s.players);
+        return;
+    }
 
     const uint64_t timeout = s.timeoutMicros;
     HandshakeConfig config;
@@ -245,9 +258,7 @@ void attachPeer(PeerState& s, SimulationHost& host) {
     if (!s.session->Valid()) throw std::runtime_error("the lockstep session is inert: " + s.session->Problem());
 
     PeerState* const state = &s;
-    host.PushLayer(std::make_unique<NetPeer::MoverLayer>(hr.playerCount, s.trail, [](uint64_t tick, uint64_t hash) {
-        std::printf("[NetTick] %llu %016llx\n", static_cast<unsigned long long>(tick), static_cast<unsigned long long>(hash));
-    }));
+    pushMover(s, host, hr.playerCount);
     host.PushLayer(std::make_unique<NetPeer::FeedLayer>(*s.session, [state](LockstepSession& session, uint64_t runTick) {
         // The wait: until the tick the run is at has every player's input, for at most the bound. The tick itself is the driver's.
         WallClockTime& clock = *state->clock;
@@ -330,6 +341,9 @@ int main(int argc, char** argv) {
         std::cerr << "[NetPeer] " << options.error << "\n";
         return 2;
     }
+
+    // A --replay run meets nobody (attachPeer), so it opens no socket, and needs none to be had.
+    if (!options.replayPath.empty()) return RunHeadless(options, nullptr, [&s](SimulationHost& host) { attachPeer(s, host); });
 
     std::string error;
     Address bind{kLoopbackHost, static_cast<uint16_t>(portNumber)};

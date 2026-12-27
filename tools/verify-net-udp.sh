@@ -17,10 +17,12 @@
 #   (3) THREE PLAYERS: a host and two joiners; the three logs agree pairwise.
 #   (4) THE NEGATIVE CONTROL: the joiner composes player 0's byte at tick 150 flipped (SUPERSONIC_NET_CORRUPT=0:150). The two logs must be the same up to tick 149 and DIFFER at tick 150, and the
 #       first difference is exactly 150: a comparison that could not see a difference would pass every run above.
+#   (5) RECORDED: the host of a pair runs with --record, and the same program replays that file (--replay) with no network: it must exit 0, say it reproduced every tick the file holds, open no socket,
+#       and print the recorded run's hash at every tick. A peer that cannot replay its own recording is the one a game would copy.
 #   Controls of the judge itself, run FIRST and each of which must fail its check (a gate that cannot fail is the failure this repository has shipped before): logs that agree but hold 10 ticks; logs that
 #   differ at tick 7; an exit status of 1; no result line; empty logs; a control run that agrees where it must differ, and one that differs a tick late; a trail that is not the oracle's, one with a gap
-#   and one that is short; a run over wifi whose log has no link line, one whose simulator was offered nothing and a pair that damaged nothing; a link line where none was asked for. And the ones
-#   that agree and must pass.
+#   and one that is short; a run over wifi whose log has no link line, one whose simulator was offered nothing and a pair that damaged nothing; a link line where none was asked for; a replay that
+#   exited 2, gave no result line, did not say it reproduced, differed at a tick, ran ten ticks or opened a socket. And the ones that agree and must pass.
 #   Controls of the programs: a joiner told a port nobody holds (exit 2, `handshake failed`, no tick line), a joiner with another protocol id (not answered: the same), and a joiner offering another
 #   world (refused by name); a number that is not a number or a port over 65535 (exit 2 naming the variable); and the variables of this script's own environment, which are NOT passed on (a stale
 #   SUPERSONIC_NET_PORT of a shell would otherwise be read by every process). Every one of them under the host's own bounded timeouts, so a hang cannot hang the script.
@@ -246,6 +248,41 @@ fake_log "$WORK/oracle.log" 300 0 no; ticks_of "$WORK/oracle.log" > "$WORK/oracl
 for ((t = 0; t < 300; t++)); do printf '%d %016x\n' "$t" $((t * 0x1E3779B97F4A7C15 + t * 0x8000000000000000)); done > "$WORK/oracle.ticks"
 [ "$(trail_digest "$WORK/oracle.ticks")" = acaa9a191fe48c04 ] || broken "the digest of 300 large hashes is not the independent value (got $(trail_digest "$WORK/oracle.ticks"))"
 
+# replay_problems <recorded log> <replay log> <replay exit> <ticks in the file>: what is wrong with a --replay of a recorded peer. It must exit 0 with `result=ok`, say it reproduced every tick the file holds, open
+# no socket, and print for every tick the hash the recorded run printed.
+replay_problems() {
+    local a="$1" b="$2" code="$3" held="$4" summary common first
+    [ "$code" -eq 0 ] || echo "the replay exited $code, not 0"
+    grep -q '^\[Headless\] .* result=ok$' "$b" || echo "the replay printed no '[Headless] ... result=ok' line"
+    grep -q "Replay reproduced $held of $held recorded tick" "$b" || echo "the replay did not say it reproduced $held of $held ticks"
+    ! grep -q '^\[NetPeer\] listening on' "$b" || echo "the replay opened a socket"
+    ticks_of "$a" > "$a.ticks"; ticks_of "$b" > "$b.ticks"
+    summary="$(compare_ticks "$a.ticks" "$b.ticks")"
+    common="${summary#common=}"; common="${common%% *}"; first="${summary##*first=}"
+    [ "$first" = none ] || echo "the replay's hash differs at tick $first"
+    [ "$common" -eq "$held" ] || echo "$common ticks were printed by both, not the $held the file holds"
+}
+# held_ticks <recording>: the ticks a recording holds, as its `ticks <n>` line says (a tick in which nothing changed has no line of its own).
+held_ticks() { sed -n 's/^ticks \([0-9][0-9]*\)$/\1/p' "$1" 2>/dev/null; }
+
+replay_control() {   # replay_control <name> <expect problem|none> <ticks> <flip> <result yes|no> <exit> <extra line>
+    local name="$1" expect="$2"
+    fake_log "$WORK/ra.log" "$FRAMES" 0 yes; fake_log "$WORK/rb.log" "$3" "$4" "$5"
+    printf '%s\n' "$7" >> "$WORK/rb.log"
+    local out; out="$(replay_problems "$WORK/ra.log" "$WORK/rb.log" "$6" "$FRAMES")"
+    if [ "$expect" = problem ] && [ -z "$out" ]; then broken "the replay judge found nothing wrong with: $name"
+    elif [ "$expect" = none ] && [ -n "$out" ]; then broken "the replay judge found a problem with a good replay ($name): $out"; fi
+}
+REPRODUCED="Replay reproduced $FRAMES of $FRAMES recorded tick(s) across 6 checkpoint(s)."
+replay_control "a good replay" none "$FRAMES" 0 yes 0 "$REPRODUCED"
+replay_control "a replay that exited 2" problem "$FRAMES" 0 yes 2 "$REPRODUCED"
+replay_control "a replay with no result line" problem "$FRAMES" 0 no 0 "$REPRODUCED"
+replay_control "a replay that did not say it reproduced" problem "$FRAMES" 0 yes 0 ""
+replay_control "a replay with another hash at tick 7" problem "$FRAMES" 7 yes 0 "$REPRODUCED"
+replay_control "a replay of 10 ticks" problem 10 0 yes 0 "$REPRODUCED"
+replay_control "a replay that opened a socket" problem "$FRAMES" 0 yes 0 "$REPRODUCED
+[NetPeer] listening on 127.0.0.1:1"
+
 # ---- Running real processes.
 
 PEER_ARGS=(--scene assets/scenes/MainScene.scene --frames "$FRAMES")
@@ -323,6 +360,32 @@ pair "plain" "SUPERSONIC_NET_DELAY=2" "SUPERSONIC_NET_DELAY=2" equal 2 none yes 
 pair "lossy" "SUPERSONIC_NET_LINK=wifi" "SUPERSONIC_NET_LINK=wifi" equal 2 wifi no
 pair "three" "SUPERSONIC_NET_DELAY=3" "SUPERSONIC_NET_DELAY=3" equal 3 none no 3
 pair "control" "" "SUPERSONIC_NET_CORRUPT=0:150" firstdiff:150 2 none no
+
+# A recorded peer replays. The host of a pair runs with --record; the same binary then replays its file with no network: no socket, no handshake, the file as its only input.
+recorded_and_replayed() {
+    local name="record" hpid jpid hc jc pc port="$WORK/record.port" file="$WORK/record.replay" out held
+    rm -f "$port" "$file" "$WORK/$name-host.code"
+    start "$name-host" "SUPERSONIC_NET_ROLE=host SUPERSONIC_NET_PORT_FILE=$port" "${PEER_ARGS[@]}" --record "$file"; hpid=$START_PID
+    if ! wait_port "$port" "$name-host"; then
+        reap "$hpid"; hc="$(code_of "$name-host")"
+        if [ "$hc" -eq 77 ]; then NOT_CHECKED=1; NOT_RUN="$NOT_RUN $name"; echo "NOT CHECKED ($name) - $(grep -m1 'NOT CHECKED' "$WORK/$name-host.log")"; return 0; fi
+        fail "($name) the host never said where it listens (exit $hc): $(tail -n 3 "$WORK/$name-host.log" | tr '\n' ' ')"
+        return 0
+    fi
+    start "$name-join" "SUPERSONIC_NET_ROLE=join SUPERSONIC_NET_PEER=$(cat "$port")" "${PEER_ARGS[@]}"; jpid=$START_PID
+    reap "$jpid"; jc="$(code_of "$name-join")"; reap "$hpid"; hc="$(code_of "$name-host")"
+    if [ "$jc" -eq 77 ]; then NOT_CHECKED=1; NOT_RUN="$NOT_RUN $name"; echo "NOT CHECKED ($name) - $(grep -m1 'NOT CHECKED' "$WORK/$name-join.log")"; return 0; fi
+    out="$(judge "$WORK/$name-host.log" "$WORK/$name-join.log" "$hc" "$jc" equal)"
+    if [ -n "$out" ]; then fail "($name) the recorded pair: $out"; return 0; fi
+    held="$(held_ticks "$file")"
+    if [ "${held:-0}" -lt "$MIN" ]; then fail "($name) the recording holds '${held:-0}' ticks, fewer than $MIN"; return 0; fi
+    start "$name-play" "SUPERSONIC_NET_ROLE=host" --scene assets/scenes/MainScene.scene --replay "$file"
+    reap "$START_PID"; pc="$(code_of "$name-play")"
+    out="$(replay_problems "$WORK/$name-host.log" "$WORK/$name-play.log" "$pc" "$held")"
+    if [ -n "$out" ]; then fail "($name) $out: $(grep -m1 'fatal\|diverged\|stalled' "$WORK/$name-play.log")"; return 0; fi
+    echo "ok   ($name) a peer's --record replays with no network: $held of $held ticks, the same hash at every one"
+}
+recorded_and_replayed
 
 # ---- Controls of the programs: a handshake that cannot succeed ends in an error, quickly, and runs no tick.
 refused() {   # refused <name> <host env> <join env> <join must say>
