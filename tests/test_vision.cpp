@@ -1661,6 +1661,44 @@ static void testAnEffectOfAUnitThatDiesBeforeTheNextAdvanceStaysUnseen() {
     CHECK((effects.HiddenByFog(registry, &FogExtras::particles) == std::vector<entt::entity>{followed, owned}));
 }
 
+// An ejected casing is its shooter's too: it is drawn as a beam, so a hidden shooter's casing goes with its beams.
+static void testAnEjectedCasingBelongsToItsShooter() {
+    FogScene scene;
+    entt::registry& registry = scene.registry;
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "supersonic_test_vision";
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path path = folder / "shell.prefab";
+    {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << "{\n \"Version\": 2, \"Tag\": \"shell\",\n"
+            << " \"Transform\": {\"Position\": [0,0,0], \"Rotation\": [0,0,0], \"Scale\": [1,1,1]},\n"
+            << " \"Script\": {\"Name\": \"TimedDestroyScript\", \"Enabled\": true, \"Parameters\": {\"Lifetime\": 5}},\n"
+            << " \"Beam\": {\"Start\": [-0.015,0,0], \"End\": [0.015,0,0], \"Width\": 0.012},\n"
+            << " \"HasRenderable\": false\n}\n";
+    }
+    const entt::entity shot = registry.create();
+    registry.emplace<TransformComponent>(shot).position = at(24, 16);
+    ProjectileComponent& projectile = registry.emplace<ProjectileComponent>(shot);
+    projectile.velocity = glm::vec3(10.0f, 0.0f, 0.0f);
+    projectile.owner = EntityRef{EntityIds::Of(registry, scene.far)};
+    registry.emplace<WeaponFeedbackComponent>(shot).casingPrefab = path.generic_string();
+    EntityIds::Assign(registry, shot);
+    WeaponEffects::BeforeProjectiles(registry, 1.0f / 60.0f);
+
+    EffectsWorld* effects = EffectsWorld::Find(registry);
+    CHECK(effects != nullptr);
+    if (effects == nullptr) return;
+    CHECK_EQ(effects->Live(), size_t{1});
+    FogExtras extras;
+    extras.beams = true;
+    scene.apply(extras);
+    CHECK_EQ(effects->HiddenByFog(registry, &FogExtras::beams).size(), size_t{1});
+    registry.get<TransformComponent>(scene.far).position = at(6, 6);
+    VisionSystem::Update(registry);
+    scene.hider.Apply(registry, 0);
+    CHECK(effects->HiddenByFog(registry, &FogExtras::beams).empty());
+}
+
 static void testAMuzzleFlashBelongsToItsShooter() {
     FogScene scene;
     entt::registry& registry = scene.registry;
@@ -1908,6 +1946,7 @@ void runTests() {
     testTheFogHidesParticlesBeamsAndLights();
     testTheFogHidesEffectsThatFollowOrBelongToAHiddenUnit();
     testAnEffectOfAUnitThatDiesBeforeTheNextAdvanceStaysUnseen();
+    testAnEjectedCasingBelongsToItsShooter();
     testAMuzzleFlashBelongsToItsShooter();
     testTheFogHidesWorldUi();
     testTheFogHidesSelectionRingsAndUnitHealthBars();

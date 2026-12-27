@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A shell casing goes with its fogged shooter (HP9 and HS12 together)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (only with `FogExtras::beams`, off by default)
+Changed:    `WeaponEffects::Eject` gives the casing to the shooter (`EffectsWorld::SetOwner`), so a shooter the fog of war hides takes its casings with its beams. Both features are new in this batch; before this, such a casing was drawn.
+Affects:    A game that sets `FogHider::extras.beams` and ejects casings.
+To do:      nothing
+Fallout:    none expected. Casings and the fog's extras are presentation: in no hash or save.
+Migrator:   none
+Switch:     `FogExtras::beams` off (the default)
+Verified:   not run against a game; `test_vision`'s ejected-casing case (seen to fail without the owner).
+
 ### A blend that replaces a partial ragdoll starts from what was shown    the commit that carries this entry, 26 December 2026
 Level:      Behaviour (partial ragdolls only, new in this batch), Data and Compile (only additions)
 Changed:    Activating a whole ragdoll with `blendSeconds` over a partial one turns the limb from how the partial one showed it; before, the first tick showed the animation's limb, so a limp arm snapped back up and then fell again. New `RagdollStateComponent::blendFrom` (`RagdollBlendJoint`: a joint and its matrix in its parent's frame), hashed while such a blend goes and carried in the `RagdollMixes` record of a Runtime checkpoint, which gains a count and the entries after the anchors.

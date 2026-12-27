@@ -102,7 +102,10 @@ entt::entity Eject(entt::registry& simulation, const EjectSite& site) {
 
     // It leaves lying along the barrel: its local x turned to the shot.
     const glm::vec3 rotation(0.0f, std::atan2(-forward.z, forward.x), 0.0f);
-    return EffectsWorld::For(simulation).Casing(site.prefab, port, rotation, motion);
+    EffectsWorld& effects = EffectsWorld::For(simulation);
+    const entt::entity casing = effects.Casing(site.prefab, port, rotation, motion);
+    if (casing != entt::null && site.shooter != entt::null) effects.SetOwner(simulation, casing, site.shooter);   // the fog of war hides it with the shooter
+    return casing;
 }
 
 entt::entity Impact(entt::registry& simulation, const ImpactSite& site) {
