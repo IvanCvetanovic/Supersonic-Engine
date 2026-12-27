@@ -25,6 +25,7 @@
 #include "core/SocketSystem.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/TweenSystem.hpp"
+#include "editor/EditorLayer.hpp"
 
 #include <functional>
 #include <string>
@@ -47,6 +48,71 @@ static entt::entity addEntity(entt::registry& registry, const std::string& name,
     auto& transform = registry.emplace<TransformComponent>(entity);
     transform.position = position;
     return entity;
+}
+
+// X2: an undo and a redo rebuild the registry, so every handle the editor held is new; the selection is an entity by its stable id
+// (core/EntityIds.hpp) and stays on it. Through the editor's own Undo and Redo, which Ctrl+Z, Ctrl+Y and the Edit menu call.
+static void testTheSelectionStaysOnItsEntityAcrossUndoAndRedo() {
+    entt::registry registry;
+    EntityIds::Attach(registry);   // as the app does, so that its entities have ids
+    const auto a = addEntity(registry, "a");
+    const auto b = addEntity(registry, "b");
+    (void)a;
+
+    EditorLayer layer;
+    SerializationResult loaded;
+    loaded.ok = true;
+    layer.OnSceneLoaded(registry, loaded);   // the history's present is this scene
+    const auto selected = [&] { return layer.GetHierarchyPanel().GetSelectedEntity(); };
+    const auto tagOfSelection = [&] {
+        const entt::entity entity = selected();
+        return entity != entt::null && registry.valid(entity) ? registry.get<TagComponent>(entity).tag : std::string("<none>");
+    };
+    const auto xOfSelection = [&] {
+        const entt::entity entity = selected();
+        return entity != entt::null && registry.valid(entity) ? registry.get<TransformComponent>(entity).position.x : -1.0f;
+    };
+
+    registry.get<TransformComponent>(b).position.x = 5.0f;
+    CHECK(layer.HasUnsavedEdits(registry));   // records the step, as the editor's own check does
+    layer.GetHierarchyPanel().SetSelectedEntity(b);
+    const EntityIds::Id id = EntityIds::Of(registry, b);
+    CHECK(id != EntityIds::kNone);
+
+    CHECK(layer.Undo(registry));
+    CHECK_MSG(tagOfSelection() == "b" && selected() != entt::null && EntityIds::Of(registry, selected()) == id, "after the undo: " + tagOfSelection());
+    CHECK_EQ(xOfSelection(), 0.0f);
+    CHECK(layer.Redo(registry));
+    CHECK_MSG(tagOfSelection() == "b" && selected() != entt::null && EntityIds::Of(registry, selected()) == id, "after the redo: " + tagOfSelection());
+    CHECK_EQ(xOfSelection(), 5.0f);
+    CHECK_MSG(!layer.Redo(registry) && tagOfSelection() == "b", "nothing to redo leaves the selection where it is");
+
+    // The selected entity is the one an undo takes away: nothing is selected, and the redo that brings it back does not select it again.
+    const auto c = addEntity(registry, "c");
+    CHECK(layer.HasUnsavedEdits(registry));
+    layer.GetHierarchyPanel().SetSelectedEntity(c);
+    CHECK(layer.Undo(registry));
+    CHECK_MSG(selected() == entt::null, "the creation was undone: " + tagOfSelection());
+    CHECK(layer.Redo(registry));
+    CHECK(selected() == entt::null);
+
+    // A deletion undone: the entity comes back, and a selection of another one is still that other one.
+    entt::entity bNow = entt::null;
+    for (const auto entity : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(entity).tag == "b") bNow = entity;
+    }
+    registry.destroy(bNow);
+    CHECK(layer.HasUnsavedEdits(registry));
+    for (const auto entity : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(entity).tag == "c") layer.GetHierarchyPanel().SetSelectedEntity(entity);
+    }
+    CHECK(layer.Undo(registry));
+    CHECK_MSG(tagOfSelection() == "c", "after undoing the deletion of another: " + tagOfSelection());
+
+    // Nothing selected stays nothing.
+    layer.GetHierarchyPanel().SetSelectedEntity(entt::null);
+    CHECK(layer.Redo(registry));
+    CHECK(selected() == entt::null);
 }
 
 static void testFreshHistoryHasNothingToUndo() {
@@ -1992,6 +2058,7 @@ static void runTests() {
     // S13.
     testUiComponentsSurviveUndoAndPlayStop();
     testAReferenceToADataAssetSurvivesUndoAndRedo();
+    testTheSelectionStaysOnItsEntityAcrossUndoAndRedo();
     // S15.
     testTheSortingLayerYSortAndANineSliceSurviveAnUndoAndPlayStop();
     // S16.

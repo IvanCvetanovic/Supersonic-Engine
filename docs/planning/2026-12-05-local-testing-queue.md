@@ -4409,3 +4409,4 @@ Pieces that rows marked built had left out: Debug Draw's "Selected only" (S22a),
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
 | [ ] | PC | person | BK.S22a.01: in the editor, `assets/scenes/MainScene.scene`, View > Debug Draw > Colliders and Selected only; click entities in the viewport and the hierarchy, parent one under another | Only the selected entity's outline and its children's; it changes the same frame as the selection; with nothing selected, no outline |
+| [ ] | PC | person | BK.X2.01: in the editor, select an entity, drag it, press Ctrl+Z and then Ctrl+Y; then duplicate it and undo | The same entity stays selected (gizmo and Inspector) through undo and redo; after undoing the duplicate nothing is selected |
