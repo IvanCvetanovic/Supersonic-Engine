@@ -99,8 +99,10 @@ static void testEnsureIsTheConditionAndCountsAFailure() {
     // A pointer, and anything with an explicit bool.
     const std::unique_ptr<int> nothing;
     const int something = 1;
+    // Named, not `&something` in the condition: GCC 11 warns (-Waddress) that the address of a local is never null.
+    const int* const pointer = &something;
     CHECK(!SUPERSONIC_ENSURE(nothing));
-    CHECK(SUPERSONIC_ENSURE(&something));
+    CHECK(SUPERSONIC_ENSURE(pointer));
     CHECK_EQ(Assert::FailureCount() - before, 3u);
 }
 
