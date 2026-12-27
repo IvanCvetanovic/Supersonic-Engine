@@ -104,7 +104,7 @@ Verified:   not run against a game; `test_undo`'s held-button case (seen to fail
 
 ### Names for images and buffers in a GPU capture (S28)    the commit that carries this entry, 27 December 2026
 Level:      New
-Changed:    Where the Vulkan instance has `VK_EXT_debug_utils` (`--debug-labels`, `GameManifest::debugLabels`, or the validation layers), the engine names its images and buffers as it makes them. `VulkanDevice::Name(handle, name)` is public for a game's own resources; `ShadowMap`'s constructor takes a name with a default.
+Changed:    Where the Vulkan instance has `VK_EXT_debug_utils` (`--debug-labels`, `GameManifest::debugLabels`, or the validation layers), the engine names its images and buffers as it makes them; a texture written again in place (`ReplaceRGBA`) keeps its key as its name. `VulkanDevice::Name(handle, name)` is public for a game's own resources; `ShadowMap`'s constructor takes a name with a default.
 Affects:    A validation message about an engine image or buffer now carries its name. No pixel changes.
 To do:      nothing
 Fallout:    none expected.

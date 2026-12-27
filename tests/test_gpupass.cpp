@@ -99,6 +99,7 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -1622,9 +1623,11 @@ void testDebugLabelsChangeNoPixelAndNeedTheExtension(DeviceFixture& f, FrameHarn
 }
 
 std::vector<std::pair<vk::ObjectType, std::string>> g_objectNames;
+std::map<uint64_t, std::string> g_lastNameOfObject;   // by handle: what a capture reads
 
 VKAPI_ATTR VkResult VKAPI_CALL recordObjectName(VkDevice, const VkDebugUtilsObjectNameInfoEXT* info) {
     g_objectNames.emplace_back(static_cast<vk::ObjectType>(info->objectType), info->pObjectName != nullptr ? info->pObjectName : "");
+    g_lastNameOfObject[info->objectHandle] = g_objectNames.back().second;
     return VK_SUCCESS;
 }
 
@@ -1633,7 +1636,10 @@ void testTheImagesAndBuffersHaveNamesForACapture(DeviceFixture& f) {
     // device's naming function is replaced by one that records, before the renderer makes anything.
     const PFN_vkSetDebugUtilsObjectNameEXT was = f.device->UseObjectNameFunction(&recordObjectName);
     g_objectNames.clear();
+    g_lastNameOfObject.clear();
     uint64_t uiImage = 0;
+    // What a capture calls the image of a texture replaced in place, after the replace.
+    std::string replaced = "<not made>";
     try {
         FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e4, /*sceneReadable*/ false);
         entt::registry& registry = h.Registry();
@@ -1656,6 +1662,15 @@ void testTheImagesAndBuffersHaveNamesForACapture(DeviceFixture& f) {
         uiImage = h.Renderer().GetUIImageStore().Create(white.data(), 2, 2);
         h.Shapes().AddLine(glm::vec3(-1.0f, -1.0f, 0.0f), glm::vec3(1.0f, 1.0f, 0.0f), glm::vec4(1.0f));
         h.Render(sceneCamera(), 2);
+
+        // A game's generated picture (a fog-of-war overlay): made once, then written again in place.
+        TextureRegistry& textures = h.Renderer().GetTextureRegistry();
+        const std::vector<uint8_t> grey(64, 128);
+        const uint32_t fog = textures.UploadRGBA("data:probe/fog-of-war", white.data(), 2, 2, false);
+        CHECK(textures.ReplaceRGBA(fog, grey.data(), 4, 4, false));
+        if (const VulkanImage* image = textures.ImageOf(fog)) {
+            replaced = g_lastNameOfObject[reinterpret_cast<uint64_t>(static_cast<VkImage>(image->GetImage()))];
+        }
     } catch (...) {
         f.device->UseObjectNameFunction(was);
         throw;
@@ -1680,6 +1695,7 @@ void testTheImagesAndBuffersHaveNamesForACapture(DeviceFixture& f) {
                                "primitive:Cube vertices", "primitive:Cube indices"}) {
         CHECK_MSG(named(vk::ObjectType::eBuffer, buffer), std::string("a buffer called ") + buffer + "; named: " + all);
     }
+    CHECK_MSG(replaced == "data:probe/fog-of-war", "a texture replaced in place keeps its key as its name: " + replaced);
     CHECK_MSG(std::none_of(g_objectNames.begin(), g_objectNames.end(), [](const auto& object) { return object.second.empty(); }),
               "no object is given an empty name");
 }

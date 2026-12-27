@@ -643,6 +643,7 @@ bool TextureRegistry::ReplaceRGBA(uint32_t id, const uint8_t* pixels,
 
     auto oldImage = std::move(m_textures[id].image);
     m_textures[id].image = std::move(m_textures[scratchId].image);
+    m_deviceRef.Name(m_textures[id].image->GetImage(), m_textures[id].key);   // made under the scratch key: a capture reads this one
     m_textures[id].width = width;
     m_textures[id].height = height;
     // These pixels have no file to come back from, so they are not let go (HU13).
