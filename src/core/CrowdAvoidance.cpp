@@ -132,7 +132,7 @@ void WallLines(const NavCostMap& map, const NavBounds& bounds, const glm::vec2& 
                 normal = d / distance;
             } else {
                 // On the cell's edge: away from it, toward the cell the unit is in.
-                normal = glm::vec2(static_cast<float>((ux > x) - (ux < x)), static_cast<float>((uy > y) - (uy < y)));
+                normal = glm::vec2(ux > x ? 1.0f : (ux < x ? -1.0f : 0.0f), uy > y ? 1.0f : (uy < y ? -1.0f : 0.0f));
                 const float size = length(normal);
                 if (!(size > 0.0f)) continue;
                 normal /= size;
