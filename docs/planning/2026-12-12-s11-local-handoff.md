@@ -155,8 +155,8 @@ build-msvc/tests/Release/test_audio.exe --mp3-dir "<Magic Portals sound folder>"
 & "build-msvc\tests\Release\test_audio.exe" --mp3-dir "<Penumbra soundfx folder>"
 & "build-msvc\tests\Release\test_audio.exe" --mp3-dir "<Magic Portals sound folder>"
 ```
-**The Media Foundation half of this tool has never run anywhere**: on the cloud (Linux) `kDecodedByMediaFoundation` is false, the tool decodes with `dr_mp3` alone, and every column that compares the two (the `dr_mp3` frame count, `d=`, `lag`, `err`, `corr`, the
-`FINDING:` words and the last summary line) is code that was written and compiled on Linux with that branch compiled out. The first Windows run is therefore also the first run of the comparison itself: read a row's numbers against the
+**The Media Foundation half of this tool has never read a real file** (its self-test ran the comparing columns on the suite's own fixtures in CI's MSVC run of 27 December 2026 and passed, printing no numbers): on the cloud (Linux) `kDecodedByMediaFoundation` is false, the tool decodes with `dr_mp3` alone, and every column that compares the two (the `dr_mp3` frame count, `d=`, `lag`, `err`, `corr`, the
+`FINDING:` words and the last summary line) is code that was written and compiled on Linux with that branch compiled out. The first run over a game's folder is therefore also the first time the comparison's output is read: read a row's numbers against the
 file before trusting the summary. (Its self-test, `testTheMp3FolderToolFailsWhereItShouldAndPassesWhereItShould`, now reads the tool's words from a file and prints nothing into a passing run: a passing `test_audio` has no `FAIL` line.)
 It decodes every `.mp3` in the folder with Media Foundation (`AudioClip::Load`) and with `dr_mp3` on the same bytes, and prints, per file, both frame counts and `d=<frames> (<ms> ms)`, the difference; then the worst of
 them, any file one decoder refuses and the other does not, and a total. Save both outputs whole (`> mp3-penumbra.txt`). **Expect** (the card's own numbers): Magic Portals' 46 files differ by about 12 ms each (528 samples at

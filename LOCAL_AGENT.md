@@ -97,8 +97,9 @@ your first run:
   the same samples. CI's MSVC run of 27 December 2026 failed 55 checks in the first and 1 in the second, all this known
   difference; their messages now say "Windows", so another count, or a failure without that note, is new. Queue rows
   W2.58 and W2.59 measure the difference on the games' files, and card S11 step 8 would remove it. Report what you see.
-  Until then a loose MP3 with a LAME header, played whole, starts 39 ms later and runs 54 ms longer (at 44.1 kHz) than
-  the same file streamed or from a pack.
+  Until then a loose MP3 played whole differs from the same file streamed or from a pack. With a LAME header it starts
+  39 ms later (at 44.1 kHz) and runs longer by an amount that depends on the file's padding (54 ms for the test's stream).
+  Without a header it is 12 ms shorter, cut at the front.
 - `test_userdata` ("8 writers and a reader") may now and then fail one write with "Permission denied": 3 runs in 12 under
   Wine. Run it several times and report the count.
 - `test_crowd` takes minutes in a Debug build. Its timeout is 900 s.
