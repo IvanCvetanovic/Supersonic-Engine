@@ -183,9 +183,8 @@ private:
     OrderWorld m_world;
 };
 
-}  // namespace
-
-int main() {
+// The match, from the environment to its exit status.
+int runPeer() {
     // Every line out as it is printed. Unbuffered and not _IOLBF: the Windows CRT refuses a line-buffer size of 0 (it ends the program) and buffers a larger one as _IOFBF does.
     setvbuf(stdout, nullptr, _IONBF, 0);
     const std::string role = envText("SUPERSONIC_TURN_ROLE");
@@ -452,4 +451,16 @@ int main() {
         std::fprintf(stderr, "[TurnPeer] fatal: %s\n", e.what());
         return 2;
     }
+}
+
+}  // namespace
+
+// The reader thread sits in std::getline holding stdin's lock, and an ordinary exit takes that lock while it closes the streams: a peer whose input was still open, as
+// in a terminal, printed its `done` line and never ended. All the run made is destroyed when runPeer returns, so what is left is to flush the output and end at once.
+int main() {
+    const int status = runPeer();
+    std::cout.flush();
+    std::fflush(stdout);
+    std::fflush(stderr);
+    std::_Exit(status);
 }
