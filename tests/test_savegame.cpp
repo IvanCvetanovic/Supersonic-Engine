@@ -1863,8 +1863,8 @@ struct UiScaleReaderLayer final : OptionsLayer {
         EntityIds::Assign(registry, mover);
     }
     void OnFixedUpdate(entt::registry& registry, float) override {
-        const auto* scale = registry.ctx().find<UICanvas::UIScaleSettings>();
-        registry.get<TransformComponent>(mover).position.x += scale != nullptr ? scale->userScale : 0.0f;
+        const auto* found = registry.ctx().find<UICanvas::UIScaleSettings>();
+        registry.get<TransformComponent>(mover).position.x += found != nullptr ? found->userScale : 0.0f;
     }
 };
 
