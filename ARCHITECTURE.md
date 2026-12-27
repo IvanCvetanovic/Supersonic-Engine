@@ -1679,6 +1679,12 @@ write the same name, and before its first load `WatchPlugin` deletes the copies
 (and `.staged` ones) that no running process owns, the pid-less names of older
 engines included. `LoadInPlace` writes and deletes nothing. The path is a
 `std::filesystem::path` all the way to the loader (`LoadLibraryW` on Windows).
+There a plugin that cannot be loaded is a line in the log and never a box on the
+screen: `HotReloadEngine::CheckImageFile` reads the file's PE headers first and
+refuses one that is not an image or that ends before one of its sections does (a
+text file, a library a linker had written half of), and the loader runs with its
+error boxes off for that thread (`SEM_FAILCRITICALERRORS`). The check does not look
+at imports or the machine type; those are the loader's to refuse.
 
 **Rebuild scripts** (the editor's Script Host block, `core/ScriptBuild.hpp`) finds
 the build by the `CMakeCache.txt` beside the program or above it, runs

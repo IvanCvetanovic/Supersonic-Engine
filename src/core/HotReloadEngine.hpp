@@ -65,6 +65,12 @@ public:
     // that asks this leaves it alone.
     static bool ParseShadowName(const std::string& filename, const std::string& stem, const std::string& ext, unsigned long long& pid, bool& staged);
 
+    // Why the Windows loader would not take `file` as an image: not a PE file, or one cut short. An empty string when it is a whole one. On Windows every library is
+    // checked with this before LoadLibraryW sees it, because the loader can answer such a file (a text file, a DLL a linker had written half of) with a modal
+    // "Bad Image" box that stops the process until somebody clicks it. It reads the file's headers and nothing else, on every platform, so a suite can hold it where
+    // there is no Windows loader to ask. It does not look at what the image imports or which machine it is for: those are the loader's to refuse.
+    static std::string CheckImageFile(const std::filesystem::path& file);
+
     // Whether a plugin may be loaded, from what its exports said, and if not why: the whole
     // of the version gate as a pure function, so a suite can hold it to every case without
     // loading a library (and without a freshly linked DLL for Smart App Control to block).

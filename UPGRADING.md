@@ -93,6 +93,20 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Windows: a script plugin that is not a whole library is refused by the engine before the loader sees it    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (Windows only)
+Changed:    `HotReloadEngine` reads a plugin's PE headers before `LoadLibraryW` and refuses a file that is not an image or is cut short (a text file, a library a
+            linker had written half of), and it loads with the system's error boxes off for that thread. A plugin that cannot be loaded is a log line, not a
+            window waiting for a click. New: `HotReloadEngine::CheckImageFile`.
+Affects:    The status line and the log say, for such a file, `failed to load <path>: it is not a Windows library (no MZ header)` (or `no PE header`, or `it is
+            cut short ...`) where they said `OS error 193`. A file that is a whole image and still does not load says `OS error <n>` as before.
+To do:      Nothing, unless a tool of yours matches the old text.
+Fallout:    None expected.
+Migrator:   none
+Switch:     none
+Verified:   Cloud only: GCC 13.3 (Release, `SUPERSONIC_WERROR=ON`), and `test_hotreload` cross-built with MinGW and run under Wine (its image cases pass; its
+            twelve cases that overwrite a file fail there because MinGW's `copy_file` cannot overwrite). Not run on Windows. No game suite run.
+
 ### Windows: every program that links the engine runs with UTF-8 as its ANSI code page    the commit that carries this entry, 27 December 2026
 Level:      Behaviour, Build (Windows only)
 Changed:    A new option `SUPERSONIC_UTF8_MANIFEST`, ON by default, adds `cmake/windows/supersonic-utf8.manifest` (`activeCodePage` UTF-8) to every
