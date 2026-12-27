@@ -69,10 +69,11 @@ held patches). What is not built is listed under "The order of work", item 3.
        this tree. Run it from these patches only if the owner chooses to leave HK8 out (see the decisions below).
      - W6-2 does not apply on top of those seven either: `docs/planning/2026-11-27-plan-tracker.md` and `README.md` have
        moved under it.
-   - Whatever MSVC rejects (Phase 5). No cloud session has compiled with it: the last build of this code with MSVC that
-     the cloud knows of is CI's run of 11 November 2026, at `3b6c6da`. The Windows half of
-     `src/core/net/UdpTransport.cpp`, the XAudio2 and XInput paths and round B's Windows branches (logging, hot reload,
-     audio counters) were written blind and have only been run under Wine, if at all ("What to expect on Windows").
+   - Whatever MSVC rejects (Phase 5). A cloud session has no MSVC of its own. The one build with it that the cloud has
+     of this work is CI's Debug run of 27 December 2026 at `bded123`: everything compiled, with one warning (since
+     fixed). The Windows half of `src/core/net/UdpTransport.cpp`, the XAudio2 and XInput paths and round B's Windows
+     branches (logging, hot reload, audio counters) were written blind; what the suites do not reach of them has only
+     been run under Wine, if at all ("What to expect on Windows").
 3. **Built nowhere yet. Ask the owner before starting any of these:**
    - Carrying the two games' Arabic shaping tests across and running them against the engine. HU5 built Arabic shaping and
      right-to-left text in the engine; the games' sources were not on the cloud box.
@@ -89,8 +90,26 @@ held patches). What is not built is listed under "The order of work", item 3.
 ## What to expect on Windows
 
 A cloud session built the engine with MinGW and ran it under Wine. That is neither MSVC nor Windows. The pinned replays
-matched there, and three Windows defects were found and fixed (`UPGRADING.md`, the entries dated 27 December 2026). On
-your first run:
+matched there, and Windows defects found that way and by CI were fixed (`UPGRADING.md`, the entries dated 27 December
+2026).
+
+CI then ran the MSVC Debug build and its 155 suites once, on 27 December 2026 at `bded123`: 142 passed, 5 were skipped
+and 8 failed. Two of the eight are the MP3 failures below. The other six were changed afterwards, and **those changes
+have not run on MSVC** (unless a later CI run or the owner says so), so check each:
+
+- `test_orderindependence` should now end Skipped: two of its digests hold the order libstdc++ lists contact Exit events
+  in. The same digests with the events sorted must match.
+- `test_tilecollision` and `test_camerarig3d` each had a control that could not fail with Microsoft's library; both
+  should pass.
+- `test_hotreload` hung until the 300 s timeout, inside `LoadLibraryW` on a file that is not a library (the reason,
+  a hidden error box, is inferred). It should now finish, and end Skipped.
+- `test_userdata` wrote a path over Windows' 259 characters; the engine also had a real defect there, in the name of a
+  save's temporary file. It should pass.
+- `test_ai` passed the 300 s timeout. It is slow in a checked Debug build, not stuck, and its timeout is now 900 s. Its
+  long run has never finished under MSVC, so its pinned hash (`kAiPin`) is unproven there: a mismatch is a finding
+  about determinism, not a value to change.
+
+And on any Windows run:
 
 - `test_audio` (the streamed-against-whole MP3 checks) and `test_packedassets` (`tone.mp3`) are expected to **fail**: a
   loose MP3 played whole is decoded by Media Foundation, a streamed or packed one by `dr_mp3`, and the two suites require
@@ -142,3 +161,8 @@ engine gets Lua scripting (HU1, HU2); the three questions the script calls of AB
 camera feel in a game of scripts alone, whether projectile hits should be events, whether an effect's fog owner must
 survive a checkpoint); and the changes that would move pinned replay values (the S24 smoothing veto, S17 step 5, the HU17
 parent-matrix fix).
+
+One of the Section 5 rows is now more than a theory: whether a game whose replays or lockstep matches must agree between
+Windows and Linux turns on `StableContactOrder` and `SortedContactExits` (or `CanonicalOrder`). With them off, the order
+of contact Exit events, and which of more than sixteen equally deep contact points a hull pair keeps, depend on the C++
+library. Turning one on moves that game's baselines.
