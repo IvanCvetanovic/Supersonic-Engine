@@ -93,6 +93,19 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Windows: a save near the 259-character path limit no longer fails on its temporary's name    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (Windows only)
+Changed:    A temporary made beside a file is up to seventeen characters longer than a short file's name, so a file that fitted under the limit of 259 characters
+            could fail to save (`could not make a temporary file`). The file layer now names and sweeps such a temporary in the extended `\\?\` form.
+Affects:    A game that writes player files deep in a folder, through `UserFile` or `AtomicFile`. A target that is itself over 259 characters is still refused
+            with a sentence: the engine asks for no long path support.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none
+Switch:     none
+Verified:   Cloud only: `test_userdata` on Linux (GCC 13.3), and a probe of the extended form cross-built with MinGW under Wine. Wine does not enforce the
+            limit, so the failure itself and its fix are not shown; not run on Windows. No game suite run.
+
 ### Windows: a script plugin that is not a whole library is refused by the engine before the loader sees it    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (Windows only)
 Changed:    `HotReloadEngine` reads a plugin's PE headers before `LoadLibraryW` and refuses a file that is not an image or is cut short (a text file, a library a

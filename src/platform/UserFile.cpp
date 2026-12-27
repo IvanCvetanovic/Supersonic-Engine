@@ -147,13 +147,33 @@ FILE* openFile(const fs::path& path, const char* narrowMode, const wchar_t* wide
 #endif
 }
 
+// The path in the form Windows takes at any length, when it needs it: a path is limited to 259 characters otherwise (long path support is a manifest entry and a registry
+// setting, and the engine asks for neither), and a temporary's name is up to seventeen characters longer than the file's it is made for (".tmp-" and a token beside a short
+// name), so a file the system takes could not be saved. Only what the layer names itself goes through here; the file the caller named is opened and replaced as it was
+// given, and a name too long for the system is still refused with a sentence.
+fs::path reachable(const fs::path& path) {
+#if defined(_WIN32)
+    const DWORD needed = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);   // with the terminating zero
+    if (needed == 0 || needed <= MAX_PATH) return path;
+    std::wstring full(needed, L'\0');
+    const DWORD length = GetFullPathNameW(path.c_str(), needed, full.data(), nullptr);
+    if (length == 0 || length >= needed) return path;
+    full.resize(length);
+    if (full.rfind(L"\\\\?\\", 0) == 0 || full.rfind(L"\\\\.\\", 0) == 0) return fs::path(full);
+    if (full.rfind(L"\\\\", 0) == 0) return fs::path(L"\\\\?\\UNC\\" + full.substr(2));
+    return fs::path(L"\\\\?\\" + full);
+#else
+    return path;
+#endif
+}
+
 // The temp, made by exclusive create: a name that exists is skipped, whatever it holds.
 FILE* makeTemp(const fs::path& target, fs::path& tempPath, std::string& error) {
     const fs::path folder = parentOf(target);
     const fs::path::string_type prefix = tempPrefix(target);
     int lastErrno = EEXIST;
     for (int attempt = 0; attempt < kTempTries; ++attempt) {
-        const fs::path candidate = folder / fs::path(prefix + fs::path(tokenFor(attempt)).native());
+        const fs::path candidate = reachable(folder / fs::path(prefix + fs::path(tokenFor(attempt)).native()));
         errno = 0;
         FILE* file = openFile(candidate, "wbx", L"wbx");
         if (file != nullptr) {
@@ -705,11 +725,12 @@ int SweepStaleTemps(const fs::path& target, std::int64_t olderThanSeconds, std::
         }
         if (!ours) continue;
         std::error_code entryError;
-        if (!it->is_regular_file(entryError)) continue;
-        const auto modified = it->last_write_time(entryError);
+        const fs::path file = reachable(it->path());   // a temporary can be past the limit where the folder is not
+        if (!fs::is_regular_file(file, entryError)) continue;
+        const auto modified = fs::last_write_time(file, entryError);
         if (entryError) continue;
         if (!farFromNow(modified, now, olderThanSeconds)) continue;
-        if (fs::remove(it->path(), entryError)) {
+        if (fs::remove(file, entryError)) {
             ++removed;
         } else if (entryError && warning != nullptr && warning->empty()) {
             *warning = describe("could not remove the stale temporary file", it->path(), entryError.message());

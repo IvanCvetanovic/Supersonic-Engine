@@ -13,7 +13,8 @@
 //                 the folder fsynced. Optionally the file it replaces is kept as <name>.bak first. A temp that cannot be
 //                 made, a full disk, a read-only folder and a directory standing where the file should be are errors with
 //                 words, and the target is untouched. A temp a killed process left is never read as the file and is swept
-//                 (more than a day from now, in either direction: a clock that was wrong dates one ahead) by the next write.
+//                 (more than a day from now, in either direction: a clock that was wrong dates one ahead) by the next write. On Windows a target over 259
+//                 characters is refused (no long path support is asked for); a temporary past that beside a target that is not is handled.
 //   ReadWhole     the file, to its end, once its size and modification time are the same before and after (a file being
 //                 replaced under the read is read again, a few times, never half; so is a file another process holds for the
 //                 moment - an open that is refused with EACCES, EBUSY or EAGAIN, which is what a scanner's sharing violation
