@@ -2138,10 +2138,16 @@ struct MeshColliderComponent {
 // mesh's. The defaults are what MeshRegistry generates for the "Terrain"
 // primitive, and TerrainGenerator::kPrimitive* is the one place both read.
 struct HeightfieldColliderComponent {
+    // The three defaults have names so that HeightfieldCache.cpp can hold them to the mesh primitive's at compile time without building one of these: the
+    // `sourcePath` below is a std::string, which GCC 11's standard library cannot construct in a constant expression.
+    static constexpr uint32_t kDefaultWidth{64};
+    static constexpr uint32_t kDefaultDepth{64};
+    static constexpr float kDefaultHeightScale{0.6f};
+
     // VERTEX counts per axis, so a 64 x 64 field has 63 x 63 cells.
-    uint32_t width{64};
-    uint32_t depth{64};
-    float heightScale{0.6f};
+    uint32_t width{kDefaultWidth};
+    uint32_t depth{kDefaultDepth};
+    float heightScale{kDefaultHeightScale};
 
     // How far the solid extends BELOW the surface.
     //
