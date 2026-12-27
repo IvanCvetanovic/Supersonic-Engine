@@ -304,6 +304,9 @@ static void testPlayStatusSaysWhyItRefused() {
     {
         AudioEngine device;
         if (device.IsAvailable()) {
+            // One for each of the two checks below: the suite's floor is its count on a machine with no device, and a line that counted one
+            // for the pair left a machine with a sound card one short of it, which failed the suite.
+            test::notChecked("this machine opened a real audio device, so the refusal with no output could not be seen");
             test::notChecked("this machine opened a real audio device, so the NoDevice answer could not be seen");
         } else {
             status = AudioPlayStatus::Started;
