@@ -1,14 +1,19 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <string>
 #include <vector>
 
 #include <entt/entt.hpp>
 
 #include "core/Input.hpp"
 #include "core/UICanvas.hpp"
+#include "core/UIFieldText.hpp"
 
 namespace Supersonic {
+
+struct UITextFieldComponent;
 
 // Runs the pointer over the scene's interactive UI.
 //
@@ -61,10 +66,16 @@ namespace UIInput {
 // `stacked` is where the layout pass put anything inside a container. An
 // element in it is hit-tested against THAT rectangle rather than against the
 // anchor it is no longer using; anything absent places itself as before.
+//
+// `fields` lays out the line of a text field with bidiEditing (core/UIFieldText.hpp), for its caret and for where a click lands in it. UISystem::Render passes one
+// measured in the field's own face; without one every character is taken as half the font size wide (the order on the screen is the same).
+using FieldLayouter = std::function<UIFieldText::Line(const UITextFieldComponent&, const std::string&)>;
+
 void Update(entt::registry& registry, const UIRect& gameRect,
             const UICanvas::UIPointer& pointer,
             const UICanvas::UIKeyboard& keyboard,
-            const UICanvas::StackedLayout& stacked);
+            const UICanvas::StackedLayout& stacked,
+            const FieldLayouter& fields = {});
 
 // Hand this tick the clicks nothing has consumed yet.
 //

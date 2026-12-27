@@ -17,8 +17,8 @@ namespace Supersonic::TextShaping {
 inline constexpr char32_t kReplacement = 0xFFFD;
 
 // UTF-8 to code points. A byte that is not part of a well-formed sequence (a stray continuation, an overlong form, a surrogate, a value past U+10FFFF, a sequence cut
-// short) is one U+FFFD, and reading goes on at the next byte.
-std::u32string DecodeUtf8(std::string_view utf8);
+// short) is one U+FFFD, and reading goes on at the next byte. `offsets`, when asked for, gets the byte each code point starts at.
+std::u32string DecodeUtf8(std::string_view utf8, std::vector<uint32_t>* offsets = nullptr);
 void AppendUtf8(std::string& out, char32_t code);
 std::string EncodeUtf8(std::u32string_view text);
 
@@ -52,7 +52,13 @@ using GlyphTest = std::function<bool(char32_t)>;
 // Arabic letters in their joining forms (the presentation forms), and lam followed by an alef as one ligature, in LOGICAL order. A form `hasGlyph` refuses leaves the
 // letter as it was written (and a lam and an alef apart). Harakat are transparent, a lam and an alef with marks between them ligate and the marks follow the ligature.
 // Presentation forms already in the text are left as they are and join to nothing.
-std::u32string ShapeArabic(std::u32string_view logical, const GlyphTest& hasGlyph = {});
+//
+// Where a shaped code point came from: the index in `logical` of the character it stands for, and for a lam-alef ligature the index of the alef (-1 otherwise).
+struct ShapedFrom {
+    uint32_t index{0};
+    int32_t alef{-1};
+};
+std::u32string ShapeArabic(std::u32string_view logical, const GlyphTest& hasGlyph = {}, std::vector<ShapedFrom>* from = nullptr);
 
 // --- the order characters are drawn in (UAX #9, simplified) ----------------------------------------------------------------------------------------------------
 //
@@ -76,8 +82,8 @@ Levels ResolveLevels(std::u32string_view paragraph, Direction direction, Directi
 
 // One line of that paragraph as it is drawn, left to right: `levels` are the paragraph's for these code points. Trailing white space takes the paragraph's level (L1),
 // the runs are reversed (L2), a mark stays after its letter (L3), brackets face the other way in right-to-left text (L4), and the characters that only direct the
-// others (the marks of direction, ZWJ, ZWNJ, ZWSP, BOM) are dropped.
-std::u32string ReorderLine(std::u32string_view line, const uint8_t* levels, uint8_t base);
+// others (the marks of direction, ZWJ, ZWNJ, ZWSP, BOM) are dropped. `order`, when asked for, gets the index in `line` of each code point of the result.
+std::u32string ReorderLine(std::u32string_view line, const uint8_t* levels, uint8_t base, std::vector<uint32_t>* order = nullptr);
 
 // Whether anything here needs the joining or the reorder: a right-to-left letter or an Arabic number (or a mark of right-to-left direction).
 bool HasRightToLeft(std::u32string_view text);

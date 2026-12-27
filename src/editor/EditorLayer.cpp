@@ -483,6 +483,9 @@ UICanvas::UIKeyboard uiKeyboard(bool active) {
     keyboard.caretEnd      = ImGui::IsKeyPressed(ImGuiKey_End, false);
     keyboard.submit        = ImGui::IsKeyPressed(ImGuiKey_Enter, false);
     keyboard.cancel        = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    // Read by a field with bidiEditing only: Shift and an arrow or a click extend its selection, Ctrl+A takes all of it.
+    keyboard.extendSelection = io.KeyShift;
+    keyboard.selectAll       = io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false);
 
     // An ImGui widget already has the keyboard. Both it and a HUD field are fed
     // by the same GLFW callback, so without this, renaming an entity in the

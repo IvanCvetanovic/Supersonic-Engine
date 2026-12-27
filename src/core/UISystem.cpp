@@ -3,6 +3,7 @@
 
 #include "core/Accessibility.hpp"
 #include "core/Captions.hpp"
+#include "core/UIFieldText.hpp"
 #include "core/UIFonts.hpp"
 
 #include "core/Components.hpp"
@@ -185,6 +186,13 @@ UIText::Style captionStyle(float size, const UICanvas::UIFlow& flow) {
     return style;
 }
 
+// A field's text and placeholder: a caption's, read in the field's direction.
+UIText::Style fieldStyle(const UITextFieldComponent& field, float size, const UICanvas::UIFlow& flow) {
+    UIText::Style style = captionStyle(size, flow);
+    style.direction = field.direction;
+    return style;
+}
+
 // A refused MeasureText says why once per reason and then keeps quiet: a layer that asks every frame must not fill the log.
 void refuseMeasure(const std::string& why) {
     static std::set<std::string> said;
@@ -332,6 +340,43 @@ glm::vec4 withAlpha(const glm::vec4& color, float factor) {
     glm::vec4 out = color;
     out.a *= factor;
     return out;
+}
+
+// A field that is edited on the screen (UITextFieldComponent::bidiEditing): the line shaped and in the order it is read, the selection behind it and the caret on
+// the side of its letter. `shown` is the value, or the placeholder while there is none. It keeps the field's scroll, which UIInput reads for the next click.
+void drawEditedField(ImDrawList* draw, ImFont* face, UITextFieldComponent& field, const std::string& shown, const UIRect& rect, float size, float scale,
+                     bool mirrored, const UICanvas::UIFlow& flow, bool live) {
+    const UIText::Style style = fieldStyle(field, size, flow);
+    const UIText::Metrics metrics = metricsOf(face);
+    const bool empty = field.text.empty();
+    const UIFieldText::Line line = UIFieldText::Layout(shown, style, metrics);
+    const float padding = UIFieldText::kPadding * scale;
+    const float inner = rect.size().x - 2.0f * padding;
+    // With nothing typed the box reads as its placeholder does, so the caret waits at the side the placeholder stands on.
+    const bool alignRight = line.rightToLeft || mirrored;
+    const float resting = alignRight ? std::max(0.0f, line.width - inner) : 0.0f;
+    const float caretInLine = empty ? 0.0f : UIFieldText::CaretX(line, {field.caret, field.caretAfter});
+    field.textScroll = empty ? 0.0f : live ? UIFieldText::Scroll(field.textScroll, caretInLine, line.width, inner) : resting;
+    const float left = rect.min.x + padding + UIFieldText::Origin(line, alignRight, inner, empty ? resting : field.textScroll);
+
+    draw->PushClipRect(ImVec2(rect.min.x + padding * 0.5f, rect.min.y), ImVec2(rect.max.x - padding * 0.5f, rect.max.y), true);
+    if (live && !empty && field.selectionAnchor >= 0 && field.selectionAnchor != field.caret) {
+        const ImU32 picked = toColor(withAlpha(field.focusBorderColor, 0.4f));
+        for (const auto& [from, to] :
+             UIFieldText::Spans(line, std::min(field.selectionAnchor, field.caret), std::max(field.selectionAnchor, field.caret))) {
+            draw->AddRectFilled(ImVec2(left + from, rect.min.y + padding * 0.5f), ImVec2(left + to, rect.max.y - padding * 0.5f), picked);
+        }
+    }
+    if (!line.visual.empty()) {
+        draw->AddText(face, size, ImVec2(left, (rect.min.y + rect.max.y) * 0.5f - size * 0.5f),
+                      toColor(empty ? field.placeholderColor : field.textColor), line.visual.c_str());
+    }
+    // The same blink as the other fields.
+    if (live && std::fmod(ImGui::GetTime(), 1.06) < 0.66) {
+        const float caretX = empty ? rect.min.x + padding + (alignRight ? inner : 0.0f) : left + caretInLine;
+        draw->AddLine(ImVec2(caretX, rect.min.y + padding), ImVec2(caretX, rect.max.y - padding), toColor(field.textColor), std::max(1.0f, scale));
+    }
+    draw->PopClipRect();
 }
 
 // Fills `stacked.clips` from every panel that confines its descendants.
@@ -901,8 +946,10 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     const UICanvas::UIFlow flow = UICanvas::FlowOf(registry);   // HU5: which way captions read, and whether widgets are mirrored (stacked.mirrored)
 
     // Before drawing, so a button drawn this frame reflects the pointer this
-    // frame rather than lagging it by one.
-    UIInput::Update(registry, gameRect, pointer, keyboard, stacked);
+    // frame rather than lagging it by one. A field edited on the screen is laid out for it in its own face, as it is drawn below.
+    UIInput::Update(registry, gameRect, pointer, keyboard, stacked, [&](const UITextFieldComponent& field, const std::string& value) {
+        return UIFieldText::Layout(value, fieldStyle(field, field.fontSize * scale * textScale, flow), metricsOf(faceOr(field.font, font)));
+    });
 
     // The focus navigation ended Update with (S14): which element, if any, wears the ring and the button's focused picture this frame.
     const entt::entity ringed = ringedEntity(registry);
@@ -1295,6 +1342,10 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
         const float padding = 10.0f * scale;
         ImFont* face = faceOr(field.font, font);   // the text, the placeholder and the caret are all measured in the field's own face
+        if (field.bidiEditing) {
+            drawEditedField(draw, face, field, shown, rect, size, scale, stacked.mirrored, flow, live);
+            continue;
+        }
         // The placeholder is shaped like any caption; what was typed is drawn as stored, because the caret is counted in the order it was typed (HU5).
         UIText::Style style = captionStyle(size, flow);
         style.direction = empty ? field.direction : UIText::Direction::AsIs;

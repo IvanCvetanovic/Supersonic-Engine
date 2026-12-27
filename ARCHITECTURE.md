@@ -6725,8 +6725,16 @@ sizes down to `minFontScale`), and aligns each line (`Align::Start` is the right
 **The canvas takes this path only when a label needs it** (`UIText::NeedsLayout`: a right-to-left or Arabic character, a direction set to right to left, CJK with a wrap
 width, a line limit, an overflow with a width, an alignment other than start or left, or a right-to-left canvas with a wrap width or a line break); every other label is measured and drawn by the same ImGui calls as
 before HU5, which `test_textlayout` holds vertex for vertex. `MeasureText` and the stack layout measure through the same function the draw does. Captions, toggle labels
-and placeholders are shaped too, and each has a `direction` of its own (`AsIs` draws it as stored); a text field's typed contents are drawn as stored, because its caret is counted in the order typed. World-space `BitmapFont` text (10e) is
+and placeholders are shaped too, and each has a `direction` of its own (`AsIs` draws it as stored). World-space `BitmapFont` text (10e) is
 not shaped.
+
+**A text field's typed contents are drawn as stored** (its caret counted in the order typed) unless the field asks with `bidiEditing` (`"BidiEditing"`, off by default).
+Then what was typed is shaped and ordered like any line, by the field's `direction`; it stands at the right of its box when its paragraph reads right to left or the HUD is
+mirrored; a line longer than the box scrolls to keep the caret in view; and the caret and a selection live on the screen (`core/UIFieldText.hpp`, pure over the metrics):
+the left and right arrows move one letter on the screen (where two runs meet, one byte position has two places, and `caretAfter` says which), Home and End go to the
+start and end of what was typed, a click puts the caret, a drag or Shift selects, Ctrl+A takes all, and typing, Backspace or Delete replaces a selection. `UIInput` places
+the caret from clicks with the field's own face, which `UISystem::Render` hands it (without one it counts every letter as half the font wide). A letter with its marks is
+one step, and a lam-alef ligature is two halves. No clipboard, no word jumps and no IME.
 
 **Right to left is one reflection** (`UICanvas::UIDirectionSettings` in the registry context, or `"UIDirection"` in the manifest and `--ui-direction`): the layout is made
 left to right and the screen-space rectangles are reflected about the game rectangle's vertical middle, for both passes (`StackedLayout::mirrored`). A panel fills from the

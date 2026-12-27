@@ -481,6 +481,10 @@ struct UIKeyboard {
     bool submit{false};   // Enter
     bool cancel{false};   // Escape
 
+    // A field with bidiEditing (core/UIFieldText.hpp) reads these; every other field ignores them.
+    bool extendSelection{false};   // Shift: an arrow, Home, End or a click moves one end of the selection
+    bool selectAll{false};         // Ctrl+A
+
     // False when something else owns the keyboard - an ImGui text box, or an
     // editor that is not playing. Nothing is typed and nothing takes focus, but
     // focus already held is KEPT: moving the mouse off the viewport must not

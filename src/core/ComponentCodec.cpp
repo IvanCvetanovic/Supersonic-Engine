@@ -1020,6 +1020,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (!field->blocksGame) out << indent << "  \"BlocksGame\": false,\n";   // S14, as the button's
         if (field->direction != UIText::Direction::Auto) out << indent << "  \"Direction\": \"" << kDirectionWords[static_cast<size_t>(field->direction)] << "\",\n";
         writeTextKey(out, indent, field->textKey, field->args);
+        if (field->bidiEditing) out << indent << "  \"BidiEditing\": true,\n";
         out << indent << "  \"Visible\": " << (field->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -2489,6 +2490,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         field.textKey = f["TextKey"].AsString("");
         field.args = readArgs(f["Args"]);
         field.direction = readWord(f["Direction"], kDirectionWords, UIText::Direction::Auto);
+        field.bidiEditing = f["BidiEditing"].AsBool(false);
         field.visible = f["Visible"].AsBool(true);
 
         // The caret follows the text rather than being restored: a scene that

@@ -92,6 +92,20 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A text field can be edited on the screen: right to left, with a caret and a selection (HU5)    the commit that carries this entry, 27 December 2026
+Level:      Data (opt-in) | Compile
+Changed:    `UITextFieldComponent::bidiEditing` (`"BidiEditing": true`, off by default, a checkbox in the inspector) draws what is typed shaped and in reading order, at the right of its
+            box when it reads right to left or the HUD is mirrored, with a caret that the arrows move on the screen, a selection (drag, Shift, Ctrl+A) and a line that scrolls.
+            A field without it is unchanged. New: `core/UIFieldText.hpp`; `UIKeyboard::extendSelection` and `selectAll`; `UIInput::Update` takes an optional field layouter;
+            `TextShaping::DecodeUtf8`, `ShapeArabic` and `ReorderLine` take optional out-parameters that say where each code point came from.
+Affects:    Nobody until a field sets it. A game that fills `UIKeyboard` itself and wants selections sets the two new members.
+To do:      Nothing.
+Fallout:    None: no scene, picture, hash or replay changes. The runtime members `caretAfter`, `selectionAnchor`, `textScroll` and `selecting` are not saved or hashed.
+Migrator:   none
+Switch:     Leave `bidiEditing` off.
+Verified:   `test_textlayout`, `test_uiinput`, `test_textshaping`, `test_uinav`, `test_scriptabi`, `test_serialize` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux, no device). How it
+            looks and feels with a real mouse and keyboard is the local-testing queue rows BK.HU5.06. Not run on Windows or MSVC.
+
 ### A toggle and a touch button can show a string from the game's tables    the commit that carries this entry, 27 December 2026
 Level:      Data (new optional keys), Behaviour (a script's `setText` reaches two more elements) and Compile (only additions)
 Changed:    `UIToggleComponent` and `UITouchButtonComponent` carry `textKey` and `args`, as a label, a button and a field do: with a key and tables loaded, the caption is the key's string (and a caption with a key draws when `label` is empty). Scenes and prefabs write `TextKey` and `Args` for them only when set, and `--check-strings` sees those keys. The script ABI's `ui->setTextKey` and `ui->setTextArg` reach them too, and `ui->setText` now writes a toggle's and a touch button's caption and takes their key back; before, it did nothing for either. The ABI version is unchanged.

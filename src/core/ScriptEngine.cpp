@@ -465,6 +465,8 @@ void scriptUiSetText(void* opaque, SupersonicEntity entityId, const char* text) 
         // The caret indexes the string that was just replaced. Left alone it
         // could point into the middle of a character, or past the end.
         field->caret = static_cast<int>(field->text.size());
+        field->caretAfter = true;
+        field->selectionAnchor = -1;
     }
 }
 

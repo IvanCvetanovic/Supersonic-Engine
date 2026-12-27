@@ -3950,6 +3950,8 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 // underneath it. Left alone it could point into the middle of a
                 // character, or past the end.
                 field.caret = static_cast<int>(field.text.size());
+                field.caretAfter = true;
+                field.selectionAnchor = -1;
             }
 
             std::snprintf(buffer, sizeof(buffer), "%s", field.placeholder.c_str());
@@ -3957,7 +3959,11 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 field.placeholder = buffer;
             }
             drawTextKey(registry, "textKey##field", field.textKey, field.args);
-            drawDirectionCombo("Placeholder Direction##field", field.direction);
+            drawDirectionCombo(field.bidiEditing ? "Direction##field" : "Placeholder Direction##field", field.direction);
+            ImGui::Checkbox("Bidirectional Editing##field", &field.bidiEditing);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Draws what is typed joined and in reading order, right to left where it is, with the caret and a selection on the screen.");
+            }
 
             drawAnchorCombo("Anchor##field", field.anchor);
             ImGui::DragFloat2("Offset##field", glm::value_ptr(field.offset), 1.0f, -4000.0f, 4000.0f);

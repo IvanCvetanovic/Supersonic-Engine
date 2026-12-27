@@ -3466,11 +3466,23 @@ struct UITextFieldComponent {
     // Byte offset of the caret into `text`, always on a character boundary.
     int caret{0};
 
+    // Editing on the screen (HU5): what is typed (and the placeholder) is joined and ordered as `direction` says, a right-to-left line or a mirrored HUD's starts at the
+    // right, a line wider than the box follows the caret, the arrows move on the screen, and there is a selection (Shift, Ctrl+A, the mouse). Off (the default): the
+    // text is drawn as stored from the left, the arrows move in the order typed, and there is none of that. Saved only when true.
+    bool bidiEditing{false};
+
+    // Runtime (bidiEditing), and absent from the scene format as the caret is: which side of the caret's boundary it is shown on (core/UIFieldText.hpp), the other end of
+    // the selection (-1: none), how far a long line is moved left, and whether the mouse is dragging the selection.
+    bool caretAfter{false};
+    int selectionAnchor{-1};
+    float textScroll{0.0f};
+    bool selecting{false};
+
     // As UITextComponent::textKey and args (HU4), for the PLACEHOLDER only: `text` is what the player typed and is never translated.
     std::string textKey;
     std::vector<TextArg> args;
 
-    // As UITextComponent::direction (HU5), for the PLACEHOLDER only: what was typed is always drawn as stored.
+    // As UITextComponent::direction (HU5), for the PLACEHOLDER, and for what is typed when bidiEditing; otherwise what was typed is always drawn as stored.
     UIText::Direction direction{UIText::Direction::Auto};
 };
 

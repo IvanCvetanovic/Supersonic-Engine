@@ -42,11 +42,13 @@ const LamAlef* lamAlefOf(char32_t alef) {
 
 } // namespace
 
-std::u32string DecodeUtf8(std::string_view utf8) {
+std::u32string DecodeUtf8(std::string_view utf8, std::vector<uint32_t>* offsets) {
     std::u32string out;
     out.reserve(utf8.size());
+    if (offsets != nullptr) offsets->clear();
     size_t at = 0;
     while (at < utf8.size()) {
+        if (offsets != nullptr) offsets->push_back(static_cast<uint32_t>(at));
         const uint8_t lead = static_cast<uint8_t>(utf8[at]);
         if (lead < 0x80) {
             out.push_back(lead);
@@ -144,11 +146,17 @@ char32_t OpeningBracketOf(char32_t closing) {
 
 bool BreaksAnywhere(char32_t code) { return inRanges(kBreakAnywhere, code) != nullptr; }
 
-std::u32string ShapeArabic(std::u32string_view logical, const GlyphTest& hasGlyph) {
+std::u32string ShapeArabic(std::u32string_view logical, const GlyphTest& hasGlyph, std::vector<ShapedFrom>* from) {
     const auto has = [&hasGlyph](char32_t code) { return !hasGlyph || hasGlyph(code); };
     const size_t n = logical.size();
     std::u32string out;
     out.reserve(n);
+    if (from != nullptr) from->clear();
+    // One code point of the result, standing for `index` (and, for a ligature, `alef`).
+    const auto put = [&](char32_t code, size_t index, int32_t alef = -1) {
+        out.push_back(code);
+        if (from != nullptr) from->push_back({static_cast<uint32_t>(index), alef});
+    };
 
     // The letter before, marks looked past: what decides whether this one is joined from that side.
     JoiningType before = JoiningType::U;
@@ -157,7 +165,7 @@ std::u32string ShapeArabic(std::u32string_view logical, const GlyphTest& hasGlyp
         const char32_t code = logical[i];
         const JoiningType type = JoiningTypeOf(code);
         if (type == JoiningType::T) {
-            out.push_back(code);
+            put(code, i);
             ++i;
             continue;
         }
@@ -169,8 +177,8 @@ std::u32string ShapeArabic(std::u32string_view logical, const GlyphTest& hasGlyp
             if (const LamAlef* ligature = lamAlefOf(logical[next])) {
                 const char32_t form = joinsBefore ? ligature->final : ligature->isolated;
                 if (has(form)) {
-                    out.push_back(form);
-                    out.append(logical.substr(i + 1, next - i - 1));   // the marks between the two follow the ligature
+                    put(form, i, static_cast<int32_t>(next));
+                    for (size_t k = i + 1; k < next; ++k) put(logical[k], k);   // the marks between the two follow the ligature
                     before = JoiningType::R;                           // the alef's side: nothing joins after it
                     i = next + 1;
                     continue;
@@ -190,7 +198,7 @@ std::u32string ShapeArabic(std::u32string_view logical, const GlyphTest& hasGlyp
                 if (form != 0 && has(form)) shaped = form;
             }
         }
-        out.push_back(shaped);
+        put(shaped, i);
         before = type;
         ++i;
     }
@@ -404,7 +412,7 @@ Levels ResolveLevels(std::u32string_view paragraph, Direction direction, Directi
     return out;
 }
 
-std::u32string ReorderLine(std::u32string_view line, const uint8_t* levels, uint8_t base) {
+std::u32string ReorderLine(std::u32string_view line, const uint8_t* levels, uint8_t base, std::vector<uint32_t>* orderOut) {
     const size_t n = line.size();
     std::vector<uint8_t> level(levels, levels + n);
 
@@ -451,6 +459,10 @@ std::u32string ReorderLine(std::u32string_view line, const uint8_t* levels, uint
     std::u32string out;
     out.reserve(order.size());
     for (const size_t i : order) out.push_back((level[i] & 1u) ? MirrorOf(line[i]) : line[i]);
+    if (orderOut != nullptr) {
+        orderOut->clear();
+        for (const size_t i : order) orderOut->push_back(static_cast<uint32_t>(i));
+    }
     return out;
 }
 
