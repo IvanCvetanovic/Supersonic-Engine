@@ -3011,7 +3011,182 @@ static void testAHiddenHudAndAPlainFieldKeepNoSelection() {
     CHECK(caretAndAnchor(field) == "2 -1");
 }
 
+// --- a second finger (HU14, UICanvas::UIMultiTouchSettings) ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+struct Fingers {
+    entt::registry registry;
+    entt::entity jump, fire;   // (40,40)-(240,100) and (40,200)-(240,260)
+    Fingers() {
+        jump = addButton(registry, "Jump", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        fire = addButton(registry, "Fire", UIAnchor::TopLeft, glm::vec2(40.0f, 200.0f));
+        registry.ctx().insert_or_assign(UICanvas::UIMultiTouchSettings{true});
+    }
+    // One frame: the fingers, then the pass with the mouse (the first finger). Returns what was claimed.
+    std::vector<int> frame(std::initializer_list<Contact> contacts, const UICanvas::UIPointer& mouse = pointerAt(glm::vec2(1500.0f, 900.0f), false, false),
+                           const std::function<bool(const Contact&)>& skip = {}) {
+        const std::vector<Contact> list(contacts);
+        std::vector<int> claimed = UIInput::UpdateFingers(registry, screen(), kNoStacks, list, skip);
+        UIInput::Update(registry, screen(), mouse, noKeyboard(), kNoStacks);
+        return claimed;
+    }
+    const UIButtonComponent& of(entt::entity button) const { return registry.get<UIButtonComponent>(button); }
+};
+
+Contact landed(int id, const glm::vec2& at) { return Contact{id, at, glm::vec2(0.0f), ContactPhase::Began}; }
+Contact moved(int id, const glm::vec2& at) { return Contact{id, at, glm::vec2(0.0f), ContactPhase::Moved}; }
+Contact lifted(int id, const glm::vec2& at) { return Contact{id, at, glm::vec2(0.0f), ContactPhase::Ended}; }
+
+const glm::vec2 kOnJump(140.0f, 70.0f), kOnFire(140.0f, 230.0f), kAway(900.0f, 700.0f);
+
+} // namespace
+
+static void testASecondFingerPressesWhileTheFirstHolds() {
+    Fingers f;
+    const auto held = pointerAt(kOnJump, true, true);
+    f.frame({}, pointerAt(kOnJump, true, false));
+    CHECK(f.of(f.jump).pressed);
+    CHECK(f.frame({landed(7, kOnFire)}, held) == std::vector<int>{7});
+    CHECK_MSG(f.of(f.jump).pressed && f.of(f.fire).pressed && !f.of(f.fire).clicked, "both at once");
+    CHECK(f.frame({moved(7, kOnFire)}, held).empty());
+    CHECK(f.of(f.fire).pressed);
+    f.frame({lifted(7, kOnFire)}, held);
+    CHECK_MSG(f.of(f.fire).clicked && f.of(f.fire).clickPending && f.of(f.jump).pressed && !f.of(f.jump).clicked, "the second's click, the first still held");
+    f.frame({}, pointerAt(kOnJump, false, true));
+    CHECK(f.of(f.jump).clicked && !f.of(f.fire).clicked && !f.of(f.fire).pressed);
+    const auto* fingers = f.registry.ctx().find<UIInput::UIFingers>();
+    CHECK(fingers != nullptr && fingers->held.empty());
+}
+
+static void testAFingerKeepsWhatItLandedOn() {
+    Fingers f;
+    // Slid off before it lifts: no click. Slid on from elsewhere: nothing.
+    f.frame({landed(1, kOnFire)});
+    f.frame({moved(1, kAway)});
+    CHECK(f.of(f.fire).pressed);
+    f.frame({lifted(1, kAway)});
+    CHECK(!f.of(f.fire).clicked && !f.of(f.fire).pressed);
+    CHECK(f.frame({landed(2, kAway)}).empty());
+    f.frame({moved(2, kOnFire)});
+    f.frame({lifted(2, kOnFire)});
+    CHECK(!f.of(f.fire).clicked);
+    // A finger that is simply gone has lifted where it was.
+    f.frame({landed(3, kOnFire)});
+    f.frame({});
+    CHECK(f.of(f.fire).clicked);
+    // The pointer's own finger, or one a widget has, is left alone.
+    CHECK(f.frame({landed(4, kOnFire)}, pointerAt(kAway, false, false), [](const Contact& c) { return c.id == 4; }).empty());
+    CHECK(!f.of(f.fire).pressed);
+    // A finger on what the mouse holds adds no second click.
+    f.frame({}, pointerAt(kOnJump, true, false));
+    CHECK(f.frame({landed(5, kOnJump)}, pointerAt(kOnJump, true, true)) == std::vector<int>{5});
+    f.frame({lifted(5, kOnJump)}, pointerAt(kOnJump, true, true));
+    CHECK(f.of(f.jump).pressed && !f.of(f.jump).clicked);
+}
+
+static void testASecondFingerOnTogglesSlidersAndWhatCovers() {
+    Fingers f;
+    const auto toggle = f.registry.create();
+    auto& t = f.registry.emplace<UIToggleComponent>(toggle);
+    t.anchor = UIAnchor::TopLeft;
+    t.offset = glm::vec2(400.0f, 40.0f);
+    t.size = glm::vec2(200.0f, 60.0f);
+    const auto slider = f.registry.create();
+    auto& s = f.registry.emplace<UISliderComponent>(slider);
+    s.anchor = UIAnchor::TopLeft;
+    s.offset = glm::vec2(400.0f, 200.0f);
+    s.size = glm::vec2(400.0f, 40.0f);
+    const auto held = pointerAt(kOnJump, true, true);
+    f.frame({}, pointerAt(kOnJump, true, false));
+
+    f.frame({landed(1, glm::vec2(500.0f, 70.0f))}, held);
+    f.frame({lifted(1, glm::vec2(500.0f, 70.0f))}, held);
+    CHECK(f.registry.get<UIToggleComponent>(toggle).checked);
+
+    f.frame({landed(2, glm::vec2(500.0f, 220.0f))}, held);
+    const float first = f.registry.get<UISliderComponent>(slider).value;
+    f.frame({moved(2, glm::vec2(790.0f, 600.0f))}, held);
+    CHECK_MSG(f.registry.get<UISliderComponent>(slider).value > first && f.registry.get<UISliderComponent>(slider).dragging, "the drag is the finger's");
+    CHECK(f.of(f.jump).pressed);
+    f.frame({lifted(2, glm::vec2(790.0f, 600.0f))}, held);
+    CHECK(!f.registry.get<UISliderComponent>(slider).dragging);
+
+    // A button that lets the game's tap through is pressed and not claimed; a disabled one and a panel cover.
+    f.registry.get<UIButtonComponent>(f.fire).blocksGame = false;
+    CHECK(f.frame({landed(3, kOnFire)}, held).empty());
+    CHECK(f.of(f.fire).pressed);
+    f.frame({lifted(3, kOnFire)}, held);
+    f.registry.get<UIButtonComponent>(f.fire).blocksGame = true;
+    f.registry.get<UIButtonComponent>(f.fire).enabled = false;
+    CHECK(f.frame({landed(4, kOnFire)}, held) == std::vector<int>{4});
+    f.frame({lifted(4, kOnFire)}, held);
+    CHECK(!f.of(f.fire).clicked);
+    const auto panel = f.registry.create();
+    auto& p = f.registry.emplace<UIPanelComponent>(panel);
+    p.anchor = UIAnchor::TopLeft;
+    p.offset = glm::vec2(1000.0f, 40.0f);
+    p.size = glm::vec2(300.0f, 300.0f);
+    CHECK_MSG(f.frame({landed(8, glm::vec2(1100.0f, 100.0f))}, held).empty(), "a panel that lets the game's tap through covers nothing");
+    p.blocksGame = true;
+    CHECK(f.frame({landed(5, glm::vec2(1100.0f, 100.0f))}, held) == std::vector<int>{5});
+}
+
+static void testSecondFingersAreOffUntilAsked() {
+    Fingers f;
+    f.registry.ctx().erase<UICanvas::UIMultiTouchSettings>();
+    CHECK(f.frame({landed(1, kOnFire)}).empty());
+    CHECK(!f.of(f.fire).pressed);
+    f.registry.ctx().insert_or_assign(UICanvas::UIMultiTouchSettings{false});
+    CHECK(f.frame({landed(2, kOnFire)}).empty());
+    CHECK(!f.of(f.fire).pressed);
+    // Switched off, or the HUD hidden, with a finger down: it is forgotten and clicks nothing.
+    f.registry.ctx().insert_or_assign(UICanvas::UIMultiTouchSettings{true});
+    f.frame({landed(3, kOnFire)});
+    hideHud(f.registry, true);
+    f.frame({moved(3, kOnFire)});
+    hideHud(f.registry, false);
+    f.frame({lifted(3, kOnFire)});
+    CHECK(!f.of(f.fire).clicked && !f.of(f.fire).pressed);
+}
+
+static void testStopPutsSecondFingersBack() {
+    Fingers f;
+    f.registry.ctx().erase<UICanvas::UIMultiTouchSettings>();
+    EntityIds::Attach(f.registry);
+    PlayMode play;
+    CHECK(play.Play(f.registry).ok);
+    f.registry.ctx().insert_or_assign(UICanvas::UIMultiTouchSettings{true});
+    f.frame({landed(1, kOnFire)});
+    CHECK(play.Stop(f.registry).ok);
+    CHECK_MSG(f.registry.ctx().find<UICanvas::UIMultiTouchSettings>() == nullptr && f.registry.ctx().find<UIInput::UIFingers>() == nullptr, "absent stays absent");
+}
+
+static void testAClaimedContactIsNotTheGames() {
+    Input::ClearBindings();
+    RawInputState two;
+    two.contacts[0] = RawContact{0, glm::vec2(10.0f)};
+    two.contacts[1] = RawContact{5, glm::vec2(50.0f)};
+    two.contactCount = 2;
+    Input::Update(two);
+    CHECK(Input::ContactCount() == 2);
+    Input::ClaimContacts({5, 99});
+    CHECK(Input::ContactCount() == 1 && Input::GetContact(0).id == 0 && Input::ContactClaimed(5) && !Input::ContactClaimed(99) && !Input::PointerClaimed());
+    Input::Update(two);
+    CHECK(Input::ContactCount() == 1);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    CHECK(!Input::ContactClaimed(5));
+    Input::ClearBindings();
+}
+
 static void runTests() {
+    testASecondFingerPressesWhileTheFirstHolds();
+    testAFingerKeepsWhatItLandedOn();
+    testASecondFingerOnTogglesSlidersAndWhatCovers();
+    testSecondFingersAreOffUntilAsked();
+    testAClaimedContactIsNotTheGames();
+    testStopPutsSecondFingersBack();
     testAScreenFieldTakesTheCaretFromTheClick();
     testARightToLeftScreenFieldIsClickedFromItsRight();
     testAHiddenHudAndAPlainFieldKeepNoSelection();
@@ -3130,5 +3305,5 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-// (Wave 6 integration: the av lane's z and element cases bring the count to 513.) HU5's field edited on the screen brings it to 536.
-TEST_MAIN("test_uiinput", 536)
+// (Wave 6 integration: the av lane's z and element cases bring the count to 513.) HU5's field edited on the screen brings it to 536, HU14's second finger to 575.
+TEST_MAIN("test_uiinput", 575)

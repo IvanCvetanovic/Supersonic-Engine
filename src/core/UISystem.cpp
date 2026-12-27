@@ -862,6 +862,14 @@ bool ResolvePointerOwner(entt::registry& registry, ImFont* font, const glm::vec2
     }
 
     UIInput::ResolvePointerOwner(registry, rect, pointer, stacked);
+
+    // The other fingers (HU14), for a game that asked: followed, and claimed where they landed on the HUD, before the ticks read any input. The pointer's own finger
+    // (the one where the mouse is while its button is down) stays the pointer's.
+    if (registry.ctx().contains<UICanvas::UIMultiTouchSettings>()) {
+        Input::ClaimContacts(UIInput::UpdateFingers(registry, laidOut ? rect : UIRect{}, stacked, Input::DeviceContacts(), [&](const Contact& contact) {
+            return Input::ContactClaimed(contact.id) || (pointerDown && contact.position == pointerPosition);
+        }));
+    }
     return laidOut;
 }
 

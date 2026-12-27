@@ -92,6 +92,19 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A second finger presses HUD buttons and drags sliders, when a game asks (HU14)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (opt-in) | Compile
+Changed:    With `UICanvas::UIMultiTouchSettings{true}` in the registry's context, every finger but the pointer's takes the button, toggle or slider it lands on until it lifts, and a
+            finger that lands on anything that takes the game's tap is claimed, so the game and a recording do not see it. A click from it is latched and recorded as any click.
+            New: `Input::ClaimContacts`, `UIInput::UpdateFingers`, `UIInput::UIFinger` and `UIFingers`. `PlayMode`'s Stop puts the setting back.
+Affects:    Nobody until a game sets it.
+To do:      Nothing. A game that wants two thumbs on its own buttons sets it once, in `OnAttach`.
+Fallout:    None: the default is off, and a desktop has no finger but the mouse's.
+Migrator:   none
+Switch:     Leave it unset.
+Verified:   `test_uiinput`, `test_uilayer`, `test_touch` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux, no device). Real fingers are the local-testing queue row BK.HU14.09. Not run
+            on a phone, Windows or MSVC.
+
 ### A text field can be edited on the screen: right to left, with a caret and a selection (HU5)    the commit that carries this entry, 27 December 2026
 Level:      Data (opt-in) | Compile
 Changed:    `UITextFieldComponent::bidiEditing` (`"BidiEditing": true`, off by default, a checkbox in the inspector) draws what is typed shaped and in reading order, at the right of its

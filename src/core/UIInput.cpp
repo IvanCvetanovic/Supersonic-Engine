@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
 
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
@@ -395,6 +396,7 @@ void letGoOfEverything(entt::registry& registry) {
         field.hovered = field.focused = field.submitted = field.selecting = false;
         field.selectionAnchor = -1;
     }
+    registry.ctx().erase<UIFingers>();
     ResetNavigation(registry);
 }
 
@@ -490,6 +492,22 @@ void Update(entt::registry& registry, const UIRect& gameRect,
 
     updateTextFields(registry, gameRect, scale, stacked, topmost, pointer, keyboard, fields);
 
+    // A widget another finger holds (HU14, UpdateFingers) is driven by that finger and by nothing else.
+    const UIFingers* fingers = registry.ctx().find<UIFingers>();
+    const auto fingerOn = [fingers](entt::entity entity, int kind, bool live) -> std::optional<UICanvas::UIPointer> {
+        if (fingers == nullptr) return std::nullopt;
+        for (const UIFinger& finger : fingers->held) {
+            if (finger.element != entity || finger.kind != kind) continue;
+            UICanvas::UIPointer own;
+            own.position = finger.position;
+            own.down = finger.down;
+            own.wasDown = finger.wasDown;
+            own.active = live;
+            return own;
+        }
+        return std::nullopt;
+    };
+
     int32_t index = 0;
     for (auto [entity, button] : registry.view<UIButtonComponent>().each()) {
         const DrawPosition at{layerOf(registry, entity), zOf(registry, entity), kButtonType, index++};
@@ -513,6 +531,7 @@ void Update(entt::registry& registry, const UIRect& gameRect,
         // way: still drawn, still where it was, taking nothing.
         UICanvas::UIPointer effective = pointer;
         effective.active = pointer.active && button.enabled && topmost.is(at);
+        if (const auto finger = fingerOn(entity, kButtonType, button.enabled)) effective = *finger;
 
         const UICanvas::UIButtonState previous{ button.hovered, button.pressed, button.clicked };
         const UICanvas::UIButtonState state =
@@ -545,6 +564,7 @@ void Update(entt::registry& registry, const UIRect& gameRect,
                                     toggle.size, gameRect, scale);
         UICanvas::UIPointer effective = pointer;
         effective.active = pointer.active && toggle.enabled && topmost.is(at);
+        if (const auto finger = fingerOn(entity, kToggleType, toggle.enabled)) effective = *finger;
 
         const UICanvas::UIButtonState previous{ toggle.hovered, toggle.pressed, false };
         const UICanvas::UIButtonState state = UICanvas::UpdateButton(previous, rect, effective);
@@ -572,6 +592,7 @@ void Update(entt::registry& registry, const UIRect& gameRect,
                                     slider.size, gameRect, scale);
         UICanvas::UIPointer effective = pointer;
         effective.active = pointer.active && slider.enabled && (topmost.is(at) || (slider.dragging && pointer.down));
+        if (const auto finger = fingerOn(entity, kSliderType, slider.enabled)) effective = *finger;
         // HU5: a mirrored horizontal slider has its minimum at the right, so it is handed the pointer reflected about its own middle.
         if (stacked.mirrored && slider.horizontal) effective.position.x = rect.min.x + rect.max.x - effective.position.x;
 
@@ -584,6 +605,12 @@ void Update(entt::registry& registry, const UIRect& gameRect,
         slider.lastPointer = state.lastPointer;
         slider.value = state.value;
         if (state.changed) slider.changedPending = true;
+    }
+
+    // The fingers that lifted have been heard; the others have had their press edge.
+    if (auto* held = registry.ctx().find<UIFingers>()) {
+        std::erase_if(held->held, [](const UIFinger& finger) { return !finger.down; });
+        for (UIFinger& finger : held->held) finger.wasDown = true;
     }
 
     // Focus navigation last: it reads the state the pointer pass left and may add a click or a step to it, and it is the same frame's.
@@ -662,6 +689,61 @@ bool NavigationCapturesGameInput(const entt::registry& registry) {
     const auto* state = registry.ctx().find<UICanvas::UINavigationState>();
     return settings != nullptr && state != nullptr && settings->enabled && settings->captureGameInput && state->ringVisible && state->focused != entt::null &&
            registry.valid(state->focused);
+}
+
+std::vector<int> UpdateFingers(entt::registry& registry, const UIRect& gameRect, const UICanvas::StackedLayout& stacked, std::span<const Contact> contacts,
+                               const std::function<bool(const Contact&)>& skip) {
+    const auto* settings = registry.ctx().find<UICanvas::UIMultiTouchSettings>();
+    const glm::vec2 size = gameRect.size();
+    if (settings == nullptr || !settings->enabled || !UICanvas::HudVisible(registry) || size.x < 1.0f || size.y < 1.0f) {
+        registry.ctx().erase<UIFingers>();
+        return {};
+    }
+    UIFingers& fingers = registry.ctx().emplace<UIFingers>();
+
+    for (UIFinger& finger : fingers.held) {
+        if (!finger.down) continue;   // lifted, and Update has not heard yet
+        const auto found = std::find_if(contacts.begin(), contacts.end(), [&finger](const Contact& c) { return c.id == finger.contact; });
+        // A Began under an id already held is another finger: this one has lifted.
+        const bool mine = found != contacts.end() && found->phase != ContactPhase::Began;
+        if (mine) finger.position = found->position;
+        finger.down = mine && found->phase == ContactPhase::Moved;
+    }
+
+    // Whether this widget can take a finger: live, and held by nothing (the pointer's press shows on the widget, another finger's is in the list).
+    const auto takes = [&](entt::entity entity, int kind) {
+        for (const UIFinger& finger : fingers.held) {
+            if (finger.element == entity && finger.kind == kind) return false;
+        }
+        if (kind == kButtonType) {
+            const auto& button = registry.get<UIButtonComponent>(entity);
+            return button.enabled && !button.pressed;
+        }
+        if (kind == kToggleType) {
+            const auto& toggle = registry.get<UIToggleComponent>(entity);
+            return toggle.enabled && !toggle.pressed;
+        }
+        if (kind == kSliderType) {
+            const auto& slider = registry.get<UISliderComponent>(entity);
+            return slider.enabled && !slider.dragging;
+        }
+        return false;
+    };
+
+    std::vector<int> claimed;
+    const float scale = UICanvas::ScaleOf(registry, gameRect);
+    for (const Contact& contact : contacts) {
+        if (contact.phase != ContactPhase::Began || (skip && skip(contact))) continue;
+        UICanvas::UIPointer at;
+        at.position = contact.position;
+        at.active = true;
+        const Topmost topmost = topmostUnderPointer(registry, gameRect, scale, stacked, at);
+        if (!topmost.any) continue;
+        if (topmost.blocksGame) claimed.push_back(contact.id);
+        const int kind = topmost.where.type;
+        if (takes(topmost.entity, kind)) fingers.held.push_back(UIFinger{contact.id, topmost.entity, kind, contact.position, true, false});
+    }
+    return claimed;
 }
 
 bool PointerOwnerNeeded(const entt::registry& registry) {

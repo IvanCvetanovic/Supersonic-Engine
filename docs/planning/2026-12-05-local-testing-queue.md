@@ -4348,6 +4348,7 @@ Card: [HU14.md](2026-11-27-plan/cards/HU14.md). No game uses the widgets yet: th
 | [ ] | a phone (Android) | person | BK.HU14.06: a game (or host) with `TickGestures`: swipe in four directions, pinch, rotate, double tap, long hold; record it (`--record`) and replay on the PC | The named gesture each time, none twice; the replay reproduces every tick and the same gestures |
 | [ ] | a phone (Android) | person | BK.HU14.07: a game (or host) with the layout edit mode: move both widgets, save the layout in the settings, restart | They stay where they were put, inside the safe area; while editing, nothing moves in the game |
 | [ ] | an iPhone | person | BK.HU14.08: BK.HU14.03 and BK.HU14.04 on iOS | As Android; no haptics (not built) |
+| [ ] | a phone (Android) | person | BK.HU14.09: a packaged game whose layer sets `UIMultiTouchSettings`, with two HUD buttons and a slider (no on-screen widgets): hold one button with the first thumb, tap the other and drag the slider with the second; lift in either order | Both act at once, each button clicks once when its own finger lifts over it, the world under them gets no tap |
 
 #### HU10, accessibility basics (branch `cloud/bk-universal`)
 

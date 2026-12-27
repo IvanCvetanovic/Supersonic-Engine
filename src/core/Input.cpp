@@ -458,6 +458,15 @@ void undoFrameLatches() {
     g_frameRelease.clear();
 }
 
+void claimContacts(const std::vector<int>& ids) {
+    for (const int id : ids) {
+        const Contact* contact = findContact(id);
+        if (id < 0 || contact == nullptr || claimedContact(id)) continue;
+        g_claims.push_back(id);
+        if (g_pointerClaim < 0 && g_current.mouseButtons[MouseButton::Left] && contact->position == g_current.mousePosition) g_pointerClaim = id;
+    }
+}
+
 // Takes a source's word: what it holds now, and the fingers it claims. Newer than anything it said inside a tick.
 void takeWord(const VirtualInput& input, VirtualSource source) {
     g_saidInTick[static_cast<int>(source)].reset();
@@ -476,12 +485,7 @@ void takeWord(const VirtualInput& input, VirtualSource source) {
         noteName(g_virtualAxisNames, name);
     }
 
-    for (const int id : input.claimedContacts) {
-        const Contact* contact = findContact(id);
-        if (id < 0 || contact == nullptr || claimedContact(id)) continue;
-        g_claims.push_back(id);
-        if (g_pointerClaim < 0 && g_current.mouseButtons[MouseButton::Left] && contact->position == g_current.mousePosition) g_pointerClaim = id;
-    }
+    claimContacts(input.claimedContacts);
 }
 
 // Takes what was said inside a tick. True when there was anything.
@@ -630,6 +634,14 @@ void Input::SetVirtualInput(const VirtualInput& input, VirtualSource source) {
     }
     undoFrameLatches();
     takeWord(input, source);
+    settleWords();
+    if (g_frameDiscarded) DiscardPendingTickInput();
+}
+
+void Input::ClaimContacts(const std::vector<int>& ids) {
+    if (ids.empty() || g_inTick) return;
+    undoFrameLatches();
+    claimContacts(ids);
     settleWords();
     if (g_frameDiscarded) DiscardPendingTickInput();
 }

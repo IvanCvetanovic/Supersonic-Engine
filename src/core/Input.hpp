@@ -1004,6 +1004,9 @@ public:
     // Every contact the devices report this frame, claimed or not (the other contact queries leave the claimed ones out).
     static const std::vector<Contact>& DeviceContacts();
     static bool ContactClaimed(int id);
+    // Claims these contacts (those that are down and unclaimed) as a source's claimedContacts does, without touching what any source holds. A frame call, before the
+    // ticks; inside a tick it does nothing. A claim lasts until the finger lifts.
+    static void ClaimContacts(const std::vector<int>& ids);
     // Is the contact that is the pointer a claimed one? A UI must not press with it.
     static bool PointerClaimed();
     // Is the pointer's place a claimed finger's: PointerClaimed, and after that finger has lifted until the pointer moves or is pressed again (a touch screen leaves

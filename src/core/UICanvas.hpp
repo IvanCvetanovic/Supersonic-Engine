@@ -129,6 +129,14 @@ struct UIHudSettings {
     bool visible{true};
 };
 
+// A SECOND FINGER (HU14). The HUD has one pointer, the mouse, which on a phone is the first finger. With `enabled` in the registry's context every other finger
+// (Input::DeviceContacts) presses a button or a toggle and drags a slider of its own, at the same time as the first: it keeps the element it landed on until it lifts,
+// and one that lands on an element that takes the game's tap is claimed (Input::ClaimContacts), so the game and a recording do not see it. Off unless a game asks.
+// Like the HUD's other settings: not saved, not hashed, and PlayMode's Stop puts back what Play found.
+struct UIMultiTouchSettings {
+    bool enabled{false};
+};
+
 // The registry context's UIHudSettings::visible, or true when none is published.
 bool HudVisible(const entt::registry& registry);
 

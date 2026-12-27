@@ -76,6 +76,8 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
     m_directionBefore = direction != nullptr ? std::optional<UICanvas::UIDirectionSettings>(*direction) : std::nullopt;
     const auto* hud = registry.ctx().find<UICanvas::UIHudSettings>();
     m_hudBefore = hud != nullptr ? std::optional<UICanvas::UIHudSettings>(*hud) : std::nullopt;
+    const auto* multiTouch = registry.ctx().find<UICanvas::UIMultiTouchSettings>();
+    m_multiTouchBefore = multiTouch != nullptr ? std::optional<UICanvas::UIMultiTouchSettings>(*multiTouch) : std::nullopt;
     const auto* accessibility = registry.ctx().find<AccessibilitySettings>();
     m_accessibilityBefore = accessibility != nullptr ? std::optional<AccessibilitySettings>(*accessibility) : std::nullopt;
 
@@ -134,6 +136,9 @@ SerializationResult PlayMode::Stop(entt::registry& registry) {
     else registry.ctx().erase<UICanvas::UIDirectionSettings>();
     if (m_hudBefore) registry.ctx().insert_or_assign(*m_hudBefore);
     else registry.ctx().erase<UICanvas::UIHudSettings>();
+    if (m_multiTouchBefore) registry.ctx().insert_or_assign(*m_multiTouchBefore);
+    else registry.ctx().erase<UICanvas::UIMultiTouchSettings>();
+    registry.ctx().erase<UIInput::UIFingers>();   // a finger held a widget that has been rebuilt
     if (m_accessibilityBefore) registry.ctx().insert_or_assign(*m_accessibilityBefore);
     else registry.ctx().erase<AccessibilitySettings>();
     m_accessibilityBefore.reset();
@@ -141,6 +146,7 @@ SerializationResult PlayMode::Stop(entt::registry& registry) {
     m_scaleBefore.reset();
     m_directionBefore.reset();
     m_hudBefore.reset();
+    m_multiTouchBefore.reset();
 
     if (!result.ok) {
         // Keep the snapshot: a failed restore should not also lose the only
