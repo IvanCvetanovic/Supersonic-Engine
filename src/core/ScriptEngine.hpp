@@ -8,8 +8,10 @@
 
 #include <entt/entt.hpp>
 
+#include "core/Decals.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Effects.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/ScriptPluginApi.h"
 
 namespace Supersonic {
@@ -50,6 +52,11 @@ public:
         SupersonicScriptEffects effects;   // 14.15
         SupersonicScriptGlobals globals;   // 14.16
         SupersonicScriptAnimationGraph animGraph;   // 14.18
+        SupersonicScriptProjectiles projectiles;   // 14.19
+        SupersonicScriptAim aim;   // 14.19
+        SupersonicScriptRagdoll ragdoll;   // 14.19
+        SupersonicScriptDecals decals;   // 14.19
+        SupersonicScriptDebug debug;   // 14.19
     };
 
     // What the random block draws through (ScriptPluginApi.h, SupersonicScriptRandom): the world and the entity
@@ -113,7 +120,26 @@ public:
     // in this scene.
     static SupersonicEntity QueueEffect(entt::registry& registry, const char* prefabPath, const glm::vec3& position, const Effects::Parameters* parameters);
     static int QueueEffectStop(entt::registry& registry, SupersonicEntity token);
+    // 14.19, the effects block's setOwner: whose unit an effect is for the fog of war (Effects::SetOwner), queued. `effect` and `owner` are tokens of live entities or of spawns queued earlier in this
+    // tick, `owner` also 0 (nobody's). 1 when queued, 0 for a token of nothing and for a full queue (the spawn cap's number).
+    static int QueueEffectOwner(entt::registry& registry, SupersonicEntity effect, SupersonicEntity owner);
     static EntityIds::Id IdFromToken(const entt::registry& registry, SupersonicEntity token);
+
+    // 14.19. The id a queued call keeps for `token`: that of a live entity, or one that a spawn queued earlier in this tick will have (so what a script made a moment ago can be named), kNone for
+    // anything else. The entity is looked for again when the call is applied.
+    static EntityIds::Id QueuedIdOf(const entt::registry& registry, SupersonicEntity token);
+
+    // 14.19, the projectiles block's spawn: QueueEffect's queue, cap and reserved id, with the velocity and the shooter the projectile is given when it is made. SUPERSONIC_ENTITY_NONE for an empty
+    // path, the cap and ids that have run out. The vectors are the caller's to check.
+    static SupersonicEntity QueueProjectile(entt::registry& registry, const char* prefabPath, const glm::vec3& position, const glm::vec3& velocity, SupersonicEntity owner);
+
+    // 14.19, the ragdoll block's two queued calls: `how` is what activate was asked for (deactivate ignores it). 1 when queued, 0 for a token that names nothing and is reserved for nothing and for a full queue
+    // (the spawn cap's number, both together).
+    static int QueueRagdoll(entt::registry& registry, SupersonicEntity token, bool activate, const RagdollActivation& how);
+
+    // 14.19, the decals block's place: `on` is 0 for the world, else a token (of a live entity, or of a spawn queued earlier in this tick). 1 when queued, 0 for a token that names nothing and for a full queue
+    // (the spawn cap's number). The spawn's own `on` is filled in when the op is applied.
+    static int QueueDecal(entt::registry& registry, SupersonicEntity on, const DecalSpawn& spawn);
 
     // Deferred entity commands.
     //
@@ -134,12 +160,22 @@ public:
             // spawn, which is what spawnPrefab and spawnPrefabEx always queued.
             bool hasParameters{false};
             Effects::Parameters parameters{};
+            // A projectile (14.19): the root is given a ProjectileComponent (and a transform) if the prefab has none, with this velocity and shooter.
+            bool projectile{false};
+            glm::vec3 velocity{0.0f};
+            EntityIds::Id owner{EntityIds::kNone};
         };
 
         // A stopEffect, queued (14.15): the effect's root by its stable id, resolved when the op is applied (so an effect played in the same
         // tick is found), in id order, each once.
         struct StopEffectOp {
             EntityIds::Id id{EntityIds::kNone};
+        };
+
+        // An effect's setOwner, queued (14.19), by stable id, applied after the tick's stops in the order asked: an owner that has gone by then changes nothing, kNone takes the effect from its owner.
+        struct EffectOwnerOp {
+            EntityIds::Id effect{EntityIds::kNone};
+            EntityIds::Id owner{EntityIds::kNone};
         };
 
         // A setPosition, queued. Applied in a canonical order (see ApplyPendingCommands), so
@@ -172,30 +208,51 @@ public:
             bool active{true};
         };
 
+        // A ragdoll's activate or deactivate, queued (14.19). Applied in the order queued, after the groups and switches of the tick: the character is resolved by id when the op is applied, so a token a spawn
+        // of this tick returned is found, and one that the tick is about to destroy is skipped.
+        struct RagdollOp {
+            EntityIds::Id id{EntityIds::kNone};
+            bool activate{true};
+            RagdollActivation how{};
+        };
+
+        // A decal placed by a script, queued (14.19) and made by Decals::Place after the switches and before the destroys, so that a surface going at this boundary takes its decal with it. The surface is
+        // resolved by id when the op is applied; one that has gone by then skips the whole op, and never turns it into a decal in the world.
+        struct DecalOp {
+            DecalSpawn spawn{};
+            EntityIds::Id on{EntityIds::kNone};
+            bool world{true};
+        };
+
         std::vector<Spawn> spawns;
         std::vector<entt::entity> destroys;
         std::vector<PositionOp> positionOps;
         std::vector<GroupOp> groupOps;
         std::vector<ActivationOp> activations;
         std::vector<StopEffectOp> stopEffects;
+        std::vector<EffectOwnerOp> effectOwners;
+        std::vector<RagdollOp> ragdolls;
+        std::vector<DecalOp> decals;
 
-        // positionOps, groupOps and stopEffects are listed here and in Clear: a tick whose only change is a
-        // setPosition, an addToGroup or a stopEffect must not return at the early exit as though nothing had been asked.
+        // Every list is named here and in Clear: a tick whose only change is a setPosition, an addToGroup, a stopEffect or a ragdoll must not return at the early exit as though nothing had been asked.
         bool Empty() const {
-            return spawns.empty() && destroys.empty() && positionOps.empty() && groupOps.empty() && activations.empty() && stopEffects.empty();
+            return spawns.empty() && destroys.empty() && positionOps.empty() && groupOps.empty() && activations.empty() && stopEffects.empty() && effectOwners.empty() && ragdolls.empty() && decals.empty();
         }
-        void Clear() { spawns.clear(); destroys.clear(); positionOps.clear(); groupOps.clear(); activations.clear(); stopEffects.clear(); }
+        void Clear() {
+            spawns.clear(); destroys.clear(); positionOps.clear(); groupOps.clear(); activations.clear(); stopEffects.clear(); effectOwners.clear(); ragdolls.clear(); decals.clear();
+        }
     };
 
     // Applies whatever the frame's scripts asked for, and clears the queue.
     // Returns how many entities were created and destroyed.
     //
-    // In this order: spawns, then setPosition (skipping entities that are gone, ordered by the
+    // In this order: spawns, stopEffects, effect owners (in the order asked), then setPosition (skipping entities that are gone, ordered by the
     // target's id and then the bit patterns of the position, so the greatest pattern is applied
     // last and wins), then group changes (every add, by the target's id and then the name, and then
     // every remove likewise, so an add and a remove of one name on one entity leave it out whichever
     // script asked first), then activation changes (every switch-on and then every switch-off, each by
-    // the target's id: two scripts that disagree leave the entity inactive), then destroys. A destroy
+    // the target's id: two scripts that disagree leave the entity inactive), then decals (in the order asked), then ragdolls (in the order asked, not for a character that
+    // is about to be destroyed), then destroys. A destroy
     // takes the entity AND EVERYTHING UNDER IT, children first, each entity once (TransformSystem::
     // DestroySubtrees); the count returned is of entities destroyed, descendants included.
     //

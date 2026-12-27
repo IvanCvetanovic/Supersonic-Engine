@@ -24,8 +24,9 @@ bool FogHides(const entt::registry& registry, entt::entity entity);
 class FogHider {
 public:
     // Every entity with a VisionComponent is shown when its team is `viewTeam` or `viewTeam` sees it, and hidden otherwise: the hider owns these entities' visibility, so a
-    // save written while something was hidden is put right by the next call. Their descendants follow, and only what this hid comes back. With no store, or a view team the
-    // grid does not have (a spectator), everything this hid is shown again and nothing is hidden.
+    // save written while something was hidden is put right by the next call. Their descendants follow, and only what this hid comes back. An effect that belongs to a unit
+    // (FogOwnerComponent, Effects::SetOwner) is hidden with it, under it too. With no store, or a view team the grid does not have (a spectator), everything this hid is shown
+    // again and nothing is hidden.
     void Apply(entt::registry& registry, uint32_t viewTeam);
 
     // What the units it hides take with them besides (core/FogExtras.hpp), read by the next Apply. All off: nothing but what Apply itself hides.

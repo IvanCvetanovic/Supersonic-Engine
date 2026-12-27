@@ -34,6 +34,10 @@
  *    tagged PersistOnLoad, and lastLoadFailed answers whether the load before it failed. The same block holds the named numbers and strings a game keeps between levels (score,
  *    lives, a slot name): setGlobal and getGlobal act at once, no load touches them, and they are in the hash and the recording. LevelSwitchScript below is the sample, over
  *    assets/scenes/LevelSwitchReplace.scene and LevelSwitchSwitch.scene.
+ *  - Shooting and what it leaves behind (14.19): ctx->aim turns a first-person aim and gives the direction of a shot with its cone, ctx->projectiles fires a prefab and reports this tick's
+ *    hits, ctx->physics finds what a surface is made of and the hit zones of a skinned character (raycastHitboxes, overlapHitboxes), ctx->ragdoll drops a character, ctx->decals leaves a mark
+ *    and ctx->debug draws for the eyes. ToolboxScript below is the sample. ctx->effects->setOwner (in EffectDemoScript) hides an effect with its unit in the fog of war, and
+ *    ctx->widgets->setNavigationOptions (in SettingsMenuScript) sets how the pad walks a menu.
  *  - Mouse movement is per TICK now: read it, apply it, do not scale it by deltaTime.
  *  - Sound is played through ctx->audio (14.9): play and playAt return a HANDLE the engine's ledger mints, and isPlaying and wasFinished answer from the tick clock and the
  *    clip's length, never from the sound card, so a script may branch on them and still replay. See AudioDemoScript below, and never time a branch to what you hear.
@@ -709,7 +713,8 @@ void padPresenceScript(SupersonicScriptContext* ctx) {
 //    recorded one (test_scriptabi holds it). What must not go into a script's state is what is NOT recorded (hover, a field's text, a submit, the focus). The header's note
 //    at the widgets block says which reads are which.
 //  - Its own writes (setEnabled here) are not reported back to it as changes.
-//  - The first tick turns focus navigation on (setNavigation) and puts the focus on the volume slider (setFocus): the pad and the arrow keys then move between the widgets
+//  - The first tick turns focus navigation on (setNavigation), lets the left stick and a held direction walk it (setNavigationOptions, 14.19) and puts the focus on the volume slider
+//    (setFocus): the pad and the arrow keys then move between the widgets
 //    and the A button or Enter presses them, with the game's own input held while the ring shows. Navigation is OPT-IN: a game that never calls setNavigation, and sets no
 //    UINavigationSettings, keeps exactly the pointer-only menus it had.
 //  - Muting greys the volume slider out (setEnabled), and the scale slider sets the player's interface scale (setUiScale: a display setting, not simulation state).
@@ -734,6 +739,9 @@ void settingsMenuScript(SupersonicScriptContext* ctx) {
         data->setState(data->opaque, self, "muted", static_cast<float>(w->isChecked(w->opaque, muted)));
         data->setState(data->opaque, self, "scale", w->getValue(w->opaque, scale));
         w->setNavigation(w->opaque, 1);
+        // 14.19: the pad's left stick walks the menu too, and a direction held down presses again. The capture of the game's input stays on (the default); each bit is the setting's value.
+        const SupersonicNavigationOptions navigation{SUPERSONIC_NAV_DEFAULT_FLAGS | SUPERSONIC_NAV_LEFT_STICK, 0.4f, 0.1f};
+        w->setNavigationOptions(w->opaque, &navigation);
         w->setFocus(w->opaque, volume);
     }
 
@@ -901,6 +909,8 @@ void cameraDemoScript(SupersonicScriptContext* ctx) {
 //  - stopEffect ends an effect gracefully: its emitters stop emitting and the entity is destroyed when its longest particle would have finished, on a tick. The token a script wants to
 //    stop is found here by NAME, because a token is 64 bits and a script's state is a float: the demo does not keep tokens.
 //
+//  - setOwner (14.19) says whose effect it is, so a game's FogHider hides it with the unit that made it; here the script's own entity. It is presentation and changes nothing a replay reads.
+//
 // Plays assets/prefabs/SparkBurst.prefab at the script's own position on its first tick and every `interval` ticks after, with its colour, count and lifetime changed by the
 // parameters below, and at `stopAt` stops every SparkBurst it finds (up to eight).
 //
@@ -939,8 +949,10 @@ void effectDemoScript(SupersonicScriptContext* ctx) {
             params.lifetime = life;
         }
         const float where[3] = {ctx->position[0], ctx->position[1], ctx->position[2]};
-        if (effects->playEffect(effects->opaque, "assets/prefabs/SparkBurst.prefab", where, params.flags != 0u ? &params : nullptr) != SUPERSONIC_ENTITY_NONE) {
+        const SupersonicEntity made = effects->playEffect(effects->opaque, "assets/prefabs/SparkBurst.prefab", where, params.flags != 0u ? &params : nullptr);
+        if (made != SUPERSONIC_ENTITY_NONE) {
             data->setState(data->opaque, self, "played", data->getState(data->opaque, self, "played", 0.0f) + 1.0f);
+            effects->setOwner(effects->opaque, made, self);   // queued with the effect: it is hidden with whoever played it
         }
     }
     if (stopAt > 0.0f && ticks == std::floor(stopAt) && ctx->lookup) {
@@ -1034,6 +1046,135 @@ void emitterDemoScript(SupersonicScriptContext* ctx) {
     data->setState(data->opaque, self, "ticks", ticks + 1.0f);
 }
 
+// Shooting and what it leaves behind, from a script (HP1, HP4, HP7, HP8, HP10, HP14 and S22a; ABI 14.19). Put it on the shooter: an entity with a Transform and, for the aim, a PlayerAim
+// component (with a Recoil component to kick). Each part is behind its own check, so what an older engine or a plain entity does not have is left out.
+//
+// What it shows, and what a game copies:
+//  - aim->look turns the aim from the LookX and LookY axes, and aim->spread gives the direction of a shot (the aim with its recoil, inside a cone), drawn from the engine's own stream so that a
+//    replay draws the same. aim->fire walks the recoil pattern.
+//  - projectiles->spawn fires a prefab from the muzzle, with a velocity and the shooter as its owner; it is made at the end of the tick and first moves in the next, and hitCount and hitAt report
+//    this tick's hits. Only this script's own are taken (hit.owner). What they strike is damaged (hit.damage, a hit zone's multiplier) into the globals, marked with a decal when the shot stopped
+//    there, and dropped into a ragdoll when it met a hit zone: away from the shot, along minus the hit's normal.
+//  - A projectile meets HIT ZONES only when its PREFAB says so ("Projectile": {"HitHitboxes": true}, as assets/prefabs/ToolboxBullet.prefab does); a script cannot ask for it. Without it every hit
+//    is a collider's: hitbox SUPERSONIC_NO_HITBOX and damage 1. A skinned character takes no decal.
+//  - physics->raycastHitboxes is the instant shot at a skinned character's hit zones; physics->overlapHitboxes is an explosion, counted once for each character (the first zone of a character
+//    is its nearest).
+//  - What a surface is made of: hit.surface and physics->contactSurface are compared with physics->surfaceId("metal"), which is 0 (and so matches nothing that has a surface) with no table.
+//  - debug->line and debug->sphere draw the shot and the blast for the eyes; they are void and change nothing.
+//
+// Parameters: interval 20 (ticks between shots; 0 fires none), speed 30 (metres a second), turn 2.5 (radians a second for a full look axis), spread 0.02 (radians), eyeHeight 1.6,
+// blastAt 0 (the tick of an explosion at the eye; 0 is none), radius 4, push 3 (metres a second the ragdoll is thrown at).
+// State: `ticks`, `shots`, `marks` (decals asked for), `drops` (ragdolls asked for), `metalContacts` and `metalHits`. Globals it adds to: `damage`, `zoneDamage`, `blastDamage`.
+void toolboxScript(SupersonicScriptContext* ctx) {
+    if (!ctx->data) return;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+
+    const float ticks = data->getState(data->opaque, self, "ticks", 0.0f);
+    data->setState(data->opaque, self, "ticks", ticks + 1.0f);
+
+    const float interval = data->param(data->opaque, self, "interval", 20.0f);
+    const float speed = data->param(data->opaque, self, "speed", 30.0f);
+    const float turn = data->param(data->opaque, self, "turn", 2.5f) * ctx->deltaTime;
+    const float spread = data->param(data->opaque, self, "spread", 0.02f);
+    const float eye[3] = {ctx->position[0], ctx->position[1] + data->param(data->opaque, self, "eyeHeight", 1.6f), ctx->position[2]};
+    const float blastAt = data->param(data->opaque, self, "blastAt", 0.0f);
+    const float radius = data->param(data->opaque, self, "radius", 4.0f);
+    const float push = data->param(data->opaque, self, "push", 3.0f);
+
+    const auto count = [&](const char* name) { data->setState(data->opaque, self, name, data->getState(data->opaque, self, name, 0.0f) + 1.0f); };
+    const auto addGlobal = [&](const char* name, float amount) {
+        if (ctx->globals) ctx->globals->setGlobal(ctx->globals->opaque, name, ctx->globals->getGlobal(ctx->globals->opaque, name, 0.0f) + amount);
+    };
+    const SupersonicScriptPhysics* physics = ctx->physics;
+    const unsigned int metal = physics ? physics->surfaceId(physics->opaque, "metal") : 0u;
+
+    if (ctx->aim && ctx->input) {
+        const SupersonicScriptInput* input = ctx->input;
+        ctx->aim->look(ctx->aim->opaque, self, input->axis(input->opaque, "LookX") * turn, input->axis(input->opaque, "LookY") * turn);
+    }
+
+    // A shot: the direction from the aim, a projectile from a muzzle in front of the eye, the instant hit zone ray along it, and the line for the eyes.
+    float direction[3] = {0.0f, 0.0f, 0.0f};
+    if (interval >= 1.0f && std::fmod(ticks, std::floor(interval)) == 0.0f && ctx->aim && ctx->aim->spread(ctx->aim->opaque, self, spread, direction)) {
+        const float muzzle[3] = {eye[0] + direction[0] * 0.6f, eye[1] + direction[1] * 0.6f, eye[2] + direction[2] * 0.6f};
+        const float velocity[3] = {direction[0] * speed, direction[1] * speed, direction[2] * speed};
+        if (ctx->projectiles &&
+            ctx->projectiles->spawn(ctx->projectiles->opaque, "assets/prefabs/ToolboxBullet.prefab", muzzle, velocity, self) != SUPERSONIC_ENTITY_NONE) {
+            count("shots");
+            ctx->aim->fire(ctx->aim->opaque, self, 1.0f);   // 0 for an entity with no recoil pattern: nothing to walk
+        }
+        SupersonicScriptHitboxHit zone;
+        if (physics && physics->raycastHitboxes(physics->opaque, muzzle, direction, 100.0f, self, SUPERSONIC_LAYERS_ALL, 0u, &zone)) addGlobal("zoneDamage", zone.damage);
+        if (ctx->debug) {
+            const float ahead[3] = {muzzle[0] + velocity[0] * 0.1f, muzzle[1] + velocity[1] * 0.1f, muzzle[2] + velocity[2] * 0.1f};
+            const float yellow[4] = {1.0f, 0.9f, 0.2f, 1.0f};
+            ctx->debug->line(ctx->debug->opaque, muzzle, ahead, yellow);
+        }
+    }
+
+    // This tick's hits of the shots this script fired.
+    if (ctx->projectiles) {
+        const int hits = ctx->projectiles->hitCount(ctx->projectiles->opaque);
+        for (int i = 0; i < hits; ++i) {
+            SupersonicScriptProjectileHit hit;
+            if (!ctx->projectiles->hitAt(ctx->projectiles->opaque, i, &hit) || hit.owner != self) continue;
+            addGlobal("damage", hit.damage);
+            if (metal != 0u && hit.surface == metal) count("metalHits");
+            if (hit.other == SUPERSONIC_ENTITY_NONE) continue;   // what it struck is gone: a mark would land in the world
+            if (hit.outcome == SUPERSONIC_PROJECTILE_STOPPED && ctx->decals) {
+                SupersonicDecal mark;
+                std::memset(&mark, 0, sizeof mark);
+                mark.flags = SUPERSONIC_DECAL_HAS_LIFETIME | SUPERSONIC_DECAL_HAS_FADE;
+                for (int k = 0; k < 3; ++k) {
+                    mark.point[k] = hit.point[k];
+                    mark.normal[k] = hit.normal[k];
+                }
+                mark.size = 0.2f;
+                mark.lifetimeTicks = 600u;
+                mark.fadeTicks = 60u;
+                mark.color[0] = mark.color[1] = mark.color[2] = 0.1f;
+                mark.color[3] = 1.0f;
+                if (ctx->decals->place(ctx->decals->opaque, &mark, nullptr, hit.other)) count("marks");
+            }
+            if (hit.hitbox != SUPERSONIC_NO_HITBOX && ctx->ragdoll && !ctx->ragdoll->isRagdoll(ctx->ragdoll->opaque, hit.other)) {
+                SupersonicRagdollActivation how;
+                std::memset(&how, 0, sizeof how);
+                how.flags = SUPERSONIC_RAGDOLL_HAS_VELOCITY;
+                for (int k = 0; k < 3; ++k) how.velocity[k] = -hit.normal[k] * push;
+                if (ctx->ragdoll->activate(ctx->ragdoll->opaque, hit.other, &how, nullptr)) count("drops");
+            }
+        }
+    }
+
+    // What this entity is touching, by what it is made of: counted when a contact begins.
+    if (ctx->world && physics && metal != 0u) {
+        const int contacts = ctx->world->contactCount(ctx->world->opaque, self);
+        for (int i = 0; i < contacts; ++i) {
+            int phase = -1;
+            if (ctx->world->contactAt(ctx->world->opaque, self, i, nullptr, nullptr, &phase, nullptr) && phase == 0 &&
+                physics->contactSurface(physics->opaque, self, i) == metal) {
+                count("metalContacts");
+            }
+        }
+    }
+
+    // An explosion at the eye: every hit zone in reach, nearest first, and each character hurt by its nearest zone once.
+    if (physics && blastAt >= 1.0f && ticks == std::floor(blastAt)) {
+        SupersonicScriptHitboxHit reached[16];
+        const int found = physics->overlapHitboxes(physics->opaque, eye, radius, self, SUPERSONIC_LAYERS_ALL, 0u, reached, 16);
+        for (int i = 0; i < found; ++i) {
+            bool seen = false;
+            for (int k = 0; k < i; ++k) seen = seen || reached[k].entity == reached[i].entity;
+            if (!seen) addGlobal("blastDamage", reached[i].damage);
+        }
+        if (ctx->debug) {
+            const float orange[4] = {1.0f, 0.5f, 0.1f, 1.0f};
+            ctx->debug->sphere(ctx->debug->opaque, eye, radius, orange);
+        }
+    }
+}
+
 } // namespace
 
 // SupersonicScriptPluginVersion and SupersonicScriptPluginMinor, from this file's own header.
@@ -1072,6 +1213,7 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "EffectDemoScript", &effectDemoScript);
     host->registerScript(host->opaque, "LevelSwitchScript", &levelSwitchScript);
     host->registerScript(host->opaque, "GraphCharacterScript", &graphCharacterScript);
+    host->registerScript(host->opaque, "ToolboxScript", &toolboxScript);
 }
 
 } // extern "C"

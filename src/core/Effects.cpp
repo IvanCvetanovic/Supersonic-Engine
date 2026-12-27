@@ -10,6 +10,7 @@
 #include "core/PrefabSerializer.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/VisionPresentation.hpp"
 
 namespace Supersonic::Effects {
 
@@ -193,6 +194,17 @@ bool Stop(entt::registry& registry, entt::entity root) {
     const float* existing = findNamed(script->state, kEndAtState);
     if (existing && *existing >= 0.0f && *existing <= end) return true;
     return setState(*script, kEndAtState, end);
+}
+
+bool SetOwner(entt::registry& registry, entt::entity root, entt::entity owner) {
+    if (root == entt::null || !registry.valid(root)) return false;
+    if (owner == entt::null) {
+        registry.remove<FogOwnerComponent>(root);
+        return true;
+    }
+    if (!registry.valid(owner)) return false;
+    registry.emplace_or_replace<FogOwnerComponent>(root, FogOwnerComponent{owner, FogHides(registry, owner)});
+    return true;
 }
 
 } // namespace Supersonic::Effects

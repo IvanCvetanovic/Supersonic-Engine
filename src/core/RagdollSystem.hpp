@@ -18,8 +18,9 @@
 // from are KINEMATIC bodies with no collider (the anchors), which Drive puts where the animation has those joints, every tick, before the solver.
 // The animator plays on; a simulated bone's joint takes its body's turn and keeps the animation's place under its parent, so a limb never comes
 // off, and every other joint is the animation's. The tick reads the animation of a SIMULATED animator (HP5) alone, so a character with a
-// frame-clock animator cannot have one; with no animator the rest keeps the spawn pose. It is never frozen: the game calls Deactivate, and the
-// cap or a switched-off character does so.
+// frame-clock animator cannot have one, nor can one with no animator whose rig has clips (the windowed app gives such a rig a frame-clock animator
+// a frame later, and a headless run does not: both must answer the same); with no animator and a rig without clips the rest keeps the spawn pose.
+// It is never frozen: the game calls Deactivate, and the cap or a switched-off character does so.
 //
 // A BLEND (RagdollActivation::blendSeconds) shows the animation turning into the bodies' pose over that long, joint by joint in each parent's
 // frame, while a simulated animator plays on. The bodies simulate from the first tick as they would without it: only the pose read is mixed.
@@ -75,7 +76,7 @@ struct RagdollStateComponent {
     float stillFor{0.0f};                // seconds since a body last moved restDistance from where `stillAt` has it
     bool resting{false};                 // the system put them to sleep
     std::vector<glm::vec3> stillAt;      // one a link
-    bool wasPlaying{false};  // the animator's `playing` before
+    bool wasPlaying{false};  // the animator's `playing` before; with none, whether the rig has clips (the windowed app gives such a rig a playing one)
     std::vector<RagdollLink> links;       // parents first; empty once frozen
     std::vector<RagdollLink> anchors;     // a partial one: the kinematic bodies the animation moves; empty for a whole one
     float blendSeconds{0.0f};             // a blend still going; 0: none, or over

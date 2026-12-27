@@ -57,6 +57,7 @@ private:
     std::optional<UICanvas::UIHudSettings> m_hudBefore;   // HK15: a layer's hide of the HUD is put back the same way
     std::optional<UICanvas::UIMultiTouchSettings> m_multiTouchBefore;   // HU14: and a second finger on the HUD
     std::optional<AccessibilitySettings> m_accessibilityBefore;   // HU10
+    float m_decalDistanceBefore{0.0f};                             // the decal pool's maxDistance, which a script writes (14.19)
     bool m_singleStepRequested{false};
 };
 

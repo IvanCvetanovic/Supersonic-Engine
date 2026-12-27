@@ -141,3 +141,7 @@ A partial ragdoll's limbs pass through the colliders its living character hangs 
 Choices a game might want changed: a partial ragdoll needs a simulated animator (or none) rather than overlaying a frame-clock pose the tick cannot read; the blend mixes poses and does not drive the bodies toward the animation; a partial one is never frozen and the game ends it; its anchors count toward `maxBodies`. Not built: blending back out (getting up), motors, a script call, and joint overrides or IK on the animated part while the ragdoll is up.
 
 `test_ragdoll` then: 1193 checks (floor 720).
+
+## Added later: the script calls (ABI 14.19, 27 December 2026)
+
+The script call is built: `ctx->ragdoll` has `activate` and `deactivate` (queued, made in the `commands` step after the spawns in the order asked, never for a character destroyed at that boundary), `isRagdoll` and `isPartial`. Two defects in partial ragdolls on a rig with clips and no animator were fixed with it (a test failing first).

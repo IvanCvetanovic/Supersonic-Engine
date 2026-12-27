@@ -390,7 +390,10 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
 
     const auto* playing = registry.try_get<AnimatorComponent>(character);
     const bool simulatedAnimator = playing != nullptr && playing->simulated;
-    if (partial && playing != nullptr && !simulatedAnimator) {
+    // AnimationSystem::SyncSkeletons gives a rig with clips a frame-clock animator (playing) in the windowed app and in no headless one, and both must answer the same: what follows reads the rig where there is no animator.
+    const std::vector<AnimationClip>* clips = library->GetClips(rig);
+    const bool rigHasClips = clips != nullptr && !clips->empty();
+    if (partial && !simulatedAnimator && (playing != nullptr || rigHasClips)) {
         SUPERSONIC_LOG_WARN("Ragdoll") << "No partial ragdoll for " << mesh->filePath
                                        << ": the rest of it would follow a frame-clock animator, whose pose the tick does not read. Mark the animator simulated.";
         return false;
@@ -625,6 +628,8 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
     ++state.serial;
     state.blendSeconds = blendSeconds;
     state.blendFrom = std::move(shownLimb);
+    // Hashed. With no animator, what the one SyncSkeletons adds to such a rig would say.
+    state.wasPlaying = rigHasClips;
     if (auto* animator = registry.try_get<AnimatorComponent>(character)) {
         state.wasPlaying = animator->playing;
         if (!partial && !(blendSeconds > 0.0f)) animator->playing = false;

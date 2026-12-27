@@ -102,3 +102,7 @@ Built on `cloud/bk-anim` from `7e0bc4e`, 25 December 2026, GCC 13.3, Linux x64.
 
 **The overlap query** (added after the above; the row's optional item 5). `HitboxSystem::OverlapSphereHitboxes` and the pure `HitboxSystem::Overlap` answer, for a sphere, every zone it reaches (a touch counts): the zone's nearest point, the distance to it (0 and `inside` for a centre in the zone), the direction out (+Y inside), one entry a zone, ordered by distance, stable id, zone index. The filter's `layerMask` and `ignore` (with descendants) are read; `hitFromInside` is a ray's. The exact shapes, not their bounds: a turned box's faces and edges. No solver body and no broad phase, as the ray. The new cases of `test_hitboxes` failed 17 checks against a stub.
 
+
+## Added later: the script calls (ABI 14.19, 27 December 2026)
+
+The script call is built, on the physics block: `raycastHitboxes` (the nearest zone along a ray) and `overlapHitboxes` (every zone a sphere reaches, nearest first). A range that is not finite is refused, since `HitboxSystem` meets nothing with an infinite one where `raycast` would.

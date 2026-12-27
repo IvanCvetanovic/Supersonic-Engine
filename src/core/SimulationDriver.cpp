@@ -27,6 +27,7 @@
 #include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/ScriptDebugBlock.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SpriteAnimationSystem.hpp"
@@ -710,12 +711,14 @@ void SimulationDriver::SetVirtualView(int width, int height) {
 }
 
 void SimulationDriver::ClearContactViews() {
+    ClearDebugContacts();
     m_frameContacts.clear();
-    m_debugContacts.Clear();
 }
 
 void SimulationDriver::ClearDebugContacts() {
     m_debugContacts.Clear();
+    // And what the scripts of the last tick drew (14.19): it is of the world that is gone as much as the contacts are.
+    if (auto* drawn = m_p.registry.ctx().find<DebugTickLayer>()) drawn->shapes.Clear();
 }
 
 void SimulationDriver::ClearFramePaused() {

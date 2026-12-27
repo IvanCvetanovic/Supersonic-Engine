@@ -1611,6 +1611,8 @@ where a game gives it an `InterpolatedCameraComponent`, at one tick of latency; 
 
 **The view model's sway** (`core/ViewSway.hpp`). The held weapon is drawn by an overlay camera from the main camera's pose (HP2, section 5b). A `ViewSwayComponent` on that overlay camera turns and moves its composed view a share of each turn and step the presented main view made (`lookLag`, `moveLag`), held within `maxAngle` and `maxOffset` and sprung back at `recovery`, so the weapon trails on screen and catches up. `SupersonicApp::Run` calls `ViewSway::PresentOverlays` once a frame after `ComposeOverlays`, over the frame's world time (a pause holds it). A turn of more than `kCutAngle` or a step of more than `kCutDistance` in one frame is a cut and starts it again. It follows what is drawn, so the feel's shake and bob move the weapon too. No entity moves and nothing reads it: it is in no hash, save or recording, and a view at rest is the composed view bit for bit.
 
+A script reaches the aim through `ctx->aim` (14.19): `angles`, `look`, `kick`, `fire`, `direction` and `spread`, on an entity with a `PlayerAimComponent`, at once on the tick. `spread` draws from the engine's own stream, so a replay draws the same.
+
 ### 5e. The 3D camera rig (HU18)
 
 `core/CameraRig3D.hpp` holds `CameraRig3DComponent`, a virtual camera on any entity, and the pure maths; `core/CameraRig3DSystem.hpp` steps it on the tick, in the `commands` step after S16's `CameraFollowSystem`,
@@ -1737,6 +1739,12 @@ that disagree leave the entity inactive in every pool order) and `isActive` (act
 also changes what `destroyEntity` does, which the header's own rule calls a major's business: it takes the entity and
 everything under it, as the editor's Delete now does. It is recorded in the header as the second deliberate exception (after
 14.4's cursor value) and left to the owner, with the alternative written next to it (a new slot for the cascade).
+
+14.19 is the minor for the calls that waited for a revision (HP14, HP7, HP1, HP10, HP8, HP4, S22a, S14, HS12; the header's entry has each signature). The physics block gained the surface queries and the
+hit zone queries (7u, 8m), the widgets block `setNavigationOptions` (10j), the effects block `setOwner` (8h, 8t), and five blocks stand after `animGraph`: `ctx->projectiles` (7t), `ctx->aim` (5d),
+`ctx->ragdoll` (8x), `ctx->decals` (8q) and `ctx->debug` (7n). What a call changes follows the engine's own rule for the C++ it reaches: a call on simulation state (aim, a ragdoll, a projectile's spawn) is
+in the hash and the replay as a C++ game's is, and a presentation call (a decal, a debug line, an effect's owner) is in neither. Spawns and the other structural changes are queued and applied in the tick's
+`commands` step; queries and the aim act at once. The context is 256 bytes on a 64-bit build. `ToolboxScript` in the sample plugin is the worked example.
 
 **An entity is a 64-bit token.** `SupersonicEntity` is the entity's stable id
 (`core/EntityIds.hpp`) in bits 0-52 and the scene's generation in bits 53-62; 0 is
@@ -3966,8 +3974,12 @@ surface. `tests/smoke/debugdraw_30hz.scene` (a 30 Hz scene with a trigger overla
 and `tools/check.sh validation` hold that the app draws contact lines on the frames between ticks.
 
 Two defects found on the way: `WorldShapes::Clear()` never reset `DroppedVertices()`, and the editor's `Contacts: N` kept the last
-Play frame's number after Stop. The script plugin ABI's debug block (shapes drawn from a script, into a tick layer the app owns and
-appends to the frame) is designed and not built: it waits for the ABI minor that carries it.
+Play frame's number after Stop.
+
+**From a script** (14.19). `ctx->debug` (`line`, `circle`, `box`, `sphere`, `capsule`, `setDepthTested`) writes into a `DebugTickLayer` the windowed app publishes in the registry's context (`core/ScriptDebugBlock.hpp`):
+the lines of the LAST tick that ran scripts, emptied before the next tick's first script, so a frame with no tick keeps them and a frame with several shows only the last, and appended to the frame's shapes
+beside `DebugDraw::Emit`'s (in the overlay list unless the script asked for depth testing). `setDepthTested` holds for the script that asked and is reset before each. No `--debug-draw` switch is needed. A
+headless host publishes no layer and every call does nothing; nothing of it is in the state hash.
 
 ### 7o. Editing a collider: the Collider tool
 
@@ -4371,7 +4383,7 @@ The solver integrates a body before it looks for contacts, so a body that begins
 
 **State.** The authored fields are in the scene and prefab (`"Projectile"`, which carries the current velocity); what a flight has made of them (`ticksAlive`, `pierced`, `bounced`, `stopped`, `passed`) is in the state hash and the Runtime checkpoint and not in the scene. A `Gameplay` save of a projectile in flight therefore restarts its counts.
 
-**Not built.** A continuous-collision flag for dynamic bodies (the owner's decision: built if a game asks); a substep count per projectile (the path is one straight sweep a tick, so gravity's drop is integrated once a tick); script ABI calls and events; a sweep against where a moving target was, as against where the solver left it (so a target that moves farther than its own size in a tick can be missed, and a surface moving toward a shot, a platform or a door, can find it already inside and stop it, `startsOverlapping`, with its ricochets unspent); a broad phase for the casts, each of which walks every collider (HS2).
+**Not built.** A continuous-collision flag for dynamic bodies (the owner's decision: built if a game asks); a substep count per projectile (the path is one straight sweep a tick, so gravity's drop is integrated once a tick); events (a script spawns projectiles and reads this tick's hits through `ctx->projectiles`, 14.19); a sweep against where a moving target was, as against where the solver left it (so a target that moves farther than its own size in a tick can be missed, and a surface moving toward a shot, a platform or a door, can find it already inside and stop it, `startsOverlapping`, with its ricochets unspent); a broad phase for the casts, each of which walks every collider (HS2).
 
 ### 7u. Surfaces: what a collider is made of (HP14)
 
@@ -4400,6 +4412,9 @@ degenerate one is dropped, so a kept triangle remembers which input it was), and
 and so a projectile hit, report the surface of the triangle they met: the listed one, else the entity's
 (an empty list, an unnamed triangle, a name not listed; a name listed as 0 reads 0). A primitive source has
 no material names. The solver's contacts and the contact events still say the collider's surface.
+
+**From a script** (14.19, the physics block): `surfaceOf`, `surfaceId` (a table name to its number; 0 where no table names it), `raycastSurface` and `shapeCastSurface` (a filtered query with the surface of what it met),
+and `contactSurface` (the other side of a contact of the last solve). `contactSurface` answers with what the solver's contact carries: the collider's surface, or a compound part's, never a mesh triangle's.
 
 **What a game does with it.** A surface table says what a number means: a JSON file, by default
 `default.surfaces` in `assets/materials` (a folder an export copies; the engine's own project has no such
@@ -5731,6 +5746,10 @@ An event whose NAME starts with the exact lower-case prefix `cue:` or `fx:` and 
 - A SKELETAL event is frame-clock state, produced by `AnimationSystem::Advance` once a frame outside the hash and the recording, and the number of frames a machine draws depends on the machine. `AnimationFeedback::DispatchSkeletal` follows the advance in the frame. `cue:` goes through the same queue marked as a frame request (the drain gives it the audio system's frame count as its counter) and is heard one frame later, because the audio update runs before the animation advance in the frame. `fx:` is REFUSED, once-logged and counted: an entity made from frame state would make the state hash a function of the frame rate. A game that wants a puff on a footstep plays it from a layer's `OnFixedUpdate` or a tick script (`Effects::Play` is a call of the tick, and a tick that makes it makes it on a tick), or authors the footstep as a sprite event. `OnUpdate` is the frame's half, outside the tick, and an effect made there would be made on a tick that depends on the frame rate: it is not the place for it.
 - The drain (`AudioSystem.cpp`) resolves each request against its cue, starts a one-shot in the Sfx group at priority 128 from where it fired with the distance model of an `AudioSourceComponent`'s defaults, and puts the cue's memory back if the engine did not start it. A sound past the maximum distance starts no voice and the cue counts it all the same, so the variation does not depend on where the listener stands. Two sounds of one cue and key that one TICK asked for differ by their ordinal (a sprite request's counter is the tick, and the drain counts the ordinal per cue, key and tick, so a tick's sound is the same variant whether a frame batched one tick or twelve; a skeletal request shares the drain's frame count and is counted per cue and key). **Only the sprite-event route is tick-keyed**: the `AudioSource` `Cue` route is keyed by the frame (`SoundCueHistories::frames` as the counter, the source's own `cueStarts` as the ordinal) and `Shuffle`, `NoRepeat` and `Cooldown` read the cue's own memory and the audio clock (`SoundCueHistories::now`, the sum of frame deltas), which are presentation and frame-ordered by design: a cue's variation there depends on the frame, as `PresentationRandom.hpp` says of a counter the caller picks. The queue is bounded (256, the rest counted), and it is filled the same with or without an audio device, so the simulation does not branch on there being one; a headless host drains nothing.
 
+**Whose it is** (14.19). `Effects::SetOwner(registry, root, owner)`, or a script's `ctx->effects->setOwner` (queued with the effect, applied after the stops), puts a `FogOwnerComponent` on an effect's root: a
+game's `FogHider` then hides the effect and everything under it with the unit (8t), and keeps the last answer once the owner has gone, so a muzzle flash of an unseen unit does not appear when the unit dies. An
+owner of nobody clears it. It is presentation: in no scene, save, checkpoint or hash, so a restore loses it, and nothing but a `FogHider` reads it.
+
 There is deliberately no `playCue` in the script ABI: a tick script that wants a sound uses the audio block and the ledger it already has.
 
 #### Pooling
@@ -5939,7 +5958,9 @@ A collider belongs to an entity and follows that entity's transform; a joint is 
 | Edited | The Inspector's Hitbox Set section; `--debug-draw hitboxes` and View > Debug Draw > Hit zones draw the shapes the query sees |
 | Saved and hashed | The set is authored data: codec object `HitboxSet`, a `RuntimeState` storage row, no hash term of its own. What a zone decides (a projectile's flight, a game's health) is hashed where it lands |
 
-Every query walks every zone: there is no broad phase, which is right for tens of characters and not for thousands. Also not built: a script ABI call, joint overrides on a simulated pose (they are presentation), a surface id per zone (a hit reports the entity's).
+Every query walks every zone: there is no broad phase, which is right for tens of characters and not for thousands. Also not built: joint overrides on a simulated pose (they are presentation), a surface id per zone (a hit reports the entity's).
+
+A script casts against zones with `ctx->physics->raycastHitboxes` (one ray, the nearest zone) and `overlapHitboxes` (a sphere, nearest first), both 14.19. A range that is not finite is refused (the system underneath meets nothing with one).
 
 ### 8n. Animation graphs (HP13)
 
@@ -6039,7 +6060,8 @@ A bullet hole or a scorch mark is a flat quad laid on the surface it hit, not a 
 | Distance | `DecalSettings::maxDistance` (0: off) leaves out decals of both kinds farther than that from the camera |
 | Riding | A decal is stored in the space of the entity it lies on, from its current local transforms, and drawn with that entity's resolved (interpolated) world matrix. An entity with a skin, hit zones or an animated child takes none: a flat quad cannot follow a skin |
 | Drawing | `RenderSystem::AppendDecalDraws`: a blended quad with the depth bias of `groundBias` (HK10), in sort layer -1, first in its layer and among themselves in spawn order, culled by the frustum, lit (or not) as its spawn says, reading the reflection probe of what it lies on. A view (HP2, HP3) draws it when its `renderLayerMask` shares a bit with the render layers of what it lies on (bit 0 for one on nothing drawn). `[Counts]` has a `Decals` row when a frame drew one, counted a view at a time |
-| Not built | Projected decals (they need the scene's depth and a shader), a per-surface cap, a gizmo of its own (the transform gizmo places a decal entity), a script verb, decals on skins, a skip on a headless host (a headless run makes decals and effects as a windowed one does; none is hashed) |
+| Scripts | `ctx->decals` (14.19): `place` (QUEUED, `Decals::Place`, a mark as an entity; applied before the tick's destroys, so a surface that goes at the same boundary takes it) and `setMaxDistance` (presentation; Stop puts back what Play found) |
+| Not built | Projected decals (they need the scene's depth and a shader), a per-surface cap, a gizmo of its own (the transform gizmo places a decal entity), decals on skins, a skip on a headless host (a headless run makes decals and effects as a windowed one does; none is hashed) |
 
 ### 8r. The strategy camera and the terrain pick (HS19)
 
@@ -6076,7 +6098,7 @@ Who sees what, computed in the simulation so that hidden enemies can be gated an
 | Store | `VisionSystem` (`core/VisionSystem.hpp`): `Configure` makes it in the registry's context on a `NavBounds` grid; `Update` reads the `VisionComponent`s and `VisionBlockerComponent`s in stable-id order, adds and takes back only the masks that changed, and a moved watcher looks again when `(key + updates) % period == 0` (a new one, or another team, range or eye, at once; a removed, switched off or destroyed one gives back at once). `StampTerrain` reads heightfield terrain into the ground (XZ only), `SetWall` adds a tile map's walls |
 | Queries | `IsVisible`, `IsExplored`, `Sees` (as of the last update), `CanSee` (computed now, for AI and a shooter's perception) and `Events` (who entered or left each team's sight) |
 | State | A world term "vision" in `StateHash`, only while the store exists; `RuntimeState` carries the whole store in a `SnapshotMode::Runtime` save; a replacing scene load removes it (an additive one keeps it). A Gameplay-mode save does not carry explored memory |
-| Presentation | `core/VisionPresentation.hpp`: `FogHider` (units and their children hidden by writing `RenderableComponent::isVisible`; `FogHides` tells decals and `SelectionPick` to leave them out too; a child is found by its hierarchy parents, and a ragdoll's bone body, which has none, counts as its unit's, so a hit or a mark on a limb of a hidden unit is hidden with it), `FogHider::extras` (`core/FogExtras.hpp`, all off by default) for what a hidden unit takes with it: its particle emitters, its beams, its lights (point, spot and 2D) and its world HUD (world-space shapes and texts, the selection ring, a `HealthBar` drawn for the unit), and the same of the effects that follow it (`EffectsWorld::Follow`) or belong to it (`SetOwner`; a projectile's muzzle flash is its shooter's and an impact what it struck's), an effect left by a unit that died unseen staying unseen (the fog is asked when the owner or target is given, as well as at each `Advance`, so a unit that dies in the tick that made its effect counts), `ComposeFog` (an RGBA8 picture, for `UIImageStore` or a texture) and `BuildFogOverlayMesh` (a mesh that follows the ground, for `MeshRegistry::Replace`). Never hashed |
+| Presentation | `core/VisionPresentation.hpp`: `FogHider` (units and their children hidden by writing `RenderableComponent::isVisible`; `FogHides` tells decals and `SelectionPick` to leave them out too; a child is found by its hierarchy parents, and a ragdoll's bone body, which has none, counts as its unit's, so a hit or a mark on a limb of a hidden unit is hidden with it; an effect given an owner, 8h, is hidden with its owner), `FogHider::extras` (`core/FogExtras.hpp`, all off by default) for what a hidden unit takes with it: its particle emitters, its beams, its lights (point, spot and 2D) and its world HUD (world-space shapes and texts, the selection ring, a `HealthBar` drawn for the unit), and the same of the effects that follow it (`EffectsWorld::Follow`) or belong to it (`SetOwner`; a projectile's muzzle flash is its shooter's and an impact what it struck's), an effect left by a unit that died unseen staying unseen (the fog is asked when the owner or target is given, as well as at each `Advance`, so a unit that dies in the tick that made its effect counts), `ComposeFog` (an RGBA8 picture, for `UIImageStore` or a texture) and `BuildFogOverlayMesh` (a mesh that follows the ground, for `MeshRegistry::Replace`). Never hashed |
 | Not built | The scene shader sampling the fog by world position (stage 2: shader work), last-seen ghosts, vision cones, turned footprints, a script ABI block, terrain on an XY grid, hiding what belongs to no unit by where it is (an impact on bare ground, a tracer), and sound |
 
 ### 8u. The minimap (HS13)
@@ -6121,7 +6143,7 @@ A game that fields hundreds of skinned units puts an `AnimationBudget` (`core/An
 
 ### 8x. Ragdolls (HP8)
 
-A skinned character whose joints are moved by bodies (`core/RagdollSystem.hpp`, `core/Ragdoll.hpp`). A game calls `RagdollSystem::Activate` from a layer or a script's side of the tick; there is no component that does it by itself and no script ABI call.
+A skinned character whose joints are moved by bodies (`core/RagdollSystem.hpp`, `core/Ragdoll.hpp`). A game calls `RagdollSystem::Activate` from a layer, or a script asks through `ctx->ragdoll` (14.19: `activate` and `deactivate`, queued and made in the `commands` step after the spawns, never for a character destroyed at that boundary; `isRagdoll` and `isPartial`); there is no component that does it by itself.
 
 **The definition** says which joints get a body, its shape (a capsule or a box), mass and limits. Empty `definitionPath`: `Ragdoll::Generate` makes it from the rig's rest pose (a body for each joint with a child far enough, a capsule along one child or a box round several; a motion root gets none; `+ - * /` and `sqrt` alone, so one rig is one definition everywhere). Else a JSON file of the same fields (the header says the format); the inspector writes the generated one beside the model to be tuned. `RagdollLibrary` reads each once, keeps the last that loaded, and is told of an edit by the asset watcher.
 
@@ -6139,7 +6161,7 @@ A skinned character whose joints are moved by bodies (`core/RagdollSystem.hpp`, 
 
 **Saving and switching.** A Runtime checkpoint carries the running state and resumes bit for bit. A Gameplay slot does not: the character is written as `Deactivate` would leave it (its animator playing as it did before the ragdoll) and its bodies are destroyed as the slot is loaded. A scene switch keeps the bodies of a kept character.
 
-Not built: blending back from a ragdoll into an animation (getting up), self-collision that knows which limbs touch at rest, per-limb ignore, a limit cone that is not circular, motors (a ragdoll that tries to stand), and a script ABI call.
+Not built: blending back from a ragdoll into an animation (getting up), self-collision that knows which limbs touch at rest, per-limb ignore, a limit cone that is not circular, and motors (a ragdoll that tries to stand).
 
 ### 8y. Touch gestures and on-screen controls (HU14)
 
@@ -6696,6 +6718,8 @@ Four things are further settings, each off by default:
   slider keeps its own two directions for stepping.
 
 #### 10j. Script access to all of it (S14)
+
+`setNavigationOptions` (14.19, the widgets block's last call) sets what `setNavigation` switches on: wrap, the capture of the game's input, the left stick, text fields, and the delay and interval of a held direction's repeat. The flags are each the setting's value, so a call says all of them.
 
 `ctx->widgets` (`SupersonicScriptWidgets`, ABI 14.11, the minor the Wave 2 merge kept for the UI lane) is a NEW pointer-only block appended to the context, not more slots in `ui`: a
 context member is only ever appended and a block extended by whoever owns its minor, and three lanes were appending in one wave. It has `isChecked` and `setChecked`, `getValue` and `setValue`,

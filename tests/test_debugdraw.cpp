@@ -25,6 +25,10 @@
 #include "core/ConvexDecomposition.hpp"
 #include "core/ConvexHullCache.hpp"
 #include "core/DebugDraw.hpp"
+#include "core/EntityIds.hpp"
+#include "core/ScriptDebugBlock.hpp"
+#include "core/ScriptEngine.hpp"
+#include "core/ScriptRegistry.hpp"
 #include "core/Heightfield.hpp"
 #include "core/HeightfieldCache.hpp"
 #include "core/Joints.hpp"
@@ -1963,6 +1967,182 @@ void testTheDebugDrawBlockPrintsMedianWorstAndTheFramesWithContacts() {
     CHECK_MSG(DebugDraw::FormatDebugDrawBlock({}, all).empty(), "and no frames print nothing");
 }
 
+// ---- The tick layer: what a script draws through the ABI's debug block (14.19) ----
+
+int g_debugTick = 0;
+
+// Each script draws a line over the geometry, then asks for the depth test and draws one more: the flag must be the script's own.
+void debugLinesScript(SupersonicScriptContext* ctx) {
+    const SupersonicScriptDebug* debug = ctx->debug;
+    if (debug == nullptr) return;
+    const float from[3] = {0.0f, 0.0f, 0.0f};
+    const float to[3] = {static_cast<float>(g_debugTick), 1.0f, 0.0f};
+    const float red[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+    debug->line(debug->opaque, from, to, red);
+    debug->setDepthTested(debug->opaque, 1);
+    debug->line(debug->opaque, from, to, red);
+}
+
+void testTheTickLayerKeepsTheLastTicksShapes() {
+    ScriptRegistry::Get().Register("DebugLines", &debugLinesScript, ScriptRegistry::Origin::Plugin);
+    const auto build = [](entt::registry& registry) {
+        EntityIds::Attach(registry);
+        for (int i = 0; i < 2; ++i) {
+            const entt::entity entity = registry.create();
+            registry.emplace<TransformComponent>(entity);
+            registry.emplace<ScriptComponent>(entity).scriptName = "DebugLines";
+        }
+    };
+    entt::registry registry;
+    build(registry);
+    registry.ctx().insert_or_assign<DebugTickLayer>(DebugTickLayer{});
+    DebugTickLayer& layer = registry.ctx().get<DebugTickLayer>();
+
+    // A frame of `ticks` ticks and then what the app does: the layer into an empty frame.
+    g_debugTick = 0;
+    WorldShapes frame;
+    DebugDrawStats stats;
+    const auto run = [&](int ticks) {
+        for (int i = 0; i < ticks; ++i) {
+            ++g_debugTick;
+            ScriptEngine::Update(registry, 1.0f / 60.0f);
+        }
+        frame.Clear();
+        stats = DebugDrawStats{};
+        ScriptDebugBlock::AppendTo(layer, frame, stats);
+    };
+    const auto lastX = [&] { return frame.Vertices().empty() ? -1.0f : frame.Vertices().back().position.x; };
+
+    run(1);
+    CHECK_EQ(static_cast<int>(frame.OverlayVertices().size()), 4);
+    CHECK_MSG(static_cast<int>(frame.Vertices().size()) == 4, "the depth flag of one script does not leak into the next");
+    CHECK_EQ(static_cast<int>(stats.scriptLines), 4);
+    CHECK_EQ(static_cast<int>(stats.TotalLines()), 4);
+    CHECK_EQ(lastX(), 1.0f);
+    run(0);
+    CHECK_EQ(static_cast<int>(stats.scriptLines), 4);
+    CHECK_MSG(lastX() == 1.0f, "a frame with no tick keeps the last tick's lines");
+    run(3);
+    CHECK_MSG(stats.scriptLines == 4u, "three ticks show the last one's lines, not three ticks' worth");
+    CHECK_EQ(lastX(), 4.0f);
+    for (const entt::entity entity : registry.view<ScriptComponent>()) registry.get<ScriptComponent>(entity).isEnabled = false;
+    run(1);
+    CHECK_MSG(stats.scriptLines == 0u && frame.Empty(), "a tick in which no script draws takes the lines away");
+
+    // A world with no layer (headless): the calls are no-ops, and what the tick computes is the same.
+    entt::registry shown, headless;
+    build(shown);
+    build(headless);
+    shown.ctx().insert_or_assign<DebugTickLayer>(DebugTickLayer{});
+    ScriptEngine::Update(shown, 1.0f / 60.0f);
+    ScriptEngine::Update(headless, 1.0f / 60.0f);
+    CHECK(headless.ctx().find<DebugTickLayer>() == nullptr);
+    CHECK_EQ(StateHash::Compute(shown), StateHash::Compute(headless));
+
+    // A frame whose buffer is full takes none of them, and says how many it refused.
+    for (const entt::entity entity : registry.view<ScriptComponent>()) registry.get<ScriptComponent>(entity).isEnabled = true;
+    run(1);
+    WorldShapes full;
+    for (size_t i = 0; i < WorldShapes::kMaxVertices / 2; ++i) full.AddLine(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+    DebugDrawStats refused;
+    ScriptDebugBlock::AppendTo(layer, full, refused);
+    CHECK_EQ(static_cast<int>(refused.scriptLines), 0);
+    CHECK_EQ(static_cast<int>(refused.droppedVertices), 8);
+}
+
+void testAScriptDrawsEveryShapeAndNothingForBadInput() {
+    entt::registry registry;
+    registry.ctx().insert_or_assign<DebugTickLayer>(DebugTickLayer{});
+    WorldShapes& shapes = registry.ctx().get<DebugTickLayer>().shapes;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptDebug& debug = blocks.debug;
+    void* const world = debug.opaque;
+
+    const float a[3] = {0.0f, 0.0f, 0.0f};
+    const float b[3] = {1.0f, 2.0f, 3.0f};
+    const float up[3] = {0.0f, 1.0f, 0.0f};
+    const float zero[3] = {0.0f, 0.0f, 0.0f};
+    const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const float bad[3] = {0.0f, nan, 0.0f};
+    const float badColor[4] = {1.0f, 1.0f, inf, 1.0f};
+
+    // Each shape draws what WorldShapes draws for it, in the overlay list.
+    const auto lines = [&] {
+        const size_t count = shapes.OverlayVertices().size() / 2;
+        shapes.Clear();
+        return static_cast<int>(count);
+    };
+    debug.line(world, a, b, white);
+    CHECK_EQ(lines(), 1);
+    debug.circle(world, a, 1.0f, up, white);
+    CHECK_EQ(lines(), 32);
+    debug.box(world, a, b, white);
+    CHECK_EQ(lines(), 12);
+    debug.sphere(world, a, 1.0f, white);
+    CHECK_EQ(lines(), 72);
+    WorldShapes capsule;
+    capsule.AddCapsule(glm::vec3(0.0f), glm::vec3(1.0f, 2.0f, 3.0f), 0.5f, glm::vec4(1.0f), 24, WorldShapePass::Overlay);
+    debug.capsule(world, a, b, 0.5f, white);
+    CHECK_EQ(shapes.OverlayVertices().size(), capsule.OverlayVertices().size());
+    CHECK(lines() > 20);
+
+    // Nothing for a null pointer, a number that is not finite, a radius not above 0 or a zero normal.
+    debug.line(nullptr, a, b, white);
+    debug.line(world, nullptr, b, white);
+    debug.line(world, a, nullptr, white);
+    debug.line(world, a, b, nullptr);
+    debug.line(world, bad, b, white);
+    debug.line(world, a, b, badColor);
+    debug.circle(world, a, 0.0f, up, white);
+    debug.circle(world, a, -1.0f, up, white);
+    debug.circle(world, a, nan, up, white);
+    debug.circle(world, a, 1.0f, zero, white);
+    debug.circle(world, a, 1.0f, nullptr, white);
+    debug.circle(world, bad, 1.0f, up, white);
+    debug.box(world, bad, b, white);
+    debug.box(world, a, nullptr, white);
+    debug.sphere(world, a, inf, white);
+    debug.sphere(world, nullptr, 1.0f, white);
+    debug.capsule(world, a, bad, 1.0f, white);
+    debug.capsule(world, a, b, 0.0f, white);
+    CHECK(shapes.Empty());
+    CHECK_EQ(static_cast<int>(shapes.DroppedVertices()), 0);
+
+    debug.setDepthTested(nullptr, 1);
+    debug.setDepthTested(world, 1);
+    debug.line(world, a, b, white);
+    CHECK_EQ(static_cast<int>(shapes.Vertices().size()), 2);
+    CHECK(shapes.OverlayVertices().empty());
+
+    // And with no layer at all, every call does nothing.
+    entt::registry none;
+    const ScriptEngine::Blocks bare = ScriptEngine::MakeBlocks(none);
+    bare.debug.line(bare.debug.opaque, a, b, white);
+    bare.debug.circle(bare.debug.opaque, a, 1.0f, up, white);
+    bare.debug.box(bare.debug.opaque, a, b, white);
+    bare.debug.sphere(bare.debug.opaque, a, 1.0f, white);
+    bare.debug.capsule(bare.debug.opaque, a, b, 1.0f, white);
+    bare.debug.setDepthTested(bare.debug.opaque, 1);
+    CHECK(none.ctx().find<DebugTickLayer>() == nullptr);
+}
+
+void testTheAppShowsTheTickLayerAndTheDriverEmptiesIt() {
+    // The wiring no suite reaches through a window, read as text: the windowed app publishes the layer and appends it to the frame before DrawFrame, and the driver empties it where it empties the held contacts.
+    const std::string app = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!app.empty(), "src/core/SupersonicApp.cpp is read (the suite runs from the repository root)");
+    CHECK(app.find("insert_or_assign<DebugTickLayer>(") != std::string::npos);
+    const size_t appended = app.find("ScriptDebugBlock::AppendTo(*ticked, m_worldShapes, *drawn)");
+    const size_t drawn = app.find("m_renderer->DrawFrame(m_registry,");
+    CHECK(appended != std::string::npos && drawn != std::string::npos && appended < drawn);
+    const std::string driver = readFile("src/core/SimulationDriver.cpp");
+    const size_t clear = driver.find("void SimulationDriver::ClearDebugContacts() {");
+    CHECK(clear != std::string::npos);
+    CHECK(driver.find("find<DebugTickLayer>()) drawn->shapes.Clear();", clear) != std::string::npos);
+    CHECK_MSG(driver.find("void SimulationDriver::ClearContactViews() {\n    ClearDebugContacts();") != std::string::npos, "Stop and the edit mode clear through the same function");
+}
+
 } // namespace
 
 static void testAnInactiveColliderAndJointAreNotDrawn() {
@@ -2326,6 +2506,9 @@ static void runTests() {
     testSelectedOnlyIsOffByDefaultAndTheSelectionIsNotReadWhileItIsOff();
     testSelectedOnlyDrawsTheSelectionAndEverythingUnderIt();
     testSelectedOnlyFiltersJointsAndContacts();
+    testTheTickLayerKeepsTheLastTicksShapes();
+    testAScriptDrawsEveryShapeAndNothingForBadInput();
+    testTheAppShowsTheTickLayerAndTheDriverEmptiesIt();
 }
 
 TEST_MAIN("test_debugdraw", 360)

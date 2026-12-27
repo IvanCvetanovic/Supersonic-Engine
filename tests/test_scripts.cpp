@@ -42,6 +42,12 @@
 #include "core/AnimationLibrary.hpp"
 #include "core/AnimationGraphSystem.hpp"
 #include "core/TweenSystem.hpp"
+#include "core/PlayerAim.hpp"
+#include "core/HitboxSystem.hpp"
+#include "core/RagdollSystem.hpp"
+#include "core/ProjectileSystem.hpp"
+#include "core/ScriptDebugBlock.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -286,7 +292,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 18);   // 14.18: HP13's animation graph block, after 14.17: HU4's setTextKey and setTextArg on the ui block, after 14.16: S19's globals block, after 14.15: S27's effects block, after 14.14: S16's camera block, after 14.13: X6's emitter block, after 14.12: S18's animation gameplay block, after 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 19);   // 14.19: the surface, hit zone, projectile, aim, ragdoll, decal and debug calls, after 14.18: HP13's animation graph block, after 14.17: HU4's setTextKey and setTextArg on the ui block, after 14.16: S19's globals block, after 14.15: S27's effects block, after 14.14: S16's camera block, after 14.13: X6's emitter block, after 14.12: S18's animation gameplay block, after 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -294,8 +300,8 @@ static void testApiVersionIsPinned() {
     // Nine slots through 13; 14.0 appended entityValid, getPosition, getWorldPosition and
     // setPosition; 14.5 appended contactAtEx (S1); 14.6 appended spawnPrefabEx, setActive and isActive (S5).
     CHECK_EQ(sizeof(SupersonicScriptWorld), 17 * sizeof(void*));
-    // The physics block (14.7): raycast and isGrounded as they were, S1's four after them (14.5), and S3's raycastAll and overlap and X1's shapeCast after those.
-    CHECK_EQ(sizeof(SupersonicScriptPhysics), 10 * sizeof(void*));
+    // The physics block: raycast and isGrounded as they were, S1's four after them (14.5), S3's raycastAll and overlap and X1's shapeCast (14.7), and the seven of 14.19 (surfaces and hit zones).
+    CHECK_EQ(sizeof(SupersonicScriptPhysics), 17 * sizeof(void*));
 
     // The time block (14.2): three requests and the opaque, nothing a script could read pacing state from.
     CHECK_EQ(sizeof(SupersonicScriptTime), 4 * sizeof(void*));
@@ -308,7 +314,8 @@ static void testApiVersionIsPinned() {
     CHECK_EQ(sizeof(SupersonicScriptInput), 11 * sizeof(void*));   // 8 through 14.9; 14.10 appended padConnected, rumble and vibrate
     CHECK_EQ(sizeof(SupersonicScriptUI), 10 * sizeof(void*));   // 8 through 14.16; 14.17 appended setTextKey and setTextArg
     // The widgets block (14.11): the opaque and eleven slots. It is a block of its own, so the ui block above did not grow for it.
-    CHECK_EQ(sizeof(SupersonicScriptWidgets), 12 * sizeof(void*));
+    CHECK_EQ(sizeof(SupersonicScriptWidgets), 13 * sizeof(void*));   // 14.19 appended setNavigationOptions
+    CHECK_EQ(sizeof(SupersonicNavigationOptions), size_t{12});
     // The animation gameplay block (14.12): the opaque and eleven slots (the review pass took out the three skeletal reads: a tick script must not read the frame clock), again a
     // block of its own, and the 32-byte event it reads into.
     CHECK_EQ(sizeof(SupersonicScriptAnimationEx), 12 * sizeof(void*));
@@ -317,9 +324,17 @@ static void testApiVersionIsPinned() {
     CHECK_EQ(sizeof(SupersonicScriptEmitter), 6 * sizeof(void*));
     // The camera block (14.14, S16): the opaque and four calls (shake, setTarget, setZoom, cut), a block of its own after the emitter block.
     CHECK_EQ(sizeof(SupersonicScriptCamera), 5 * sizeof(void*));
-    // The effects block (14.15, S27): the opaque and two calls (playEffect, stopEffect), a block of its own after the camera block, and the 32-byte record playEffect reads.
-    CHECK_EQ(sizeof(SupersonicScriptEffects), 3 * sizeof(void*));
+    // The effects block (14.15, S27): the opaque and two calls (playEffect, stopEffect), and 14.19's setOwner, a block of its own after the camera block, and the 32-byte record playEffect reads.
+    CHECK_EQ(sizeof(SupersonicScriptEffects), 4 * sizeof(void*));
     CHECK_EQ(sizeof(SupersonicEffectParams), size_t{32});
+    // The ragdoll block (14.19, HP8): the opaque and four calls, and the 44-byte record activate reads.
+    CHECK_EQ(sizeof(SupersonicScriptRagdoll), 5 * sizeof(void*));
+    CHECK_EQ(sizeof(SupersonicRagdollActivation), size_t{44});
+    // The decals block (14.19, HP4): the opaque, place and setMaxDistance, and the 64-byte record place reads.
+    CHECK_EQ(sizeof(SupersonicScriptDecals), 3 * sizeof(void*));
+    CHECK_EQ(sizeof(SupersonicDecal), size_t{64});
+    // The debug block (14.19, S22a): the opaque, five shapes and the depth switch.
+    CHECK_EQ(sizeof(SupersonicScriptDebug), 7 * sizeof(void*));
 
     // Context layout is part of the ABI. Offsets rather than a total size: the
     // total moves with padding on a different platform, while an offset that
@@ -2631,6 +2646,148 @@ static void testTheSampleLevelSwitchScriptDoesNothingWithAContextThatHasNoGlobal
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// The sample ToolboxScript (ABI 14.19), loaded for real: an aiming shooter fires one projectile at a box in front of it, the shot stops there, leaves a decal on the box and adds its damage to the
+// globals, the shot and the blast are drawn into the tick's debug layer, and a context with no blocks at all is returned from.
+static void testTheSampleToolboxShootsABoxAndMarksIt() {
+    ScriptEngine::RegisterBuiltInScripts();
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("ToolboxScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the toolbox script");
+        return;
+    }
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    registry.ctx().emplace<DebugTickLayer>();   // as the windowed app publishes it
+    const entt::entity shooter = registry.create();
+    registry.emplace<TagComponent>(shooter, "Shooter");
+    registry.emplace<TransformComponent>(shooter);
+    registry.emplace<PlayerAimComponent>(shooter);
+    EntityIds::Assign(registry, shooter);
+    ScriptComponent& script = registry.emplace<ScriptComponent>(shooter);
+    script.scriptName = "ToolboxScript";
+    script.isEnabled = true;
+    script.parameters = {{"interval", 1000.0f}, {"spread", 0.0f}, {"speed", 30.0f}, {"blastAt", 2.0f}, {"radius", 3.0f}};
+
+    glm::vec3 direction(0.0f);
+    CHECK(PlayerAimSystem::Direction(registry, shooter, direction));
+    const entt::entity box = registry.create();
+    registry.emplace<TagComponent>(box, "Box");
+    registry.emplace<TransformComponent>(box).position = glm::vec3(0.0f, 1.6f, 0.0f) + direction * 5.0f;
+    registry.emplace<BoxColliderComponent>(box).size = glm::vec3(2.0f);
+    EntityIds::Assign(registry, box);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    size_t lines = 0;
+    bool blastDrawn = false;
+    for (int t = 0; t < 30; ++t) {
+        ProjectileSystem::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        const size_t drawn = registry.ctx().get<DebugTickLayer>().shapes.OverlayVertices().size();
+        lines += t == 0 ? drawn : 0;
+        blastDrawn = blastDrawn || (t == 2 && drawn > 2);
+        ScriptEngine::ApplyPendingCommands(registry);
+    }
+    const auto state = [&](const char* name) {
+        for (const auto& [key, value] : registry.get<ScriptComponent>(shooter).state) {
+            if (key == name) return value;
+        }
+        return 0.0f;
+    };
+    CHECK_EQ(state("ticks"), 30.0f);
+    CHECK_EQ(state("shots"), 1.0f);
+    CHECK_EQ(state("marks"), 1.0f);
+    int decals = 0;
+    for (const entt::entity decal : registry.view<DecalComponent>()) {
+        (void)decal;
+        ++decals;
+    }
+    CHECK_EQ(decals, 1);
+    const GlobalState* store = GlobalState::Find(registry);
+    CHECK(store != nullptr && store->GetFloat("damage", 0.0f) == 1.0f);
+    CHECK_MSG(lines == 2 && blastDrawn, "the shot is a line on its tick and the blast a sphere on its tick");
+
+    const auto* entry = ScriptRegistry::Get().Find("ToolboxScript");
+    SupersonicScriptContext empty{};
+    entry->update(&empty);
+    CHECK_MSG(empty.data == nullptr, "a context with no blocks is returned from without a crash");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+// The sample ToolboxScript against a character with hit zones: the shot it fires meets the zone, not the capsule around the character, is worth that zone's multiplier, leaves no mark on the skinned
+// surface and drops the character into a ragdoll. A projectile meets zones only when its prefab says so, so the sample's prefab has to.
+static void testTheSampleToolboxShootsACharactersZoneAndDropsIt() {
+    ScriptEngine::RegisterBuiltInScripts();
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("ToolboxScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the toolbox script");
+        return;
+    }
+    AnimationLibrary library;
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    registry.ctx().insert_or_assign<AnimationLibrary*>(&library);
+    const entt::entity shooter = registry.create();
+    registry.emplace<TagComponent>(shooter, "Shooter");
+    registry.emplace<TransformComponent>(shooter);
+    registry.emplace<PlayerAimComponent>(shooter);
+    EntityIds::Assign(registry, shooter);
+    ScriptComponent& script = registry.emplace<ScriptComponent>(shooter);
+    script.scriptName = "ToolboxScript";
+    script.isEnabled = true;
+    script.parameters = {{"interval", 1000.0f}, {"spread", 0.0f}, {"speed", 30.0f}};
+
+    // The bender rig stands 2 m, its "Upper" joint a metre up: at y 0.6 that joint is at the eye's height, 5 m down the aim.
+    glm::vec3 direction(0.0f);
+    CHECK(PlayerAimSystem::Direction(registry, shooter, direction));
+    const entt::entity hero = registry.create();
+    registry.emplace<TagComponent>(hero, "Hero");
+    registry.emplace<TransformComponent>(hero).position = glm::vec3(0.0f, 0.6f, 0.0f) + direction * 5.0f;
+    registry.emplace<MeshComponent>(hero).filePath = "assets/models/bender.gltf";
+    registry.emplace<SkinnedMeshComponent>(hero).skeletonID = library.Acquire("assets/models/bender.gltf");
+    AnimatorComponent& animator = registry.emplace<AnimatorComponent>(hero);
+    animator.simulated = true;
+    animator.playing = false;
+    BoxColliderComponent& box = registry.emplace<BoxColliderComponent>(hero);
+    box.size = glm::vec3(0.7f, 2.0f, 0.7f);
+    box.center = glm::vec3(0.0f, 1.0f, 0.0f);
+    Hitbox chest;
+    chest.joint = "Upper";
+    chest.shape = HitboxShape::Sphere;
+    chest.radius = 0.5f;
+    chest.group = 2;
+    chest.damage = 4.0f;
+    registry.emplace<HitboxSetComponent>(hero).hitboxes = {chest};
+    EntityIds::Assign(registry, hero);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    bool limp = false;
+    for (int t = 0; t < 30; ++t) {
+        ProjectileSystem::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::ApplyPendingCommands(registry);
+        limp = limp || RagdollSystem::IsRagdoll(registry, hero);
+    }
+    const auto state = [&](const char* name) {
+        for (const auto& [key, value] : registry.get<ScriptComponent>(shooter).state) {
+            if (key == name) return value;
+        }
+        return 0.0f;
+    };
+    const GlobalState* store = GlobalState::Find(registry);
+    CHECK_EQ(state("shots"), 1.0f);
+    CHECK_MSG(store != nullptr && store->GetFloat("damage", 0.0f) == 4.0f, "the shot is worth the zone it met: " + std::to_string(store != nullptr ? store->GetFloat("damage", 0.0f) : -1.0f));
+    CHECK_MSG(store != nullptr && store->GetFloat("zoneDamage", 0.0f) == 4.0f, "and so is the instant ray");
+    CHECK_EQ(state("drops"), 1.0f);
+    CHECK_MSG(limp, "the character met in a zone goes into a ragdoll");
+    int decals = 0;
+    for (const entt::entity decal : registry.view<DecalComponent>()) {
+        (void)decal;
+        ++decals;
+    }
+    CHECK_MSG(decals == 0, "a skinned character takes no mark");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 #else
 static void testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnded() {}
 static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
@@ -2652,6 +2809,8 @@ static void testTheSampleEmitterDemoDoesNothingWithAContextThatHasNoEmitterBlock
 static void testTheSampleCameraDemoScriptShakesZoomsAndCutsThroughTheCameraBlock() {}
 static void testTheSampleEffectDemoPlaysAndStopsEffectsThroughTheEffectsBlock() {}
 static void testTheSampleEffectDemoDoesNothingWithAContextThatHasNoEffectsBlock() {}
+static void testTheSampleToolboxShootsABoxAndMarksIt() {}
+static void testTheSampleToolboxShootsACharactersZoneAndDropsIt() {}
 static void testTheSampleLevelSwitchScriptCarriesItsGlobalsAcrossAReplaceAndASwitch() {}
 static void testTheSampleLevelSwitchScriptDoesNothingWithAContextThatHasNoGlobalsBlock() {}
 #endif
@@ -2765,6 +2924,8 @@ static void runTests() {
     testLoadSceneWithoutAManagerIsHarmless();
     // Last: it registers the built-in scripts for the rest of the process, which the registry-state cases above count.
     testTheSampleEffectDemoDoesNothingWithAContextThatHasNoEffectsBlock();
+    testTheSampleToolboxShootsABoxAndMarksIt();
+    testTheSampleToolboxShootsACharactersZoneAndDropsIt();
     testTheSampleEffectDemoPlaysAndStopsEffectsThroughTheEffectsBlock();
     testTheSampleLevelSwitchScriptDoesNothingWithAContextThatHasNoGlobalsBlock();
     testTheSampleLevelSwitchScriptCarriesItsGlobalsAcrossAReplaceAndASwitch();

@@ -37,10 +37,16 @@ int stopEffect(void* opaque, SupersonicEntity effect) {
     return ScriptEngine::QueueEffectStop(*registry, effect);
 }
 
+int setOwner(void* opaque, SupersonicEntity effect, SupersonicEntity owner) {
+    entt::registry* registry = registryOf(opaque);
+    if (registry == nullptr) return 0;
+    return ScriptEngine::QueueEffectOwner(*registry, effect, owner);
+}
+
 } // namespace
 
 SupersonicScriptEffects Make(entt::registry& registry) {
-    return SupersonicScriptEffects{&registry, &playEffect, &stopEffect};
+    return SupersonicScriptEffects{&registry, &playEffect, &stopEffect, &setOwner};
 }
 
 } // namespace ScriptEffectsBlock

@@ -32,6 +32,8 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/SaveGame.hpp"
 #include "core/SceneSwitch.hpp"
+#include "core/PrefabSerializer.hpp"
+#include "core/ScriptEngine.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/TransformSystem.hpp"
 #include "editor/InspectorPanel.hpp"
@@ -44,6 +46,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <map>
 #include <set>
@@ -1570,11 +1573,13 @@ void testAGameplaySlotLeavesNothingOfARagdoll() {
     collider.height = 1.8f;
     collider.center = glm::vec3(0.0f, 0.9f, 0.0f);
     stage.emplace<RigidBodyComponent>(built).useGravity = false;
-    stage.emplace<AnimatorComponent>(built).simulated = true;
+    auto& animator = stage.emplace<AnimatorComponent>(built);
     const fs::path scene = folder / "body.scene";
-    std::ofstream(scene, std::ios::binary) << SceneSerializer::SerializeSnapshot(stage);
 
-    for (const bool limp : {false, true}) {
+    // A tick animator and a frame-clock one (which the windowed app gives a rigged model): a ragdoll stops both, and neither may come back stopped.
+    for (const auto& [limp, simulated] : {std::pair{false, true}, std::pair{true, true}, std::pair{true, false}}) {
+        animator.simulated = simulated;
+        std::ofstream(scene, std::ios::binary) << SceneSerializer::SerializeSnapshot(stage);
         glm::vec3 savedAt(0.0f);
         {
             restProcess();
@@ -1607,8 +1612,8 @@ void testAGameplaySlotLeavesNothingOfARagdoll() {
         const glm::vec3 at = host.Registry().get<TransformComponent>(character).position;
         const float moved = glm::length(at - savedAt);
         const float speed = glm::length(host.Registry().get<RigidBodyComponent>(character).velocity);
-        CHECK_MSG(moved < 1.0e-4f && speed < 1.0e-4f, std::string(limp ? "limp: " : "standing: ") + "moved " + std::to_string(moved) + ", at speed " + std::to_string(speed));
-        CHECK_MSG(host.Registry().get<AnimatorComponent>(character).playing, limp ? "limp: the animator is left stopped" : "standing: the animator is left stopped");
+        CHECK_MSG(moved < 1.0e-4f && speed < 1.0e-4f, std::string(limp ? (simulated ? "limp: " : "limp, frame clock: ") : "standing: ") + "moved " + std::to_string(moved) + ", at speed " + std::to_string(speed));
+        CHECK_MSG(host.Registry().get<AnimatorComponent>(character).playing, limp ? (simulated ? "limp: the animator is left stopped" : "limp, frame clock: the animator is left stopped") : "standing: the animator is left stopped");
     }
     restProcess();
 }
@@ -2220,8 +2225,6 @@ void testTheInspectorShowsARagdollAndAFrameChangesNothing() {
     CHECK_MSG(ragdolled > shown, "and says it is one (" + std::to_string(ragdolled) + " against " + std::to_string(shown) + ")");
 }
 
-} // namespace
-
 // ---- a partial ragdoll, and the blend into one -----------------------------------------------------------------------------------
 
 // The tick's order for a character: the anchors of a partial ragdoll moved, the solver, the ragdolls, then the simulated animator.
@@ -2374,9 +2377,14 @@ void testWhatAPartialRagdollRefuses() {
     activation.from = "arm.L";
     CHECK(!RagdollSystem::Activate(town.registry, drawn, activation));
 
-    // Without an animator it is the spawn pose the rest keeps.
+    // No animator, but a rig with clips: the windowed app gives it a frame-clock animator a frame later, so the answer is the same here.
     const entt::entity statue = person(town, glm::vec3(-8.0f, 0.01f, 0.0f));
     town.registry.remove<AnimatorComponent>(statue);
+    CHECK(!RagdollSystem::Activate(town.registry, statue, activation));
+
+    // Without an animator and with a rig that has no clips, it is the spawn pose the rest keeps.
+    town.library.Insert("test://statue", town.skeleton, {});
+    town.registry.get<MeshComponent>(statue).filePath = "test://statue";
     CHECK(RagdollSystem::Activate(town.registry, statue, activation));
     tickAll(town, 30);
     std::vector<glm::mat4> pose;
@@ -3003,6 +3011,253 @@ void testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll() {
     restProcess();
 }
 
+// AnimationSystem::SyncSkeletons gives every rigged model whose file has clips a frame-clock animator, and only the windowed app calls it (a frame after the spawn). What the tick answers about such
+// a model, and what it hashes, must not depend on whether that animator is there.
+void testTheTickAnswersAlikeWithAndWithoutTheFrameAnimator() {
+    const auto make = [](Town& town, bool synced) {
+        found(town);
+        const entt::entity character = town.registry.create();
+        town.registry.emplace<TransformComponent>(character, glm::vec3(0.0f, 0.01f, 0.0f));
+        town.registry.emplace<MeshComponent>(character).filePath = "test://humanoid";
+        if (synced) AnimationSystem::SyncSkeletons(town.registry, town.library);
+        return character;
+    };
+    Town bare;
+    Town drawn;
+    const entt::entity unsynced = make(bare, false);
+    const entt::entity synced = make(drawn, true);
+    CHECK(!bare.registry.all_of<AnimatorComponent>(unsynced));
+    CHECK(drawn.registry.all_of<AnimatorComponent>(synced) && drawn.registry.get<AnimatorComponent>(synced).playing);
+    CHECK_EQ(StateHash::Compute(bare.registry), StateHash::Compute(drawn.registry));
+
+    // A partial ragdoll needs the animation the rest of the figure follows: a rig with clips has none the tick may read unless its animator is simulated.
+    RagdollActivation limb;
+    limb.from = "arm.L";
+    CHECK_EQ(RagdollSystem::Activate(bare.registry, unsynced, limb), RagdollSystem::Activate(drawn.registry, synced, limb));
+    CHECK(!RagdollSystem::IsRagdoll(bare.registry, unsynced) && !RagdollSystem::IsRagdoll(drawn.registry, synced));
+    CHECK_EQ(StateHash::Compute(bare.registry), StateHash::Compute(drawn.registry));
+
+    // A whole one: made in both, and the same world to the bit.
+    CHECK(RagdollSystem::Activate(bare.registry, unsynced));
+    CHECK(RagdollSystem::Activate(drawn.registry, synced));
+    CHECK_EQ(StateHash::Compute(bare.registry), StateHash::Compute(drawn.registry));
+    run(bare, 30);
+    run(drawn, 30);
+    CHECK_EQ(StateHash::Compute(bare.registry), StateHash::Compute(drawn.registry));
+    CHECK(RagdollSystem::Deactivate(bare.registry, unsynced));
+    CHECK(RagdollSystem::Deactivate(drawn.registry, synced));
+    CHECK_EQ(StateHash::Compute(bare.registry), StateHash::Compute(drawn.registry));
+    // The frame animator the ragdoll stopped is given back playing.
+    CHECK(drawn.registry.get<AnimatorComponent>(synced).playing);
+
+    // The windowed app may add it only after the ragdoll was made: it must not come back stopped.
+    Town late;
+    const entt::entity character = make(late, false);
+    CHECK(RagdollSystem::Activate(late.registry, character));
+    AnimationSystem::SyncSkeletons(late.registry, late.library);
+    CHECK(RagdollSystem::Deactivate(late.registry, character));
+    CHECK(late.registry.get<AnimatorComponent>(character).playing);
+}
+
+// ---- a script's ragdolls (ABI 14.19) ---------------------------------------------------------------------------------------------
+
+SupersonicRagdollActivation shoveAtTheChest() {
+    SupersonicRagdollActivation how{};
+    how.flags = SUPERSONIC_RAGDOLL_HAS_IMPULSE_POINT;
+    how.impulse[0] = 30.0f;
+    how.impulsePoint[1] = 1.3f;
+    return how;
+}
+
+void testAScriptMakesARagdollAtTheEndOfTheTick() {
+    // The script's activate, applied in the commands step, and the same C++ call made at the same point: one world. A third with no impulse is the control, so that
+    // "the same" cannot be both doing nothing with it.
+    const auto hashAfter = [](int mode) {
+        Town town;
+        found(town);
+        const entt::entity character = person(town, glm::vec3(0.0f, 0.01f, 0.0f));
+        run(town, 3);
+        const SupersonicEntity token = ScriptEngine::TokenOf(town.registry, character);
+        if (mode != 2) {
+            const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(town.registry);
+            const SupersonicRagdollActivation how = shoveAtTheChest();
+            CHECK_EQ(blocks.ragdoll.activate(blocks.ragdoll.opaque, token, mode == 0 ? &how : nullptr, nullptr), 1);
+            CHECK_EQ(blocks.ragdoll.isRagdoll(blocks.ragdoll.opaque, token), 0);   // queued: nothing yet
+            CHECK_EQ(allBones(town), 0u);
+            ScriptEngine::ApplyPendingCommands(town.registry);
+            CHECK_EQ(blocks.ragdoll.isRagdoll(blocks.ragdoll.opaque, token), 1);
+            CHECK_EQ(blocks.ragdoll.isPartial(blocks.ragdoll.opaque, token), 0);
+        } else {
+            RagdollActivation activation;
+            activation.impulse = glm::vec3(30.0f, 0.0f, 0.0f);
+            activation.impulsePoint = glm::vec3(0.0f, 1.3f, 0.0f);
+            CHECK(RagdollSystem::Activate(town.registry, character, activation));
+        }
+        CHECK_EQ(allBones(town), 15u);
+        run(town, 60);
+        return StateHash::Compute(town.registry);
+    };
+    CHECK_EQ(hashAfter(0), hashAfter(2));
+    CHECK_MSG(hashAfter(1) != hashAfter(2), "CONTROL: without the impulse the world goes another way");
+}
+
+void testAScriptTakesARagdollAwayAgainAndTheOrderStands() {
+    Town town;
+    found(town);
+    const entt::entity character = person(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    const SupersonicEntity token = ScriptEngine::TokenOf(town.registry, character);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(town.registry);
+    const auto& rag = blocks.ragdoll;
+    CHECK_EQ(rag.activate(rag.opaque, token, nullptr, nullptr), 1);
+    CHECK_EQ(rag.deactivate(rag.opaque, token), 1);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_MSG(rag.isRagdoll(rag.opaque, token) == 0, "activate then deactivate, in that order: not one");
+    CHECK_EQ(allBones(town), 0u);
+
+    CHECK(RagdollSystem::Activate(town.registry, character));
+    CHECK_EQ(rag.deactivate(rag.opaque, token), 1);
+    CHECK_EQ(rag.activate(rag.opaque, token, nullptr, nullptr), 1);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_MSG(rag.isRagdoll(rag.opaque, token) == 1, "and the other way round: one");
+    CHECK_EQ(allBones(town), 15u);
+
+    // Deactivate on an entity that is no ragdoll is queued and does nothing.
+    CHECK_EQ(rag.deactivate(rag.opaque, token), 1);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(rag.deactivate(rag.opaque, token), 1);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(allBones(town), 0u);
+}
+
+void testAScriptRagdollOfASpawnMadeThisTick() {
+    const fs::path folder = scratch("script_spawn");
+    const fs::path prefab = folder / "body.prefab";
+    {
+        entt::registry authored;
+        const entt::entity body = authored.create();
+        authored.emplace<TransformComponent>(body);
+        authored.emplace<MeshComponent>(body).filePath = "test://humanoid";
+        authored.emplace<AnimatorComponent>(body).clipName = "Droop";
+        CHECK(PrefabSerializer::SavePrefab(authored, body, prefab.string()).ok);
+    }
+    Town town;
+    found(town);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(town.registry);
+    const float at[3] = {0.0f, 0.01f, 0.0f};
+    const SupersonicEntity token = blocks.world.spawnPrefabEx(blocks.world.opaque, prefab.string().c_str(), at);
+    CHECK(token != 0);
+    CHECK_EQ(blocks.ragdoll.activate(blocks.ragdoll.opaque, token, nullptr, nullptr), 1);
+    CHECK_EQ(allBones(town), 0u);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(blocks.ragdoll.isRagdoll(blocks.ragdoll.opaque, token), 1);
+    CHECK_EQ(allBones(town), 15u);
+}
+
+void testAScriptRagdollOfACharacterThatGoesAtTheSameBoundaryLeavesNoBodies() {
+    for (const bool destroyFirst : {false, true}) {
+        Town town;
+        found(town);
+        const entt::entity character = person(town, glm::vec3(0.0f, 0.01f, 0.0f));
+        const SupersonicEntity token = ScriptEngine::TokenOf(town.registry, character);
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(town.registry);
+        if (destroyFirst) blocks.world.destroyEntity(blocks.world.opaque, token);
+        CHECK_EQ(blocks.ragdoll.activate(blocks.ragdoll.opaque, token, nullptr, nullptr), 1);
+        if (!destroyFirst) blocks.world.destroyEntity(blocks.world.opaque, token);
+        ScriptEngine::ApplyPendingCommands(town.registry);
+        CHECK(!town.registry.valid(character));
+        CHECK_MSG(allBones(town) == 0u, destroyFirst ? "destroy asked first" : "activate asked first");
+    }
+    // The character goes because its parent does.
+    Town town;
+    found(town);
+    const entt::entity parent = town.registry.create();
+    town.registry.emplace<TransformComponent>(parent);
+    const entt::entity character = person(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    town.registry.emplace<HierarchyComponent>(character, parent);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(town.registry);
+    CHECK_EQ(blocks.ragdoll.activate(blocks.ragdoll.opaque, ScriptEngine::TokenOf(town.registry, character), nullptr, nullptr), 1);
+    blocks.world.destroyEntity(blocks.world.opaque, ScriptEngine::TokenOf(town.registry, parent));
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(allBones(town), 0u);
+}
+
+// What the record says of the launch: every body starts with its velocity, and the blend lasts as long as it asks.
+void testAScriptRagdollStartsWithItsVelocityAndBlend() {
+    Town town;
+    found(town);
+    const entt::entity character = person(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    town.registry.get<AnimatorComponent>(character).simulated = true;   // a blend leaves a simulated animator
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(town.registry);
+    SupersonicRagdollActivation how{};
+    how.flags = SUPERSONIC_RAGDOLL_HAS_VELOCITY;
+    how.velocity[0] = 2.0f;
+    how.velocity[1] = 0.5f;
+    how.velocity[2] = -1.0f;
+    how.blendSeconds = 0.5f;
+    CHECK_EQ(blocks.ragdoll.activate(blocks.ragdoll.opaque, ScriptEngine::TokenOf(town.registry, character), &how, nullptr), 1);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(town.registry.get<RagdollStateComponent>(character).blendSeconds, 0.5f);
+    std::size_t moving = 0;
+    for (const auto [e, bone, rigid] : town.registry.view<RagdollBoneComponent, RigidBodyComponent>().each()) {
+        CHECK_MSG(rigid.velocity == glm::vec3(2.0f, 0.5f, -1.0f), "joint " + std::to_string(bone.joint));
+        ++moving;
+    }
+    CHECK_EQ(moving, 15u);
+}
+
+void testAScriptRagdollCanBePartialAndRefusesBadInput() {
+    Town town;
+    found(town);
+    const entt::entity character = person(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    town.registry.get<AnimatorComponent>(character).simulated = true;
+    const SupersonicEntity token = ScriptEngine::TokenOf(town.registry, character);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(town.registry);
+    const auto& rag = blocks.ragdoll;
+
+    // Nothing queued for any of these, so nothing made.
+    const entt::entity gone = town.registry.create();
+    const SupersonicEntity dead = ScriptEngine::TokenOf(town.registry, gone);
+    town.registry.destroy(gone);
+    CHECK_EQ(rag.activate(rag.opaque, dead, nullptr, nullptr), 0);
+    CHECK_EQ(rag.activate(rag.opaque, 0, nullptr, nullptr), 0);
+    CHECK_EQ(rag.activate(nullptr, token, nullptr, nullptr), 0);
+    CHECK_EQ(rag.deactivate(rag.opaque, dead), 0);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float infinity = std::numeric_limits<float>::infinity();
+    for (int field = 0; field < 6; ++field) {
+        SupersonicRagdollActivation how{};
+        if (field == 0) how.velocity[1] = nan;   // ignored without its flag, and refused all the same
+        if (field == 1) how.impulse[2] = infinity;
+        if (field == 2) how.impulsePoint[0] = nan;
+        if (field == 3) how.blendSeconds = nan;
+        if (field == 4) how.blendSeconds = -0.5f;
+        if (field == 5) how.flags = 4u;
+        CHECK_MSG(rag.activate(rag.opaque, token, &how, nullptr) == 0, "bad field " + std::to_string(field));
+    }
+    const std::string longName(257, 'a');
+    CHECK_EQ(rag.activate(rag.opaque, token, nullptr, longName.c_str()), 0);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(allBones(town), 0u);
+
+    // A limb: partial, and only the bones at and below it.
+    CHECK_EQ(rag.activate(rag.opaque, token, nullptr, "arm.L"), 1);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(rag.isRagdoll(rag.opaque, token), 1);
+    CHECK_EQ(rag.isPartial(rag.opaque, token), 1);
+    CHECK_MSG(allBones(town) > 0u && allBones(town) < 15u, "a limb, not the body: " + std::to_string(allBones(town)));
+    CHECK_EQ(rag.deactivate(rag.opaque, token), 1);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+    CHECK_EQ(allBones(town), 0u);
+
+    // The queue is 256 of the two calls together: the rest are refused.
+    int accepted = 0;
+    for (int i = 0; i < 300; ++i) accepted += rag.deactivate(rag.opaque, token);
+    CHECK_EQ(accepted, 256);
+    ScriptEngine::ApplyPendingCommands(town.registry);
+}
+
+} // namespace
+
 static void runTests() {
     testSwingAndTwistOfKnownRotations();
     testTheOvershoots();
@@ -3062,6 +3317,13 @@ static void runTests() {
     testAnAnchorTurnsWithItsCharacter();
     testARuntimeSlotAndTheHashCarryAPartialBlendedRagdoll();
     testADeadCharactersColliderStaysUntilTheGameSwitchesItOff();
+    testTheTickAnswersAlikeWithAndWithoutTheFrameAnimator();
+    testAScriptMakesARagdollAtTheEndOfTheTick();
+    testAScriptTakesARagdollAwayAgainAndTheOrderStands();
+    testAScriptRagdollOfASpawnMadeThisTick();
+    testAScriptRagdollOfACharacterThatGoesAtTheSameBoundaryLeavesNoBodies();
+    testAScriptRagdollStartsWithItsVelocityAndBlend();
+    testAScriptRagdollCanBePartialAndRefusesBadInput();
 }
 
 TEST_MAIN("test_ragdoll", 720)

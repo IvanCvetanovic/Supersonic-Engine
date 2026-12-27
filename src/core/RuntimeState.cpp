@@ -583,6 +583,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(Light2DShadowsComponent, "Light2DShadows", Carry::Presentation, "a game sets it every frame and nothing saves it"),
         SS_STORAGE(JointOverrideComponent, "JointOverride", Carry::Presentation, "a layer writes it every frame and only the pose pass reads it"),
         SS_STORAGE(HighlightComponent, "Highlight", Carry::Presentation, "how a selected or hovered unit is drawn, set from the frame by the game"),
+        SS_STORAGE(FogOwnerComponent, "FogOwner", Carry::Presentation, "whose unit an effect is, for the fog of war; no tick reads it and a restore loses it"),
         SS_STORAGE(SplineComponent, "Spline", Carry::Scene, ""),
         SS_STORAGE(PathFollowerComponent, "PathFollower", Carry::Scene, ""),
         SS_STORAGE(CameraRig3DComponent, "CameraRig3D", Carry::Scene, ""),

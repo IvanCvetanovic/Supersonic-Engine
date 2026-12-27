@@ -14,7 +14,8 @@
 // is advanced: a decal's age is a subtraction when it is asked. It is gone at its lifetime, fading over its last ticks, and a spawn past the pool's capacity drops the OLDEST first.
 //
 // A decal on an entity RIDES it: the placement is kept in the entity's space and composed with the entity's drawn (resolved) world matrix each time it is gathered. A destroyed entity takes
-// its decals with it, a switched-off one hides them, and none is made on a skinned or animated one: a flat square cannot follow a skin.
+// its decals with it, a switched-off one hides them, and none is made on a skinned or animated one: a flat square cannot follow a skin. A model whose rig has clips counts as animated even where
+// no animator was added to it (a headless run), so that both kinds of run answer the same.
 //
 // Gather gives what there is to draw with no device; RenderSystem draws each as a blended quad with a depth bias (core/RenderSystem.hpp, AppendDecalDraws).
 

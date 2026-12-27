@@ -18,6 +18,7 @@
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/SaveGame.hpp"
+#include "core/ScriptEngine.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SimAnimator.hpp"
@@ -1377,7 +1378,139 @@ void testTheTickRecordsTheHistory() {
 
 } // namespace
 
+// ---- a script asks (14.19) ----------------------------------------------------------------------------------------------------------------------
+
+void testAScriptAsksForTheZones() {
+    Rig rig;
+    const entt::entity hero = character(rig, "Hero", glm::vec3(0.0f));
+    rig.registry.emplace<PhysicsMaterialComponent>(hero).surface = 5;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(rig.registry);
+    const SupersonicScriptPhysics& physics = blocks.physics;
+    const SupersonicEntity token = ScriptEngine::TokenOf(rig.registry, hero);
+
+    // A shot at head height: the head sphere, which is inside the body's capsule collider; a zone is not a collider, so the collider is not what answers.
+    const float origin[3] = {-10.0f, 2.5f, 0.0f};
+    const float along[3] = {1.0f, 0.0f, 0.0f};
+    SupersonicScriptHitboxHit hit{};
+    CHECK_EQ(physics.raycastHitboxes(physics.opaque, origin, along, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0u, &hit), 1);
+    const HitboxHit expected = HitboxSystem::RaycastHitboxes(rig.registry, glm::vec3(-10.0f, 2.5f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 100.0f, {});
+    CHECK(expected.hit);
+    CHECK(hit.entity == token && hit.hitbox == 0 && hit.group == 1 && hit.damage == 4.0f && hit.surface == 5u && hit.flags == 0u);
+    CHECK(bits(hit.distance) == bits(expected.distance) && sameBits(glm::vec3(hit.point[0], hit.point[1], hit.point[2]), expected.point) &&
+          sameBits(glm::vec3(hit.normal[0], hit.normal[1], hit.normal[2]), expected.normal));
+    CHECK_MSG(std::abs(hit.distance - 9.8f) < 1e-4f, "got " + std::to_string(hit.distance));
+    SupersonicEntity solid = 0;
+    CHECK_EQ(physics.raycastEx(physics.opaque, origin, along, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0, nullptr, nullptr, nullptr, &solid), 1);
+    CHECK_MSG(solid == token, "the control: a plain ray meets the body");
+
+    // Inside a zone at the start: distance 0, flagged.
+    const float within[3] = {0.0f, 2.5f, 0.0f};
+    CHECK_EQ(physics.raycastHitboxes(physics.opaque, within, along, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0u, &hit), 1);
+    CHECK(hit.distance == 0.0f && hit.flags == SUPERSONIC_HIT_STARTS_INSIDE);
+
+    // Nothing written for a miss or a refusal.
+    const float infinity = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float badOrigin[3] = {nan, 2.5f, 0.0f};
+    const float badDirection[3] = {infinity, 0.0f, 0.0f};
+    const float none[3] = {0.0f, 0.0f, 0.0f};
+    const float high[3] = {-10.0f, 30.0f, 0.0f};
+    SupersonicScriptHitboxHit kept{};
+    kept.distance = 77.0f;
+    const auto refused = [&](const float* from, const float* direction, float range, unsigned int layers) {
+        const int answer = physics.raycastHitboxes(physics.opaque, from, direction, range, 0, layers, 0u, &kept);
+        return answer == 0 && kept.distance == 77.0f;
+    };
+    CHECK(refused(high, along, 100.0f, SUPERSONIC_LAYERS_ALL));
+    CHECK(refused(badOrigin, along, 100.0f, SUPERSONIC_LAYERS_ALL));
+    CHECK(refused(origin, badDirection, 100.0f, SUPERSONIC_LAYERS_ALL));
+    CHECK(refused(origin, none, 100.0f, SUPERSONIC_LAYERS_ALL));
+    CHECK(refused(origin, along, 0.0f, SUPERSONIC_LAYERS_ALL));
+    CHECK(refused(origin, along, -1.0f, SUPERSONIC_LAYERS_ALL));
+    CHECK(refused(origin, along, nan, SUPERSONIC_LAYERS_ALL));
+    CHECK(refused(origin, along, 5.0f, SUPERSONIC_LAYERS_ALL));
+    CHECK(refused(origin, along, 100.0f, 0u));
+    CHECK(refused(nullptr, along, 100.0f, SUPERSONIC_LAYERS_ALL));
+    CHECK(refused(origin, along, infinity, SUPERSONIC_LAYERS_ALL));   // a zone test needs a finite end: C++'s own answer
+    CHECK(!HitboxSystem::RaycastHitboxes(rig.registry, glm::vec3(-10.0f, 2.5f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), infinity, {}).hit);
+    CHECK_EQ(physics.raycastHitboxes(physics.opaque, origin, along, std::numeric_limits<float>::max(), 0, SUPERSONIC_LAYERS_ALL, 0u, &hit), 1);
+    CHECK_EQ(physics.raycastHitboxes(physics.opaque, origin, along, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0u, nullptr), 0);
+    CHECK_EQ(physics.raycastHitboxes(physics.opaque, origin, along, 100.0f, token, SUPERSONIC_LAYERS_ALL, 0u, &hit), 0);
+
+    // An explosion: every zone in reach, the nearest first and only as many as there is room for.
+    Rig blast;
+    const std::vector<Hitbox> twins{sphereOn("j0", glm::vec3(0.0f), 0.2f, 7), sphereOn("j0", glm::vec3(0.0f), 0.2f, 8)};
+    const entt::entity b = blast.walker("B", glm::vec3(0.0f), twins);
+    const entt::entity a = blast.walker("A", glm::vec3(0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f, 9)});
+    const entt::entity far = blast.walker("Far", glm::vec3(2.0f, 0.0f, 0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f, 4)});
+    const ScriptEngine::Blocks boom = ScriptEngine::MakeBlocks(blast.registry);
+    const float centre[3] = {-1.0f, 0.0f, 0.0f};
+    std::vector<SupersonicScriptHitboxHit> found(6);
+    CHECK_EQ(boom.physics.overlapHitboxes(boom.physics.opaque, centre, 5.0f, 0, SUPERSONIC_LAYERS_ALL, 0u, found.data(), 6), 4);
+    CHECK_MSG(found[0].group == 7 && found[1].group == 8 && found[2].group == 9 && found[3].group == 4, "nearest first, then the engine's order");
+    CHECK(found[0].entity == ScriptEngine::TokenOf(blast.registry, b) && found[2].entity == ScriptEngine::TokenOf(blast.registry, a) &&
+          found[3].entity == ScriptEngine::TokenOf(blast.registry, far));
+    CHECK(std::abs(found[0].distance - 0.8f) < 1e-5f && std::abs(found[3].distance - 2.8f) < 1e-5f && found[0].flags == 0u);
+    CHECK(found[4].entity == 0 && found[5].entity == 0);   // only the count was written
+    // Each record is the zone C++'s overlap finds, field for field, the normal too.
+    std::vector<HitboxOverlap> direct;
+    HitboxSystem::OverlapSphereHitboxes(blast.registry, glm::vec3(-1.0f, 0.0f, 0.0f), 5.0f, {}, direct);
+    CHECK_EQ(direct.size(), std::size_t{4});
+    for (std::size_t i = 0; i < direct.size() && i < 4; ++i) {
+        const HitboxOverlap& zone = direct[i];
+        const SupersonicScriptHitboxHit& got = found[i];
+        CHECK(got.entity == ScriptEngine::TokenOf(blast.registry, zone.entity) && got.hitbox == zone.hitbox && got.group == zone.group && got.damage == zone.damage &&
+              got.surface == zone.surface && bits(got.distance) == bits(zone.distance) && sameBits(glm::vec3(got.point[0], got.point[1], got.point[2]), zone.point) &&
+              sameBits(glm::vec3(got.normal[0], got.normal[1], got.normal[2]), zone.normal));
+    }
+    CHECK_MSG(glm::length(direct.front().normal) > 0.9f, "the premise: there is a normal to lose");
+
+    std::vector<SupersonicScriptHitboxHit> two(3);
+    two[2].group = 99u;
+    CHECK_EQ(boom.physics.overlapHitboxes(boom.physics.opaque, centre, 5.0f, 0, SUPERSONIC_LAYERS_ALL, 0u, two.data(), 2), 2);
+    CHECK(two[0].group == 7 && two[1].group == 8 && two[2].group == 99u);
+
+    const float inside[3] = {0.0f, 0.0f, 0.0f};
+    CHECK(boom.physics.overlapHitboxes(boom.physics.opaque, inside, 1.0f, 0, SUPERSONIC_LAYERS_ALL, 0u, found.data(), 1) == 1);
+    CHECK(found[0].flags == SUPERSONIC_HIT_STARTS_INSIDE);
+
+    const float badCentre[3] = {infinity, 0.0f, 0.0f};
+    const auto silent = [&](const float* at, float radius, SupersonicScriptHitboxHit* out, int capacity) {
+        return boom.physics.overlapHitboxes(boom.physics.opaque, at, radius, 0, SUPERSONIC_LAYERS_ALL, 0u, out, capacity);
+    };
+    SupersonicScriptHitboxHit one{};
+    one.group = 55u;
+    CHECK_EQ(silent(centre, 0.0f, &one, 1), 0);
+    CHECK_EQ(silent(centre, -1.0f, &one, 1), 0);
+    CHECK_EQ(silent(centre, nan, &one, 1), 0);
+    CHECK_EQ(silent(centre, infinity, &one, 1), 0);
+    CHECK_EQ(silent(badCentre, 5.0f, &one, 1), 0);
+    CHECK_EQ(silent(nullptr, 5.0f, &one, 1), 0);
+    CHECK_EQ(silent(centre, 5.0f, &one, 0), 0);
+    CHECK_EQ(silent(centre, 5.0f, &one, -1), 0);
+    CHECK_EQ(silent(centre, 5.0f, nullptr, 1), 0);
+    CHECK(one.group == 55u);
+}
+
+// What hitAt says of a shot that met a zone: the zone's place in its set, its group and its multiplier, none of them a collider's defaults.
+void testAScriptReadsTheZoneAProjectileMet() {
+    Rig rig;
+    std::vector<Hitbox> zones{sphereOn("j0", glm::vec3(0.0f), 0.2f, 3), sphereOn("j2", glm::vec3(0.0f, 0.5f, 0.0f), 0.2f, 7)};
+    zones[1].damage = 2.5f;
+    const entt::entity hero = character(rig, "Hero", glm::vec3(0.0f), std::move(zones));
+    shot(rig, glm::vec3(-10.0f, 2.5f, 0.0f));
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(rig.registry);
+    CHECK_EQ(fire(rig).size(), std::size_t{1});
+    SupersonicScriptProjectileHit hit{};
+    CHECK_EQ(blocks.projectiles.hitAt(blocks.projectiles.opaque, 0, &hit), 1);
+    CHECK(hit.other == ScriptEngine::TokenOf(rig.registry, hero));
+    CHECK_MSG(hit.hitbox == 1u && hit.group == 7u && hit.damage == 2.5f,
+              "zone " + std::to_string(hit.hitbox) + ", group " + std::to_string(hit.group) + ", damage " + std::to_string(hit.damage));
+}
+
 void runTests() {
+    testAScriptAsksForTheZones();
+    testAScriptReadsTheZoneAProjectileMet();
     testTheZonesRoundTripThroughAScene();
     testAHandWrittenSetReadsWithDefaultsAndBounds();
     testTheZonesSitOnTheJoints();

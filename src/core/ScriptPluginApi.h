@@ -78,7 +78,8 @@
  *               in the simulation;
  *   immediate - acts at once on state the simulation also writes. These are the
  *               exceptions, are named in the text, and make the outcome depend on the
- *               order scripts and the solver ran in: setVelocity and addForce.
+ *               order scripts and the solver ran in: setVelocity and addForce, and the aim block's look, kick, fire and spread
+ *               (14.19).
  *
  * What 14 does and does not promise about the frame. No INPUT CHANNEL is a frame's value
  * read as if it were the tick's any more: the mistake behind versions 11, 12 and 13 (the
@@ -96,6 +97,21 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.19 (HP14, HP7, HP1, HP10, HP8, HP4, S22a, S14, HS12) - surfaces, hit zones, projectiles, aim, ragdolls, decals, debug lines, navigation settings and an effect's fog owner for a script. Seven calls
+ *       appended to the physics block after shapeCast, setNavigationOptions appended to the widgets block, setOwner appended to the effects block, and five new BLOCKS after the last pointer of the context, SupersonicScriptProjectiles (`projectiles`), SupersonicScriptAim (`aim`), SupersonicScriptRagdoll (`ragdoll`), SupersonicScriptDecals (`decals`)
+ *       and SupersonicScriptDebug (`debug`).
+ *       Physics: surfaceOf, surfaceId, contactSurface, raycastSurface and shapeCastSurface say what a collider is made of (HP14); raycastHitboxes and overlapHitboxes find the hit zones of a skinned
+ *       character (HP7), which are not colliders, so no raycast or overlap reports them. The new record SupersonicScriptHitboxHit. All read only, on the tick; nothing of them is in the state hash.
+ *       projectiles (HP1): spawn (QUEUED, as spawnPrefabEx: the projectile is made at the end of the tick and first moves in the next), and hitCount and hitAt, this tick's hits, each with who fired.
+ *       aim (HP10): angles, look, kick, fire, direction and spread on an entity with a PlayerAimComponent, IMMEDIATE, on simulation state.
+ *       ragdoll (HP8): activate and deactivate (QUEUED, made at the end of the tick after the spawns, in the order asked, never for a character destroyed at that boundary), isRagdoll and isPartial, and the
+ *       record SupersonicRagdollActivation. A ragdoll's bodies are simulation state, so what a script does here is in the state hash as a C++ game's is.
+ *       decals (HP4): place (QUEUED, Decals::Place, before the destroys so that a surface going at the same boundary takes its mark) and setMaxDistance (presentation; Stop puts back what Play found), and
+ *       the record SupersonicDecal.
+ *       debug (S22a step 6): line, circle, box, sphere, capsule, setDepthTested, the lines of the last tick in every windowed run; all void, nothing hashed, nothing in a run with no window.
+ *       The widgets block gains setNavigationOptions (wrap, the capture, the left stick, text fields and the repeat of a held direction) with the record SupersonicNavigationOptions.
+ *       The effects block gains setOwner (HS12): a unit's one-shot effect is hidden with the unit by the game's FogHider. QUEUED, presentation only.
+ *       A plugin built against an earlier minor loads in an engine of 14.19 and has none of them; one built against 14.19 is refused by an older engine.
  *  14.18 (HP13; after HU4's 14.17) - the animation graph block: one new BLOCK, SupersonicScriptAnimationGraph, after the last pointer of the context (`animGraph`), four calls on an entity whose animator an
  *       animation graph drives (an AnimationGraphComponent with a graph asset, core/AnimationGraphSystem.hpp). IMMEDIATE (scope: tick): a parameter set in a tick is what this tick's animation step reads.
  *       setParameter sets a Float, an Int or a Bool (0 is false) by name; setTrigger sets a Trigger, which the next transition that reads it clears. Both answer 1 when stored and 0, changing
@@ -373,7 +389,7 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block), 14.12 (S18's animation block), 14.13 (X6's emitter block), 14.14 (S16's camera block), 14.15 (S27's effects block), 14.16 (S19's globals block), 14.17 (HU4's two ui slots) and 14.18 (HP13's animation graph block); they are filed in the history above, and no further minor
+ * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block), 14.12 (S18's animation block), 14.13 (X6's emitter block), 14.14 (S16's camera block), 14.15 (S27's effects block), 14.16 (S19's globals block), 14.17 (HU4's two ui slots), 14.18 (HP13's animation graph block) and 14.19 (surfaces and hit zones in the physics block, navigation settings in the widgets block, an effect's fog owner in the effects block and the projectiles, aim, ragdoll, decals and debug blocks); they are filed in the history above, and no further minor
  * is assigned. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
@@ -428,12 +444,14 @@
  *                       effects block; see the 14.16 entry above.
  *  14.17 [HU4] LANDED   the ui block's setTextKey and setTextArg (a label, button or field shows a string of the game's tables), appended after wasSubmitted; see the 14.17 entry above.
  *  14.18 [HP13] LANDED  the animation graph block (setParameter, setTrigger, getParameter and isInState on an animator a graph drives), a new block after the globals block; see the 14.18 entry above.
+ *  14.19 [HP14, HP7, HP1, HP10, HP8, HP4, S22a, S14, HS12] LANDED  surface and hit zone queries appended to the physics block (slots 10 to 16), setNavigationOptions to the widgets block, setOwner to
+ *                       the effects block, and the projectiles, aim, ragdoll, decals and debug blocks after the animation graph block; see the 14.19 entry above.
  *  [S20] NO MINOR       S20 (save-game and player settings) took none: a slot is written and restored by a game's C++ layer
  *                       (core/SaveGame.hpp). A script-facing save or load waits for a game that needs it, and takes the next free minor then.
- * Later still, as further minors and in no wave of the plan yet: S22a debug draw;
- * S9 window and fullscreen; S24 path queries. */
+ * Later still, as further minors and in no wave of the plan yet: S9 window and fullscreen;
+ * S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 18
+#define SUPERSONIC_SCRIPT_API_MINOR 19
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -631,6 +649,24 @@ typedef struct SupersonicScriptShape {
     float halfExtent[3];       /* offset 36 */
 } SupersonicScriptShape;
 
+/* Surfaces and hit zones (14.19, HP14 and HP7). */
+
+/* SupersonicScriptProjectileHit::hitbox for a hit on a collider and not on a zone. */
+#define SUPERSONIC_NO_HITBOX 0xFFFFFFFFu
+
+/* One hit zone met by raycastHitboxes or reached by overlapHitboxes. 56 bytes on every ABI, no padding: the 64-bit token first. */
+typedef struct SupersonicScriptHitboxHit {
+    SupersonicEntity entity;   /* offset 0:  the character the zone belongs to, as a token */
+    unsigned int hitbox;       /* offset 8:  the zone's index in its set */
+    unsigned int group;        /* offset 12: the number the set gives the zone (head, limb, ...) */
+    float damage;              /* offset 16: the zone's damage multiplier */
+    float distance;            /* offset 20: along the ray; from the sphere's centre to `point` for overlapHitboxes */
+    float point[3];            /* offset 24: where the ray met the zone; the zone's point nearest the sphere's centre (the centre when inside) */
+    float normal[3];           /* offset 36: out of the zone, unit (opposite the ray when it began inside; toward the centre, +Y when inside, for overlapHitboxes) */
+    unsigned int flags;        /* offset 48: SUPERSONIC_HIT_STARTS_INSIDE (the ray began inside the zone, or the sphere's centre is in it) */
+    unsigned int surface;      /* offset 52: the character's surface (surfaceOf), 0 for none */
+} SupersonicScriptHitboxHit;
+
 /* World queries, so a script can ask what is in front of it or whether it is
  * standing on anything.
  *
@@ -733,6 +769,50 @@ typedef struct SupersonicScriptPhysics {
     int (*shapeCast)(void* opaque, const SupersonicScriptShape* shape, const float motion[3],
                      SupersonicEntity ignoreEntity, unsigned int layerMask, unsigned int flags,
                      SupersonicScriptShapeHit* outHit);
+
+    /* --- appended in 14.19 (HP14, HP7), after 14.7's shapeCast ------------------------------------ */
+
+    /* 14.19. What an entity's collider is MADE OF (HP14): the surface id its PhysicsMaterialComponent names; 0 for none, for an entity with no material and for a token that names nothing. It is the
+     * entity's own: a mesh triangle or a compound part with a surface of its own is told by the query that meets it (raycastSurface and shapeCastSurface; a contact tells a part's, not a triangle's).
+     * Scope: tick. */
+    unsigned int (*surfaceOf)(void* opaque, SupersonicEntity entity);
+
+    /* 14.19. The id of the surface the game's surface table calls `name` (exact, case counts): 0 for a name it does not have, a null or empty name and a game with no table. The table is the engine's
+     * SurfaceLibrary file (assets/materials/default.surfaces, or the one the game's C++ set), read on first use, and NOT part of the state hash: like a prefab, it must be the same on every machine that
+     * runs one replay. Scope: tick. */
+    unsigned int (*surfaceId)(void* opaque, const char* name);
+
+    /* 14.19. What the OTHER side of contact `index` of `entity` is made of (contactAt's index, 0 to contactCount - 1): a compound collider's part's own surface where it has one, else the other
+     * collider's (surfaceOf). A MESH collider's triangles are not told: the solver's contacts do not carry them (raycastSurface does). 0 for none, on an Exit, for a bad index and for a token that
+     * names nothing. Scope: tick. */
+    unsigned int (*contactSurface)(void* opaque, SupersonicEntity entity, int index);
+
+    /* 14.19. The nearest hit of raycastAll's ray with its surface: the same ray, layer mask, flags (SUPERSONIC_QUERY_TRIGGERS) and ignore token, and in *outSurface what the ray met (a mesh triangle's or
+     * a compound part's own surface where it has one). Returns 1 for a hit and 0 for none, writing nothing then. outHit and outSurface may each be null. Scope: tick. */
+    int (*raycastSurface)(void* opaque, const float origin[3], const float direction[3], float maxDistance,
+                          SupersonicEntity ignoreEntity, unsigned int layerMask, unsigned int flags,
+                          SupersonicScriptRayHit* outHit, unsigned int* outSurface);
+
+    /* 14.19. shapeCast, and in *outSurface (which may be null) the surface of what it met. Writes nothing and returns 0 where shapeCast does. Scope: tick. */
+    int (*shapeCastSurface)(void* opaque, const SupersonicScriptShape* shape, const float motion[3],
+                            SupersonicEntity ignoreEntity, unsigned int layerMask, unsigned int flags,
+                            SupersonicScriptShapeHit* outHit, unsigned int* outSurface);
+
+    /* 14.19. The nearest HIT ZONE a ray meets (HP7): the shapes a HitboxSetComponent binds to the joints of a character's animation (a simulated animator or a ragdoll; no other has zones). Zones are not
+     * colliders, so raycast and overlap never report them, and this reports no collider. The ray and `layerMask` (a zone's layer) are raycast's, but `maxDistance` must be FINITE (+infinity, which
+     * raycast takes as no limit, meets nothing here); `ignoreEntity` also ignores what hangs under it, and `flags` has no effect. Returns 1 and fills *outHit, or 0, writing nothing; a null outHit
+     * answers 0. A ray that begins inside a zone meets it at distance 0, flagged SUPERSONIC_HIT_STARTS_INSIDE.
+     * Scope: tick. */
+    int (*raycastHitboxes)(void* opaque, const float origin[3], const float direction[3], float maxDistance,
+                           SupersonicEntity ignoreEntity, unsigned int layerMask, unsigned int flags,
+                           SupersonicScriptHitboxHit* outHit);
+
+    /* 14.19. Every hit zone within `radius` of `centre` (a touch counts), one entry per zone, nearest first and then in the engine's order, the nearest `capacity` of them: an explosion's question. A game
+     * that hurts a character once takes its first entry. The other arguments are raycastHitboxes'. Returns how many it wrote; 0, writing nothing, for a radius that is not above 0, a centre or radius
+     * that is not finite, a null outHits and a capacity that is not positive. Scope: tick. */
+    int (*overlapHitboxes)(void* opaque, const float centre[3], float radius,
+                           SupersonicEntity ignoreEntity, unsigned int layerMask, unsigned int flags,
+                           SupersonicScriptHitboxHit* outHits, int capacity);
 } SupersonicScriptPhysics;
 
 /* Animation control.
@@ -1373,6 +1453,19 @@ typedef struct SupersonicScriptAudio {
     void (*setGroupVolume)(void* opaque, int group, float volume, float fadeSeconds);
 } SupersonicScriptAudio;
 
+/* What setNavigationOptions (14.19) writes. The bits of `flags`. */
+#define SUPERSONIC_NAV_WRAP               1u   /* past the last element in a direction, go to the far side */
+#define SUPERSONIC_NAV_CAPTURE_GAME_INPUT 2u   /* while the ring shows, keys and pad buttons of other actions are held back from the game */
+#define SUPERSONIC_NAV_LEFT_STICK         4u   /* a pad's left stick moves the focus too */
+#define SUPERSONIC_NAV_TEXT_FIELDS        8u   /* text fields are places the focus can rest */
+#define SUPERSONIC_NAV_DEFAULT_FLAGS SUPERSONIC_NAV_CAPTURE_GAME_INPUT   /* the engine's own defaults: wrap, the stick and text fields are off */
+
+typedef struct SupersonicNavigationOptions {   /* 12 bytes on every ABI */
+    unsigned int flags;      /* offset 0: SUPERSONIC_NAV_* */
+    float repeatDelay;       /* offset 4: seconds before a held direction presses again; 0 is no repeat (the default) */
+    float repeatInterval;    /* offset 8: seconds between repeats after that (the engine's default is 0.1) */
+} SupersonicNavigationOptions;
+
 /* The widgets block, appended in 14.11, see the history: the value widgets of the engine's UI, a few writes the player's own settings need, and the
  * navigation switch. A toggle and a slider are entities with UIToggle and UISlider components, named by the same SupersonicEntity token as everything else, and
  * every call that takes one answers 0 (or does nothing) for 0, for a token of an entity that is gone, and for an entity that is not what the call is about.
@@ -1439,6 +1532,12 @@ typedef struct SupersonicScriptWidgets {
      * retained). An empty path makes the element draw its runtime texture handle again, or nothing. A null path, and an entity that is not an image, change nothing. A
      * file that cannot be read draws nothing and says so once in the log. Frame scope: presentation. */
     void (*setImage)(void* opaque, SupersonicEntity entity, const char* path);
+
+    /* The rest of the navigation's settings (14.19, S14): each bit of `flags` is the value of one of them, so a bit left clear turns it off, and the two times are the repeat of a held direction.
+     * 1 when set, 0 (nothing written) for a null record, a bit that is none of these, or a time that is not finite. A negative time is 0; a repeat delay or an interval of 0 is no repeat. It writes wrap,
+     * captureGameInput, leftStick, textFields, repeatDelay and repeatInterval of UINavigationSettings, which is made with its defaults if the game has none; it does not turn navigation on or off
+     * (setNavigation does) and leaves the ring's look alone. Frame scope: presentation, in no recording and no hash, and Stop in the editor gives back what Play found. */
+    int (*setNavigationOptions)(void* opaque, const SupersonicNavigationOptions* options);
 } SupersonicScriptWidgets;
 
 /* Tweens, flipbook control and animation events (14.12, S18). The block's `opaque` is the registry, as the widgets block's is. Every entity parameter is a token; a token that names
@@ -1632,6 +1731,14 @@ typedef struct SupersonicScriptEffects {
     /* Ends an effect gracefully: its emitters stop emitting, and its root ends on a tick, after the longest particle lifetime. QUEUED, applied after this tick's spawns, so an effect
      * played this tick can be stopped this tick. Answers 1 when queued and 0 for a token that names nothing in this scene, for a null opaque and for a full queue (256 stops and spawns a tick). */
     int (*stopEffect)(void* opaque, SupersonicEntity effect);
+
+    /* Whose effect `effect` is, for the fog of war (14.19, HS12): a game's FogHider (C++, core/VisionPresentation.hpp) then hides it whenever it does not show `owner`, its renderables always and its
+     * particles, beams, lights and world UI when the game asked those of the FogHider (core/FogExtras.hpp), as it hides the unit's own. A game that runs no FogHider sees nothing of it. The fog's answer
+     * about the owner is taken when this is applied and kept if the owner is gone before the next frame, so the effect of a unit that dies unseen stays unseen. `owner` 0 takes the effect from whoever
+     * had it. QUEUED, applied after this tick's spawns and stops and before its destroys, so playEffect and then setOwner in one tick works; the last asked wins. Answers 1 when queued and 0 for an
+     * effect that names nothing and is reserved for nothing, an owner that is neither 0 nor live nor reserved, a null opaque and a full queue (256 a tick). An owner that is gone when it is applied
+     * changes nothing. Presentation: in no recording, no hash and no checkpoint, so a restore or a rewind forgets it. */
+    int (*setOwner)(void* opaque, SupersonicEntity effect, SupersonicEntity owner);
 } SupersonicScriptEffects;
 
 /* The globals block, appended in 14.16, see the history: named numbers and strings the engine keeps across a level change (in the state hash and in the editor's snapshots), and a scene load
@@ -1685,6 +1792,170 @@ typedef struct SupersonicScriptAnimationGraph {
     int (*isInState)(void* opaque, SupersonicEntity entity, const char* layer, const char* state);
 } SupersonicScriptAnimationGraph;
 
+/* Projectiles (14.19, HP1). A projectile is not a rigid body: ProjectileSystem sweeps it along its motion once a tick (core/ProjectileSystem.hpp). */
+
+/* SupersonicScriptProjectileHit::flags. */
+#define SUPERSONIC_PROJECTILE_TRIGGER 1u               /* what was hit is a trigger volume */
+#define SUPERSONIC_PROJECTILE_STARTS_OVERLAPPING 2u    /* the projectile began inside it: fraction 0 */
+
+/* SupersonicScriptProjectileHit::outcome. */
+#define SUPERSONIC_PROJECTILE_STOPPED 0u   /* it stopped there, and is destroyed */
+#define SUPERSONIC_PROJECTILE_PIERCED 1u   /* it went on through */
+#define SUPERSONIC_PROJECTILE_BOUNCED 2u   /* it was reflected */
+
+/* One hit of this tick. 88 bytes on every ABI, no padding: the three tokens first. */
+typedef struct SupersonicScriptProjectileHit {
+    SupersonicEntity projectile;  /* offset 0:  the projectile, as a token */
+    SupersonicEntity other;       /* offset 8:  what it hit; 0 if that no longer exists */
+    SupersonicEntity owner;       /* offset 16: who fired it, as spawn was told; 0 for no owner. It names the shooter even after the shooter is gone (a dead entity is not valid: entityValid) */
+    float point[3];               /* offset 24: where it met the target */
+    float normal[3];              /* offset 36: unit, from the target towards the projectile */
+    float fraction;               /* offset 48: of the whole tick, also after a bounce */
+    float approachSpeed;          /* offset 52: into the surface */
+    unsigned int part;            /* offset 56: the tile map's cell or the mesh's triangle, else 0xFFFFFFFF */
+    unsigned int flags;           /* offset 60: SUPERSONIC_PROJECTILE_TRIGGER, _STARTS_OVERLAPPING */
+    unsigned int outcome;         /* offset 64: SUPERSONIC_PROJECTILE_STOPPED, _PIERCED or _BOUNCED */
+    unsigned int surface;         /* offset 68: what `other` is made of, 0 for none */
+    unsigned int hitbox;          /* offset 72: the hit zone met, SUPERSONIC_NO_HITBOX for a collider */
+    unsigned int group;           /* offset 76: that zone's group, 0 for a collider */
+    float damage;                 /* offset 80: that zone's multiplier, 1 for a collider */
+    unsigned int reserved;        /* offset 84: written 0 */
+} SupersonicScriptProjectileHit;
+
+typedef struct SupersonicScriptProjectiles {
+    void* opaque;
+
+    /* A projectile fired: the prefab at `prefabPath` made at `position` with `velocity` (metres per second), its ProjectileComponent added if it has none, and `owner` as who fired it (never hit, and nothing
+     * under it either; 0, or a token that names nothing, for nobody). QUEUED, as spawnPrefabEx is (and under its 256 a tick): made at the end of this tick and first moved in the next. Returns the token the
+     * root will have; `owner` may be a token of an entity spawned earlier in this tick. 0 for a null or empty path, a null or non-finite vector, a full queue and ids that ran out; a prefab that cannot be
+     * read leaves a token that names nothing. A root with a dynamic rigid body (or a parent) never moves as a projectile. It meets the hit zones of a character instead of its collider only when the prefab
+     * authors "Projectile": {"HitHitboxes": true}; a script has no way to ask for that, and without it hitAt answers hitbox SUPERSONIC_NO_HITBOX and damage 1. */
+    SupersonicEntity (*spawn)(void* opaque, const char* prefabPath, const float position[3],
+                              const float velocity[3], SupersonicEntity owner);
+
+    /* How many hits this tick's projectiles made (this tick's physics step ran before the scripts). 0 after a load, a Stop or a held tick. Scope: tick. */
+    int (*hitCount)(void* opaque);
+
+    /* Hit `index` of those, in the engine's order (by the projectile, then by the hit's place along its path): 1 and *outHit filled; 0, writing nothing, for an index outside 0 to hitCount - 1 or a
+     * null outHit. A projectile or a target that has no token yet is given one, as raycast's entity is. Scope: tick. */
+    int (*hitAt)(void* opaque, int index, SupersonicScriptProjectileHit* outHit);
+} SupersonicScriptProjectiles;
+
+/* First-person aim and recoil (14.19, HP10), on an entity with a PlayerAimComponent (core/PlayerAim.hpp): where it looks, kept as simulation state.
+ *
+ * ANGLES are radians: yaw 0 looks along +X and grows turning to the right, pitch up is positive (kept inside the component's limit).
+ *
+ * All six act at once (IMMEDIATE, on the tick), answer 1, or 0 and change nothing for a token that names nothing, an entity without the components the call needs, a null pointer it needs and any argument
+ * that is not finite. A switched-off entity is not refused (as in C++). The sine and cosine are the engine's deterministic ones.
+ *
+ * THE RECOIL SPRINGS BACK ONLY WHEN THE GAME CALLS PlayerAimSystem::Update (which also turns the aim by the input and is its C++ layer's to call; the engine never does). A game of scripts alone keeps the
+ * recoil it kicked. */
+typedef struct SupersonicScriptAim {
+    void* opaque;
+
+    /* The aim's yaw and pitch, without the recoil; either pointer may be null. */
+    int (*angles)(void* opaque, SupersonicEntity entity, float* outYaw, float* outPitch);
+
+    /* Turns the aim right and up by angles (PlayerAimSystem::Look), and moves the camera with it when the aim drives it. */
+    int (*look)(void* opaque, SupersonicEntity entity, float yawRight, float pitchUp);
+
+    /* A shot's kick added to the recoil offset, up and right positive, and the shot counted. Needs a RecoilComponent too. */
+    int (*kick)(void* opaque, SupersonicEntity entity, float pitchUp, float yawRight);
+
+    /* The next shot's kick from the RecoilComponent's pattern, times `scale`: its next entry, the last one past the end. 0 for an empty pattern, and no shot is counted then. */
+    int (*fire)(void* opaque, SupersonicEntity entity, float scale);
+
+    /* Where a shot goes now: the unit vector of the aim plus the recoil. */
+    int (*direction)(void* opaque, SupersonicEntity entity, float outDirection[3]);
+
+    /* A direction uniformly inside the cone of `halfAngle` radians about `direction`, drawn from the entity's own "aim.spread" stream: two draws when it answers 1, none when it answers 0. */
+    int (*spread)(void* opaque, SupersonicEntity entity, float halfAngle, float outDirection[3]);
+} SupersonicScriptAim;
+
+/* Ragdolls (14.19, HP8): a skinned character whose joints are moved by bodies (core/RagdollSystem.hpp). */
+
+/* SupersonicRagdollActivation::flags. */
+#define SUPERSONIC_RAGDOLL_HAS_VELOCITY      1u   /* velocity[] is every body's; without it, the character's own rigid body's */
+#define SUPERSONIC_RAGDOLL_HAS_IMPULSE_POINT 2u   /* impulsePoint[] is where the impulse lands, on the bone nearest it; without it, the first bone, at its centre */
+
+/* How a character goes limp. 44 bytes on every ABI, no padding. Every float must be finite, the ones the flags do not read too. */
+typedef struct SupersonicRagdollActivation {
+    unsigned int flags;       /* offset 0:  SUPERSONIC_RAGDOLL_*; any other bit is refused */
+    float velocity[3];        /* offset 4:  metres per second */
+    float impulse[3];         /* offset 16: newton seconds, added on top; zeros for none */
+    float impulsePoint[3];    /* offset 28: in the world */
+    float blendSeconds;       /* offset 40: the picture turns from the animation into the fall over this long (a simulated animator only); 0 at once; not negative */
+} SupersonicRagdollActivation;
+
+typedef struct SupersonicScriptRagdoll {
+    void* opaque;
+
+    /* Makes the character a ragdoll (RagdollSystem::Activate). QUEUED: made at the end of this tick, so isRagdoll answers 0 until the next. `how` null is all defaults. `fromJoint` null or empty makes the whole
+     * body a ragdoll, else a PARTIAL one: bodies for the bones at and below that joint only. `character` may be a token of an entity spawned earlier in this tick; the string is copied. Returns 1 when queued,
+     * 0 for a token that names nothing and is reserved for nothing, a non-finite field, a negative blendSeconds, an unknown flag, a joint name over 256 bytes and a full queue (256 activations and
+     * deactivations a tick in all). 1 does not promise a ragdoll: the engine refuses at the end of the tick, with a line in the log, what it would refuse from C++ (no rig, a definition that does not load, a
+     * character that is one already, a partial one of a character whose animator is not simulated). The C++ pose (RagdollActivation::pose) is not exposed: it starts in the animator's or the rest pose. */
+    int (*activate)(void* opaque, SupersonicEntity character, const SupersonicRagdollActivation* how, const char* fromJoint);
+
+    /* Takes a ragdoll's bodies away and gives the animation back (RagdollSystem::Deactivate). QUEUED, with the activations, in the order asked; the same returns. Does nothing at the end of the tick for an
+     * entity that is not a ragdoll. */
+    int (*deactivate)(void* opaque, SupersonicEntity character);
+
+    /* 1 when the character is a ragdoll (whole, partial or frozen), 0 otherwise and for a token that names nothing. Scope: tick. */
+    int (*isRagdoll)(void* opaque, SupersonicEntity character);
+
+    /* 1 when the ragdoll is partial (only a limb or the upper body is limp), 0 otherwise. Scope: tick. */
+    int (*isPartial)(void* opaque, SupersonicEntity character);
+} SupersonicScriptRagdoll;
+
+/* Decals (14.19, HP4): a mark placed on a surface as an entity (core/Decals.hpp, Decals::Place). The decal pool's presentation settings are not the script's but for the distance. */
+
+/* SupersonicDecal::flags. */
+#define SUPERSONIC_DECAL_HAS_LIFETIME 1u   /* lifetimeTicks applies; without it, the engine's 1800 (30 s at 60 ticks) */
+#define SUPERSONIC_DECAL_HAS_FADE     2u   /* fadeTicks applies; without it, 120, and no longer than the life */
+#define SUPERSONIC_DECAL_UNLIT        4u   /* drawn with no lighting */
+
+/* What a script asks of a decal it places. 64 bytes on every ABI, no padding. The colour is read as given: a record zeroed and not filled has alpha 0 and shows nothing. */
+typedef struct SupersonicDecal {
+    unsigned int flags;           /* offset 0:  SUPERSONIC_DECAL_*; any other bit is refused */
+    float point[3];               /* offset 4:  on the surface, in the world */
+    float normal[3];              /* offset 16: out of it; not zero, any length */
+    float size;                   /* offset 28: metres, square; 0 = 0.15 m */
+    float roll;                   /* offset 32: radians about the normal */
+    unsigned int lifetimeTicks;   /* offset 36: read with HAS_LIFETIME; 0 = until the capacity (256) takes it */
+    unsigned int fadeTicks;       /* offset 40: read with HAS_FADE; the last ticks, over which it fades */
+    float color[4];               /* offset 44: times the material's */
+    unsigned int blend;           /* offset 60: 0 alpha, 1 additive, 2 premultiplied */
+} SupersonicDecal;
+
+typedef struct SupersonicScriptDecals {
+    void* opaque;
+
+    /* Places a decal: the `.material` at `materialPath` (null or empty: a plain square of the colour), lying on `on` and riding it, or in the world for `on` 0. QUEUED: made at the end of this tick by
+     * Decals::Place, which takes the oldest of those it made past 256. No token is given back. Returns 1 when queued, 0 for a null record, a non-finite field, a zero normal, a negative size, an unknown blend or
+     * flag, a token that names nothing and is reserved for nothing, and a full queue (256 a tick). The engine refuses at the end of the tick what it refuses from C++: a surface that is destroyed by then, skinned,
+     * animated or wearing hit zones. A surface destroyed at the same boundary takes its decal with it. */
+    int (*place)(void* opaque, const SupersonicDecal* decal, const char* materialPath, SupersonicEntity on);
+
+    /* Decals farther than `metres` from the camera are not drawn; 0 or below draws them at any distance. 1 when set, 0 for a number that is not finite. Frame scope: it changes what is drawn and nothing the
+     * simulation computes, and Stop in the editor puts back what Play found. */
+    int (*setMaxDistance)(void* opaque, float metres);
+} SupersonicScriptDecals;
+
+/* Debug lines in the world (14.19, card S22a's step 6). Every call is void, so a script can not branch on what is drawn, and nothing drawn is in the state hash. The lines belong to the TICK: the engine empties
+ * them before the first script of the next one, so a script that draws every tick sees its lines stay and a frame with no tick keeps the last tick's. They go over the geometry until setDepthTested(1), which
+ * is the script's own and is off again for the next script. A null pointer, a number that is not finite, a radius not above 0 or a zero normal draws nothing. Every windowed run shows them, a packaged game's
+ * too: it is a developer's aid, and a shipped script should not call it. In a run with no window every call does nothing. */
+typedef struct SupersonicScriptDebug {
+    void* opaque;
+    void (*line)(void* opaque, const float from[3], const float to[3], const float rgba[4]);
+    void (*circle)(void* opaque, const float centre[3], float radius, const float normal[3], const float rgba[4]);   /* 32 segments, in the plane of `normal` */
+    void (*box)(void* opaque, const float min[3], const float max[3], const float rgba[4]);                          /* axis aligned */
+    void (*sphere)(void* opaque, const float centre[3], float radius, const float rgba[4]);                          /* three great circles */
+    void (*capsule)(void* opaque, const float a[3], const float b[3], float radius, const float rgba[4]);
+    void (*setDepthTested)(void* opaque, int depthTested);                                                           /* nonzero: hidden by the geometry in front */
+} SupersonicScriptDebug;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -1733,6 +2004,11 @@ typedef struct SupersonicScriptContext {
     const SupersonicScriptEffects* effects;   /* appended in 14.15 */
     const SupersonicScriptGlobals* globals;   /* appended in 14.16 */
     const SupersonicScriptAnimationGraph* animGraph;   /* appended in 14.18 */
+    const SupersonicScriptProjectiles* projectiles;   /* appended in 14.19 */
+    const SupersonicScriptAim* aim;   /* appended in 14.19 */
+    const SupersonicScriptRagdoll* ragdoll;   /* appended in 14.19 */
+    const SupersonicScriptDecals* decals;   /* appended in 14.19 */
+    const SupersonicScriptDebug* debug;   /* appended in 14.19 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -1828,7 +2104,7 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicEntity) == 8, "SupersonicEntity is 64 bit
 /* The blocks as of the current minor: their size, in pointers. */
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptInput) == 11 * sizeof(void*),
     "SupersonicScriptInput changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
-SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptPhysics) == 10 * sizeof(void*),
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptPhysics) == 17 * sizeof(void*),
     "SupersonicScriptPhysics changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAnimation) == 3 * sizeof(void*),
     "SupersonicScriptAnimation changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
@@ -1852,7 +2128,7 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptCharacter) == 6 * sizeof(void*),
     "SupersonicScriptCharacter changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAudio) == 11 * sizeof(void*),
     "SupersonicScriptAudio changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
-SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWidgets) == 12 * sizeof(void*),
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWidgets) == 13 * sizeof(void*),
     "SupersonicScriptWidgets changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAnimationEx) == 12 * sizeof(void*),
     "SupersonicScriptAnimationEx changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
@@ -1862,7 +2138,7 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptEmitter) == 6 * sizeof(void*),
     "SupersonicScriptEmitter changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptCamera) == 5 * sizeof(void*),
     "SupersonicScriptCamera changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
-SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptEffects) == 3 * sizeof(void*),
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptEffects) == 4 * sizeof(void*),
     "SupersonicScriptEffects changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicEffectParams) == 32,
     "SupersonicEffectParams changed; it is 32 bytes on every ABI");
@@ -1870,6 +2146,16 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptGlobals) == 8 * sizeof(void*),
     "SupersonicScriptGlobals changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAnimationGraph) == 5 * sizeof(void*),
     "SupersonicScriptAnimationGraph changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptRagdoll) == 5 * sizeof(void*),
+    "SupersonicScriptRagdoll changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicRagdollActivation) == 44,
+    "SupersonicRagdollActivation changed; it is 44 bytes on every ABI");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptDecals) == 3 * sizeof(void*),
+    "SupersonicScriptDecals changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptDebug) == 7 * sizeof(void*),
+    "SupersonicScriptDebug changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicDecal) == 64,
+    "SupersonicDecal changed; it is 64 bytes on every ABI");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
     "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
@@ -2063,11 +2349,81 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationGraph, setTrigger)   == 
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationGraph, getParameter) == 3 * sizeof(void*), "14.18 animation graph layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationGraph, isInState)    == 4 * sizeof(void*), "14.18 animation graph layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, animGraph) == 56 + 19 * sizeof(void*), "14.18 context layout changed");
+/* 14.19, frozen: the physics block's seven (slots 10 to 16, after 14.7's shapeCast at 9), the two new blocks, every slot, their records, which a plugin reads by offset, and the numbers. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, surfaceOf) == 10 * sizeof(void*), "14.19 physics layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, surfaceId) == 11 * sizeof(void*), "14.19 physics layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, contactSurface) == 12 * sizeof(void*), "14.19 physics layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, raycastSurface) == 13 * sizeof(void*), "14.19 physics layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, shapeCastSurface) == 14 * sizeof(void*), "14.19 physics layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, raycastHitboxes) == 15 * sizeof(void*), "14.19 physics layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, overlapHitboxes) == 16 * sizeof(void*), "14.19 physics layout changed");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHitboxHit) == 56, "SupersonicScriptHitboxHit changed size");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptHitboxHit, entity) == 0 && offsetof(SupersonicScriptHitboxHit, hitbox) == 8 &&
+                      offsetof(SupersonicScriptHitboxHit, group) == 12 && offsetof(SupersonicScriptHitboxHit, damage) == 16 &&
+                      offsetof(SupersonicScriptHitboxHit, distance) == 20 && offsetof(SupersonicScriptHitboxHit, point) == 24 &&
+                      offsetof(SupersonicScriptHitboxHit, normal) == 36 && offsetof(SupersonicScriptHitboxHit, flags) == 48 &&
+                      offsetof(SupersonicScriptHitboxHit, surface) == 52, "14.19 hit zone layout changed");
+SUPERSONIC_ABI_ASSERT(SUPERSONIC_NO_HITBOX == 0xFFFFFFFFu, "14.19 numbers changed");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptProjectiles) == 4 * sizeof(void*),
+    "SupersonicScriptProjectiles changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptProjectiles, spawn) == 1 * sizeof(void*), "14.19 projectiles layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptProjectiles, hitCount) == 2 * sizeof(void*), "14.19 projectiles layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptProjectiles, hitAt) == 3 * sizeof(void*), "14.19 projectiles layout changed");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptProjectileHit) == 88, "SupersonicScriptProjectileHit changed size");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptProjectileHit, projectile) == 0 && offsetof(SupersonicScriptProjectileHit, other) == 8 &&
+                      offsetof(SupersonicScriptProjectileHit, owner) == 16 && offsetof(SupersonicScriptProjectileHit, point) == 24 &&
+                      offsetof(SupersonicScriptProjectileHit, normal) == 36 && offsetof(SupersonicScriptProjectileHit, fraction) == 48 &&
+                      offsetof(SupersonicScriptProjectileHit, approachSpeed) == 52 && offsetof(SupersonicScriptProjectileHit, part) == 56 &&
+                      offsetof(SupersonicScriptProjectileHit, flags) == 60 && offsetof(SupersonicScriptProjectileHit, outcome) == 64 &&
+                      offsetof(SupersonicScriptProjectileHit, surface) == 68 && offsetof(SupersonicScriptProjectileHit, hitbox) == 72 &&
+                      offsetof(SupersonicScriptProjectileHit, group) == 76 && offsetof(SupersonicScriptProjectileHit, damage) == 80 &&
+                      offsetof(SupersonicScriptProjectileHit, reserved) == 84, "14.19 projectile hit layout changed");
+SUPERSONIC_ABI_ASSERT(SUPERSONIC_PROJECTILE_TRIGGER == 1u && SUPERSONIC_PROJECTILE_STARTS_OVERLAPPING == 2u && SUPERSONIC_PROJECTILE_STOPPED == 0u &&
+                      SUPERSONIC_PROJECTILE_PIERCED == 1u && SUPERSONIC_PROJECTILE_BOUNCED == 2u, "14.19 numbers changed");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAim) == 7 * sizeof(void*),
+    "SupersonicScriptAim changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAim, angles) == 1 * sizeof(void*), "14.19 aim layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAim, look) == 2 * sizeof(void*), "14.19 aim layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAim, kick) == 3 * sizeof(void*), "14.19 aim layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAim, fire) == 4 * sizeof(void*), "14.19 aim layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAim, direction) == 5 * sizeof(void*), "14.19 aim layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAim, spread) == 6 * sizeof(void*), "14.19 aim layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, projectiles) == 56 + 20 * sizeof(void*), "14.19 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, aim) == 56 + 21 * sizeof(void*), "14.19 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptRagdoll, activate) == 1 * sizeof(void*), "14.19 ragdoll layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptRagdoll, deactivate) == 2 * sizeof(void*), "14.19 ragdoll layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptRagdoll, isRagdoll) == 3 * sizeof(void*), "14.19 ragdoll layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptRagdoll, isPartial) == 4 * sizeof(void*), "14.19 ragdoll layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicRagdollActivation, flags) == 0 && offsetof(SupersonicRagdollActivation, velocity) == 4 &&
+                      offsetof(SupersonicRagdollActivation, impulse) == 16 && offsetof(SupersonicRagdollActivation, impulsePoint) == 28 &&
+                      offsetof(SupersonicRagdollActivation, blendSeconds) == 40, "14.19 ragdoll activation layout changed");
+SUPERSONIC_ABI_ASSERT(SUPERSONIC_RAGDOLL_HAS_VELOCITY == 1u && SUPERSONIC_RAGDOLL_HAS_IMPULSE_POINT == 2u, "14.19 numbers changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, ragdoll) == 56 + 22 * sizeof(void*), "14.19 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDecals, place) == 1 * sizeof(void*), "14.19 decals layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDecals, setMaxDistance) == 2 * sizeof(void*), "14.19 decals layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicDecal, flags) == 0 && offsetof(SupersonicDecal, point) == 4 && offsetof(SupersonicDecal, normal) == 16 &&
+                      offsetof(SupersonicDecal, size) == 28 && offsetof(SupersonicDecal, roll) == 32 && offsetof(SupersonicDecal, lifetimeTicks) == 36 &&
+                      offsetof(SupersonicDecal, fadeTicks) == 40 && offsetof(SupersonicDecal, color) == 44 && offsetof(SupersonicDecal, blend) == 60, "14.19 decal layout changed");
+SUPERSONIC_ABI_ASSERT(SUPERSONIC_DECAL_HAS_LIFETIME == 1u && SUPERSONIC_DECAL_HAS_FADE == 2u && SUPERSONIC_DECAL_UNLIT == 4u, "14.19 numbers changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, decals) == 56 + 23 * sizeof(void*), "14.19 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, line) == 1 * sizeof(void*), "14.19 debug layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, circle) == 2 * sizeof(void*), "14.19 debug layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, box) == 3 * sizeof(void*), "14.19 debug layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, sphere) == 4 * sizeof(void*), "14.19 debug layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, capsule) == 5 * sizeof(void*), "14.19 debug layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, setDepthTested) == 6 * sizeof(void*), "14.19 debug layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, debug) == 56 + 24 * sizeof(void*), "14.19 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptEffects, setOwner) == 3 * sizeof(void*), "14.19 effects layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setNavigationOptions) == 12 * sizeof(void*), "14.19 widgets layout changed");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicNavigationOptions) == 12 && offsetof(SupersonicNavigationOptions, flags) == 0 && offsetof(SupersonicNavigationOptions, repeatDelay) == 4 &&
+                      offsetof(SupersonicNavigationOptions, repeatInterval) == 8, "14.19 navigation options layout changed");
+SUPERSONIC_ABI_ASSERT(SUPERSONIC_NAV_WRAP == 1u && SUPERSONIC_NAV_CAPTURE_GAME_INPUT == 2u && SUPERSONIC_NAV_LEFT_STICK == 4u && SUPERSONIC_NAV_TEXT_FIELDS == 8u &&
+                      SUPERSONIC_NAV_DEFAULT_FLAGS == SUPERSONIC_NAV_CAPTURE_GAME_INPUT, "14.19 numbers changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 20 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 25 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus

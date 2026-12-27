@@ -667,6 +667,13 @@ struct HighlightComponent {
     glm::vec3 glow{0.0f, 0.0f, 0.0f};   // light added, linear (above 1 blooms; a 2D sprite's colour is clamped to 1, core/Highlight.hpp)
 };
 
+// Whose unit a one-shot effect is, for the fog of war (script ABI 14.19's effects->setOwner; Effects::SetOwner from C++): a FogHider that does not show the owner does not show the effect either
+// (core/VisionPresentation.hpp). On the effect's root. RUNTIME ONLY, as HighlightComponent: no scene, prefab, undo, save or checkpoint keeps it, the state hash does not read it, and no tick reads it.
+struct FogOwnerComponent {
+    entt::entity owner{entt::null};
+    bool unseen{false};   // what the fog answered about the owner, the last time it could be asked: kept when the owner is gone, so the effect of a unit that dies unseen stays unseen
+};
+
 // The two ticks a drawn frame sits between.
 //
 // Add it to anything whose motion comes from the simulation and should look
