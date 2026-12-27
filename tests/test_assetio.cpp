@@ -197,6 +197,19 @@ void folderSourceNonAscii() {
     CHECK(AssetIO::Stamp(fileName, stamp));
 }
 
+// The engine's strings are UTF-8, and a narrow path the C runtime opens is read in the process's ANSI code page on Windows: AssetIO::Open hands one to
+// std::ifstream, as stb_image does to fopen. The programs carry a manifest that makes that code page UTF-8 (SUPERSONIC_UTF8_MANIFEST).
+void narrowPathsOutsideAscii() {
+    const Scratch scratch;
+    const std::string relative = "assets/\xc3\xa9t\xc3\xa9/\xe6\x97\xa5.txt";
+    scratch.write(relative, "summer");
+    const InFolder in(scratch.root);
+    CHECK_TEXT(readText(relative), std::string("summer"));
+    CHECK_TEXT(streamText(relative), std::string("summer"));
+    std::ifstream direct(relative, std::ios::binary);
+    CHECK_MSG(direct.is_open(), "a narrow UTF-8 path opens the file it names");
+}
+
 void nothingMounted() {
     const Scratch scratch;
     scratch.write("data/one.txt", "first line\r\nsecond\n");
@@ -952,6 +965,7 @@ void runTests() {
     folderSource();
     folderSourceNonAscii();
     folderSourceRelativeRoot();
+    narrowPathsOutsideAscii();
     nothingMounted();
     overlayOrder();
     listings();

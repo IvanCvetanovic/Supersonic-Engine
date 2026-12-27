@@ -93,6 +93,24 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Windows: every program that links the engine runs with UTF-8 as its ANSI code page    the commit that carries this entry, 27 December 2026
+Level:      Behaviour, Build (Windows only)
+Changed:    A new option `SUPERSONIC_UTF8_MANIFEST`, ON by default, adds `cmake/windows/supersonic-utf8.manifest` (`activeCodePage` UTF-8) to every
+            executable that links `SupersonicCore`, the suites and a game included. The engine's strings are UTF-8 (scene and JSON files, ImGui, the names
+            `AssetIO` lists), and Windows read a narrow path in the machine's code page: a file named with a letter outside ASCII was not found, and
+            `std::filesystem::path::string()` threw for a folder the code page could not spell (a player's user folder, or the install folder, where the
+            editor and a game built on `main.cpp`'s pattern would stop at startup).
+Affects:    A game on Windows 10 1903 or later: its own narrow paths, `argv`, `getenv` and "A" calls are UTF-8 too. Older Windows ignores the manifest.
+            A file that an earlier build created under a name with such a letter through a narrow path has that name in the old code page's reading
+            (`é` as `Ã©`), and is now asked for by its right name.
+To do:      A game with its own manifest that declares a different code page sets `SUPERSONIC_UTF8_MANIFEST=OFF`. A game whose executable reaches
+            `SupersonicCore` only through a `PRIVATE` link of a library of its own does not get the manifest: link `SupersonicCore` to the executable.
+Fallout:    none on Linux, macOS or Android: the option does nothing there
+Migrator:   none
+Switch:     `SUPERSONIC_UTF8_MANIFEST=OFF`
+Verified:   A new case in `test_assetio` (a narrow UTF-8 path outside ASCII) failed under Wine without the manifest and passes with it. MinGW gets
+            it as a resource, in a build of the engine itself only. The MSVC merge of the manifest was NOT run: there is no MSVC here. No game suite.
+
 ### Windows: saving a file that another program has open waits a moment instead of failing    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (Windows only)
 Changed:    `AtomicFile::Commit` (scenes, prefabs, materials, the input map, export presets and every other authored file) now replaces the target through
