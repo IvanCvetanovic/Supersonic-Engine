@@ -399,6 +399,25 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: programs a person on a laptop runs to see what the queue's rows describe (docs/planning/2026-12-05-local-testing-queue.md), one layer each.
+# What they call is held by the suites; these are for eyes and hands. All but turn_peer_host (headless, a match of turns over UDP) open a window.
+foreach (host menu_host)
+    add_executable(${host} ${host}.cpp)
+    target_link_libraries(${host} PRIVATE SupersonicCore)
+    if (MSVC)
+        target_compile_options(${host} PRIVATE /W4)
+    else()
+        target_compile_options(${host} PRIVATE -Wall -Wextra)
+    endif()
+    if (SUPERSONIC_WERROR)
+        if (MSVC)
+            target_compile_options(${host} PRIVATE /WX)
+        else()
+            target_compile_options(${host} PRIVATE -Werror)
+        endif()
+    endif()
+endforeach()
+
 # NOT a suite: a host that runs the real SupersonicApp in edit mode with the editor's COLLIDER TOOL on and one of four colliders it adds
 # selected (card S22b), so that a scripted run (--hidden --frames N --screenshot-ui) shows the tool through ImGui's own Vulkan backend. The
 # tool's arithmetic and its ImGui layer are held by test_collideredit; whether it draws on the real window is not something a suite can see.
