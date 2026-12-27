@@ -19,6 +19,7 @@
 #include "core/UIImageFiles.hpp"
 
 #include "core/WorldShapes.hpp"
+#include "core/ScriptDebugBlock.hpp"
 #include "renderer/ScreenCapture.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "core/AssetDatabase.hpp"
@@ -869,6 +870,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         debugView.ai = m_options.debugDrawAi;
         m_registry.ctx().insert_or_assign<DebugDrawSettings>(std::move(debugView));
         m_registry.ctx().insert_or_assign<DebugDrawStats>(DebugDrawStats{});
+        // What a script draws (ABI 14.19, core/ScriptDebugBlock.hpp): published here and nowhere else, so a run with no window draws none.
+        m_registry.ctx().insert_or_assign<DebugTickLayer>(DebugTickLayer{});
     }
     // And the screen overlay: a HUD drawn over the finished image in display
     // values, consumed and cleared by the renderer the same way.
@@ -2469,6 +2472,10 @@ void SupersonicApp::Run() {
             } else if (auto* drawn = m_registry.ctx().find<DebugDrawStats>(); drawn != nullptr && drawn->TotalLines() + drawn->droppedVertices > 0) {
                 *drawn = DebugDrawStats{};
             }
+        }
+        // And what the scripts of the last tick drew (ABI 14.19), with or without a switch of the view on.
+        if (const auto* ticked = m_registry.ctx().find<DebugTickLayer>()) {
+            if (auto* drawn = m_registry.ctx().find<DebugDrawStats>()) ScriptDebugBlock::AppendTo(*ticked, m_worldShapes, *drawn);
         }
 
         // Timed from inside, in four parts. One zone around this call said

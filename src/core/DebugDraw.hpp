@@ -86,8 +86,7 @@ struct DebugDrawStats {
     uint32_t colliderLines{0};
     uint32_t jointLines{0};
     uint32_t contactLines{0};
-    // Lines a script drew through the plugin ABI's debug block. Always zero until that block lands (S22a's step 6 waits for the
-    // ABI minor that carries it); kept so the struct, the editor row and the [DebugDraw] block do not change shape when it does.
+    // Lines a script drew through the plugin ABI's debug block (14.19, core/ScriptDebugBlock.hpp) in the last tick that ran scripts, appended to the frame whether or not a switch of the view is on.
     uint32_t scriptLines{0};
     // Vertices THIS emission asked for and WorldShapes refused because the buffer was full.
     uint32_t droppedVertices{0};

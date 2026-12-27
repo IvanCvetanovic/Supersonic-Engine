@@ -97,8 +97,9 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
- *  14.19 (HP14, HP7, HP1, HP10, HP8, HP4) - surfaces, hit zones, projectiles, aim, ragdolls and decals for a script. Seven calls appended to the physics block after shapeCast, and four new BLOCKS after the
- *       last pointer of the context, SupersonicScriptProjectiles (`projectiles`), SupersonicScriptAim (`aim`), SupersonicScriptRagdoll (`ragdoll`) and SupersonicScriptDecals (`decals`).
+ *  14.19 (HP14, HP7, HP1, HP10, HP8, HP4, S22a) - surfaces, hit zones, projectiles, aim, ragdolls, decals and debug lines for a script. Seven calls appended to the physics block after shapeCast, and five
+ *       new BLOCKS after the last pointer of the context, SupersonicScriptProjectiles (`projectiles`), SupersonicScriptAim (`aim`), SupersonicScriptRagdoll (`ragdoll`), SupersonicScriptDecals (`decals`)
+ *       and SupersonicScriptDebug (`debug`).
  *       Physics: surfaceOf, surfaceId, contactSurface, raycastSurface and shapeCastSurface say what a collider is made of (HP14); raycastHitboxes and overlapHitboxes find the hit zones of a skinned
  *       character (HP7), which are not colliders, so no raycast or overlap reports them. The new record SupersonicScriptHitboxHit. All read only, on the tick; nothing of them is in the state hash.
  *       projectiles (HP1): spawn (QUEUED, as spawnPrefabEx: the projectile is made at the end of the tick and first moves in the next), and hitCount and hitAt, this tick's hits, each with who fired.
@@ -107,6 +108,7 @@
  *       record SupersonicRagdollActivation. A ragdoll's bodies are simulation state, so what a script does here is in the state hash as a C++ game's is.
  *       decals (HP4): place (QUEUED, Decals::Place, before the destroys so that a surface going at the same boundary takes its mark) and setMaxDistance (presentation; Stop puts back what Play found), and
  *       the record SupersonicDecal.
+ *       debug (S22a step 6): line, circle, box, sphere, capsule, setDepthTested, the lines of the last tick in every windowed run; all void, nothing hashed, nothing in a run with no window.
  *       A plugin built against an earlier minor loads in an engine of 14.19 and has none of them; one built against 14.19 is refused by an older engine.
  *  14.18 (HP13; after HU4's 14.17) - the animation graph block: one new BLOCK, SupersonicScriptAnimationGraph, after the last pointer of the context (`animGraph`), four calls on an entity whose animator an
  *       animation graph drives (an AnimationGraphComponent with a graph asset, core/AnimationGraphSystem.hpp). IMMEDIATE (scope: tick): a parameter set in a tick is what this tick's animation step reads.
@@ -1909,6 +1911,20 @@ typedef struct SupersonicScriptDecals {
     int (*setMaxDistance)(void* opaque, float metres);
 } SupersonicScriptDecals;
 
+/* Debug lines in the world (14.19, card S22a's step 6). Every call is void, so a script can not branch on what is drawn, and nothing drawn is in the state hash. The lines belong to the TICK: the engine empties
+ * them before the first script of the next one, so a script that draws every tick sees its lines stay and a frame with no tick keeps the last tick's. They go over the geometry until setDepthTested(1), which
+ * is the script's own and is off again for the next script. A null pointer, a number that is not finite, a radius not above 0 or a zero normal draws nothing. Every windowed run shows them, a packaged game's
+ * too: it is a developer's aid, and a shipped script should not call it. In a run with no window every call does nothing. */
+typedef struct SupersonicScriptDebug {
+    void* opaque;
+    void (*line)(void* opaque, const float from[3], const float to[3], const float rgba[4]);
+    void (*circle)(void* opaque, const float centre[3], float radius, const float normal[3], const float rgba[4]);   /* 32 segments, in the plane of `normal` */
+    void (*box)(void* opaque, const float min[3], const float max[3], const float rgba[4]);                          /* axis aligned */
+    void (*sphere)(void* opaque, const float centre[3], float radius, const float rgba[4]);                          /* three great circles */
+    void (*capsule)(void* opaque, const float a[3], const float b[3], float radius, const float rgba[4]);
+    void (*setDepthTested)(void* opaque, int depthTested);                                                           /* nonzero: hidden by the geometry in front */
+} SupersonicScriptDebug;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -1961,6 +1977,7 @@ typedef struct SupersonicScriptContext {
     const SupersonicScriptAim* aim;   /* appended in 14.19 */
     const SupersonicScriptRagdoll* ragdoll;   /* appended in 14.19 */
     const SupersonicScriptDecals* decals;   /* appended in 14.19 */
+    const SupersonicScriptDebug* debug;   /* appended in 14.19 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -2104,6 +2121,8 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicRagdollActivation) == 44,
     "SupersonicRagdollActivation changed; it is 44 bytes on every ABI");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptDecals) == 3 * sizeof(void*),
     "SupersonicScriptDecals changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptDebug) == 7 * sizeof(void*),
+    "SupersonicScriptDebug changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicDecal) == 64,
     "SupersonicDecal changed; it is 64 bytes on every ABI");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
@@ -2356,11 +2375,18 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicDecal, flags) == 0 && offsetof(Superson
                       offsetof(SupersonicDecal, fadeTicks) == 40 && offsetof(SupersonicDecal, color) == 44 && offsetof(SupersonicDecal, blend) == 60, "14.19 decal layout changed");
 SUPERSONIC_ABI_ASSERT(SUPERSONIC_DECAL_HAS_LIFETIME == 1u && SUPERSONIC_DECAL_HAS_FADE == 2u && SUPERSONIC_DECAL_UNLIT == 4u, "14.19 numbers changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, decals) == 56 + 23 * sizeof(void*), "14.19 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, line) == 1 * sizeof(void*), "14.19 debug layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, circle) == 2 * sizeof(void*), "14.19 debug layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, box) == 3 * sizeof(void*), "14.19 debug layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, sphere) == 4 * sizeof(void*), "14.19 debug layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, capsule) == 5 * sizeof(void*), "14.19 debug layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptDebug, setDepthTested) == 6 * sizeof(void*), "14.19 debug layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, debug) == 56 + 24 * sizeof(void*), "14.19 context layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 24 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 25 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus

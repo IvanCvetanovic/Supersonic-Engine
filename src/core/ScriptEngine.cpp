@@ -37,6 +37,7 @@
 #include "core/ScriptProjectilesBlock.hpp"
 #include "core/ScriptRagdollBlock.hpp"
 #include "core/ScriptDecalsBlock.hpp"
+#include "core/ScriptDebugBlock.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/ScriptRegistry.hpp"
@@ -2050,6 +2051,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
         ScriptAimBlock::Make(registry),   // 14.19
         ScriptRagdollBlock::Make(registry),   // 14.19
         ScriptDecalsBlock::Make(registry),   // 14.19
+        ScriptDebugBlock::Make(registry),   // 14.19
     };
 }
 
@@ -2133,6 +2135,10 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
     if (const auto* clock = registry.ctx().find<SimulationClock>()) {
         simulatedSeconds = clock->WorldSecondsF();
     }
+
+    // The lines the scripts of the tick before drew (14.19), which this tick's scripts replace. Absent in a world nobody shows (headless).
+    DebugTickLayer* const debugLayer = registry.ctx().find<DebugTickLayer>();
+    if (debugLayer != nullptr) debugLayer->shapes.Clear();
 
     // Scripts that ran, for SimCounts when somebody asked (a flow: it runs once per tick).
     SimCounts* const sim = registry.ctx().find<SimCounts>();
@@ -2255,6 +2261,9 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.aim = &blocks.aim;
         ctx.ragdoll = &blocks.ragdoll;
         ctx.decals = &blocks.decals;
+        ctx.debug = &blocks.debug;
+        // What the last script set stays with it: each starts over the geometry (14.19, the debug block).
+        if (debugLayer != nullptr) debugLayer->depthTested = false;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {

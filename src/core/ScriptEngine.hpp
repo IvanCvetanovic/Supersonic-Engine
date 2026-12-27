@@ -56,6 +56,7 @@ public:
         SupersonicScriptAim aim;   // 14.19
         SupersonicScriptRagdoll ragdoll;   // 14.19
         SupersonicScriptDecals decals;   // 14.19
+        SupersonicScriptDebug debug;   // 14.19
     };
 
     // What the random block draws through (ScriptPluginApi.h, SupersonicScriptRandom): the world and the entity
