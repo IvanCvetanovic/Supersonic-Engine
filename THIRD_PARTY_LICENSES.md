@@ -135,15 +135,16 @@ SOFTWARE.
 
 ## dr_flac
 
-`third_party/dr_libs/dr_flac.h` is the decoder behind `AudioClip::LoadFlac` (S11) on every platform. It is kept byte
-for byte as it was taken, and `.gitattributes` marks it `-text` so no checkout rewrites its line endings.
+`third_party/dr_libs/dr_flac.h` is the decoder behind `AudioClip::LoadFlac` (S11) on every platform. It is kept as it
+was taken but for one marked local change (below), and `.gitattributes` marks it `-text` so no checkout rewrites its
+line endings.
 
 | | |
 |---|---|
 | Version | `DRFLAC_VERSION_STRING` `0.13.4`; the header's own banner reads "v0.13.4 - TBD", i.e. a development revision after v0.13.3 |
 | Upstream | https://github.com/mackron/dr_libs (`dr_flac.h`), by David Reid |
 | Taken from | `https://raw.githubusercontent.com/mackron/dr_libs/51e61d308dde6b437fce0c5fabb32cd86b40f4d7/dr_flac.h`, the commit `51e61d308dde6b437fce0c5fabb32cd86b40f4d7` that Penumbra's `dr_mp3.c` records for its dr_mp3 and from which the dr_mp3 beside this file was shown to be byte for byte the same (sha256 `997b7ee1...`, the file above) when this was added, so the commit and the way it was fetched are both the one already trusted for that file. Fetched through the cloud session's HTTPS proxy into an empty directory and checked by the sha256 below before it was copied here; nothing else came with it |
-| Size, sha256 | 531,577 bytes, `d947f54784467160d30dca540542bf92ced94965703e5deeb9e82db2ec5e0c02` |
+| Size, sha256 | As taken: 531,577 bytes, `d947f54784467160d30dca540542bf92ced94965703e5deeb9e82db2ec5e0c02`. With the local change: 532,030 bytes, `d4d0c4f6ce4e8886aa497ebfc2f44db6b6e4b7a032af85fb3f7c24b99729cc92` |
 | Licence | The choice of the two alternatives at the end of the file, identical to dr_mp3's: Unlicense (public domain) or MIT No Attribution (MIT-0), "Copyright 2023 David Reid". Neither asks for attribution; the notices stay in the file |
 | Compiled | once, in `src/core/DrFlacImplementation.cpp`, with `DR_FLAC_NO_STDIO` (the engine opens its files itself) and `DR_FLAC_NO_OGG` (FLAC inside Ogg is not read, which also leaves out the container code a hostile file could otherwise reach), with its warnings silenced like the other vendored implementations; the engine's own decoder, `src/core/FlacDecode.cpp`, includes only its declarations, with the same two macros |
 | A game with its own copy | As for dr_mp3: the include path is private to `SupersonicCore` but the plain C `drflac_*` symbols are in `SupersonicCore.lib`/`.a`, so a game that links its own dr_flac as an object file after the engine's archive gets "multiple definition of `drflac_*`" (reasoned from the dr_mp3 case, which was measured with GNU ld; not tried for dr_flac). Neither live game uses dr_flac |
@@ -222,6 +223,11 @@ Marked `SUPERSONIC PATCH` in the source, so an upgrade can find and re-apply or 
 - `third_party/stb/stb_vorbis.c`, `crc32_init`: the CRC table is filled once, behind a function-local static, instead of
   on every open. An open rewrote it while a streaming voice's thread was reading it: a data race that ThreadSanitizer
   reported in `test_audio`. The values are the same. Held by `tools/check.sh tsan`.
+- `third_party/dr_libs/dr_flac.h`, the binary search of a seek (`drflac__seek_to_pcm_frame__binary_search_internal`): while
+  the search had only reached the first frame (a truncated file), the estimate of how far ahead to look was 0/0, and the
+  NaN was converted to an unsigned integer: undefined behaviour, reported by UBSan in `test_audio`. A number that is not
+  one, or is too large, now means the far end of the search range, which is what x86 made of the NaN. Held by
+  `testAStreamThatRunsOutBeforeItsLengthEndsThere` in a UBSan build with `float-cast-overflow`.
 
 Dear ImGui embeds the ProggyClean bitmap font by Tristan Grimmer, covered by
 ImGui's own MIT licence.

@@ -93,6 +93,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Seeking in a truncated FLAC no longer converts a NaN to an integer    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (arm64 only, and only for a damaged file)
+Changed:    Vendored `dr_flac` estimated how far to look during a seek as 0/0 when the file ran out early, and turned that NaN into an integer:
+            undefined. It now takes the end of the search range, which is what x86 did (a `SUPERSONIC PATCH`, THIRD_PARTY_LICENSES.md).
+Affects:    Nothing on x86-64. On arm64 the conversion made 0 of a NaN, so a seek in such a file may now end elsewhere, as x86's does.
+To do:      Nothing.
+Fallout:    none expected
+Migrator:   none
+Switch:     none
+Verified:   `test_audio` under UBSan stopped at the conversion before and passes after. arm64 was NOT run. No game suite.
+
 ### Terrain queries and contacts of a place that is not a number are defined (arm64 now answers as x86 did)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (arm64 only, and only for a place no `int` holds)
 Changed:    `Heightfield` turned a grid coordinate into a cell index with a conversion that is undefined for a NaN or a value beyond `int` (a diverged
