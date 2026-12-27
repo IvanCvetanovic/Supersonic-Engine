@@ -46,6 +46,44 @@ float gapX(const Line& line, int gap) {
 Caret leftEdge(const Cell& cell) { return cell.rightToLeft ? Caret{cell.end, true} : Caret{cell.begin, false}; }
 Caret rightEdge(const Cell& cell) { return cell.rightToLeft ? Caret{cell.begin, false} : Caret{cell.end, true}; }
 
+// Draws each letter's marks right after its first visible character, where rule L3 puts them. A mark typed after a mark of direction (LRM, RLM) takes that one's
+// direction in the algorithm, and the reorder could then draw it on another letter and leave its own letter in two places that are not side by side. `visual` and
+// `order` are ReorderLine's; `from` and `letterOf` say which letter each shaped code point is of (a lam-alef ligature is of two).
+void marksAfterTheirLetter(const std::u32string& shaped, const std::vector<TextShaping::ShapedFrom>& from, const std::vector<size_t>& letterOf, size_t letterCount,
+                           std::u32string& visual, std::vector<uint32_t>& order) {
+    constexpr size_t kNone = static_cast<size_t>(-1);
+    std::vector<size_t> first(letterCount, kNone);           // each letter's first visible code point, in `shaped`
+    std::vector<std::vector<size_t>> marks(shaped.size());   // the marks drawn after it, in the order typed
+    std::vector<bool> moved(shaped.size(), false);
+    for (size_t i = 0; i < shaped.size(); ++i) {
+        if (TextShaping::DirectsOthers(shaped[i])) continue;
+        const size_t letter = letterOf[from[i].index];
+        if (first[letter] == kNone) {
+            first[letter] = i;
+            if (from[i].alef >= 0) first[letterOf[static_cast<size_t>(from[i].alef)]] = i;
+        } else if (TextShaping::BidiClassOf(shaped[i]) == TextShaping::BidiClass::NSM) {
+            marks[first[letter]].push_back(i);
+            moved[i] = true;
+        }
+    }
+
+    std::vector<char32_t> drawn(shaped.size(), 0);   // as ReorderLine drew it (mirrored or not)
+    for (size_t v = 0; v < order.size(); ++v) drawn[order[v]] = visual[v];
+    std::u32string out;
+    std::vector<uint32_t> outOrder;
+    const auto put = [&](size_t i) {
+        out.push_back(drawn[i]);
+        outOrder.push_back(static_cast<uint32_t>(i));
+    };
+    for (const uint32_t i : order) {
+        if (moved[i]) continue;
+        put(i);
+        for (const size_t mark : marks[i]) put(mark);
+    }
+    visual = std::move(out);
+    order = std::move(outOrder);
+}
+
 int snapped(const std::string& value, int at) {
     at = std::clamp(at, 0, static_cast<int>(value.size()));
     while (at > 0 && at < static_cast<int>(value.size()) && (static_cast<unsigned char>(value[static_cast<size_t>(at)]) & 0xC0u) == 0x80u) --at;
@@ -105,6 +143,7 @@ Line Layout(std::string_view utf8, const UIText::Style& style, const UIText::Met
         base = resolved.base;
         levels = std::move(resolved.level);
         visual = TextShaping::ReorderLine(shaped, levels.data(), base, &order);
+        marksAfterTheirLetter(shaped, from, letterOf, firsts.size(), visual, order);
         // L1, as the reorder applied it to its own copy: blanks at the end of the line are the paragraph's.
         for (size_t i = shaped.size(); i-- > 0;) {
             const TextShaping::BidiClass cls = TextShaping::BidiClassOf(shaped[i]);
@@ -151,10 +190,21 @@ Line Layout(std::string_view utf8, const UIText::Style& style, const UIText::Met
 
 float CaretX(const Line& line, const Caret& caret) { return gapX(line, gapOf(line, caret)); }
 
+// A move only ever goes to a gap that is further the arrow's way than the one the caret is at, or nowhere. The gaps are 0 to cells.size(), so no run of presses of one
+// arrow can go round, whatever the cells are.
 Caret Move(const Line& line, const Caret& caret, int step) {
     const int gap = gapOf(line, caret);
-    if (step < 0 && gap > 0) return leftEdge(line.cells[static_cast<size_t>(gap - 1)]);
-    if (step > 0 && gap < static_cast<int>(line.cells.size())) return rightEdge(line.cells[static_cast<size_t>(gap)]);
+    if (step < 0) {
+        for (int k = gap - 1; k >= 0; --k) {
+            const Caret to = leftEdge(line.cells[static_cast<size_t>(k)]);
+            if (gapOf(line, to) < gap) return to;
+        }
+    } else if (step > 0) {
+        for (int k = gap; k < static_cast<int>(line.cells.size()); ++k) {
+            const Caret to = rightEdge(line.cells[static_cast<size_t>(k)]);
+            if (gapOf(line, to) > gap) return to;
+        }
+    }
     return caret;
 }
 

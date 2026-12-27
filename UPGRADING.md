@@ -93,6 +93,18 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A mark typed after LRM or RLM stays on its letter in an edited field (HU5)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (only a `bidiEditing` text field)
+Changed:    A harakah or other combining mark typed after a mark of direction (LRM, RLM), or after anything else that splits it from its letter in the reorder, took a direction of its own and
+            was drawn on another letter, leaving its letter in two places: the arrows went back and forth between them and never passed. It is now drawn right after its letter, and an arrow
+            only ever moves the caret its own way on the screen (`UIFieldText::Move` never returns to where it has been).
+Affects:    Nobody until a field sets `bidiEditing`. A field holding such text draws that mark on its letter where it drew it elsewhere; other fields and labels are unchanged.
+To do:      Nothing.
+Fallout:    None: no scene, picture, hash or replay changes.
+Migrator:   none
+Switch:     none
+Verified:   not run against a game; `test_textlayout` (20 of its checks failed before the fix), `test_uiinput`, `test_uilayer`, `test_textshaping`, `test_uinav`. Not run on Windows or MSVC.
+
 ### A mesh key uploaded after its entity was first drawn is drawn    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (only `MeshComponent::meshKey` entities that were resolved before their key was uploaded)
 Changed:    An entity whose `meshKey` named nothing on its first frame drew the built-in cube and never took the geometry uploaded later (`RenderableComponent::meshID` starts at 0, the cube, and uploading a new key moved nothing that asked for another resolve). It now draws nothing until the key is there, and draws the geometry on the first frame after the upload; one that switches from a key to another not uploaded yet keeps what it drew.
