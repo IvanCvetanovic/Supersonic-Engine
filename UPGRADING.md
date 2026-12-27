@@ -93,6 +93,18 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Windows: an MP3 that fails to load leaves the clip empty    the commit that carries this entry, 27 December 2026
+Level:      Behaviour (Windows only)
+Changed:    `AudioClip::Load` of an `.mp3` through Media Foundation now empties the clip it was given on every refusal, as the other loaders already did.
+            Before, the previous sound stayed in it.
+Affects:    A game that loads into a clip it reuses and does not check the return value would have played the old sound; it now gets an empty clip.
+To do:      Nothing.
+Fallout:    none
+Migrator:   none
+Switch:     none
+Verified:   `test_audio` built with MinGW and run under Wine (its Media Foundation is GStreamer's): the refusal cases failed before and pass after. No MSVC, no
+            Windows. No game suite was run.
+
 ### MSVC builds the engine's own files with `/utf-8` and `/bigobj`    the commit that carries this entry, 27 December 2026
 Level:      Build (MSVC only)
 Changed:    The top `CMakeLists.txt` adds `/utf-8` (the sources are read as UTF-8 whatever the machine's code page is) and `/bigobj` (the largest
