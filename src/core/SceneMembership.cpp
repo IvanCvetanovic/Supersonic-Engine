@@ -1,5 +1,7 @@
 #include "core/SceneMembership.hpp"
 
+#include "core/Components.hpp"
+#include "core/Decals.hpp"
 #include "core/Log.hpp"
 #include "core/SceneSwitch.hpp"
 
@@ -53,10 +55,21 @@ SerializationResult Unload(entt::registry& registry, SceneId id) {
         return { false, "Scene " + std::to_string(id) + " is not loaded, so there is nothing to unload (scene left untouched)." };
     }
 
-    // WHO STAYS: everything that is not a member of this scene. SceneSwitch::MakeRoom then does what it does for a Switch: a kept entity whose parent goes becomes a root at the
-    // world placement it had, a kept joint whose other end goes is released, and the rest is destroyed one entity at a time in the registry's own order.
+    // WHO GOES: the members of this scene, and the decals Decals::Place made on them (they are no members, and left behind as roots they would hang in mid-air; a decal on such a decal
+    // goes too). An authored decal is the game's entity and stays, as any other that hung from a member does.
     const std::vector<entt::entity> members = MembersOf(registry, id);
-    const std::unordered_set<entt::entity> going(members.begin(), members.end());
+    std::unordered_set<entt::entity> going(members.begin(), members.end());
+    const auto decals = std::as_const(registry).view<const DecalComponent, const HierarchyComponent>();
+    for (bool more = true; more;) {
+        more = false;
+        for (const entt::entity entity : decals) {
+            if (decals.get<const DecalComponent>(entity).placed == 0 || going.count(decals.get<const HierarchyComponent>(entity).parent) == 0) continue;
+            more = going.insert(entity).second || more;
+        }
+    }
+
+    // WHO STAYS: everything else. SceneSwitch::MakeRoom then does what it does for a Switch: a kept entity whose parent goes becomes a root at the world placement it had, a kept
+    // joint whose other end goes is released, and the rest is destroyed one entity at a time in the registry's own order.
     SceneSwitch::Plan plan;
     for (const entt::entity entity : registry.view<entt::entity>()) {
         if (going.count(entity) == 0) plan.kept.insert(entity);
@@ -65,10 +78,10 @@ SerializationResult Unload(entt::registry& registry, SceneId id) {
 
     const std::string path = found->path;
     loaded->scenes.erase(std::find_if(loaded->scenes.begin(), loaded->scenes.end(), [id](const AdditiveScene& scene) { return scene.id == id; }));
-    loaded->last = SceneOperation{SceneOperation::Kind::Unload, id, std::string{}, static_cast<uint32_t>(members.size())};
+    loaded->last = SceneOperation{SceneOperation::Kind::Unload, id, std::string{}, static_cast<uint32_t>(going.size())};
     ++loaded->operations;
 
-    const std::string message = "Unloaded scene " + std::to_string(id) + " (" + path + "): " + std::to_string(members.size()) + " entities.";
+    const std::string message = "Unloaded scene " + std::to_string(id) + " (" + path + "): " + std::to_string(going.size()) + " entities.";
     SUPERSONIC_LOG_INFO("SceneMembership") << message << std::endl;
     return { true, message };
 }

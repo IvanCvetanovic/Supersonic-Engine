@@ -31,7 +31,8 @@ namespace Supersonic {
 // scene gives its entities back the numbers it has in its file (where nobody holds them) and a number kept for an entity of an unloaded scene is not a handle (review pass, finding 1).
 //
 // An unload destroys the entities that carry SceneMember{id}, one at a time in the registry's own order. An entity that is NOT a member and hangs from one (another scene's entity, a
-// spawned effect) is made a root at the world placement it had, as a Switch does for a kept entity whose parent goes, and a joint whose other end goes is released.
+// spawned effect) is made a root at the world placement it had, as a Switch does for a kept entity whose parent goes, and a joint whose other end goes is released. A decal that
+// Decals::Place made on a member is the exception: it goes with its surface.
 struct SceneMember {
     SceneId id{kPrimaryScene};
 };
@@ -80,7 +81,8 @@ bool IsLoaded(const entt::registry& registry, SceneId id);
 // The entities that carry SceneMember{id}, in the registry's own view order. `id` 0 has none (the primary scene carries no marker).
 std::vector<entt::entity> MembersOf(const entt::registry& registry, SceneId id);
 
-// Unloads scene `id`: refused (registry untouched, a sentence) for id 0 and for an id that is not loaded; otherwise the members are destroyed one at a time and the entry is dropped.
+// Unloads scene `id`: refused (registry untouched, a sentence) for id 0 and for an id that is not loaded; otherwise the members (and the decals placed on them) are destroyed one at a
+// time and the entry is dropped.
 SerializationResult Unload(entt::registry& registry, SceneId id);
 
 // A Replace (a load, New, an undo, a redo, Stop): every additive scene is forgotten. `operations` is kept.

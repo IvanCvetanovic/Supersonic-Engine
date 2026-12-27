@@ -906,6 +906,56 @@ void testAnUnloadLeavesADecalsBirthTick() {
     CHECK_MSG(registry.get<DecalComponent>(placed).born == 6000, std::to_string(registry.get<DecalComponent>(placed).born));
 }
 
+// An unload destroys the surfaces of its scene, and a surface takes the decals Place made on it: none is kept as a root to hang in mid-air. A decal on a surface that stays (an entity
+// that only hung from a member is made a root and keeps it), one on nothing, and an authored decal on a member, which is the game's and not Place's, stay.
+void testAnUnloadTakesTheDecalsPlacedOnItsSurfaces() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const SerializationResult added = SceneSerializer::DeserializeAdditiveFromString(registry, "{\"Entities\": [{\"Tag\": \"wall\"}]}", 1, "room");
+    CHECK_MSG(added.ok, added.message);
+    const std::vector<entt::entity> members = SceneMembership::MembersOf(registry, 1);
+    CHECK(members.size() == 1);
+    if (members.size() != 1) return;
+    const entt::entity wall = members.front();
+    registry.emplace_or_replace<TransformComponent>(wall).position = glm::vec3(0.0f, 2.0f, -3.0f);
+
+    const entt::entity floor = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+    const entt::entity crate = makeEntity(registry, {1.0f, 0.0f, 0.0f});   // spawned by the game, hanging from the wall: not a member
+    registry.emplace<HierarchyComponent>(crate, wall);
+    const auto place = [&](entt::entity on) {
+        DecalSpawn spawn = plain({0.0f, 2.0f, -2.75f}, {0.0f, 0.0f, 1.0f});
+        spawn.on = on;
+        const entt::entity made = Decals::Place(registry, spawn);
+        CHECK(registry.valid(made));
+        return made;
+    };
+    const entt::entity onWall = place(wall);
+    const entt::entity onThat = place(onWall);   // a mark on a mark: it goes with what it lies on
+    const entt::entity onFloor = place(floor);
+    const entt::entity onCrate = place(crate);
+    const entt::entity loose = place(entt::null);
+    const entt::entity authored = registry.create();
+    registry.emplace<TransformComponent>(authored);
+    registry.emplace<DecalComponent>(authored);
+    registry.emplace<HierarchyComponent>(authored, wall);
+    DecalPool& pool = DecalPool::For(registry);
+    pool.Prune(registry);
+    CHECK_EQ(gather(registry).size(), size_t{6});   // the control: every one of them is drawn
+
+    const SerializationResult unloaded = SceneMembership::Unload(registry, 1);
+    CHECK_MSG(unloaded.ok, unloaded.message);
+    CHECK(!registry.valid(wall));
+    CHECK_MSG(!registry.valid(onWall), "the wall takes its decal");
+    CHECK_MSG(!registry.valid(onThat), "and the decal on that decal");
+    CHECK(registry.valid(onFloor) && registry.valid(loose));
+    CHECK_MSG(registry.valid(crate) && registry.valid(onCrate) && registry.get<HierarchyComponent>(onCrate).parent == crate, "a surface that stays keeps its decal");
+    CHECK_MSG(registry.valid(authored) && registry.get<HierarchyComponent>(authored).parent == entt::null, "an authored decal that hung from a member is made a root, as anything is");
+    pool.Prune(registry);
+    CHECK_EQ(gather(registry).size(), size_t{4});
+    const LoadedScenes* loaded = SceneMembership::Find(registry);
+    CHECK_MSG(loaded != nullptr && loaded->last.entities == 3, "the wall and the two decals: what the unload destroyed");
+}
+
 // A scene written on a clock further on than the one it is read into (a game saved mid-level as a scene) must not hold a decal at age 0 until the new clock passes its birth.
 void testADecalBornPastTheLoadedClockIsBornNow() {
     entt::registry registry;
@@ -1262,6 +1312,7 @@ static void runTests() {
     testADecalNoOneCanSeeHasNotStartedItsLife();
     testAKeptDecalKeepsItsAgeAcrossASwitch();
     testAnUnloadLeavesADecalsBirthTick();
+    testAnUnloadTakesTheDecalsPlacedOnItsSurfaces();
     testADecalBornPastTheLoadedClockIsBornNow();
     testACheckpointRestoreKeepsADecalsBirthTick();
     testADecalComponentShowsItsMaterial();

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Unloading an additive scene takes the placed decals on its surfaces (HP4 and X4 together)    the commit that carries this entry, 27 December 2026
+Level:      Behaviour
+Changed:    `SceneMembership::Unload` destroys the `Decals::Place` entities that lie on a member of the scene (or on such a decal). Before, each was made a root where it was and stayed drawn in mid-air until its lifetime ended. They are counted in `LoadedScenes::last.entities`. A decal authored by hand (`placed` 0), and a decal on an entity that only hung from a member and so stays, are kept as before. Pool records already went with their surface.
+Affects:    A game that unloads additive scenes whose surfaces it has marked with `Decals::Place`.
+To do:      nothing, unless it relied on such a mark surviving the unload.
+Fallout:    a run that unloads such a scene has fewer entities afterwards, so its state hash from that tick differs from before. A recording made before that does so will report a divergence.
+Migrator:   none
+Switch:     none
+Verified:   `test_decals` (a wall loaded additively with decals on it, on a decal on it, on things that stay and on nothing, then unloaded; it failed before the change).
+
 ### A hit on a ragdoll limb of a fogged unit is hidden with the unit (HP8, HS12 and HP9 together)    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (only with the fog of war shown, `FogHider::Apply`)
 Changed:    `FogHides` steps from a ragdoll's bone body (`RagdollBoneComponent`) to the ragdoll's unit, and `FogHider::Apply` does the same for what is parented to a limb. `WeaponEffects::Impact` gives the effect on a limb to the unit (`EffectsWorld::SetOwner`), so it stays hidden or shown with the unit after the limb's body is gone. Before, the effect of a shot at a limb of a hidden unit was drawn and showed where the unit was.
