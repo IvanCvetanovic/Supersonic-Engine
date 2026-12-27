@@ -134,3 +134,7 @@ Five findings on HP1 and HP14, each checked against the code; a case for each wa
 
 MSVC, a second CPU and a person's look: queue rows BK.HP1.01 to 03. Nothing here has run on a real GPU, and nothing here needs one.
 
+
+## Added later: the script calls (ABI 14.19, 27 December 2026)
+
+The script calls left out above are built for spawning and polling: `ctx->projectiles` has `spawn` (queued as a prefab spawn, so it first moves in the next tick), `hitCount` and `hitAt` (this tick's hits, each with its owner, surface and, for a hit zone, the zone and its multiplier). `EventQueue` events for hits are still not built.
