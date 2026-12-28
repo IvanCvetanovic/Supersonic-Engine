@@ -1754,8 +1754,8 @@ HUSK's nineteen animated models. What is left is here.
 
   Two limits remain:
   - ARM64 was measured at the previous value only (CI run 43101171042, which
-    cannot be dispatched again), and macOS, libc++ and Android have not been
-    run. [The legs, each with who measured it and against which value, are
+    cannot be dispatched again), MSVC in a Debug build only, and macOS, libc++
+    and Android have not been run. [The legs, each with who measured it and against which value, are
     a table](docs/planning/2026-11-28-measured-determinism-legs.md).
   - A game's own code that calls `std::sin` inside its tick gets its C
     runtime's last bit. The engine's own path does not.

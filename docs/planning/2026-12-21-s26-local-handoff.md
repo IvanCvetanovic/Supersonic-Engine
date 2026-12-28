@@ -392,6 +392,8 @@ Two reviews of round 3 gave seventeen distinct findings, all real; the card's "R
 
 ### L14: The oracle through real processes, on the machines that have not computed MainScene's hash yet (MSVC, arm64, Apple)
 
+*Added 28 December 2026: since this was written, CI's MSVC Debug build of 27 December (`bded123`) computed the oracle and `MainScene`'s checkpoints in one process (`test_netproof`, `test_simdriver`). arm64 and Apple have not, and the two-process script has not run under MSVC.*
+
 The plain pair of the two-process script is now told an input delay of 2 and compares the host's first 300 hashes with **the oracle's digest, `9081c46be205e070`**: the number `test_netproof` pins, the hash trail of one lone host fed what two players sent. So the script is, for free, the first run of that number through two REAL processes on a machine that is not the cloud's. Run it wherever L9, L10 or L11 is run:
 
 ```
