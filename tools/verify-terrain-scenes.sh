@@ -60,7 +60,8 @@ make_map() {
 run_scene() {
     local folder="$1" size="$2" want="$3" out code=0 line got
     out="$(cd "$folder" && "$exe" --scene "$root/tests/fixtures/heightmap/terrain_$size.scene" --frames 240 2>&1)" || code=$?
-    line="$(printf '%s\n' "$out" | grep '^\[Headless\] scene=' | head -n 1 || true)"
+    # A Windows build writes CR LF to a redirected stream, and the test below ends at the end of a line.
+    line="$(printf '%s\n' "$out" | tr -d '\r' | grep '^\[Headless\] scene=' | head -n 1 || true)"
     got="$(printf '%s\n' "$line" | sed -n 's/.* hash=\([0-9a-f]\{16\}\) .*/\1/p')"
     if [ "$code" -ne 0 ] || [ -z "$line" ]; then
         echo "  terrain_$size: the run failed (exit $code):"
