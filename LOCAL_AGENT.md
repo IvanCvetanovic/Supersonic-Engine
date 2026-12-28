@@ -20,6 +20,7 @@ Branch `claude/beautiful-cray-qs85oy`. Built and pushed, and **not verified on a
   rows), and HU4, HU5, HU8, HU10, HU12 to HU14, HU16 and HU18. HU17, the headless run, was Wave 0's and covers HS15 and
   HP17. Their checks are under `### Backlog` in the testing queue. HU17 has no rows there: its rows are the ones of source
   HU17 in Section 3, most of them in Phases 5, 8, 10 and 12 and a few in Phases 0, 11, 13 and 15.
+  Parts of some backlog rows are not built either; each card says what it left out.
 - Script ABI 14.19: a hot-reloaded script's calls for surfaces, hit zones, projectiles, aim, ragdolls, decals, debug lines,
   navigation settings and an effect's fog owner.
 - The post stack (S21), group A: a CPU twin of the post shaders, the chain as a list of passes, and HDRIs and probes loaded
@@ -113,7 +114,8 @@ held patches). What is not built is listed under "The order of work", item 3.
      right-to-left text in the engine; the games' sources were not on the cloud box.
    - Windows MP3 through `dr_mp3` for loose files played whole (S11 step 8, `docs/planning/2026-11-27-plan/cards/S11.md`):
      only after the measurement the queue asks for. Streamed MP3s (HK19) and packed ones (HU12) already use it on Windows.
-   - Building and fixing the Android, iOS and macOS code, which is written and was never compiled.
+   - Building and fixing the Android, iOS and macOS code, which is written and was never compiled. iOS haptics are not
+     written at all (`Gamepads::Vibrate` does nothing there).
    - What Wave 6 left out: HK4, HK16, HK14's soft particles, HK10's projected decal (stage B), HK9's lit hook, and the
      other parts each card names.
    - HS20's stage 2 (outline and x-ray silhouettes) and what S21 did not build (pyramid bloom, HDR output, temporal
