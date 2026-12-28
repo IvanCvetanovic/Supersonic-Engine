@@ -1367,6 +1367,6 @@ static void runTests() {
     testWhatTheRedChannelIsAllowedToMean();
 }
 
-// 378 checks measured (GCC 13.3, Release, and under ThreadSanitizer; no check depends on the configuration or on a device). The floor was 250, from before the importer's hardening cases;
+// 378 checks measured (GCC 13.3, Release; no check depends on the configuration or on a device; the 371 before the depth-first skin's case also under ThreadSanitizer). The floor was 250, from before the importer's hardening cases;
 // X4's review pass raised it to what the suite then did (the atomic extraction's cases 364, the stale extraction's 371), and the depth-first skin's case made it 378, so that a case that stops running is a failure.
 TEST_MAIN("test_gltf", 378)
