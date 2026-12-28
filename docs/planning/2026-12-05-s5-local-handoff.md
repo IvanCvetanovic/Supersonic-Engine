@@ -286,12 +286,13 @@ and the draw gathers; with the layers on, nothing about them should be reported.
 
 ```
 bash tools/check.sh validation        # on Windows with the SDK: the device suites with SUPERSONIC_ENABLE_VALIDATION=ON, as the S22a handoff says
-bash tools/verify-frames.sh --require-validation --exe build-check/validation/SupersonicEngine --scene tests/smoke/activation_active.scene
-bash tools/verify-frames.sh --require-validation --exe build-check/validation/SupersonicEngine --scene tests/smoke/activation_inactive.scene
+build-check/validation/SupersonicEngine --hidden --frames 40 --fixed-step --window 1280x720 --scene tests/smoke/activation_active.scene --screenshot build-check/validation/l9-active.png
+build-check/validation/SupersonicEngine --hidden --frames 40 --fixed-step --window 1280x720 --scene tests/smoke/activation_inactive.scene --screenshot build-check/validation/l9-inactive.png
 ```
 
 Expect `validation: active, 0 error(s) reported` from the device suites and `[Engine] Clean exit with validation active.` from every engine run, the two scenes above included (the second has a switched-off
-probe, which takes the over-cap branch of `syncProbes`, and a switched-off camera and light). **A failure means:** a validation message that names a probe, a descriptor set or a pool slot is the new `resolvedSlot = -1` branch
+probe, which takes the over-cap branch of `syncProbes`, and a switched-off camera and light). The two scenes are run by the engine itself and not by `tools/verify-frames.sh`, which also requires a later frame to differ: they are still
+scenes. **A failure means:** a validation message that names a probe, a descriptor set or a pool slot is the new `resolvedSlot = -1` branch
 or the UV slot change reaching the GPU wrongly: report the message and the frame.
 
 ## Decisions that are the owner's, and the default taken
