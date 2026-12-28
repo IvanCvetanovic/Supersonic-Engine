@@ -54,6 +54,8 @@ held patches). What is not built is listed under "The order of work", item 3.
    the trees, the NOT CHECKED rule) and Phase 0.
 4. On the Linux PC, update Mesa to 26.2.7 or later before you run the suites. On 26.2.4 to 26.2.6 `test_device` fails two
    pipeline cache checks on llvmpipe, which is Mesa's bug (`AGENTS.md`, "Test").
+5. On Windows, do [WINDOWS.md](WINDOWS.md) first. It is the short list of what matters before a game ships there; the
+   rest of the queue can follow.
 
 ## The order of work
 
