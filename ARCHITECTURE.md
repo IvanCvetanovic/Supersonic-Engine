@@ -594,6 +594,10 @@ What filters a shadow does not all scale with its size: the sun's and the spot l
 normal offset follows its texel, so their soft edge shrinks in world units as the map grows; the point lamps' five taps have a fixed angular
 radius (`0.006` of the major axis) and a depth-space bias, so a cube at 512 and at 3072 filters over the same angle (about 1.5 texels apart
 at 512, 9 at 3072). That stays as it is: a change would be GLSL and would move every point-lit picture.
+**The maps' samplers take no anisotropy** (`VulkanImage::makeSampler`: none for a depth format, whatever the filter). The scene shader reads them inside
+the light loop, behind early returns and across the cascade blend, where the implicit derivatives of a `texture()` read are undefined; a map has one mip
+level and one filter, so anisotropy was the only way those derivatives reached the value, and a driver could average any texels along a footprint made of
+them. `test_gpupass` draws a striped depth picture through the maps' samplers and reads the texels at its points.
 
 **Cascades.** The directional shadow is four cascades in the layers of one array
 image. The splits blend a uniform division with a logarithmic one (`lambda` = 0.85):

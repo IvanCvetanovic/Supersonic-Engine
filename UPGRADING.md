@@ -93,6 +93,26 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A shadow map is sampled with no anisotropy    the commit that carries this entry, 28 December 2026
+Level:      Behaviour (picture)
+Changed:    `VulkanImage::CreateSampler` makes no anisotropic sampler for a depth image, linear or nearest (before: every one had anisotropy on a GPU with the
+            feature). That is the sun's cascades', the spot lamps' and the point lamps' maps; the shader's own taps are their smoothing now. The scene shader
+            reads the maps with `texture()` inside the light loop, behind early returns and across the cascade blend, where the implicit derivatives are undefined,
+            and a map has one mip level and one filter, so anisotropy was the only way those derivatives reached a value: a driver could average any texels along a
+            footprint made of them. C++ only; no shader and no blob changes.
+Affects:    Every lit scene with a shadow-casting light, on a GPU that applied the anisotropy: shadow edges may differ, most where a shadow is seen at a grazing
+            angle, and may look a little harder. Lavapipe applies it; which real GPUs did is not measured. Colour textures, HUD pictures, state hashes and files
+            are unchanged.
+To do:      Nothing. A project that keeps pictures of its shadows records them again.
+Fallout:    eight of the fourteen lavapipe fixtures move: AllPasses, MainScene, spot_shadow, sun_noshadow, cutout, skinned_caster, skin_crowd and lod. The
+            other six are unchanged.
+Migrator:   none
+Switch:     none
+Verified:   Cloud, lavapipe (Mesa 25.2.8): a new case of `test_gpupass` draws a striped depth picture through the samplers of `ShadowMap`, `PointShadowMap` and
+            `VulkanImage` (six depth formats, both filters) with no anisotropy expected: without the change 12 of them read the average (154 where the texel at the
+            pixel is 64), with it all read 64, and a linear colour sampler still reads the average. Not run: any real GPU, MSVC, the games' suites. Whether it
+            cures the differences the first run of shader batch W6-1 found on a Radeon is not measured: there is no Radeon here.
+
 ### A `[Validation]` line names the message's id first, and a GPU that cannot present is not asked about the window    6766a9e, 35b2f61    28 December 2026
 Level:      Behaviour (log text, validation error count)
 Changed:    (1) A validation message is logged as `<id name>: <text>`. With validation layer 1.4.341 the text of a synchronization message no longer

@@ -66,8 +66,10 @@
 #include "renderer/CompositeMath.hpp"
 #include "renderer/DebugLabels.hpp"
 #include "renderer/MeshRegistry.hpp"
+#include "renderer/PointShadowMap.hpp"
 #include "renderer/PostPlan.hpp"
 #include "renderer/ScreenCapture.hpp"
+#include "renderer/ShadowMap.hpp"
 #include "renderer/SurfaceShaders.hpp"
 #include "renderer/UIImageStore.hpp"
 #include "renderer/VulkanBuffer.hpp"
@@ -689,6 +691,257 @@ void testDepthReadsBackTheAnalyticDepth(DeviceFixture& f) {
 
     device.waitIdle();
     device.destroyDescriptorPool(descriptorPool);
+    device.destroyFramebuffer(framebuffer);
+    device.destroyRenderPass(pass);
+}
+
+// ---- What a depth sampler reads: the shadow maps' ----------------------------------
+
+// The shadow maps are read inside the light loop, where the control flow differs from pixel to pixel, so the derivatives a texture() read takes there are
+// undefined. A map has one mip level and the same filter both ways, so anisotropy is the only way a derivative could reach the value read: a depth sampler
+// therefore takes none (VulkanImage::makeSampler).
+//
+// A 64 x 64 depth picture, 0.25 in columns 3 and 4 of every eight and 0.75 elsewhere, is drawn into 8 x 64 with the screen overlay's shaders (an implicit-LOD
+// texture() in uniform control flow): eight texels a pixel across, one down. A read with no anisotropy lands on columns 8i+3 and 8i+4 at every pixel centre,
+// 0.25 exactly (64). An anisotropic one averages along the long side of the footprint and reads far more. A sampler the test makes itself, with anisotropy on,
+// must show that difference on this device first, or the case says it could not look.
+//
+// The samplers held to 64 are the shadow maps' own (ShadowMap, which makes the sun's cascades and the spot lamps' array, and PointShadowMap, the point lamps'
+// cubes) and the one VulkanImage makes, with either filter, for every depth format this device can sample.
+void testADepthSamplerTakesNoAnisotropy(DeviceFixture& f) {
+    if (!f.device->SupportsAnisotropy()) {
+        ::test::notChecked("this device has no anisotropic filtering, so no depth sampler here could have had it");
+        return;
+    }
+    const vk::PhysicalDevice physical = f.device->GetPhysicalDevice();
+    const auto has = [&](vk::Format format, vk::FormatFeatureFlags features) {
+        return (physical.getFormatProperties(format).optimalTilingFeatures & features) == features;
+    };
+    constexpr auto kSampled = vk::FormatFeatureFlagBits::eSampledImage;
+    constexpr auto kLinear = vk::FormatFeatureFlagBits::eSampledImageFilterLinear;
+    if (!has(vk::Format::eD32Sfloat, kSampled | vk::FormatFeatureFlagBits::eDepthStencilAttachment)) {
+        ::test::notChecked("D32Sfloat cannot be both a depth attachment and sampled here, so the picture cannot be made");
+        return;
+    }
+
+    constexpr uint32_t kIn = 64, kOutW = 8, kOutH = 64;
+    constexpr int kAlone = 64;      // 0.25 alone, as UNORM8
+    constexpr int kSeen = 80;       // and at least this much of the 0.75 around it means the read averaged
+    std::vector<float> depthTexels(kIn * kIn);
+    std::vector<uint8_t> greyTexels(kIn * kIn);
+    for (uint32_t y = 0; y < kIn; ++y) {
+        for (uint32_t x = 0; x < kIn; ++x) {
+            const bool low = x % 8 == 3 || x % 8 == 4;
+            depthTexels[y * kIn + x] = low ? 0.25f : 0.75f;
+            greyTexels[y * kIn + x] = low ? 64 : 191;
+        }
+    }
+
+    vk::Device device = f.device->GetDevice();
+    const auto fill = [&](VulkanImage& image, vk::ImageAspectFlags aspect, const void* texels, size_t bytes, vk::ImageLayout readAs) {
+        VulkanBuffer staging(f.device->GetAllocator(), bytes, vk::BufferUsageFlagBits::eTransferSrc, VMA_MEMORY_USAGE_CPU_TO_GPU);
+        staging.UploadData(texels, bytes);
+        OneShot(f, [&](vk::CommandBuffer cmd) {
+            vk::ImageMemoryBarrier b{};
+            b.image = image.GetImage();
+            b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.subresourceRange = vk::ImageSubresourceRange{aspect, 0, 1, 0, 1};
+            b.oldLayout = vk::ImageLayout::eUndefined;
+            b.newLayout = vk::ImageLayout::eTransferDstOptimal;
+            b.dstAccessMask = vk::AccessFlagBits::eTransferWrite;
+            cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, b);
+            vk::BufferImageCopy copy{};
+            copy.imageSubresource = vk::ImageSubresourceLayers{aspect, 0, 0, 1};
+            copy.imageExtent = vk::Extent3D{kIn, kIn, 1};
+            cmd.copyBufferToImage(staging.GetBuffer(), image.GetImage(), vk::ImageLayout::eTransferDstOptimal, copy);
+            b.oldLayout = vk::ImageLayout::eTransferDstOptimal;
+            b.newLayout = readAs;
+            b.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+            b.dstAccessMask = vk::AccessFlagBits::eShaderRead;
+            cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, b);
+        });
+    };
+    constexpr auto kDepthReadAs = vk::ImageLayout::eDepthStencilReadOnlyOptimal;   // the layout the shadow maps are read in
+    VulkanImage depthPicture(*f.device, kIn, kIn, vk::Format::eD32Sfloat,
+                             vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst |
+                                 vk::ImageUsageFlagBits::eDepthStencilAttachment,
+                             vk::ImageAspectFlagBits::eDepth);
+    fill(depthPicture, vk::ImageAspectFlagBits::eDepth, depthTexels.data(), depthTexels.size() * sizeof(float), kDepthReadAs);
+    VulkanImage greyPicture(*f.device, kIn, kIn, vk::Format::eR8Unorm,
+                            vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst);
+    fill(greyPicture, vk::ImageAspectFlagBits::eColor, greyTexels.data(), greyTexels.size(), vk::ImageLayout::eShaderReadOnlyOptimal);
+
+    VulkanImage target(*f.device, kOutW, kOutH, vk::Format::eR8G8B8A8Unorm,
+                       vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc);
+    vk::AttachmentDescription attachment{};
+    attachment.format = vk::Format::eR8G8B8A8Unorm;
+    attachment.samples = vk::SampleCountFlagBits::e1;
+    attachment.loadOp = vk::AttachmentLoadOp::eClear;
+    attachment.storeOp = vk::AttachmentStoreOp::eStore;
+    attachment.stencilLoadOp = vk::AttachmentLoadOp::eDontCare;
+    attachment.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
+    attachment.initialLayout = vk::ImageLayout::eUndefined;
+    attachment.finalLayout = vk::ImageLayout::eColorAttachmentOptimal;
+    vk::AttachmentReference reference{0, vk::ImageLayout::eColorAttachmentOptimal};
+    vk::SubpassDescription subpass{};
+    subpass.pipelineBindPoint = vk::PipelineBindPoint::eGraphics;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &reference;
+    vk::RenderPassCreateInfo passInfo{};
+    passInfo.attachmentCount = 1;
+    passInfo.pAttachments = &attachment;
+    passInfo.subpassCount = 1;
+    passInfo.pSubpasses = &subpass;
+    const vk::RenderPass pass = device.createRenderPass(passInfo);
+    const vk::ImageView targetView = target.GetImageView();
+    vk::FramebufferCreateInfo framebufferInfo{};
+    framebufferInfo.renderPass = pass;
+    framebufferInfo.attachmentCount = 1;
+    framebufferInfo.pAttachments = &targetView;
+    framebufferInfo.width = kOutW;
+    framebufferInfo.height = kOutH;
+    framebufferInfo.layers = 1;
+    const vk::Framebuffer framebuffer = device.createFramebuffer(framebufferInfo);
+
+    {
+        VulkanPipeline pipeline(device, pass, "assets/shaders/screen_overlay_vert.spv", "assets/shaders/screen_overlay_frag.spv",
+                                ScreenOverlayPipelineOptions(nullptr, f.device->UsesCompactSceneSet()));
+        const vk::DescriptorPoolSize size{vk::DescriptorType::eCombinedImageSampler, 16};
+        vk::DescriptorPoolCreateInfo poolInfo{};
+        poolInfo.maxSets = 1;
+        poolInfo.poolSizeCount = 1;
+        poolInfo.pPoolSizes = &size;
+        const vk::DescriptorPool pool = device.createDescriptorPool(poolInfo);
+        const vk::DescriptorSetLayout setLayout = pipeline.GetMaterialSetLayout();
+        vk::DescriptorSetAllocateInfo allocate{};
+        allocate.descriptorPool = pool;
+        allocate.descriptorSetCount = 1;
+        allocate.pSetLayouts = &setLayout;
+        const vk::DescriptorSet set = device.allocateDescriptorSets(allocate)[0];
+
+        // The smallest and the largest value of the picture drawn through `sampler`. OneShot waits for the queue, so the one set is rewritten between draws.
+        struct Read {
+            int low{255};
+            int high{0};
+        };
+        const auto read = [&](vk::Sampler sampler, const VulkanImage& picture, vk::ImageLayout readAs) {
+            const vk::DescriptorImageInfo info{sampler, picture.GetImageView(), readAs};
+            vk::WriteDescriptorSet write{};
+            write.dstSet = set;
+            write.dstBinding = 0;
+            write.descriptorCount = 1;
+            write.descriptorType = vk::DescriptorType::eCombinedImageSampler;
+            write.pImageInfo = &info;
+            device.updateDescriptorSets(write, {});
+            OneShot(f, [&](vk::CommandBuffer cmd) {
+                const vk::ClearValue clear = vk::ClearColorValue{std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f}};
+                vk::RenderPassBeginInfo begin{};
+                begin.renderPass = pass;
+                begin.framebuffer = framebuffer;
+                begin.renderArea = vk::Rect2D{{0, 0}, {kOutW, kOutH}};
+                begin.clearValueCount = 1;
+                begin.pClearValues = &clear;
+                cmd.beginRenderPass(begin, vk::SubpassContents::eInline);
+                cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline.GetPipeline());
+                cmd.setViewport(0, vk::Viewport{0.0f, 0.0f, static_cast<float>(kOutW), static_cast<float>(kOutH), 0.0f, 1.0f});
+                cmd.setScissor(0, vk::Rect2D{{0, 0}, {kOutW, kOutH}});
+                cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipeline.GetLayout(), 1, set, {});
+                const ScreenOverlayPushConstants push{};   // the whole target, the whole picture, white
+                cmd.pushConstants(pipeline.GetLayout(), vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0,
+                                  static_cast<uint32_t>(sizeof(push)), &push);
+                cmd.draw(6, 1, 0, 0);
+                cmd.endRenderPass();
+            });
+            const Image8 pixels = ToRgba8(ReadImage(f, target.GetImage(), vk::Format::eR8G8B8A8Unorm, kOutW, kOutH,
+                                                    vk::ImageLayout::eColorAttachmentOptimal),
+                                          kOutW, kOutH);
+            Read result;
+            for (uint32_t y = 0; y < kOutH; ++y) {
+                for (uint32_t x = 0; x < kOutW; ++x) {
+                    result.low = std::min(result.low, static_cast<int>(pixels.At(x, y, 0)));
+                    result.high = std::max(result.high, static_cast<int>(pixels.At(x, y, 0)));
+                }
+            }
+            return result;
+        };
+        const auto span = [](const Read& r) { return std::to_string(r.low) + ".." + std::to_string(r.high); };
+        const auto alone = [](const Read& r) { return r.low >= kAlone - 2 && r.high <= kAlone + 2; };
+
+        // The sensor: a sampler of the test's own, the engine's in its filter, wrap and mip mode, with its anisotropy chosen here. Off, it reads 0.25 alone (or the picture and the
+        // target are not what the case says); on, it must read the average, or this device shows nothing this case could see.
+        const auto sensor = [&](vk::Filter filter) {
+            const auto make = [&](bool anisotropy) {
+                vk::SamplerCreateInfo info{};
+                info.magFilter = filter;
+                info.minFilter = filter;
+                info.mipmapMode = VulkanImage::MipmapModeFor(filter);
+                info.addressModeU = vk::SamplerAddressMode::eClampToEdge;
+                info.addressModeV = vk::SamplerAddressMode::eClampToEdge;
+                info.addressModeW = vk::SamplerAddressMode::eClampToEdge;
+                info.anisotropyEnable = anisotropy ? VK_TRUE : VK_FALSE;
+                info.maxAnisotropy = anisotropy ? f.device->MaxAnisotropy() : 1.0f;
+                info.maxLod = 1.0f;
+                return device.createSampler(info);
+            };
+            const vk::Sampler off = make(false);
+            const vk::Sampler on = make(true);
+            const Read without = read(off, depthPicture, kDepthReadAs);
+            const Read with = read(on, depthPicture, kDepthReadAs);
+            device.destroySampler(off);
+            device.destroySampler(on);
+            const std::string name = filter == vk::Filter::eLinear ? "linear" : "nearest";
+            std::printf("  a %s depth read, the test's own sampler: anisotropy off %s, on %s\n", name.c_str(), span(without).c_str(), span(with).c_str());
+            CHECK_MSG(alone(without), "a " + name + " sampler with no anisotropy reads 0.25 alone (" + std::to_string(kAlone) + "), read " + span(without));
+            const bool sees = with.low >= kSeen;
+            if (!sees) {
+                ::test::notChecked("anisotropy changes nothing a " + name + " depth read shows on this device (read " + span(with) + "), so its " +
+                                   name + " depth samplers cannot be told apart here");
+            }
+            return sees;
+        };
+        const bool linearPicture = has(vk::Format::eD32Sfloat, kLinear);
+        if (!linearPicture) ::test::notChecked("D32Sfloat cannot be filtered linearly here, so no linear depth sampler can be read");
+        const bool seesLinear = linearPicture && sensor(vk::Filter::eLinear);
+        const bool seesNearest = sensor(vk::Filter::eNearest);
+
+        const auto holds = [&](vk::Sampler sampler, const std::string& whose) {
+            const Read r = read(sampler, depthPicture, kDepthReadAs);
+            std::printf("  %s: reads %s\n", whose.c_str(), span(r).c_str());
+            CHECK_MSG(alone(r), whose + " averages nothing: it reads 0.25 alone (" + std::to_string(kAlone) + "), read " + span(r));
+        };
+        {
+            // The maps themselves, at any size: what is asked about is the sampler each makes.
+            const ShadowMap cascades(*f.device, 16, kShadowCascadeCount, "gpupass sampler probe");
+            const bool linearMaps = has(vk::Format::eD32Sfloat, kLinear);   // ShadowMap's own rule, on D32Sfloat
+            if (linearMaps ? seesLinear : seesNearest) holds(cascades.GetSampler(), "the sun's cascades' and the spot maps' sampler (ShadowMap)");
+            const PointShadowMap cubes(*f.device, 16, 1);
+            if (seesNearest) holds(cubes.GetDescriptorInfos().front().sampler, "the point lamps' cubes' sampler (PointShadowMap)");
+        }
+        // Every depth format the maps could be made in, or fall back to, with either filter. The sampler is VulkanImage's for an image of that format; the picture it
+        // reads is the D32 one, because a sampler is not bound to a format.
+        for (const vk::Format format : {vk::Format::eD16Unorm, vk::Format::eD32Sfloat, vk::Format::eX8D24UnormPack32, vk::Format::eD16UnormS8Uint,
+                                        vk::Format::eD24UnormS8Uint, vk::Format::eD32SfloatS8Uint}) {
+            if (!has(format, kSampled)) continue;   // optional formats: nothing can be made, and nothing read, in one a device does not sample
+            for (const vk::Filter filter : {vk::Filter::eLinear, vk::Filter::eNearest}) {
+                if (!(filter == vk::Filter::eLinear ? seesLinear : seesNearest)) continue;
+                VulkanImage image(*f.device, 4, 4, format, vk::ImageUsageFlagBits::eSampled, vk::ImageAspectFlagBits::eDepth);
+                image.CreateSampler(filter, vk::SamplerAddressMode::eClampToEdge);
+                holds(image.GetSampler(), "VulkanImage's " + std::string(filter == vk::Filter::eLinear ? "linear" : "nearest") + " sampler for " +
+                                              vk::to_string(format));
+            }
+        }
+        // And a linear COLOUR sampler keeps its anisotropy, so this is a rule about depth and not about every sampler.
+        if (seesLinear) {
+            greyPicture.CreateSampler(vk::Filter::eLinear, vk::SamplerAddressMode::eClampToEdge);
+            const Read r = read(greyPicture.GetSampler(), greyPicture, vk::ImageLayout::eShaderReadOnlyOptimal);
+            std::printf("  VulkanImage's linear sampler for a colour picture: reads %s\n", span(r).c_str());
+            CHECK_MSG(r.low >= kSeen, "a linear colour sampler keeps its anisotropy (reads at least " + std::to_string(kSeen) + "), read " + span(r));
+        }
+
+        device.waitIdle();
+        device.destroyDescriptorPool(pool);
+    }
     device.destroyFramebuffer(framebuffer);
     device.destroyRenderPass(pass);
 }
@@ -5174,6 +5427,7 @@ int main() {
     guarded("half floats", [] { testHalfFloatsDecodeExactly(); });
     guarded("R8", [&] { testAnR8ImageReadsBackWhatWasCleared(f); });
     guarded("depth", [&] { testDepthReadsBackTheAnalyticDepth(f); });
+    guarded("depth sampler anisotropy", [&] { testADepthSamplerTakesNoAnisotropy(f); });
     guarded("readrgba", [&] { testReadRgbaLeavesAlphaAndWritePngForcesIt(f); });
     guarded("the cache file", [&] { testTheHarnessLeavesNoPipelineCacheFileBehind(f); });
     guarded("cursor behind the back", [&] { testACursorModeChangedBehindTheEnginesBackIsFoundAndPutBack(f); });
@@ -5250,5 +5504,5 @@ int main() {
     });
 
     CheckValidationSilent();
-    return ::test::summary("test_gpupass", 291);
+    return ::test::summary("test_gpupass", 300);
 }
