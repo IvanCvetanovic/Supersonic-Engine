@@ -93,6 +93,26 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A `[Validation]` line names the message's id first, and a GPU that cannot present is not asked about the window    6766a9e, 35b2f61    28 December 2026
+Level:      Behaviour (log text, validation error count)
+Changed:    (1) A validation message is logged as `<id name>: <text>`. With validation layer 1.4.341 the text of a synchronization message no longer
+            holds its id (`SYNC-HAZARD-...`), so `tools/check.sh validation` could not find its own deliberate hazard. A `VUID-...` id is still in the text,
+            in its link to the specification, so the line now names it more than once (as it does a hazard's with an older layer, 1.3.275). A Vulkan
+            loader message now starts `Loader Message: `. (2) Choosing a GPU asks for surface capabilities, formats and present modes only of a GPU with
+            a queue that presents to the window. Before, on a machine with a second GPU that cannot, that was invalid use: five validation errors for
+            each such GPU (`VUID-...-surface-06211`, `-06525`), so a validated `--frames` run exited non-zero. The GPU chosen does not change: one
+            that cannot present was refused before too.
+Affects:    A script or test of a game that matches the text right after `[Validation] ` (Penumbra and Magic Portals: not checked). A run that fails on any
+            validation error no longer fails for (2). No picture, state hash or file changes.
+To do:      Nothing.
+Fallout:    none
+Migrator:   none
+Switch:     none
+Verified:   Cloud, lavapipe, validation layer 1.4.341: `test_device`'s deliberate hazard is printed as `SYNC-HAZARD-WRITE-AFTER-WRITE` with the change and not
+            without it, and, with a probe layer that lets no queue present, its start reports five surface errors without the change and none with it. The owner's
+            two Radeons: `docs/planning/2026-12-28-linux-r9700-local-report.md` (`tools/check.sh validation` exit 0 on both). Not run: MSVC, and the games' suites
+            with these two commits (Penumbra's 17 passed at `08e75646`, before them).
+
 ### A skinned glTF whose joint list is not parent-before-child is skinned to the right joints    the commit that carries this entry, 28 December 2026
 Level:      Behaviour (picture)
 Changed:    The importer reorders a skin's joints so that a parent comes before its child, and left each vertex's `JOINTS_0` counting in the file's order. A vertex now
@@ -5031,12 +5051,12 @@ Verified:   Cloud only (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2):
 
 ### The shader build path: one job table, a compiler pin, a lock beside the blobs, `tools/shaders.sh`, and a `Shaders` target that writes only the pinned compiler's bytes into the source tree    9c3d157, dca37ee, 9d61d95, 9639dce, ae6fce3    28 November 2026
 Level:      Build (additive: new files and commands, one CMake option, the job table moved out of `CMakeLists.txt`; and a changed default for a shader compiler that is not the pin, which takes
-            effect only once `assets/shaders/shaders.lock` has rows, so not yet). Nothing a game draws, prints or hashes moves: no GLSL, no `.spv`, and no blob's modification time changed.
+            effect once `assets/shaders/shaders.lock` has rows: since `9b18872`, 28 December 2026, when 18 of 18 blobs reproduced under the pin). Nothing a game draws, prints or hashes moves: no GLSL, no `.spv`, and no blob's modification time changed.
 Changed:    F3, the part the cloud can do. THE TABLE: the 18 shader jobs are `cmake/ShaderJobs.cmake` (`SUPERSONIC_SHADER_JOBS`, rows `source|output|arguments`); `CMakeLists.txt` includes it and
             has no `SHADER_JOBS` of its own any more, and `tools/check.sh` and CI read the same table through `tools/shaders.sh jobs` (each had a private regex that rejected a name with a digit and
             any `.comp`). THE PIN: `assets/shaders/compiler.pin` (`sdk 1.4.357.0`, `shaderc v2026.3`), which `tools/check.sh docs` holds to every `Install Vulkan SDK` step of `.github/workflows/ci.yml`.
-            THE LOCK: `assets/shaders/shaders.lock`, per job a digest of its input (arguments, source and `#include` closure, CRLF as LF) and a digest of the blob; today a PLACEHOLDER (a header and
-            no rows, "no lock yet") that the first sitting on the owner's PC replaces. THE TOOL: `tools/ShaderTool.cmake` (a `cmake -P` script, CMake 3.20 floor) behind `tools/shaders.sh`:
+            THE LOCK: `assets/shaders/shaders.lock`, per job a digest of its input (arguments, source and `#include` closure, CRLF as LF) and a digest of the blob; at this entry a PLACEHOLDER (a header and
+            no rows, "no lock yet"), replaced by the first sitting's 18 rows in `9b18872`. THE TOOL: `tools/ShaderTool.cmake` (a `cmake -P` script, CMake 3.20 floor) behind `tools/shaders.sh`:
             `status` says which blobs are stale or drifted with no compiler (exit 0 clean, 1 stale, 2 blob drift, 3 usage; `--strict` excuses nothing and is the check to run before bumping an
             engine pin), `plan`, `verify`, `build` (rewrites exactly the stale blobs, so an untouched blob keeps its modification time), `lock`, `scratch` (any compiler, writes outside the tree) and
             `consistency`. THE TARGET: once the lock has rows, the `Shaders` target asks the compiler for `--version` at configure time; the pin writes into `assets/shaders` as it always did, and

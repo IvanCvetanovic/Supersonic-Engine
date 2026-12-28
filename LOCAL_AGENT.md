@@ -8,7 +8,9 @@ Last updated by the cloud session: 28 December 2026.
 
 ## What is on the branch, and what is not built
 
-Branch `claude/beautiful-cray-qs85oy`. Built and pushed, and **not verified on any of the owner's machines**:
+Branch `claude/beautiful-cray-qs85oy`. Built and pushed, and **not verified on Windows or with MSVC**. One run on the owner's
+Linux PC (28 December 2026, `08e75646`, GCC 15.2, two Radeons; `docs/planning/2026-12-28-linux-r9700-local-report.md`) built
+it and found the pins of `tools/check.sh` equal to the cloud's; it ticked no box of the testing queue. On the branch:
 
 - Waves 0 to 5 of the plan (`docs/planning/2026-11-27-plan-tracker.md`; "in review" there means built, waiting for you).
 - Round A: 16 smaller items that needed nothing local.
@@ -50,6 +52,8 @@ held patches). What is not built is listed under "The order of work", item 3.
 2. Read `AGENTS.md` (how to build, test and run).
 3. Read "Start here" at the top of `docs/planning/2026-12-05-local-testing-queue.md`, then its Section 2 (Who, Where,
    the trees, the NOT CHECKED rule) and Phase 0.
+4. On the Linux PC, update Mesa to 26.2.7 or later before you run the suites. On 26.2.4 to 26.2.6 `test_device` fails two
+   pipeline cache checks on llvmpipe, which is Mesa's bug (`AGENTS.md`, "Test").
 
 ## The order of work
 
@@ -91,19 +95,20 @@ held patches). What is not built is listed under "The order of work", item 3.
    A check script in an older tree may also call a correct Windows run a failure, because Windows programs end lines with
    CR LF. Read the line it quotes before reporting it, and try the script of the commit you fetched on the same program.
 2. **Implement what only these machines can**, as the queue reaches it:
-   - Shader blobs: the pinned compiler session (Phase 3, then Phase 4). Never compile a committed `.spv` with another
-     `glslc`.
-   - Phase 3 commits the lock on `local-verification-f3` (row 3.28). Push that branch as soon as it has, because Phase 4
-     on the second laptop fetches it.
-   - Before the batches, the lock also has to reach the development branch, which they start from. Tell the owner, and wait
-     until `local-verification-f3` is merged into `claude/beautiful-cray-qs85oy` (by the owner or a cloud session; by you
-     only if the owner says so). A batch starts when `bash tools/shaders.sh status` on that branch says `18 clean, 0 stale`.
-   - Then batch W6-1, by `docs/handoffs/shaders/2026-12-25-wave-6-1.md`, and after it has landed batch W6-2, by
-     `docs/handoffs/shaders/wave-6-2/HANDOFF.md`. Both need the lock that Phase 3 writes. Each handoff's step 1 makes its
-     branch from the patches beside it. They were cut on `732aab1`, where step 1 applied them with no conflict, W6-1 with
-     HK8 and without it (whether HK8 goes in is the owner's call, below). If the branch has moved since and `git am -3`
-     stops, run `git am --abort`, tell the owner which file it stopped on, and stop: a cloud session has to cut them
-     again.
+   - Shader blobs: never compile a committed `.spv` with another `glslc`.
+   - The shader lock is written and is on this branch (28 December 2026, from the Linux PC: 18 of 18 identical), so
+     `bash tools/shaders.sh status` says `18 clean, 0 stale`. Do not write it again: skip the queue's rows 3.24 to 3.28, 3.45
+     and 3.56 to 3.58. The other checks of Phases 3 and 4 are still to run on Windows. Run them on a checkout of this branch,
+     not on the queue's `f3` tree: that tree's lock has no rows, so the shader guard is off there and a build with another
+     compiler (step P6b's `glslangValidator` build) would rewrite the committed blobs. Some expected results have changed; the
+     F3 handoff lists them at its foot. `local-verification-f3` on origin is the Linux PC's, so name the branch for a Windows
+     report `local-verification-f3-windows`.
+   - Batch W6-1, by `docs/handoffs/shaders/2026-12-25-wave-6-1.md`, and after it has landed batch W6-2, by
+     `docs/handoffs/shaders/wave-6-2/HANDOFF.md`. Both can run on the Linux PC. The Windows PC and its MSVC build are still
+     needed for everything else listed here. Each handoff's step 1 makes its branch from the patches beside it. They were cut
+     on `732aab1`, where step 1 applied them with no conflict, W6-1 with HK8 and without it (whether HK8 goes in is the
+     owner's call, below). If the branch has moved since and `git am -3` stops, run `git am --abort`, tell the owner which
+     file it stopped on, and stop: a cloud session has to cut them again.
    - Whatever MSVC rejects (step 0 and Phase 5). A cloud session has no MSVC of its own. The one build with it that the cloud has
      of this work is CI's Debug run of 27 December 2026 at `bded123`: everything compiled, with one warning (since
      fixed). The Windows half of `src/core/net/UdpTransport.cpp`, the XAudio2 and XInput paths and round B's Windows
@@ -168,16 +173,16 @@ And on any Windows run:
 ## Rules
 
 - After any build, `git status -- assets/shaders` must be empty. If a `.spv` changed, another compiler wrote it: restore it
-  with `git checkout -- assets/shaders` and say so.
+  with `git checkout -- assets/shaders` and say so. A shader batch is the exception until its step 8 commits: the blobs its
+  handoff lists under May-change and the lock are meant to change, so do not restore them.
 - A failing check is a finding. Report it. Never weaken, skip or delete a test, widen a tolerance, or re-record a hash,
   picture or baseline to make it pass.
 - Do not run the tests of two build trees at the same time unless each has its own temporary folder (`TMPDIR`; on
   Windows `TMP`): suites use fixed folder names there, and one run deletes the other's files.
 - Do not push to `claude/beautiful-cray-qs85oy`: the cloud session owns it. Put fixes on `local-fixes/<topic>` branches
   and reports on the `local-verification-*` branches the rows name, push them, and tell the owner. The cloud session
-  merges the fixes. The exceptions are the lock's merge, if the owner asks you to do it, and landing a shader batch by its
-  handoff (the steps marked LAND and BEFORE PUSHING): pull first, never force, and tell the owner, so that the cloud
-  session fetches before its next push.
+  merges the fixes. The one exception is landing a shader batch by its handoff (the steps marked LAND and BEFORE PUSHING):
+  pull first, never force, and tell the owner, so that the cloud session fetches before its next push.
 - Do not push to `main`, tag, open a pull request, or change either game's engine pin. Do not edit a game's repository
   beyond what a row says.
 - Commits follow the queue's Phase 0 rules.

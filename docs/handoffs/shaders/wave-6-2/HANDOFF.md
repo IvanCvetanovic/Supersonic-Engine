@@ -21,8 +21,8 @@ The work travels as six patches in [wave-6-2/](wave-6-2/) and step 1 makes the b
 subfolder because `tools/shaders.sh status --strict`, which wave 6-1 runs, fails on any pending handoff in
 `docs/handoffs/shaders/` itself. Step 1 moves this file up, where the shader tool reads it.
 
-**It applies only after [wave 6-1](2026-12-25-wave-6-1.md) has landed** (lock of 18 rows, its status `built` or
-`confirmed`). The patches were made on `732aab1` plus the nine W6-1 patches, and also apply on `732aab1` plus the seven of
+**It applies only after [wave 6-1](2026-12-25-wave-6-1.md) has landed** (its status `built` or `confirmed`; the
+lock has its 18 rows before that too, so the row count does not show it). The patches were made on `732aab1` plus the nine W6-1 patches, and also apply on `732aab1` plus the seven of
 them without HK8. They were made again on 28 December 2026: the set made on `33d490e` stopped at patch 0002 once the tip
 had changed the plan tracker and `README.md`. If the development branch has since changed a line a patch touches, step 1
 stops and the cloud makes the patches again.
@@ -93,19 +93,24 @@ patched tree.
 
 ## What the cloud could not do
 
-The blobs. MSVC. A real GPU. Eyes. The first shader sitting (F3): `assets/shaders/shaders.lock` has no rows yet.
+The blobs. MSVC. A real GPU. Eyes. (When these patches were cut the lock had no rows. The first shader sitting, F3, wrote its
+18 on 28 December 2026 on the owner's Linux PC: [the F3 handoff](../../planning/2026-11-28-f3-local-handoff.md), Outcome.)
 
 ## What the owner's PC runs
 
-Git Bash at the engine root, one shell throughout (step 1 sets a variable). Each step has its expected result written BEFORE it
-runs; a different result is a finding, never something to explain away. Record every output in the Outcome.
+Git Bash at the engine root on Windows, or bash at the engine root on Linux (steps 0 and 7 say what differs), one shell
+throughout (step 1 sets a variable). Each step has its expected result written BEFORE it runs; a different result is a
+finding, never something to explain away. Record every output in the Outcome.
 
-0. `export PATH='/c/VulkanSDK/1.4.357.0/Bin:'$PATH; glslc --version`. **Expect** a first line that starts `shaderc v2026.3`
-   and is followed by a space or the end of the line. Record every line.
+0. Windows: `export VULKAN_SDK='C:\VulkanSDK\1.4.357.0' PATH='/c/VulkanSDK/1.4.357.0/Bin:'$PATH; glslc --version`.
+   Linux, with LunarG's Linux SDK 1.4.357.0 unpacked in `<sdk>`:
+   `export VULKAN_SDK="<sdk>/x86_64" PATH="<sdk>/x86_64/bin:$PATH"; glslc --version`. Set both variables:
+   `tools/check.sh` takes `glslc` from `PATH` first, `tools/shaders.sh build` and `lock` take it from `VULKAN_SDK` first.
+   **Expect** a first line that starts `shaderc v2026.3` and is followed by a space or the end of the line. Record every line.
 
 0a. `git fetch origin; git switch claude/beautiful-cray-qs85oy; git pull --ff-only; git status --short; bash tools/shaders.sh status --strict; echo "exit=$?"`.
-   **Expect** a clean tree, `18 lock rows`, `18 clean, 0 stale`, exit 0. If it says `no lock yet` or names a pending handoff,
-   the F3 first sitting and [wave 6-1](2026-12-25-wave-6-1.md) come first.
+   **Expect** a clean tree, `18 lock rows`, `18 clean, 0 stale`, exit 0. If it names a pending handoff,
+   [wave 6-1](2026-12-25-wave-6-1.md) comes first. `no lock yet` means the first sitting's commits have not reached this branch.
 
 0b. `bash tools/check.sh shaders`. **Expect** `18 of 18 identical`, exit 0. It proves the compiler and the base; if it fails,
    stop.
@@ -152,16 +157,18 @@ runs; a different result is a finding, never something to explain away. Record e
    **Expect** `lock: wrote 23 rows`, then `23 clean`, `exit=0`. Until this step `tools/check.sh docs`, `test_shaderlock` and
    the pre-push hook fail on a lock that does not match the table; that is why the lock comes before step 7's tests.
 
-7. Build and run with the new blobs:
+7. Build and run with the new blobs. First set, on Linux, `BIN=SupersonicEngine PY=python3`, and on Windows
+   `BIN=Release/SupersonicEngine.exe PY=python`. `CMAKE_BUILD_TYPE` is what makes the Linux builds Release (Visual Studio
+   ignores it):
 
    ```bash
-   cmake -B build -DSUPERSONIC_WERROR=ON && cmake --build build --config Release --parallel
+   cmake -B build -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON && cmake --build build --config Release --parallel
    SUPERSONIC_REQUIRE_DEVICE=1 ctest --test-dir build -C Release --output-on-failure
-   cmake -B build-validate -DSUPERSONIC_ENABLE_VALIDATION=ON && cmake --build build-validate --config Release --parallel
+   cmake -B build-validate -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_ENABLE_VALIDATION=ON && cmake --build build-validate --config Release --parallel
    SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1 VK_LAYER_VALIDATE_SYNC=1 ctest --test-dir build-validate -C Release -L device --output-on-failure
-   python tools/fixtures.py check --require-validation --exe build-validate/Release/SupersonicEngine.exe --png-dir ../wave-6-2-png --only surface_lava,finishing; echo "exit=$?"
-   git worktree add ../wave-6-2-base "$BASE" && cmake -S ../wave-6-2-base -B ../wave-6-2-base/build && cmake --build ../wave-6-2-base/build --config Release --parallel
-   python tools/fixtures.py diff --base ../wave-6-2-base/build/Release/SupersonicEngine.exe --new build/Release/SupersonicEngine.exe; echo "exit=$?"
+   $PY tools/fixtures.py check --require-validation --exe "build-validate/$BIN" --png-dir ../wave-6-2-png --only surface_lava,finishing; echo "exit=$?"
+   git worktree add ../wave-6-2-base "$BASE" && cmake -S ../wave-6-2-base -B ../wave-6-2-base/build -DCMAKE_BUILD_TYPE=Release && cmake --build ../wave-6-2-base/build --config Release --parallel
+   $PY tools/fixtures.py diff --base "../wave-6-2-base/build/$BIN" --new "build/$BIN"; echo "exit=$?"
    ```
 
    **Expect** zero warnings and both `ctest` runs 0 failed. `test_inputmap` and `test_scriptabi` each compare a file byte for

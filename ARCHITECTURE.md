@@ -5415,9 +5415,9 @@ and GCC 13.3 on glibc 2.39 both gave `6794834318059694172` (`881310125714727098`
 before the face-bias fix in the SAT details, which changed how the scene's boxes
 come in to land). The friction rewrite then moved it three times, to
 `9336017844395371136`, which has been measured on GCC 13.3 and on Clang 18.1.3 (libstdc++), both
-on glibc 2.39 (28 November); MSVC has not yet run it. The random generator is pinned by its own legs:
+on glibc 2.39 (28 November), on GCC 15.2.0 on the owner's Linux PC (28 December), and by MSVC's Debug build in CI (27 December). The random generator is pinned by its own legs:
 golden tables generated in Python (`tools/random_ref.py`) and a physics-free soak of twenty hashes that no
-solver change can move; both agree on GCC and on Clang, and neither has run on MSVC, arm64, macOS, libc++ or
+solver change can move; both agree on GCC, on Clang and on MSVC (Debug), and neither has run on arm64, macOS, libc++ or
 Android (the table of legs is `docs/planning/2026-11-28-measured-determinism-legs.md`).
 
 It used to be one number per runtime. The Windows toolchains all linked the
@@ -7607,7 +7607,7 @@ is never excused. The tool is a `cmake -P` script because CMake is on every mach
 blobs and lock as one commit. In the meantime the cloud iterates on blobs from whatever compiler it has
 (`tools/shaders.sh scratch`, writing outside the tree), whose bytes differ from the pin's even for unchanged GLSL, so what makes
 them trustworthy is a picture, not a byte: `tools/shader-equivalence.sh` renders committed and scratch blobs of the same sources and
-classifies the pair. Once `assets/shaders/shaders.lock` has rows (today it is a placeholder, and until then the guard is off), the `Shaders` target itself will not write a compiler's bytes into the source tree unless it is the pin.
+classifies the pair. Since `assets/shaders/shaders.lock` has rows (28 December 2026), the `Shaders` target itself will not write a compiler's bytes into the source tree unless it is the pin.
 
 This is outside the simulation entirely: rendering is outside the state hash, and nothing here changes a shader, a blob or a
 picture. What it adds is a property of the BUILD: the same sources, arguments and compiler give the same bytes on every machine

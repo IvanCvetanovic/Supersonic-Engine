@@ -392,3 +392,16 @@ empty line / `Target: SPIR-V 1.0`. `spirv-val`: `SPIRV-Tools v2026.3 v2026.3.rc1
 | P7c | Pin, lock and template `i/lf w/lf`; `shader.frag` is `w/lf` here (no `autocrlf`), so the CRLF leg is NOT CHECKED. |
 | P8 | As expected: first `plan --handoff` exit 0, after the merge exit 1 `stale-handoff`, after the squash `status --strict` exit 1. |
 | P9 | Second laptop: not run. |
+
+### Added 28 December 2026, after the merge: expected results above that no longer hold
+
+For P9 (the second laptop, not run yet) and any later run of this document on the merged branch. The sections above stay as
+written.
+
+- P2 and every `consistency`: `ci.yml` has **6** `Install Vulkan SDK` steps, not 5 (S33 added one).
+- P2 and P4: `status` lists 18 CLEAN, not `no lock yet`, and names `pending handoffs: 2026-12-25-wave-6-1.md`.
+- P3: by hand **188** checks, not 186; through ctest **284**, not 282.
+- P6 is not run again: the lock is written. `status --strict` exits **1** while a handoff is pending.
+- P7b, while wave 6-1 is pending: the seven jobs read COVERED, not STALE, and `status` exits **0**, not 1.
+- The branch: `local-verification-f3` on origin is the Linux PC's. A later run is appended on a new branch,
+  `local-verification-f3-windows`.

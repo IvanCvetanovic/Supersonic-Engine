@@ -26,6 +26,11 @@ Exact commands for building, testing and running **Supersonic Engine**.
   the scripts of the `net` and `terrain` checks pass. With the precompiled header (the default) the engine library also builds, with `SUPERSONIC_WERROR=ON`; no
   suite was run on that build. Not run with GCC 11: the windowed replay and corpus, and the sanitizers. `test_speed` has no allocation ceiling recorded for it
   and says so (what it measured equals GCC 13's). Clang 13 has not been tested: Ubuntu 24.04 has no `clang-13` package (its oldest is `clang-14`).
+  GCC 15.2.0 was measured on 28 December 2026 on the owner's Linux PC (Ubuntu 26.04;
+  [the report](docs/planning/2026-12-28-linux-r9700-local-report.md)): `tools/check.sh build` builds, warnings as errors, after three warnings in
+  test files were fixed, `ctest` passes 154 of its 155 entries on a Radeon in a desktop session, Skipped ones counted, and the pins of `tools/check.sh`
+  agree. The failure was `test_textshaping` (FriBidi 1.0.16), and under Xvfb on llvmpipe (Mesa 26.2.4) `test_device` failed 2 pipeline cache checks as
+  well (see Test below). `test_textshaping` was changed afterwards and has not been run on that PC since.
 - **CMake**: 3.20+. The floor was built and tested with 3.20.2, in the GCC 11 run above.
 - **A JDK** (optional; 9 or newer for `javac --release`, measured on 17 only): only for
   `test_reporttext`, which is Skipped without one (see Test below).
@@ -84,7 +89,7 @@ CI passes explicitly.
 | `SUPERSONIC_PRECOMPILE_HEADERS` | ON | Precompiles `vulkan.hpp`, EnTT, GLM and the standard headers for the engine's own translation units. PRIVATE to `SupersonicCore`, so a game's targets compile exactly as before; off if a build tool of yours dislikes a precompiled header (ccache caches nothing behind one without its `pch_defines,time_macros` sloppiness) |
 | `SUPERSONIC_ENABLE_ASSERTS` | `AUTO` | `ON`, `OFF` or `AUTO`. `AUTO` checks `SUPERSONIC_ASSERT` and `SUPERSONIC_VERIFY` (`core/Assert.hpp`) without `NDEBUG` only, so a Debug build checks them; `ON` in every configuration, `OFF` in none. `SUPERSONIC_ENSURE` is in every build. A run's `--fail-on-ensure` makes a failed one a non-zero exit |
 | `SUPERSONIC_ENABLE_VALIDATION` | `AUTO` | `ON`, `OFF` or `AUTO`. `AUTO` requests the validation layers on Debug only; `ON` validates in every configuration (CI's Release validation leg), `OFF` in none. A missing layer is a loud warning, not an error |
-| `SUPERSONIC_SHADERS_INTO_SOURCE` | OFF | Matters only for a shader compiler that is NOT the pin (`assets/shaders/compiler.pin`): by default the `Shaders` target then writes into `<build>/shader-scratch/` instead of `assets/shaders`, with a status line saying so; ON restores writing its bytes into the source tree. The guard is off until `assets/shaders/shaders.lock` has rows (see Shaders below) |
+| `SUPERSONIC_SHADERS_INTO_SOURCE` | OFF | Matters only for a shader compiler that is NOT the pin (`assets/shaders/compiler.pin`): by default the `Shaders` target then writes into `<build>/shader-scratch/` instead of `assets/shaders`, with a status line saying so; ON restores writing its bytes into the source tree. The guard is on while `assets/shaders/shaders.lock` has rows, which it has had since 28 December 2026 (see Shaders below) |
 | `SUPERSONIC_UTF8_MANIFEST` | ON | Windows only: every executable that links `SupersonicCore` carries `cmake/windows/supersonic-utf8.manifest`, which makes its ANSI code page UTF-8 (Windows 10 1903 and later), as the engine's strings are |
 | `SUPERSONIC_ASSET_ROOT` | empty at the top level; the engine checkout as a subproject | Where a game finds the engine's runtime files when run from elsewhere. Baked into `ExecutablePath.cpp` only |
 | `SUPERSONIC_MOLTENVK_LIBRARY` | empty | A MoltenVK library to link directly on Apple targets instead of finding a loader |
@@ -170,6 +175,10 @@ material assets, editor undo/redo, physics, spot and point shadow setup, the UI
 canvas and its input routing, the audio mixer and decoders, the job system,
 the script registry, packaged-game manifests and command-line parsing. Disable
 with `-DSUPERSONIC_BUILD_TESTS=OFF`.
+
+**A driver bug `test_device` reports.** On Mesa 26.2.4 to 26.2.6 it fails two pipeline cache checks on llvmpipe, so
+`tools/check.sh build`, `asan`, `device` and `validation` fail there: that driver writes the 32-byte cache header and
+reports 20 bytes. It is Mesa's bug, fixed in 26.2.7 and 26.3.0, so update Mesa; the checks stay as they are.
 
 **A suite that hangs costs one test, not the job.** Every engine suite has a 300-second
 `TIMEOUT` (`test_netproof` has 600, because its two- and three-player runs go over real sockets, and `test_crowd` and `test_ai` 900, because their runs take minutes in a Debug build with checked iterators: 422 s and 442 s measured with GCC's), and under MSVC Debug the harness (`tests/TestHarness.hpp`, `noModalDialogs`, run
@@ -1446,16 +1455,17 @@ twelve the build declared. The target is generated from the table, so it cannot 
 ### One compiler: the pin, the lock and the tool
 
 The committed `.spv` are what ONE compiler makes of the committed GLSL: the Vulkan SDK in `assets/shaders/compiler.pin`
-(`sdk 1.4.357.0`, `shaderc v2026.3`; CI installs exactly that SDK, and `tools/check.sh docs` fails if the two disagree; that
-the committed blobs reproduce under it is the first sitting's to confirm, and `frag_compact.spv` has not been compared yet).
+(`sdk 1.4.357.0`, `shaderc v2026.3`; CI installs exactly that SDK, and `tools/check.sh docs` fails if the two disagree; all 18
+committed blobs reproduced under that SDK's Linux build on 28 December 2026, `frag_compact.spv` among them; on Windows the 17 there were on 11 November
+reproduced then, and `frag_compact.spv` has not been compared there).
 glslc's output is not stable across versions, and a Linux glslc once rewrote every committed blob in Penumbra with different
 bytes, so the pin changes only by the owner's decision, in its own commit that rebuilds every blob.
 
 `assets/shaders/shaders.lock` has one row per job: the output, a digest of the job's input (its arguments, its source and
 every `#include` it reaches, CRLF as LF) and a digest of the blob. It is written by `tools/shaders.sh lock` under the pinned
-compiler and by nothing else. **Until the first sitting on the owner's PC it is a placeholder, a header and no rows, and
-means "no lock yet"** (`docs/planning/2026-11-28-f3-local-handoff.md`). With rows, anyone can tell a stale blob from a
-clean one with no compiler: that is what makes a cloud session's GLSL edit visible.
+compiler and by nothing else. It has had its rows since 28 December 2026 (written on the owner's Linux PC; the Outcome of
+`docs/planning/2026-11-28-f3-local-handoff.md`); a lock with a header and no rows means "no lock yet". With rows, anyone can
+tell a stale blob from a clean one with no compiler: that is what makes a cloud session's GLSL edit visible.
 
 `tools/shaders.sh <command>` (a `cmake -P` script, `tools/ShaderTool.cmake`, so it runs wherever CMake does, Git Bash on
 the PC included; its header says everything):
