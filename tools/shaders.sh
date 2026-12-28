@@ -10,7 +10,7 @@
 #   --all               build: compile every job
 #   --only <outputs>    build, scratch: only these (space or comma separated)
 #   --out <dir>         scratch: the run folder
-#   --compiler <path>   the glslc to use (default: PATH, then $VULKAN_SDK/bin)
+#   --compiler <path>   the glslc to use (default: $VULKAN_SDK/bin, then PATH)
 #   --any-compiler      verify: a compiler that is not the pin is allowed, and said so (a look, never a proof)
 #   --engine <dir>      look at another checkout
 #

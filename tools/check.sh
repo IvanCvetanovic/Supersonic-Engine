@@ -427,7 +427,7 @@ EXTERNAL
     done
 
     # The shader compiler's pin (assets/shaders/compiler.pin) is the SDK version CI installs, in every place it installs
-    # it (five today), and a populated lock (assets/shaders/shaders.lock) has one row per job. Nothing held the first
+    # it (six today), and a populated lock (assets/shaders/shaders.lock) has one row per job. Nothing held the first
     # to the second: editing one of ci.yml's versions passed this step. The check is tools/ShaderTool.cmake's
     # `consistency` and it needs cmake, which anyone who builds the engine has; where it is not on PATH it says so rather
     # than let a step that did not run read like one that passed.

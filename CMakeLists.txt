@@ -855,7 +855,7 @@ set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders")
 # is the pinned one (assets/shaders/compiler.pin: the SDK CI installs and the committed blobs reproduce under), and into
 # the build tree when it is any other: "Ubuntu's glslc rewrote every committed blob with different bytes once" is why
 # Penumbra builds with GLSL_COMPILER=OFF, and the engine is the one place that can make that the default. The guard is
-# off until the first sitting on the owner's PC has written the lock's rows (it says so). This option restores the old
+# on while the lock has its rows (with a header and no rows it is off, and says so). This option restores the old
 # behaviour for a compiler that is not the pin.
 option(SUPERSONIC_SHADERS_INTO_SOURCE
     "Let the Shaders target write blobs from a compiler that is NOT the pin (assets/shaders/compiler.pin) into assets/shaders" OFF)

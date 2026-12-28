@@ -29,7 +29,7 @@
 #
 # OPTIONS (all -D...)
 #   SHADER_ENGINE_DIR    the tree to look at (default: the checkout this file is in). The tests point it at copies.
-#   SHADER_COMPILER      the compiler to use (default: glslc on PATH, then $VULKAN_SDK/bin or /Bin)
+#   SHADER_COMPILER      the compiler to use (default: glslc under $VULKAN_SDK/bin or /Bin, then on PATH)
 #   SHADER_ANY_COMPILER  ON: verify and scratch accept a compiler that is not the pin (and say so). build and lock never do.
 #   SHADER_STRICT        ON: status excuses nothing (no stale job, no pending handoff): the merge gate
 #   SHADER_ALL           ON: build compiles every job

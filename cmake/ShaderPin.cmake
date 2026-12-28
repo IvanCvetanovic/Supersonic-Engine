@@ -120,9 +120,9 @@ endfunction()
 # two games already guard themselves against exactly this (Penumbra's GLSL_COMPILER=OFF, after "Ubuntu's glslc rewrote
 # every committed blob with different bytes once"), and the engine is the one place that can make it the default.
 #
-# The guard is OFF until the lock has rows, and says so: the pin's text is the one thing nobody has seen run (the
-# first sitting on the owner's PC confirms it, then writes the rows), and a wrong pin would call the right compiler
-# foreign.
+# The guard is OFF while the lock has no rows, and says so. `lock` writes rows only under the compiler the pin names,
+# so rows mean the pin's text has been seen to match a real compiler; before that a wrong pin would call the right
+# compiler foreign.
 function(supersonic_shader_guard compiler shaderDir scratchDir intoSource outDirVar noteVar)
     set(${outDirVar} "${shaderDir}" PARENT_SCOPE)
     if (NOT EXISTS "${shaderDir}/compiler.pin")
