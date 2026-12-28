@@ -49,7 +49,11 @@ public:
     const char* Name() const override { return "DataTick"; }
 
     void OnAttach(entt::registry& registry) override {
-        DataTypes::Register(DataSchema{"mover", {{"speed", 0.0f}, {"turn", 0.0f}}});
+        // Filled one field at a time: GCC 15 warns (maybe-uninitialized, inside std::variant) on a braced list of fields.
+        DataSchema mover{"mover", {}};
+        mover.fields.push_back({"speed", 0.0f});
+        mover.fields.push_back({"turn", 0.0f});
+        DataTypes::Register(std::move(mover));
         m_entity = registry.create();
         registry.emplace<TagComponent>(m_entity, "Mover");
         registry.emplace<TransformComponent>(m_entity);

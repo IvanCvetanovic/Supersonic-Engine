@@ -926,7 +926,9 @@ void testAReplayIsHeldToTheDataItsRecordingComputedWith() {
     DataAsset expected = DefaultDataAsset(*DataTypes::Find("unit"));
     expected.fields[1].value = 10;
     const InputRecording read = InputRecording::Parse(text, recorded);
-    CHECK_MSG(read.ok && read.dataAssets == std::vector<ReplayDataAsset>({{data, DataContentHash(expected)}}), "the recording names the file:\n" + text.substr(0, 400));
+    // Named: GCC 15 warns (dangling-pointer) on the temporary inside CHECK_MSG.
+    const std::vector<ReplayDataAsset> listed{{data, DataContentHash(expected)}};
+    CHECK_MSG(read.ok && read.dataAssets == listed, "the recording names the file:\n" + text.substr(0, 400));
 
     const Ran again = headless(scene, data, 5, true, "", recorded);
     CHECK_MSG(again.code == 0 && mentions(again.said, "Replay reproduced 90 of 90"), again.said);
