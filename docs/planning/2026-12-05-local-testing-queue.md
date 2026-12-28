@@ -3936,7 +3936,7 @@ no card: write the Outcome under this table, on branch `local-verification-shado
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | RTX 3060 laptop and the R9700 | person | W6.SM.01 Eyes, shadows seen at a grazing angle: `SupersonicEngine` in a window on `assets/scenes/MainScene.scene` (sun and point lamps) and on `tests/fixtures/spot_shadow.scene` (a spot lamp), built at commit `a541759` (before) and at the tip (after), the camera brought low so the floor and its shadows are seen nearly edge on, then slowly moved | Say what differs. Expected: edges the same or a little harder, holding still as the camera moves. Stair steps, crawling or shimmer that were not there before, or a shadow that changes with the angle, is a finding: save both pictures |
+| [ ] | RTX 3060 laptop and the R9700 | person | W6.SM.01 Eyes, shadows seen at a grazing angle: `SupersonicEngine` in a window on `assets/scenes/MainScene.scene` (sun and point lamps) and on `tests/fixtures/spot_shadow.scene` (a spot lamp), built at commit `a541759` (before) and at the tip (after), the camera brought low so the floor and its shadows are seen nearly edge on, then slowly moved | Say what differs. Known on lavapipe: thin far shadows come out darker and more complete with some speckle, and the tall skinned model at the left of MainScene gets faint horizontal stripes low on its side (the point lamps' self-shadow acne, smeared before). Say whether those stripes show on this GPU and how much they matter, and whether edges crawl or shimmer as the camera moves; save both pictures |
 
 ### Backlog
 

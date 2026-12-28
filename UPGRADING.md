@@ -100,9 +100,12 @@ Changed:    `VulkanImage::CreateSampler` makes no anisotropic sampler for a dept
             reads the maps with `texture()` inside the light loop, behind early returns and across the cascade blend, where the implicit derivatives are undefined,
             and a map has one mip level and one filter, so anisotropy was the only way those derivatives reached a value: a driver could average any texels along a
             footprint made of them. C++ only; no shader and no blob changes.
-Affects:    Every lit scene with a shadow-casting light, on a GPU that applied the anisotropy: shadow edges may differ, most where a shadow is seen at a grazing
-            angle, and may look a little harder. Lavapipe applies it; which real GPUs did is not measured. Colour textures, HUD pictures, state hashes and files
-            are unchanged.
+Affects:    Every lit scene with a shadow-casting light, on a GPU that applied the anisotropy. Lavapipe applies it; which real GPUs did is not measured. Shadow
+            edges differ, most where a shadow is seen at a grazing angle: thin far shadows that were faded or partly lost come out darker and complete, with some
+            speckle. A surface near a point lamp may show faint stripes it did not show (low on the tall skinned model at the left of MainScene on lavapipe, up to 12 of 255): that
+            is the point lamps' self-shadow acne, whose depth bias is small at that distance, and which the anisotropy smeared into a soft patch. A scratch
+            shader with a forty times larger bias floor removed both; no bias is changed here. Colour textures, HUD pictures, state hashes and files are
+            unchanged.
 To do:      Nothing. A project that keeps pictures of its shadows records them again.
 Fallout:    eight of the fourteen lavapipe fixtures move; the other six are unchanged. The baseline is re-recorded. Old and new md5, then the pixels that differ
             and the largest channel difference:
