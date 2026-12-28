@@ -362,3 +362,33 @@ Only then does the cloud's compiler-free `status` mean something; the tracker ro
 ## Outcome
 
 Empty until the run. Append here, on a new branch, `local-verification-f3`.
+
+### 28 December 2026: the first sitting, run on Linux, not on Windows
+
+**Read first.**
+- This was the owner's Linux PC, not the Windows PC this document describes. Every Windows-only check is **NOT CHECKED**:
+  Git Bash, MSVC, both Windows CMakes, `cygpath`, `core.autocrlf=true` (CRLF sources), and `shaderlock_fake_glslc` under MSVC.
+- The compiler is the pinned one: LunarG's Linux SDK 1.4.357.0 tarball (sha256 `0f09bf6a0625e346bf004be70b92907e934a4c76606b323441b2baf3a5a0e66d`,
+  equal to LunarG's published value), unpacked into a user folder. The system's `glslc` 2026.1 compiled nothing here.
+- **The pin's text holds. 18 of 18 blobs reproduce byte for byte, `frag_compact.spv` among them. The lock's 18 rows are committed.**
+- The code is `08e75646` (the branch tip), not the f3 tree `ae6fce3`: the lock has to describe the GLSL that the batches start from.
+
+**Machine.** Ubuntu 26.04, Linux 7.0.0-56, AMD Ryzen 9 9950X3D2, AMD Radeon AI PRO R9700 (RADV GFX1201) and the CPU's Raphael iGPU,
+Mesa 26.2.4, git 2.53.0 (`core.autocrlf` unset), CMake 4.2.3, GCC 15.2.0.
+`glslc --version`: `shaderc v2026.3 v2026.3` / `spirv-tools v2026.3 v2022.4-1283-gb707790a` / `glslang 11.1.0-1493-g168d452a` /
+empty line / `Target: SPIR-V 1.0`. `spirv-val`: `SPIRV-Tools v2026.3 v2026.3.rc1-1-g9a49b088`.
+
+| Step | Result |
+|---|---|
+| P1 | The first line starts `shaderc v2026.3 `. The pin is unchanged. |
+| P2 | 18 jobs; `status` exit 0 `no-lock`; `consistency` exit 0. It counts **6** SDK install steps in `ci.yml` (expected 5), all at 1.4.357.0. |
+| P3 | By hand: `SKIPPED: test_shaderlock: 186 checks, 0 failures, 1 group(s) NOT RUN`. With the stand-in, after the lock: **284 checks, 0 failures**. |
+| P4 | `check.sh shaders` exit 0, `verify: 18 of 18 identical`. |
+| P5 | `spirv-val --target-env vulkan1.0`: no `FAIL`. |
+| P6 | `lock: wrote 18 rows`; `status` exit 0 clean, 18 CLEAN; `consistency` exit 0; `check.sh docs` exit 0; the lock is `i/lf w/lf`. `status --strict` exits **1**, not 0: `2026-12-25-wave-6-1.md` is pending, a batch written after this document. |
+| P6b | The guard says what is expected in all three configurations. Both `Shaders` builds exit 0, `git status -- assets/shaders` empty, 18 files in `shader-scratch`. `guard-source` was never built. |
+| P7a | `status` exit 2 `BLOB-DRIFT sky_vert.spv`; `check.sh shaders` exit 1; `build` says `REWROTE sky_vert.spv` only; `git status` then empty. |
+| P7b | Seven jobs read **COVERED** (stale, listed by the pending W6-1 handoff) instead of STALE, so `status` exits 0, not 1. They are the seven expected. `build`: seven `UNCHANGED`, no `REWROTE`. |
+| P7c | Pin, lock and template `i/lf w/lf`; `shader.frag` is `w/lf` here (no `autocrlf`), so the CRLF leg is NOT CHECKED. |
+| P8 | As expected: first `plan --handoff` exit 0, after the merge exit 1 `stale-handoff`, after the squash `status --strict` exit 1. |
+| P9 | Second laptop: not run. |
