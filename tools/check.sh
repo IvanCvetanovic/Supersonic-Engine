@@ -740,12 +740,13 @@ check_options() {
     rm -rf "$cc"
     cmake -S tests/subproject/cache-control -B "$cc" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} -DCACHE_CONTROL_DEFAULT=OFF > /dev/null
     cmake -S tests/subproject/cache-control -B "$cc" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} -DCACHE_CONTROL_DEFAULT=ON > /dev/null
-    if [ "$(grep -c '^SUPERSONIC_BUILD_[A-Z_]*:BOOL=ON$' "$cc/CMakeCache.txt")" -ne 0 ]; then
+    # CRs are taken out first: CMake on Windows writes its cache with CR LF, and both counts match at the end of a line.
+    if [ "$(tr -d '\r' < "$cc/CMakeCache.txt" | grep -c '^SUPERSONIC_BUILD_[A-Z_]*:BOOL=ON$')" -ne 0 ]; then
         fail_msg tests/subproject/cache-control/CMakeLists.txt "CONTROL BROKEN: a flipped default changed a cached option without being cleared: the hazard this leg guards against is not the one it was written for"
         return 1
     fi
     cmake -S tests/subproject/cache-control -B "$cc" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} "${fresh[@]}" -DCACHE_CONTROL_DEFAULT=ON > /dev/null
-    if [ "$(grep -c '^SUPERSONIC_BUILD_[A-Z_]*:BOOL=ON$' "$cc/CMakeCache.txt")" -ne 4 ]; then
+    if [ "$(tr -d '\r' < "$cc/CMakeCache.txt" | grep -c '^SUPERSONIC_BUILD_[A-Z_]*:BOOL=ON$')" -ne 4 ]; then
         fail_msg tools/check.sh "CONTROL BROKEN: the subproject leg's clearing arguments (${fresh[*]}) left a cached option at its first value: its trees would hide a changed default"
         return 1
     fi
@@ -1022,8 +1023,9 @@ check_device() {
 }
 
 # The executables ctest -L device runs, one target each (a suite is named for its target).
+# Without its CR: ctest on Windows ends lines with CR LF, and a CR would be part of the target's name.
 device_targets() {
-    ctest --test-dir "$1" -N -L device | sed -n 's/^ *Test *#[0-9]*: *//p'
+    ctest --test-dir "$1" -N -L device | tr -d '\r' | sed -n 's/^ *Test *#[0-9]*: *//p'
 }
 
 # run_must_fail <what it proves> <expected text in its output> <command...>
@@ -1218,6 +1220,8 @@ check_validation() {
         fail_msg tools/check.sh "validation: the 30 Hz run did not print the clean-exit line"
         return 1
     fi
+    # A Windows build writes CR LF, and these two read to the end of the line.
+    smoke_out=${smoke_out//$'\r'/}
     smoke_with=$(sed -n 's/^  Frames with contact lines: \([0-9][0-9]*\) of \([0-9][0-9]*\)$/\1/p' <<< "$smoke_out")
     smoke_of=$(sed -n 's/^  Frames with contact lines: \([0-9][0-9]*\) of \([0-9][0-9]*\)$/\2/p' <<< "$smoke_out")
     if [ -z "$smoke_with" ] || [ "$smoke_of" != "120" ] || [ "$smoke_with" -lt $((smoke_of - 2)) ]; then
