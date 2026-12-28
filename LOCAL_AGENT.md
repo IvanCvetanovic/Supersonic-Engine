@@ -55,12 +55,18 @@ held patches). What is not built is listed under "The order of work", item 3.
 0. **Build the commit you fetched with MSVC, before the queue:**
 
    ```powershell
-   cmake -B build -G "Visual Studio 17 2022" -A x64 -DSUPERSONIC_WERROR=ON
+   cmake -B build -G "Visual Studio 18 2026" -A x64 -DSUPERSONIC_WERROR=ON -DGLSL_COMPILER=OFF
    cmake --build build --config Debug --parallel
    ctest --test-dir build -C Debug --output-on-failure
    cmake --build build --config Release --parallel
    ctest --test-dir build -C Release --output-on-failure
    ```
+
+   Use the generator of the Visual Studio the machine has. On 11 November the PC had only Build Tools 2026, and the `cmake`
+   on `PATH` was too old for it: use the CMake and CTest that come with Visual Studio
+   (`docs/planning/2026-11-11-local-verification-handoff.md` gives the path), or `"Visual Studio 17 2022"` where 2022 is
+   there. The same goes for a queue row that names 2022. `-DGLSL_COMPILER=OFF` keeps the build from rewriting the
+   committed shaders with whatever `glslc` it finds.
 
    This is the MSVC check of the work as it stands. Most of the queue's Phase 5 builds `c877307`, the Wave 0 tip, which
    holds none of the later work. Record it as the result of row RA.01, with the commit's hash. The failures already known
@@ -80,13 +86,17 @@ held patches). What is not built is listed under "The order of work", item 3.
      say whether step 0's build has them too.
 
    Write every such change into the row's result. Anything else that stops a build is a finding.
+
+   A check script in an older tree may also call a correct Windows run a failure, because Windows programs end lines with
+   CR LF. Read the line it quotes before reporting it, and try the script of the commit you fetched on the same program.
 2. **Implement what only these machines can**, as the queue reaches it:
    - Shader blobs: the pinned compiler session (Phase 3, then Phase 4). Never compile a committed `.spv` with another
      `glslc`.
-   - Between Phase 4 and the batches, the lock has to reach the development branch. Phase 3 commits it on
-     `local-verification-f3`, which the batches do not start from. Push that branch, tell the owner, and wait until it is
-     merged into `claude/beautiful-cray-qs85oy` (by the owner or a cloud session; by you only if the owner says so). A
-     batch starts when `bash tools/shaders.sh status` on that branch says `18 clean, 0 stale`.
+   - Phase 3 commits the lock on `local-verification-f3` (row 3.28). Push that branch as soon as it has, because Phase 4
+     on the second laptop fetches it.
+   - Before the batches, the lock also has to reach the development branch, which they start from. Tell the owner, and wait
+     until `local-verification-f3` is merged into `claude/beautiful-cray-qs85oy` (by the owner or a cloud session; by you
+     only if the owner says so). A batch starts when `bash tools/shaders.sh status` on that branch says `18 clean, 0 stale`.
    - Then batch W6-1, by `docs/handoffs/shaders/2026-12-25-wave-6-1.md`, and after it has landed batch W6-2, by
      `docs/handoffs/shaders/wave-6-2/HANDOFF.md`. Both need the lock that Phase 3 writes. Each handoff's step 1 makes its
      branch from the patches beside it. They were cut on `732aab1`, where step 1 applied them with no conflict, W6-1 with
@@ -155,6 +165,8 @@ And on any Windows run:
 
 ## Rules
 
+- After any build, `git status -- assets/shaders` must be empty. If a `.spv` changed, another compiler wrote it: restore it
+  with `git checkout -- assets/shaders` and say so.
 - A failing check is a finding. Report it. Never weaken, skip or delete a test, widen a tolerance, or re-record a hash,
   picture or baseline to make it pass.
 - Do not run the tests of two build trees at the same time unless each has its own temporary folder (`TMPDIR`; on
