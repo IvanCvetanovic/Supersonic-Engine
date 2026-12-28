@@ -911,7 +911,9 @@ void testAFollowerOrAnAgentHoldsTheBody() {
         const Hero h = hero(world, glm::vec3(0.0f, 1.0f, 0.0f), "Corner");
         const Hero p = hero(plain, glm::vec3(0.0f, 1.0f, 0.0f), "Corner");
         plain.registry.remove<RootMotionComponent>(p.model);
-        for (auto [which, body] : {std::make_pair(&world, h.body), std::make_pair(&plain, p.body)}) {
+        // Named: GCC 15 warns (dangling-reference) on structured bindings over a braced list of temporaries.
+        const std::pair<World*, entt::entity> both[] = {{&world, h.body}, {&plain, p.body}};
+        for (auto [which, body] : both) {
             which->registry.emplace<NavAgentComponent>(body);
             CHECK(NavAgentSystem::MoveTo(which->registry, body, glm::vec3(3.0f, 1.0f, 0.0f)));
             for (int i = 0; i < 90; ++i) {
