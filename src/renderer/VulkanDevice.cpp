@@ -228,8 +228,10 @@ bool VulkanDevice::isDeviceSuitable(vk::PhysicalDevice device) {
     QueueFamilyIndices indices = findQueueFamilies(device);
     bool extensionsSupported = checkDeviceExtensionSupport(device);
 
+    // Only a GPU with a queue that presents here may be asked about the surface: on a machine with several GPUs,
+    // asking one that cannot is invalid use (VUID-...-surface-06211 and -06525). Such a GPU is rejected below.
     bool swapChainAdequate = false;
-    if (extensionsSupported) {
+    if (extensionsSupported && indices.presentFamily.has_value()) {
         SwapChainSupportDetails swapChainSupport = querySwapChainSupport(device);
         swapChainAdequate = !swapChainSupport.formats.empty() && !swapChainSupport.presentModes.empty();
     }
