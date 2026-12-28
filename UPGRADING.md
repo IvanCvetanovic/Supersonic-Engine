@@ -104,8 +104,16 @@ Affects:    Every lit scene with a shadow-casting light, on a GPU that applied t
             angle, and may look a little harder. Lavapipe applies it; which real GPUs did is not measured. Colour textures, HUD pictures, state hashes and files
             are unchanged.
 To do:      Nothing. A project that keeps pictures of its shadows records them again.
-Fallout:    eight of the fourteen lavapipe fixtures move: AllPasses, MainScene, spot_shadow, sun_noshadow, cutout, skinned_caster, skin_crowd and lod. The
-            other six are unchanged.
+Fallout:    eight of the fourteen lavapipe fixtures move; the other six are unchanged. The baseline is re-recorded. Old and new md5, then the pixels that differ
+            and the largest channel difference:
+            AllPasses       555f2ff1c8e4e4999700f363999c694d -> 55fa775a6f24592776651fddd413a8d3   3784 px, 34
+            MainScene       cc71cc3b19bd7d72458e955d9d79f2ff -> ef162636348d9f03e499aa0628e8d53e   4197 px, 34
+            spot_shadow     056d9c23102f0d2fad376e03ff4c93a9 -> 596d897f3ee9fff62151591f1575e6c7    174 px, 48
+            sun_noshadow    ec4050fe8439872e02bb266d6f927109 -> bc53eeebe1d45de146a742610f5f4e58    203 px, 37
+            cutout          8b3def3bf5fa03b0c734ee4d805cfa67 -> c31fac5a53b4a6a24d076f4fa1718cb9    430 px, 41
+            skinned_caster  221485047d931313c5746dd5ce646fcc -> 151ee207861a03c502e5fae87b017473    439 px, 36
+            skin_crowd      4e25997ec95430ac8db16b230c044ece -> a39a1cdf35453c7bea77351b37706afa   2324 px, 69
+            lod             02dcfd0b58f8246f0b7406f6cd66b620 -> 2297a9a0712cbfc9cd3d8864668afd38    169 px, 33
 Migrator:   none
 Switch:     none
 Verified:   Cloud, lavapipe (Mesa 25.2.8): a new case of `test_gpupass` draws a striped depth picture through the samplers of `ShadowMap`, `PointShadowMap` and

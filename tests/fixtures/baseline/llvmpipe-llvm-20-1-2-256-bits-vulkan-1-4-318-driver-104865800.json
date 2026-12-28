@@ -9,18 +9,18 @@
       "llvmpipe (LLVM 20.1.2, 256 bits), Vulkan 1.4.318, vendor 0x10005, device 0x0, driver 0x6402008"
     ]
   },
-  "engineCommit": "bb94fbe67c7b",
+  "engineCommit": "0465cfeabc63",
   "build": "Release",
   "validation": true,
   "fixtures": {
     "AllPasses": {
-      "md5": "555f2ff1c8e4e4999700f363999c694d",
+      "md5": "55fa775a6f24592776651fddd413a8d3",
       "frames": 40,
       "window": "1280x720",
       "size": [1280, 720]
     },
     "MainScene": {
-      "md5": "cc71cc3b19bd7d72458e955d9d79f2ff",
+      "md5": "ef162636348d9f03e499aa0628e8d53e",
       "frames": 120,
       "window": "1280x720",
       "size": [1280, 720]
@@ -38,25 +38,25 @@
       "size": [640, 360]
     },
     "spot_shadow": {
-      "md5": "056d9c23102f0d2fad376e03ff4c93a9",
+      "md5": "596d897f3ee9fff62151591f1575e6c7",
       "frames": 12,
       "window": "640x360",
       "size": [640, 360]
     },
     "sun_noshadow": {
-      "md5": "ec4050fe8439872e02bb266d6f927109",
+      "md5": "bc53eeebe1d45de146a742610f5f4e58",
       "frames": 12,
       "window": "640x360",
       "size": [640, 360]
     },
     "cutout": {
-      "md5": "8b3def3bf5fa03b0c734ee4d805cfa67",
+      "md5": "c31fac5a53b4a6a24d076f4fa1718cb9",
       "frames": 12,
       "window": "640x360",
       "size": [640, 360]
     },
     "skinned_caster": {
-      "md5": "221485047d931313c5746dd5ce646fcc",
+      "md5": "151ee207861a03c502e5fae87b017473",
       "frames": 12,
       "window": "640x360",
       "size": [640, 360]
@@ -80,13 +80,13 @@
       "size": [640, 360]
     },
     "skin_crowd": {
-      "md5": "4e25997ec95430ac8db16b230c044ece",
+      "md5": "a39a1cdf35453c7bea77351b37706afa",
       "frames": 12,
       "window": "640x360",
       "size": [640, 360]
     },
     "lod": {
-      "md5": "02dcfd0b58f8246f0b7406f6cd66b620",
+      "md5": "2297a9a0712cbfc9cd3d8864668afd38",
       "frames": 4,
       "window": "640x360",
       "size": [640, 360]
