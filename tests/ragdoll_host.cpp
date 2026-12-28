@@ -17,7 +17,8 @@
 //   camera: hold the right mouse button to look; W A S D, Space and Left Shift move
 //
 // Environment: SUPERSONIC_RAGDOLL_HOST_AUTO=1 does all of the above from the tick's count, for an unattended run (`--hidden --fixed-step --frames 2900`; its G writes to
-// the temporary folder and not beside the model). One `[RagdollHost]` line when the run ends: lengths in centimetres, times in seconds and milliseconds.
+// the temporary folder and not beside the model). One `[RagdollHost]` line when the run ends: lengths in centimetres, times in seconds and milliseconds (the physics
+// time is of one 60 Hz tick: a frame that ran none, as most do on a faster display, is not counted).
 
 #include "core/AnimationLibrary.hpp"
 #include "core/CharacterController.hpp"
@@ -134,6 +135,7 @@ public:
 
     void OnFixedUpdate(entt::registry& registry, float dt) override {
         ++m_tick;
+        ++m_ticksThisFrame;
         measure(registry);
         if (m_auto) {
             for (const Step& step : kScript) {
@@ -159,9 +161,14 @@ public:
         if (Input::WasKeyPressed(Key::P)) dial.SetPaused(!dial.paused);
         if (Input::WasKeyPressed(Key::Z)) dial.SetScale(dial.scale < 1.0f ? 1.0f : 0.25f);
         const size_t live = liveRagdolls(registry);
-        const double physics = Profiler::Milliseconds(ProfileZone::Physics);
-        if (live >= kSixLive) m_physicsAtSix.push_back(physics);
-        m_physicsShown = m_physicsShown * 0.95 + physics * 0.05;
+        // Physics runs in ticks, so the frame's zone is divided by its ticks. A frame with none (a faster display, Z, P) has nothing to say: counted as 0 it would
+        // make the median 0 wherever such frames are the most.
+        if (m_ticksThisFrame > 0) {
+            const double physics = Profiler::Milliseconds(ProfileZone::Physics) / static_cast<double>(m_ticksThisFrame);
+            if (live >= kSixLive) m_physicsAtSix.push_back(physics);
+            m_physicsShown = m_physicsShown * 0.95 + physics * 0.05;
+            m_ticksThisFrame = 0;
+        }
         status(registry, live);
     }
 
@@ -365,14 +372,14 @@ private:
                 letGo(registry);
                 break;
             case Act::Die:
-                if (RagdollSystem::IsRagdoll(registry, m_figure) && !RagdollSystem::IsPartial(registry, m_figure)) break;
+                standUp(registry);
                 flinch(registry);
                 m_flinchEnds = 0;
                 m_dieAt = m_tick + kDieAfter;
                 m_state = "flinching, about to die";
                 break;
             case Act::Flinch:
-                if (RagdollSystem::IsRagdoll(registry, m_figure) && !RagdollSystem::IsPartial(registry, m_figure)) break;
+                standUp(registry);
                 flinch(registry);
                 m_flinchEnds = m_tick + kFlinchTicks;
                 m_dieAt = 0;
@@ -420,7 +427,7 @@ private:
         auto& animator = registry.get<AnimatorComponent>(m_figure);
         animator.clipName = "Walk";
         animator.loop = true;
-        m_state = "walking";
+        if (!RagdollSystem::IsRagdoll(registry, m_figure)) m_state = "walking";  // a limp arm's legs go back to the walk and the line still says the arm
     }
 
     void flinch(entt::registry& registry) {
@@ -445,6 +452,11 @@ private:
         walk(registry);
     }
 
+    // A figure that lies (a whole ragdoll, frozen or not) is stood up before anything else is done to it, so that no key does nothing.
+    void standUp(entt::registry& registry) {
+        if (RagdollSystem::IsRagdoll(registry, m_figure) && !RagdollSystem::IsPartial(registry, m_figure)) letGo(registry);
+    }
+
     glm::vec3 jointAt(entt::registry& registry, const char* joint) {
         const auto world = SimAnimationSystem::JointWorld(registry, m_figure, joint);
         return world ? glm::vec3((*world)[3]) : glm::vec3(0.0f, 1.0f, 0.0f);
@@ -463,14 +475,15 @@ private:
         capsuleSolid(registry, false);
         if (activate(registry, m_figure, activation)) {
             m_state = std::string("pushed ") + direction.name + (strength > 1.0f ? ", hard" : "");
+            m_flinchEnds = 0;  // a flinch or a death still to come belongs to the figure that stood
+            m_dieAt = 0;
         } else {
             capsuleSolid(registry, true);
         }
     }
 
     void limp(entt::registry& registry, const char* from, const char* at, const glm::vec3& impulse, const char* state) {
-        if (RagdollSystem::IsRagdoll(registry, m_figure) && !RagdollSystem::IsPartial(registry, m_figure)) return;
-        if (RagdollSystem::IsPartial(registry, m_figure)) letGo(registry);
+        if (RagdollSystem::IsRagdoll(registry, m_figure)) letGo(registry);
         RagdollActivation activation;
         activation.from = from;
         activation.impulse = impulse;
@@ -764,15 +777,20 @@ private:
         if (state != nullptr && state->frozen) line += "  (frozen: its bodies are gone, the pose holds)";
         if (m_capsule != entt::null) line += "   [capsule on a parent]";
         if (m_lift != entt::null) line += "   [on the lift]";
+        // The figure's own numbers while it is a whole ragdoll (partial ones are not measured), else those of the last one that came to rest, said as that.
         const auto tracked = m_tracks.find(m_figure);
+        const bool whole = tracked != m_tracks.end() && !tracked->second.partial;
+        char depths[160] = "floor and joint numbers: from the first whole ragdoll";
+        if (whole || m_rested > 0) {
+            std::snprintf(depths, sizeof(depths), "%slowest body in the floor %.1f cm, widest joint parted %.1f cm", whole ? "" : "last ragdoll at rest: ",
+                          (whole ? tracked->second.deepest : m_lastDeepest) * 100.0f, (whole ? tracked->second.gap : m_lastGap) * 100.0f);
+        }
         char numbers[640];
-        const float deep = tracked != m_tracks.end() ? tracked->second.deepest : m_lastDeepest;
-        const float gap = tracked != m_tracks.end() ? tracked->second.gap : m_lastGap;
         std::snprintf(numbers, sizeof(numbers),
-                      "\nragdolls: %zu live, %zu frozen, %zu bodies of %u    physics %.2f ms of a %.1f ms frame%s%s\nlowest body in the floor %.1f cm, widest joint parted %.1f cm    "
+                      "\nragdolls: %zu live, %zu frozen, %zu bodies of %u    physics %.2f ms a tick, frame %.1f ms%s%s\n%s    "
                       "keep limbs out of level: %s    definition: %s",
                       live, frozen, RagdollSystem::BodyCount(registry), settings.maxBodies, m_physicsShown, m_frameShown, TimeControl::Get(registry).scale < 1.0f ? "   QUARTER SPEED" : "",
-                      TimeControl::Get(registry).paused ? "   PAUSED" : "", deep * 100.0f, gap * 100.0f, settings.keepLimbsOutOfLevel ? "ON" : "off",
+                      TimeControl::Get(registry).paused ? "   PAUSED" : "", depths, settings.keepLimbsOutOfLevel ? "ON" : "off",
                       registry.get<RagdollComponent>(m_figure).definitionPath.empty() ? "generated" : registry.get<RagdollComponent>(m_figure).definitionPath.c_str());
         registry.get<UITextComponent>(m_status).text = line + numbers;
     }
@@ -788,6 +806,7 @@ private:
     bool m_useLift{false};
     bool m_capsuleWalks{true};
     uint64_t m_tick{0};
+    unsigned m_ticksThisFrame{0};
     uint64_t m_flinchEnds{0};
     uint64_t m_dieAt{0};
     uint64_t m_deathWindow{0};
