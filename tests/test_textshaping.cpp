@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <iterator>
 #include <map>
 #include <random>
@@ -52,6 +53,19 @@ bool comparable(char32_t c) {
     }
     return true;
 }
+
+// Unicode 16.0 gave another bidi class to six code points that 15.1 already had, and the engine's tables are 15.1. Against a library made from 16 or newer these six are
+// held to the two values written here, not to each other: the engine must still say 15.1's and the library 16's. Nothing else of what is compared changed (no mirror
+// partner and no paired bracket; U+1171E's joining type changed too, outside the blocks compared below).
+struct ChangedClass { char32_t code; BidiClass ours; BidiClass theirs; };
+constexpr ChangedClass kClassChangedInUnicode16[] = {
+    {0x1171E, BidiClass::NSM, BidiClass::L},   // Ahom medial ra: a mark in 15.1, a spacing one since
+    {0x1D6C1, BidiClass::L, BidiClass::ON},    // the five mathematical nablas: bold,
+    {0x1D6FB, BidiClass::L, BidiClass::ON},    // italic,
+    {0x1D735, BidiClass::L, BidiClass::ON},    // bold italic,
+    {0x1D76F, BidiClass::L, BidiClass::ON},    // sans-serif bold
+    {0x1D7A9, BidiClass::L, BidiClass::ON},    // and sans-serif bold italic
+};
 #endif
 
 std::string hex(const std::u32string& text) {
@@ -94,6 +108,7 @@ struct FriBidi {
     BracketTypes bracketTypes{nullptr};
     Embedding embedding{nullptr};
     Reorder reorder{nullptr};
+    int unicode{0};   // the major version of the Unicode data the library was made from, 0 if it does not say
 
     bool load() {
         handle = dlopen("libfribidi.so.0", RTLD_NOW);
@@ -107,6 +122,8 @@ struct FriBidi {
         bracketTypes = reinterpret_cast<BracketTypes>(dlsym(handle, "fribidi_get_bracket_types"));
         embedding = reinterpret_cast<Embedding>(dlsym(handle, "fribidi_get_par_embedding_levels_ex"));
         reorder = reinterpret_cast<Reorder>(dlsym(handle, "fribidi_reorder_line"));
+        const auto* version = reinterpret_cast<const char* const*>(dlsym(handle, "fribidi_unicode_version"));   // a variable, "16.0.0", not a function
+        if (version != nullptr && *version != nullptr) unicode = std::atoi(*version);
         return bidiTypes && mirrorChar && bracket && joiningTypes && joinArabic && shape && bracketTypes && embedding && reorder;
     }
 
@@ -368,7 +385,7 @@ static void testTheTablesAgreeWithFriBidi() {
     CHECK_MSG(byType.size() == samples.size(), "each class has a type of its own in the library");
 
     // Only assigned code points (the older library and 15.1 give an unassigned one different defaults), and none that 15.0 or 15.1 added.
-    int classes = 0, mirrors = 0, brackets = 0, asLeftToRight = 0, compared = 0;
+    int classes = 0, mirrors = 0, brackets = 0, asLeftToRight = 0, compared = 0, heldToUnicode15 = 0;
     std::string first;
     for (char32_t c = 0; c < 0x110000; ++c) {
         if (!comparable(c)) continue;
@@ -376,7 +393,16 @@ static void testTheTablesAgreeWithFriBidi() {
         const auto found = byType.find(library->typeOf(c));
         const BidiClass theirs = found == byType.end() ? BidiClass::ON : found->second;
         if (theirs != BidiClass::L) ++asLeftToRight;   // the control: what a table of nothing but L would differ by
-        if (BidiClassOf(c) != theirs) {
+        BidiClass want = theirs;
+        if (library->unicode >= 16) {
+            for (const ChangedClass& changed : kClassChangedInUnicode16) {
+                if (changed.code == c && changed.theirs == theirs) {
+                    want = changed.ours;
+                    ++heldToUnicode15;
+                }
+            }
+        }
+        if (BidiClassOf(c) != want) {
             ++classes;
             if (first.empty()) first = "class of " + hex(std::u32string{c});
         }
@@ -401,6 +427,9 @@ static void testTheTablesAgreeWithFriBidi() {
     CHECK_MSG(brackets == 0, "the brackets differ at " + std::to_string(brackets) + " code points, first " + first);
     CHECK_MSG(compared > 100000, "most of Unicode is compared: " + std::to_string(compared));
     CHECK_MSG(asLeftToRight > 3000, "CONTROL: the comparison sees a table of nothing but L as different (" + std::to_string(asLeftToRight) + " code points)");
+    std::printf("  FriBidi is made from Unicode %d: %d bidi classes are held to the 15.1 values written in this file\n", library->unicode, heldToUnicode15);
+    CHECK_MSG(heldToUnicode15 == (library->unicode >= 16 ? static_cast<int>(std::size(kClassChangedInUnicode16)) : 0),
+              "every class listed as changed in Unicode 16 is one the library really has changed: " + std::to_string(heldToUnicode15));
 
     // The joining types of the Arabic blocks, and of the characters that control joining.
     std::map<uint8_t, JoiningType> byJoining = {{library->joiningOf(0x0628), JoiningType::D}, {library->joiningOf(0x0627), JoiningType::R},

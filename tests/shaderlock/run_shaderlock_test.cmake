@@ -252,7 +252,10 @@ function(guard_case name engine workDir)
         st_count("${name}: the script stops with an error" TRUE "")
     endif()
     exists("${name}: ... and the engine folder's own file is still there" "${engine}/sentinel.txt")
-    has("${name}: ... and the error says why" "${_out}${_err}" "would remove")
+    # CMake wraps a FATAL_ERROR's text, and where it breaks depends on how long the paths in it are: at some lengths the two
+    # words were on two lines and the case failed for where the scratch folder happened to be. Line breaks are folded first.
+    string(REGEX REPLACE "[ \t\r\n]+" " " _said "${_out}${_err}")
+    has("${name}: ... and the error says why" "${_said}" "would remove")
 endfunction()
 if (NOT "$ENV{SHADERLOCK_GUARD_CASE}" STREQUAL "1")
     set(_guardOuter "${WORK}/guard/outer")

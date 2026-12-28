@@ -1178,8 +1178,14 @@ static void testThePipelineCacheWritesAFileAndReadsItBack(DeviceFixture& f) {
         cache.Save();
     }
     CHECK_MSG(fs::exists(path, ec), "Save writes the cache to disk");
-    // The 32-byte header every Vulkan pipeline cache blob starts with.
-    CHECK_MSG(fs::file_size(path, ec) >= 32, "and it holds at least the header");
+    // The 32-byte header every Vulkan pipeline cache blob starts with. file_size answers uintmax_t(-1) for a file that is
+    // not there, so the error is asked for too. A driver must report what it wrote: Mesa's lavapipe 26.2.4 to 26.2.6
+    // reports 20 of these 32 bytes, and fails here and below (fixed in 26.2.7).
+    std::error_code savedError;
+    const auto savedBytes = fs::file_size(path, savedError);
+    CHECK_MSG(!savedError && savedBytes >= 32,
+              "and it holds at least the header: " +
+                  (savedError ? std::string("there is no file") : std::to_string(savedBytes) + " bytes"));
 
     {
         // The next run reads it: validated against vendor, device and driver, and
