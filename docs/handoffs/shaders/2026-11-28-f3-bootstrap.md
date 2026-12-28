@@ -1,6 +1,6 @@
 # Shader handoff: the first sitting (F3 bootstrap), 28 November 2026
 
-Status: pending
+Status: confirmed
 Branch: the branch the PC works on (the F3 handoff asks for local-verification-f3)
 Base: the commit that contains this file
 Head: the commit that contains this file
