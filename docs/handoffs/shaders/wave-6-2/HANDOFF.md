@@ -56,41 +56,27 @@ change. To drop FXAA, stop before step 1 and ask the cloud for a five-patch hand
 **Between step 1 and step 4 neither the engine nor the device suites start, and that is expected.** `BloomPass` builds every
 pipeline in its constructor, so without `bloom_composite_fx.spv` the engine stops with
 `BloomPass could not open shader: assets/shaders/bloom_composite_fx.spv`. Run once in that state (five blobs missing, the
-lock at 18 rows), `ctest` failed three entries and no other: `test_device` (aborts), `test_gpupass` (stops after 72
+lock at 18 rows), `ctest` failed three entries and no other: `test_device` (aborts), `test_gpupass` (stops after 87
 checks) and `test_shaderlock` (no committed blob for five jobs, and a lock that does not match the table).
 
 ## What the cloud checked, and with what
 
 Linux, GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, lavapipe under Xvfb, on 28 December 2026, with **scratch blobs** made by
-`tools/glslc_shim.py` over libshaderc 2023.8: not the pinned compiler, so every result with them is **provisional**. The tree
-is `732aab1` plus the nine W6-1 patches plus these six.
+`tools/glslc_shim.py` over libshaderc 2023.8: not the pinned compiler, so every result with them is **provisional**.
 
-The patches were first made on `d179be5`, cut again on `33d490e`, and cut again on `732aab1`, where the plan tracker,
-`README.md` and `BloomPass.cpp` had changed under patches 0002 to 0006. Where `BloomPass.cpp` met, one line was added to
-patch 0006: it names the new FXAA input image for captures, as the tip names every other image. No shader source changed
-between the cuts.
+On these patches (on `d26d657` plus the ten W6-1 patches):
 
-- On a fresh `core.autocrlf=true` clone, the nine W6-1 patches and then these six, and the seven without HK8 and then these
-  six, apply with `git am -3` with no conflict, give the four hashes of step 1 and the three lists of step 2.
-- Build: every target, no warning, with the validation layers compiled in. The same without HK8.
-- `ctest`: 155 entries, 0 failed, 1 Skipped by its own line (`test_hotreload`; a comma-decimal locale was supplied). The
-  same without HK8.
-- The device suites with the validation layers active, `validation: active, 0 error(s) reported` in each: under
-  synchronization validation `test_device` 539 checks and `test_gpupass` 1572; on a Vulkan 1.0 instance (without
-  synchronization validation) the same; on the compact scene set (likewise) 529 and 1142. Without HK8, under
-  synchronization validation, 539 and 1460. A planted synchronization hazard was reported, and not without
-  `VK_LAYER_VALIDATE_SYNC=1`, so the layer was looking.
-- `tools/fixtures.py check --require-validation` of all 20 pictures: all match the lavapipe baseline, with and without HK8.
-  The entries `surface_lava` and `finishing` were recorded with scratch blobs: **they are provisional** and no evidence
-  about the pinned compiler until the check under Afterwards passes.
-- The 20 pictures drawn by the engine with W6-1 only and by the engine with these six too, both reading the patched tree:
-  19 identical, `finishing` different, as step 7 expects.
-- `tools/check.sh docs` and `tools/check.sh mingw` (70 units; syntax only, not MSVC) passed on the patched tree.
-- Steps 0a to 6 and 8 to 10 (without the fetch, the pull and `spirv-val`) were rehearsed in a throwaway `core.autocrlf=true`
-  clone after W6-1's were, with and without HK8, with a stand-in that answers as the pin: each count and line below appeared.
+- In a fresh clone, after W6-1 had been rehearsed and landed there, steps 0a to 6 (without the fetch, the pull and
+  `spirv-val`) gave each line and hash below, with a stand-in that answers as the pin. Step 1 also applies with no conflict in
+  a `core.autocrlf=true` clone.
+- Build: every target, no warning. `ctest`: 155 entries, 0 failed, 1 Skipped by its own line (`test_hotreload`).
+  `test_device` 540 checks, `test_gpupass` 1586. `tools/check.sh docs` passed.
+- All 20 pictures match the lavapipe baseline. The entries `surface_lava` and `finishing` were recorded with scratch blobs:
+  **they are provisional** and no evidence about the pinned compiler until the check under Afterwards passes.
 
-Not repeated on this cut: the Clang 18.1.3 build of the first cut. `tools/check.sh validation` itself was not run on the
-patched tree.
+On the cut before (on `732aab1`), and not repeated: the device suites under validation, synchronization validation, a Vulkan
+1.0 instance and the compact scene set (no message, and a planted hazard was reported); step 7's `diff` (19 identical,
+`finishing` different); `tools/check.sh mingw`; steps 8 to 10. The first cut also built with Clang 18.1.3.
 
 ## What the cloud could not do
 
