@@ -19,7 +19,7 @@ Branch `claude/beautiful-cray-qs85oy`. Built and pushed, and **not verified on a
 - Backlog (`docs/planning/2026-11-27-plan/hidden-rows.md`): HS1 to HS21 (the strategy rows), HP1 to HP14 (the shooter
   rows), and HU4, HU5, HU8, HU10, HU12 to HU14, HU16 and HU18. HU17, the headless run, was Wave 0's and covers HS15 and
   HP17. Their checks are under `### Backlog` in the testing queue. HU17 has no rows there: its rows are the ones of source
-  HU17 in Section 3, most of them in Phases 5, 8, 10 and 12 and a few in Phases 0, 1, 11, 13 and 15.
+  HU17 in Section 3, most of them in Phases 5, 8, 10 and 12 and a few in Phases 0, 11, 13 and 15.
 - Script ABI 14.19: a hot-reloaded script's calls for surfaces, hit zones, projectiles, aim, ragdolls, decals, debug lines,
   navigation settings and an effect's fog owner.
 - The post stack (S21), group A: a CPU twin of the post shaders, the chain as a list of passes, and HDRIs and probes loaded
@@ -52,20 +52,48 @@ held patches). What is not built is listed under "The order of work", item 3.
 
 ## The order of work
 
+0. **Build the commit you fetched with MSVC, before the queue:**
+
+   ```powershell
+   cmake -B build -G "Visual Studio 17 2022" -A x64 -DSUPERSONIC_WERROR=ON
+   cmake --build build --config Debug --parallel
+   ctest --test-dir build -C Debug --output-on-failure
+   cmake --build build --config Release --parallel
+   ctest --test-dir build -C Release --output-on-failure
+   ```
+
+   This is the MSVC check of the work as it stands. Most of the queue's Phase 5 builds `c877307`, the Wave 0 tip, which
+   holds none of the later work. Record it as the result of row RA.01, with the commit's hash. The failures already known
+   are under "What to expect on Windows".
 1. **Run the testing queue**, in order: Section 3 (Wave 0), then Section 8 (every later wave; after Wave 5 come the round A
    rows RA.01 to RA.11, the round B rows LT.01 to LT.13, B2.01 to B2.11 and B3.01 to B3.09, the Wave 6 rows under
    `### Wave 6` and the backlog's under `### Backlog`). Where a row names a commit, use that one. Rows marked `eyes` or `owner` need the owner: prepare what the row asks for, say what you
    see, and let them judge.
+
+   **Some older commits the queue names do not compile with MSVC:** the fixes came later. In such a tree:
+   - From `293420d` (save slots) until `9a957d3` came in, `src/platform/UserFile.cpp`, and later `src/core/AudioClip.cpp`
+     too, include `<windows.h>` without `NOMINMAX` and then use `std::min` or `std::max`. Add `#define NOMINMAX` on the line
+     before the include in the file the error names.
+   - If a Debug object is too large (error C1128), set `$env:CL = "/bigobj /utf-8"` before building.
+   - Warnings stop a `SUPERSONIC_WERROR=ON` build. Where a row only needs the tree's programs (a record, a picture to
+     compare), configure that tree with `-DSUPERSONIC_WERROR=OFF`. Where a row asks for zero warnings, report them, and
+     say whether step 0's build has them too.
+
+   Write every such change into the row's result. Anything else that stops a build is a finding.
 2. **Implement what only these machines can**, as the queue reaches it:
    - Shader blobs: the pinned compiler session (Phase 3, then Phase 4). Never compile a committed `.spv` with another
      `glslc`.
+   - Between Phase 4 and the batches, the lock has to reach the development branch. Phase 3 commits it on
+     `local-verification-f3`, which the batches do not start from. Push that branch, tell the owner, and wait until it is
+     merged into `claude/beautiful-cray-qs85oy` (by the owner or a cloud session; by you only if the owner says so). A
+     batch starts when `bash tools/shaders.sh status` on that branch says `18 clean, 0 stale`.
    - Then batch W6-1, by `docs/handoffs/shaders/2026-12-25-wave-6-1.md`, and after it has landed batch W6-2, by
      `docs/handoffs/shaders/wave-6-2/HANDOFF.md`. Both need the lock that Phase 3 writes. Each handoff's step 1 makes its
      branch from the patches beside it. They were cut on `732aab1`, where step 1 applied them with no conflict, W6-1 with
      HK8 and without it (whether HK8 goes in is the owner's call, below). If the branch has moved since and `git am -3`
      stops, run `git am --abort`, tell the owner which file it stopped on, and stop: a cloud session has to cut them
      again.
-   - Whatever MSVC rejects (Phase 5). A cloud session has no MSVC of its own. The one build with it that the cloud has
+   - Whatever MSVC rejects (step 0 and Phase 5). A cloud session has no MSVC of its own. The one build with it that the cloud has
      of this work is CI's Debug run of 27 December 2026 at `bded123`: everything compiled, with one warning (since
      fixed). The Windows half of `src/core/net/UdpTransport.cpp`, the XAudio2 and XInput paths and round B's Windows
      branches (logging, hot reload, audio counters) were written blind; what the suites do not reach of them has only
@@ -133,8 +161,9 @@ And on any Windows run:
   Windows `TMP`): suites use fixed folder names there, and one run deletes the other's files.
 - Do not push to `claude/beautiful-cray-qs85oy`: the cloud session owns it. Put fixes on `local-fixes/<topic>` branches
   and reports on the `local-verification-*` branches the rows name, push them, and tell the owner. The cloud session
-  merges the fixes. The one exception is landing a shader batch by its handoff (the steps marked LAND and BEFORE PUSHING):
-  pull first, never force, and tell the owner, so that the cloud session fetches before its next push.
+  merges the fixes. The exceptions are the lock's merge, if the owner asks you to do it, and landing a shader batch by its
+  handoff (the steps marked LAND and BEFORE PUSHING): pull first, never force, and tell the owner, so that the cloud
+  session fetches before its next push.
 - Do not push to `main`, tag, open a pull request, or change either game's engine pin. Do not edit a game's repository
   beyond what a row says.
 - Commits follow the queue's Phase 0 rules.
