@@ -4,7 +4,7 @@ You run on the owner's machines. The cloud sessions that built this work ran on 
 no MSVC, no real GPU, no pinned shader compiler, no sound card, gamepad or phone, and neither game's sources. Your job
 is that part.
 
-Last updated by the cloud session: 27 December 2026.
+Last updated by the cloud session: 28 December 2026.
 
 ## What is on the branch, and what is not built
 
@@ -25,7 +25,7 @@ Branch `claude/beautiful-cray-qs85oy`. Built and pushed, and **not verified on a
 - The post stack (S21), group A: a CPU twin of the post shaders, the chain as a list of passes, and HDRIs and probes loaded
   in a job with a disk cache. No shader source changed. Its rows are W6.S21.01 to .06 in the testing queue.
 - Two shader batches: the GLSL, C++ and tests are written and are **not applied to the branch**, because they need blobs
-  that only the pinned compiler may make. **Neither batch's full set of patches applies to this tree as it stands**
+  that only the pinned compiler may make. Both sets of patches were cut again on 28 December 2026 on commit `732aab1`
   ("The order of work", item 2).
   - W6-1 (HK7, HK8, HK11, HK12): nine patches with the handoff `docs/handoffs/shaders/2026-12-25-wave-6-1.md`.
   - W6-2, which applies only after W6-1 has landed: six patches with `docs/handoffs/shaders/wave-6-2/HANDOFF.md`. They hold
@@ -60,15 +60,11 @@ held patches). What is not built is listed under "The order of work", item 3.
    - Shader blobs: the pinned compiler session (Phase 3, then Phase 4). Never compile a committed `.spv` with another
      `glslc`.
    - Then batch W6-1, by `docs/handoffs/shaders/2026-12-25-wave-6-1.md`, and after it has landed batch W6-2, by
-     `docs/handoffs/shaders/wave-6-2/HANDOFF.md`. Both need the lock that Phase 3 writes. **Before starting either, tell the
-     owner that the patches on the branch are out of date and that a cloud session has to cut them again.** What
-     `git am -3` did on 27 December 2026:
-     - W6-1, all nine patches: stops at 0007 (HK8), on a check floor in `tests/test_launchoptions.cpp` that was raised
-       after the patches were made.
-     - W6-1 without HK8 (`000[1-69]`): applies, with the handoff's three hashes and three lists, but has not been built on
-       this tree. Run it from these patches only if the owner chooses to leave HK8 out (see the decisions below).
-     - W6-2 does not apply on top of those seven either: `docs/planning/2026-11-27-plan-tracker.md` and `README.md` have
-       moved under it.
+     `docs/handoffs/shaders/wave-6-2/HANDOFF.md`. Both need the lock that Phase 3 writes. Each handoff's step 1 makes its
+     branch from the patches beside it. They were cut on `732aab1`, where step 1 applied them with no conflict, W6-1 with
+     HK8 and without it (whether HK8 goes in is the owner's call, below). If the branch has moved since and `git am -3`
+     stops, run `git am --abort`, tell the owner which file it stopped on, and stop: a cloud session has to cut them
+     again.
    - Whatever MSVC rejects (Phase 5). A cloud session has no MSVC of its own. The one build with it that the cloud has
      of this work is CI's Debug run of 27 December 2026 at `bded123`: everything compiled, with one warning (since
      fixed). The Windows half of `src/core/net/UdpTransport.cpp`, the XAudio2 and XInput paths and round B's Windows
@@ -154,7 +150,7 @@ was expected, what you got and the machine, so that a cloud session can act on i
 The queue's Section 5 lists them (batch W6-1's patches add one about how the shadow maps are sampled). Also: whether batch
 W6-1 keeps HK8 step 3, four point lamps (patch 0008), which takes the last free sampled image of the scene's fragment stage.
 The tested way to leave it out is the handoff's, without HK8 altogether (0007 and 0008); leaving out 0008 alone was never
-built, and 0007, which that keeps, is the patch that stops today. And whether to build HK4 (the plan says defer) and HK16
+built. And whether to build HK4 (the plan says defer) and HK16
 (the plan says not now) of Wave 6; the open backlog rows (HP15 a navigation mesh, HP16 enemy AI primitives, HP18 a
 server-authoritative netcode, HP19 lag compensation, HU6 compressed textures); those marked "not planned" (HU3, HU7, HU9, HU11, HU15); whether the
 engine gets Lua scripting (HU1, HU2); the three questions the script calls of ABI 14.19 raised (who steps the aim and the
