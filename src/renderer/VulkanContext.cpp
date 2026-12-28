@@ -4,6 +4,7 @@
 #include "core/GameRuntime.hpp"
 #include "core/Log.hpp"
 
+#include <string>
 #include <stdexcept>
 #include <iostream>
 #include <cstring>
@@ -61,10 +62,13 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
 
     // Through the log, so the editor console shows validation output next
     // to everything else rather than only in a terminal nobody has open.
+    // With the message's id name (VUID-..., SYNC-HAZARD-...): validation layer 1.4.341 no longer repeats it in
+    // the text, and `tools/check.sh validation` looks for SYNC-HAZARD to prove that hazards are being looked for.
+    const std::string name = pCallbackData->pMessageIdName ? std::string(pCallbackData->pMessageIdName) + ": " : "";
     if (isError) {
-        SUPERSONIC_LOG_ERROR("Validation") << pCallbackData->pMessage;
+        SUPERSONIC_LOG_ERROR("Validation") << name << pCallbackData->pMessage;
     } else {
-        SUPERSONIC_LOG_WARN("Validation") << pCallbackData->pMessage;
+        SUPERSONIC_LOG_WARN("Validation") << name << pCallbackData->pMessage;
     }
 
     // Still VK_FALSE: aborting the offending call would change engine behaviour
