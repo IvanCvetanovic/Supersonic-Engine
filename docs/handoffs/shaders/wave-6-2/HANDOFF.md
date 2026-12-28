@@ -2,7 +2,7 @@
 
 Status: pending
 Branch: shaders/wave-6-2
-Base: the development branch with wave 6-1 landed (step 1 records this machine's commit; the cloud's was 732aab1 plus the nine W6-1 patches)
+Base: the development branch with wave 6-1 landed (step 1 records this machine's commit; the cloud's was d26d657 plus the ten W6-1 patches)
 Head: the commit that contains this file
 Stale-jobs: bloom_composite_fx.spv fxaa.spv surface_lava.spv surface_hologram.spv surface_shield.spv
 May-change: bloom_composite_fx.spv fxaa.spv surface_lava.spv surface_hologram.spv surface_shield.spv
@@ -22,9 +22,10 @@ subfolder because `tools/shaders.sh status --strict`, which wave 6-1 runs, fails
 `docs/handoffs/shaders/` itself. Step 1 moves this file up, where the shader tool reads it.
 
 **It applies only after [wave 6-1](2026-12-25-wave-6-1.md) has landed** (its status `built` or `confirmed`; the
-lock has its 18 rows before that too, so the row count does not show it). The patches were made on `732aab1` plus the nine W6-1 patches, and also apply on `732aab1` plus the seven of
-them without HK8. They were made again on 28 December 2026: the set made on `33d490e` stopped at patch 0002 once the tip
-had changed the plan tracker and `README.md`. If the development branch has since changed a line a patch touches, step 1
+lock has its 18 rows before that too, so the row count does not show it). The patches were made on `d26d657` plus the ten
+patches of W6-1's second cut. They are the patches of the cut before, moved there on 28 December 2026 with no change of
+content: two places where they met new lines of the branch (an include list in `test_gpupass.cpp`, two neighbouring
+sections of the testing queue) keep both. If the development branch has since changed a line a patch touches, step 1
 stops and the cloud makes the patches again.
 
 | Patch | What it does |

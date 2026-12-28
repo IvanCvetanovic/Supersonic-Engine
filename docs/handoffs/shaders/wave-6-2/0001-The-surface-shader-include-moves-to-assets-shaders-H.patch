@@ -1,4 +1,4 @@
-From e5cd1fb5f066c044467380518c21528165163aff Mon Sep 17 00:00:00 2001
+From b176045ce551a293c76adfb8898821f47c3b2aa8 Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Sat, 26 Dec 2026 15:38:40 +0000
 Subject: [PATCH 1/6] The surface shader include moves to assets/shaders (HK9)
@@ -35,10 +35,10 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  rename {src/renderer/surface => assets/shaders}/surface_interface.glsl (94%)
 
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index 85a0b04c..b33e26d0 100644
+index 8145b41..670d60d 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -1324,7 +1324,7 @@ blended surface) and turn Ground Bias on. `test_gpupass` holds it by a calibrate
+@@ -1329,7 +1329,7 @@ blended surface) and turn Ground Bias on. `test_gpupass` holds it by a calibrate
  no projected decal yet (stage B of HK10, after S21).
  
  **A game's own surface shaders (HK9).** `MaterialComponent::surfaceShaderPath` names a compiled fragment shader (`.spv`) that draws that material's surface instead of the engine's, with the stock vertex
@@ -48,10 +48,10 @@ index 85a0b04c..b33e26d0 100644
  `shader.frag`. A shader owns every `discard` it makes; shadows are drawn from the component's own cutout and never by it. `SurfaceShaders` builds one pipeline per (path, opaque or blend equation, biased) when
  `RenderSystem::SyncResources` first meets it (so no first draw waits), and `ScenePipelines` binds it: an opaque batch and a blended run are cut where the shader changes, never regrouped, and a draw that names
 diff --git a/README.md b/README.md
-index 3dcd1f10..6a6822ad 100644
+index ebc35dd..9463de0 100644
 --- a/README.md
 +++ b/README.md
-@@ -561,7 +561,7 @@ thing it costs is that a relative `--screenshot`, `--record` or `--replay` path
+@@ -562,7 +562,7 @@ thing it costs is that a relative `--screenshot`, `--record` or `--replay` path
  then resolves from the engine's root, so pass those as absolute paths.
  
  **A game's own surface shaders.** A material may name a fragment shader of the game's (`MaterialComponent::surfaceShaderPath`, scene key `SurfaceShader`, with twelve numbers in `SurfaceParams`)
@@ -61,10 +61,10 @@ index 3dcd1f10..6a6822ad 100644
  ```cmake
  supersonic_add_surface_shader(MyGame shaders/lava.frag ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders)
 diff --git a/UPGRADING.md b/UPGRADING.md
-index dddd6a6f..1b09224d 100644
+index db05c2d..2dd64dc 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
-@@ -747,6 +747,15 @@ Fallout:    none.
+@@ -830,6 +830,15 @@ Fallout:    none.
  Migrator:   none.
  Switch:     do not use it.
  Verified:   not run against a game (no game sources here); `test_highlight`; `test_gpupass` (`testAHighlightOnASpriteStopsAtWhite`, lavapipe); `tests/highlight_host.cpp` under Xvfb on lavapipe (the pictures with and without it differ only at the highlighted units, their rings and their bars). Not seen on a real GPU.
@@ -84,7 +84,7 @@ diff --git a/src/renderer/surface/surface_interface.glsl b/assets/shaders/surfac
 similarity index 94%
 rename from src/renderer/surface/surface_interface.glsl
 rename to assets/shaders/surface_interface.glsl
-index 9b51421e..71f3f58f 100644
+index 9b51421..71f3f58 100644
 --- a/src/renderer/surface/surface_interface.glsl
 +++ b/assets/shaders/surface_interface.glsl
 @@ -14,7 +14,8 @@
@@ -98,7 +98,7 @@ index 9b51421e..71f3f58f 100644
  // Must match renderer/SurfaceContract.hpp and assets/shaders/shader.frag;
  // test_materials holds it to both. A change here means every game's .spv has to
 diff --git a/cmake/SupersonicSurfaceShaders.cmake b/cmake/SupersonicSurfaceShaders.cmake
-index 6b9ca866..59a11cd1 100644
+index 6b9ca86..59a11cd 100644
 --- a/cmake/SupersonicSurfaceShaders.cmake
 +++ b/cmake/SupersonicSurfaceShaders.cmake
 @@ -3,8 +3,8 @@
@@ -131,7 +131,7 @@ index 6b9ca866..59a11cd1 100644
          OUTPUT "${_output}"
          COMMAND ${_command}
 diff --git a/docs/planning/2026-11-27-plan/cards/HK9.md b/docs/planning/2026-11-27-plan/cards/HK9.md
-index 7c55bd23..12b051e4 100644
+index 7c55bd2..12b051e 100644
 --- a/docs/planning/2026-11-27-plan/cards/HK9.md
 +++ b/docs/planning/2026-11-27-plan/cards/HK9.md
 @@ -6,7 +6,7 @@ Built in the cloud on 24 December 2026 on branch `cloud/w6-gather`, commits `HK9
@@ -153,7 +153,7 @@ index 7c55bd23..12b051e4 100644
  - **The plan says an invalid module is stopped by the header check and the driver. Lavapipe does not stop a cut-off one: it segfaults inside `vkCreateGraphicsPipelines`** (a module cut at a word boundary, entry point present). So the engine checks more than the header: every instruction fits, every function is closed and every called one is there, and a fragment `main` exists. It is still not a validator. A complete module with a broken instruction (an unknown type id, an unknown pointer id, an unknown opcode) lavapipe refuses with `ErrorUnknown`, which the registry reports and counts.
  - The registry's device test is in `test_gpupass`, which has a real render pass, not in `test_device`. Its SPIR-V is assembled by hand (`tests/SpirvFixtures.hpp`): this box has no GLSL compiler.
 diff --git a/src/core/Components.hpp b/src/core/Components.hpp
-index e8fedd22..26e790d8 100644
+index e8fedd2..26e790d 100644
 --- a/src/core/Components.hpp
 +++ b/src/core/Components.hpp
 @@ -1133,7 +1133,7 @@ struct MaterialComponent {
@@ -166,7 +166,7 @@ index e8fedd22..26e790d8 100644
      // shader reads them as SURFACE_PARAM0 to 2), so the numbers above do not reach it and it owns every discard it makes;
      // shadows are still cast with alphaCutoff. A shader that cannot be used (a bad file, the compact scene set) leaves the
 diff --git a/src/core/SurfaceClock.hpp b/src/core/SurfaceClock.hpp
-index d0b974ca..01a05fa2 100644
+index d0b974c..01a05fa 100644
 --- a/src/core/SurfaceClock.hpp
 +++ b/src/core/SurfaceClock.hpp
 @@ -7,7 +7,7 @@
@@ -179,7 +179,7 @@ index d0b974ca..01a05fa2 100644
  // WORLD advances by the seconds the world was fed (TimeControl::worldDelta), so it stops when the game is paused,
  // held or hit-stopped and follows the time scale. REAL advances by the frame's own seconds. Both wrap at 4096 s, so
 diff --git a/src/renderer/SurfaceContract.hpp b/src/renderer/SurfaceContract.hpp
-index 81429892..4e10077c 100644
+index 8142989..4e10077 100644
 --- a/src/renderer/SurfaceContract.hpp
 +++ b/src/renderer/SurfaceContract.hpp
 @@ -1,7 +1,7 @@
@@ -192,10 +192,10 @@ index 81429892..4e10077c 100644
  // these: SPIR-V reports no mismatch between a vertex stage and a fragment stage
  // that was compiled against an older include.
 diff --git a/tests/test_materials.cpp b/tests/test_materials.cpp
-index dd734053..411dc187 100644
+index 7cf266d..e6428c7 100644
 --- a/tests/test_materials.cpp
 +++ b/tests/test_materials.cpp
-@@ -1348,7 +1348,7 @@ static void testTheSceneBlockAndTheUniformStructAgree() {
+@@ -1374,7 +1374,7 @@ static void testTheSceneBlockAndTheUniformStructAgree() {
  
  static void testTheSurfaceInterfaceMatchesTheSceneShader() {
      const std::string frag = withoutComments("assets/shaders/shader.frag");
