@@ -1,4 +1,4 @@
-From 84a9c75ea704851322f221923d533051d9a66dd9 Mon Sep 17 00:00:00 2001
+From d5dc2e1b28838b91c8fdf73303727526f8ca751a Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Fri, 25 Dec 2026 01:25:19 +0000
 Subject: [PATCH 1/9] HK12, step 2: the lit shader multiplies the emission by
@@ -15,16 +15,16 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  UPGRADING.md                    | 10 ++++++++++
  assets/shaders/shader.frag      | 18 ++++++++++++++++--
  src/core/Components.hpp         |  6 +++---
- src/editor/InspectorPanel.cpp   |  9 +--------
+ src/editor/InspectorPanel.cpp   | 11 +----------
  src/renderer/VulkanPipeline.hpp |  8 ++++----
  tests/test_materials.cpp        | 15 +++++++--------
- 7 files changed, 46 insertions(+), 29 deletions(-)
+ 7 files changed, 46 insertions(+), 31 deletions(-)
 
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index b6da5545..e3179988 100644
+index fb426b92..ff8d9631 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -779,10 +779,11 @@ says so on the renderable (`emissiveMapped`), and `BuildRecord` sets
+@@ -783,10 +783,11 @@ says so on the renderable (`emissiveMapped`), and `BuildRecord` sets
  the switch and the picture it reads cannot disagree for a frame. The emission is
  then the texel times `emissive.rgb`. An unlit surface, a sprite among them, keeps
  its overlay; so does a surface shader's draw, and a mesh with several surfaces
@@ -41,12 +41,12 @@ index b6da5545..e3179988 100644
  **Blended soils** (`MaterialComponent::soilBlend`, HK11) take all five slots
  instead. On a LIT surface, not skinned, drawn by the stock shader, whose block
 diff --git a/UPGRADING.md b/UPGRADING.md
-index 66597316..a095f2c2 100644
+index 3f458733..9de0fd43 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
-@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
- the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
- cards landing on the joined engine, newest group first.
+@@ -2100,6 +2100,16 @@ Verified:   `test_nav` (the eight mesh cases fail without the change) on GCC 13.
+ **Switch:** the type is opt-in.
+ **Verified:** `test_spline` (analytic lengths, golden samples made by `tools/spline_ref.py` and held by `tools/check.sh docs`), on GCC 13.3, Release, Werror.
  
 +### HK12, step 2: a lit material's emissive map is sampled    the commit that carries this entry, 25 December 2026
 +Level:      Behaviour (the picture of a lit material that names an `EmissiveTexture`), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)
@@ -105,10 +105,10 @@ index 5818faf1..7089b163 100644
      // Distance fog, applied last and in LINEAR space.
      //
 diff --git a/src/core/Components.hpp b/src/core/Components.hpp
-index 2d2e3e5d..e2dc7a7c 100644
+index 91d5f0ef..5172aa99 100644
 --- a/src/core/Components.hpp
 +++ b/src/core/Components.hpp
-@@ -994,13 +994,13 @@ struct MaterialComponent {
+@@ -1057,13 +1057,13 @@ struct MaterialComponent {
      // texel x emissiveColor x emissiveStrength and nothing else. Read by LIT surfaces only, and it takes the overlay slot of the material set (no new
      // sampler): on a lit material that names both, this wins. An unlit material, a sprite included, ignores it, as does a draw made with a surface
      // shader (which owns its pixel and its overlay slot) and a surface of a mesh with several surfaces (which draws the file's maps). Per entity, like the
@@ -126,10 +126,10 @@ index 2d2e3e5d..e2dc7a7c 100644
          const bool first = emissiveTexturePath.empty() && !path.empty();
          emissiveTexturePath = path;
 diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
-index 5fca2396..fa7e1d6e 100644
+index d87b8b76..8a7cd1ac 100644
 --- a/src/editor/InspectorPanel.cpp
 +++ b/src/editor/InspectorPanel.cpp
-@@ -1102,19 +1102,12 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
+@@ -1238,21 +1238,12 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
              // Where it glows (HK12): a picture the emission above is multiplied by. Lit surfaces only, since an unlit one adds no emission.
              if (!material.unlit) {
                  std::string mapPath = material.emissiveTexturePath;
@@ -144,8 +144,10 @@ index 5fca2396..fa7e1d6e 100644
                                        "It takes the Overlay Map's slot, and is ignored on a surface with a shader of its\n"
                                        "own and on a mesh with several surfaces (each draws the file's maps).");
                  }
--                if (!material.emissiveTexturePath.empty() && !PushConstantData::kEmissiveMapSampled) {
--                    ImGui::TextDisabled("Not sampled yet (shader batch W6-1): the whole surface glows with the colour and strength.");
+-                if constexpr (!PushConstantData::kEmissiveMapSampled) {
+-                    if (!material.emissiveTexturePath.empty()) {
+-                        ImGui::TextDisabled("Not sampled yet (shader batch W6-1): the whole surface glows with the colour and strength.");
+-                    }
 -                }
              }
  

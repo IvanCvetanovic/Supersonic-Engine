@@ -2,18 +2,13 @@
 
 Status: pending
 Branch: shaders/wave-6-2
-Base: the development branch with wave 6-1 landed (step 1 records this machine's commit; the cloud's was d179be5 plus the nine W6-1 patches)
+Base: the development branch with wave 6-1 landed (step 1 records this machine's commit; the cloud's was 732aab1 plus the nine W6-1 patches)
 Head: the commit that contains this file
 Stale-jobs: bloom_composite_fx.spv fxaa.spv surface_lava.spv surface_hologram.spv surface_shield.spv
 May-change: bloom_composite_fx.spv fxaa.spv surface_lava.spv surface_hologram.spv surface_shield.spv
 Must-not-change: vert.spv frag.spv frag_compact.spv world_shape_vert.spv world_shape_frag.spv grid_vert.spv grid_frag.spv sky_vert.spv sky_frag.spv shadow_vert.spv shadow_frag.spv shadow_cutout_frag.spv fullscreen_vert.spv bloom_bright.spv bloom_blur.spv bloom_composite.spv screen_overlay_vert.spv screen_overlay_frag.spv
 
 ## What this is
-
-**27 December 2026: these patches do not apply to the development branch as it now stands.** Wave 6-1 must land first, and
-its nine patches no longer all apply (see its handoff). On top of its seven patches without HK8, these stop at 0002, in
-the plan tracker, and `README.md` has also moved under 0003. A cloud session has to cut them again once wave 6-1 is
-settled: do not start at step 1 until it has.
 
 Wave 6 shader batch W6-2, one batch and one sitting for: the three sample surface shaders of HK9, the finishing composite of
 S21 B1 (tone-map operators, exact sRGB, vignette, grain, aberration, dithering), the colour grade of HK6 stage A, the
@@ -27,8 +22,10 @@ subfolder because `tools/shaders.sh status --strict`, which wave 6-1 runs, fails
 `docs/handoffs/shaders/` itself. Step 1 moves this file up, where the shader tool reads it.
 
 **It applies only after [wave 6-1](2026-12-25-wave-6-1.md) has landed** (lock of 18 rows, its status `built` or
-`confirmed`). The patches were made on top of all nine W6-1 patches, and also apply on the seven of them without HK8. If the
-development branch has since changed a line a patch touches, step 1 stops and the cloud makes the patches again.
+`confirmed`). The patches were made on `732aab1` plus the nine W6-1 patches, and also apply on `732aab1` plus the seven of
+them without HK8. They were made again on 28 December 2026: the set made on `33d490e` stopped at patch 0002 once the tip
+had changed the plan tracker and `README.md`. If the development branch has since changed a line a patch touches, step 1
+stops and the cloud makes the patches again.
 
 | Patch | What it does |
 |---|---|
@@ -58,43 +55,41 @@ change. To drop FXAA, stop before step 1 and ask the cloud for a five-patch hand
 **Between step 1 and step 4 neither the engine nor the device suites start, and that is expected.** `BloomPass` builds every
 pipeline in its constructor, so without `bloom_composite_fx.spv` the engine stops with
 `BloomPass could not open shader: assets/shaders/bloom_composite_fx.spv`. Run once in that state (five blobs missing, the
-lock at 18 rows), `ctest` failed three entries beyond the two line-ending ones of step 7's note: `test_device` (aborts), `test_gpupass` (stops after
-72 checks) and `test_shaderlock` (no committed blob for five jobs, and a lock that does not match the table).
+lock at 18 rows), `ctest` failed three entries and no other: `test_device` (aborts), `test_gpupass` (stops after 72
+checks) and `test_shaderlock` (no committed blob for five jobs, and a lock that does not match the table).
 
 ## What the cloud checked, and with what
 
-Linux, lavapipe under Xvfb, with **scratch blobs** made by `tools/glslc_shim.py` over libshaderc 2023.8: not the pinned
-compiler, so every result with them is **provisional**.
+Linux, GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, lavapipe under Xvfb, on 28 December 2026, with **scratch blobs** made by
+`tools/glslc_shim.py` over libshaderc 2023.8: not the pinned compiler, so every result with them is **provisional**. The tree
+is `732aab1` plus the nine W6-1 patches plus these six.
 
-The patches were first made on the cloud tip `d179be5`, then cut again on the tip that holds the review fixes (`33d490e`),
-where the new ground-bias test had moved the lines patch 0002 adds beside. No shader source changed between the two cuts.
+The patches were first made on `d179be5`, cut again on `33d490e`, and cut again on `732aab1`, where the plan tracker,
+`README.md` and `BloomPass.cpp` had changed under patches 0002 to 0006. Where `BloomPass.cpp` met, one line was added to
+patch 0006: it names the new FXAA input image for captures, as the tip names every other image. No shader source changed
+between the cuts.
 
-On the second cut:
+- On a fresh `core.autocrlf=true` clone, the nine W6-1 patches and then these six, and the seven without HK8 and then these
+  six, apply with `git am -3` with no conflict, give the four hashes of step 1 and the three lists of step 2.
+- Build: every target, no warning, with the validation layers compiled in. The same without HK8.
+- `ctest`: 155 entries, 0 failed, 1 Skipped by its own line (`test_hotreload`; a comma-decimal locale was supplied). The
+  same without HK8.
+- The device suites with the validation layers active, `validation: active, 0 error(s) reported` in each: under
+  synchronization validation `test_device` 539 checks and `test_gpupass` 1572; on a Vulkan 1.0 instance (without
+  synchronization validation) the same; on the compact scene set (likewise) 529 and 1142. Without HK8, under
+  synchronization validation, 539 and 1460. A planted synchronization hazard was reported, and not without
+  `VK_LAYER_VALIDATE_SYNC=1`, so the layer was looking.
+- `tools/fixtures.py check --require-validation` of all 20 pictures: all match the lavapipe baseline, with and without HK8.
+  The entries `surface_lava` and `finishing` were recorded with scratch blobs: **they are provisional** and no evidence
+  about the pinned compiler until the check under Afterwards passes.
+- The 20 pictures drawn by the engine with W6-1 only and by the engine with these six too, both reading the patched tree:
+  19 identical, `finishing` different, as step 7 expects.
+- `tools/check.sh docs` and `tools/check.sh mingw` (70 units; syntax only, not MSVC) passed on the patched tree.
+- Steps 0a to 6 and 8 to 10 (without the fetch, the pull and `spirv-val`) were rehearsed in a throwaway `core.autocrlf=true`
+  clone after W6-1's were, with and without HK8, with a stand-in that answers as the pin: each count and line below appeared.
 
-- The nine W6-1 patches and then these six, and the seven-patch line without HK8 and then these six, both apply with `git am -3`
-  on a fresh `core.autocrlf=true` clone with no conflict, give the four hashes of step 1 and the three lists of step 2.
-- Build, `SUPERSONIC_WERROR=ON`, Release, GCC 13.3: every target, no warning, both with and without HK8.
-- `ctest`: 155 entries, 0 failed, 4 Skipped by their own lines (`test_json`, `test_inputmap`, `test_savegame`,
-  `test_hotreload`), both with and without HK8. The run without HK8 was on the CRLF clone.
-- The device suites with the validation layers proven on, under synchronization validation: no message. `test_device` 515
-  checks and `test_gpupass` 1539 (also on a Vulkan 1.0 instance; 505 and 1109 on the compact scene set); without HK8, 515
-  and 1427.
-- `tools/fixtures.py check` of all 20 pictures, validation active: all match the lavapipe baseline, with and without HK8. The
-  entries `surface_lava` and `finishing` were recorded with scratch blobs: **they are provisional** and no evidence about the
-  pinned compiler until the check under Afterwards passes.
-
-On the first cut, not repeated on the second:
-
-- Steps 0 to 10 below (without the fetch, the pull and `spirv-val`; step 7 with Ninja, not the Visual Studio generator) were
-  rehearsed with a stand-in that answers as the pin (the scratch compiler under its name), after the F3 sitting and W6-1 were
-  rehearsed the same way: each step gave its line, and the 18 older blobs recompiled to the same bytes after the patches
-  (`23 of 23 identical`).
-- With Clang 18.1.3, the suites of the device, the GPU passes, the screen overlay, the serializer, undo and the fixture
-  scenes built with no warning and passed; every target was last built with Clang before the last review's fixes.
-- The 20 pictures drawn by the build before the patches and after: 19 identical, `finishing` different. A planted
-  synchronization hazard was reported, so the layer was looking.
-
-`tools/check.sh validation` itself was not run on the patched tree.
+Not repeated on this cut: the Clang 18.1.3 build of the first cut. `tools/check.sh validation` itself was not run on the
+patched tree.
 
 ## What the cloud could not do
 
