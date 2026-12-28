@@ -508,11 +508,18 @@ SUPERSONIC_TURN_ROLE=join SUPERSONIC_TURN_PEER=127.0.0.1:47000 build/tests/turn_
 build/tests/data_tick_host --scene assets/scenes/MainScene.scene --frames 600 --record data.replay
 build/tests/data_tick_host --scene assets/scenes/MainScene.scene --replay data.replay
 
+# Ragdolls (HP8, rows BK.HP8.02 to .05): a floor and a humanoid walking under a Simulated animator, pushed over, partly limp while the legs walk, killed mid-flinch, and ten
+# or twenty of them. A packaged game, run from the repository root (it reads tests/fixtures/humanoid, which tools/make_humanoid.py writes).
+xvfb-run -a -s "-screen 0 1600x900x24" build/tests/ragdoll_host --window 1280x720
+# The keys are on screen: 1 push (H hard), 2 arm limp, 3 upper body limp, 4 let go, 5 die, F flinch, 6 capsule on a parent, 7 ten, 8 twenty, 0 start over, L keepLimbsOutOfLevel,
+# G definition file, C corridor, K lift, B colliders, Z slow, P pause. SUPERSONIC_RAGDOLL_HOST_AUTO=1 (with --hidden --fixed-step --frames 2900) presses them itself.
+# One `[RagdollHost]` line.
+
 # The AI debugger in front of the real window (HS9, and the HS8 AI it runs on): six walkers with a panel open. A --scene is needed, since a layer's ticks run in Play.
 xvfb-run -a -s "-screen 0 1600x900x24" build/tests/ai_debug_host --scene assets/scenes/MainScene.scene --debug-draw ai
 ```
 
-`tests/strategy_view_host.cpp`, `tests/player_view_host.cpp`, `tests/menu_host.cpp`, `tests/turn_peer_host.cpp`, `tests/data_tick_host.cpp` and `tests/ai_debug_host.cpp` are built with the suites and are not ones, and
+`tests/strategy_view_host.cpp`, `tests/player_view_host.cpp`, `tests/menu_host.cpp`, `tests/turn_peer_host.cpp`, `tests/data_tick_host.cpp`, `tests/ragdoll_host.cpp` and `tests/ai_debug_host.cpp` are built with the suites and are not ones, and
 assert no time: the suites hold what the calls they make compute; these are for a person's eyes and hands, and the [local testing queue](docs/planning/2026-12-05-local-testing-queue.md)
 names them in the rows they show. `level_change_host` also takes `SUPERSONIC_LEVEL_HOST_SKY=1` (BK.S21.02): the first level is given an HDRI and the next one another, with a reflection
 probe (run it packaged, as `tools/verify-prefetch-host.sh` does, to see it as a game, and with no `--frames` or `--fixed-step`, either of which bakes the sky on the main thread), and `_ROUNDS=<n>` with `_BUDGET_MB=<n>` (BK.HU13.04): the two levels by turns under a scene load budget,
