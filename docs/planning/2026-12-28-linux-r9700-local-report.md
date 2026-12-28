@@ -85,4 +85,4 @@ count in every suite, and neither build warns. Magic Portals was not run.
 
 MSVC and everything Windows; the second laptop; Clang, libc++, arm64, macOS, Android, phones; every `eyes` and `owner` row;
 gamepads and touch; listening to the audio; Magic Portals; the CRLF legs; the comma-locale legs (`test_json`,
-`test_inputmap`, `test_savegame` Skipped); `test_reporttext` (no JDK); shader batches W6-1 and W6-2 (they wait for the merge).
+`test_inputmap`, `test_savegame` Skipped); `test_reporttext` (no JDK); the text golden tables in `check.sh docs` (this Python has Unicode 16.0.0, the tables are 15.1.0); shader batches W6-1 and W6-2 (they wait for the merge).
