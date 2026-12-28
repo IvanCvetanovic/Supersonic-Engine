@@ -1,0 +1,431 @@
+From 4dd1be421607ef7bc5ab31a646a85fb4c128b1de Mon Sep 17 00:00:00 2001
+From: IvanCvetanovic <icvetanovic99@gmail.com>
+Date: Mon, 28 Dec 2026 19:47:53 +0000
+Subject: [PATCH 10/10] HK8: every shadow map is read at level 0
+
+The sun's cascades, the point cubes of the first two lamps and the first two
+spot layers were read with texture() inside the light loop, behind early
+returns and across the cascade blend, where the implicit derivatives are
+undefined. They are textureLod at level 0 now, as the lamps past the second
+already were. A map has one mip level and its sampler takes no anisotropy,
+so on lavapipe no pixel moves against the batch without this commit.
+
+test_materials holds the reads on the text of shader.frag: no picture here
+can tell the two forms apart.
+
+Shader batch W6-1: the blobs are built on the owner's PC.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
+---
+ ARCHITECTURE.md                               | 11 ++++---
+ UPGRADING.md                                  | 29 ++++++++++++----
+ assets/shaders/shader.frag                    | 30 ++++++++++-------
+ docs/planning/2026-11-27-plan/cards/HK8.md    | 33 +++++++++++--------
+ .../2026-12-05-local-testing-queue.md         | 10 +++---
+ src/renderer/VulkanImage.cpp                  |  6 ++--
+ ...-bits-vulkan-1-4-318-driver-104865800.json |  6 ++--
+ tests/test_gpupass.cpp                        |  3 +-
+ tests/test_materials.cpp                      | 27 +++++++++++++++
+ 9 files changed, 106 insertions(+), 49 deletions(-)
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 84eb6f9..8145b41 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -538,7 +538,8 @@ nothing visible.
+ | Placement | `direction`, pointing **toward** the light | world position | world position, `direction` for aim |
+ | Shadow target | 4 layers of one 2048² array image | one 1024² cube per caster | one 1024² array layer per caster |
+ | Casters | 1, and it must be `lights[0]` | `PointShadow::kMaxShadowCasters` (4; two by default) | `SpotLight::kMaxShadowCasters` (4; two by default) |
+-| Lookup | pick a cascade by view depth, project, 3×3 PCF | sample by direction, 5 taps; past the second, level 0 | project through `spotViewProj[slot]`, 3×3 PCF; past the second, `spotViewProjHi` and level 0 |
++| Lookup | pick a cascade by view depth, project, 3×3 PCF | sample by direction, 5 taps | project through `spotViewProj[slot]`, 3×3 PCF; past the second, `spotViewProjHi` |
++| Map read | `textureLod`, level 0 | `textureLod`, level 0 | `textureLod`, level 0 |
+ | Slot index | implicit: index 0 | `attenuation.y`, or -1 | `attenuation.w`, or -1 |
+ 
+ Placement goes through `LightWorldPosition`, which reads
+@@ -596,10 +597,10 @@ What filters a shadow does not all scale with its size: the sun's and the spot l
+ normal offset follows its texel, so their soft edge shrinks in world units as the map grows; the point lamps' five taps have a fixed angular
+ radius (`0.006` of the major axis) and a depth-space bias, so a cube at 512 and at 3072 filters over the same angle (about 1.5 texels apart
+ at 512, 9 at 3072). That stays as it is: a change would be GLSL and would move every point-lit picture.
+-**The maps' samplers take no anisotropy** (`VulkanImage::makeSampler`: none for a depth format, whatever the filter). The scene shader reads them inside
+-the light loop, behind early returns and across the cascade blend, where the implicit derivatives of a `texture()` read are undefined; a map has one mip
+-level and one filter, so anisotropy was the only way those derivatives reached the value, and a driver could average any texels along a footprint made of
+-them. `test_gpupass` draws a striped depth picture through the maps' samplers and reads the texels at its points.
++**Every shadow map is read at level 0, through a sampler with no anisotropy.** The scene shader reads them inside the light loop, behind early returns and
++across the cascade blend, where the implicit derivatives of a `texture()` read are undefined, so each read is `textureLod` (`test_materials` holds it on the
++text). `VulkanImage::makeSampler` gives no depth format anisotropy, whatever the filter: a map has one mip level and one filter, so anisotropy was the only
++way such derivatives reached the value. `test_gpupass` draws a striped depth picture through the maps' samplers and reads the texels at its points.
+ 
+ **Cascades.** The directional shadow is four cascades in the layers of one array
+ image. The splits blend a uniform division with a logarithmic one (`lambda` = 0.85):
+diff --git a/UPGRADING.md b/UPGRADING.md
+index 733b78a..db05c2d 100644
+--- a/UPGRADING.md
++++ b/UPGRADING.md
+@@ -93,13 +93,30 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
+ the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
+ cards landing on the joined engine, newest group first.
+ 
++### Every shadow map is read at level 0    the commit that carries this entry, 28 December 2026
++Level:      Build (shader batch W6-1: `frag.spv` changes), Behaviour (picture, only on a GPU whose implicit read gave something else)
++Changed:    `shader.frag` reads the sun's cascades, the spot lamps' layers and the point lamps' cubes with `textureLod(..., 0.0)` (before: `texture()`, in the light
++            loop, behind early returns and across the cascade blend, where its implicit derivatives are undefined). A map has one mip level, and since the entry
++            below its sampler takes no anisotropy.
++Affects:    Every lit scene with a shadow-casting light, through the engine's own lit shader. A game's surface shaders read no shadow map.
++To do:      ship the blobs built from this source (batch W6-1 builds them anyway).
++Fallout:    none on lavapipe from this change: all eighteen fixtures draw byte for byte as without it (scratch blobs). Three of the batch's own lavapipe
++            baseline entries, recorded while the samplers still had anisotropy, are recorded again here, for the sampler change below (shadow edges only):
++            `ground_soils` b8ec72d8753693a1a89f7e3f9b02f358 -> 5cc4070a6ae23968541a55f523070188, `fog_height` e6333f59a89b2a3b9c031c5635ab0350 ->
++            fa48153b6d38a625610e660565e7cebb, `fog_height_inside` 54e0e111e68d194fa80017e8cb307c3d -> 77d0a81476991aedc2b5917085a960c4.
++Migrator:   none
++Switch:     none
++Verified:   Cloud, lavapipe, scratch blobs (not the pinned compiler's): the compiled `frag.spv` holds no implicit-LOD sample of a shadow map, and
++            `test_materials` holds the reads to `textureLod` at level 0 on the source text (seen failing on the source before). Not run: any real GPU, MSVC, the
++            games' suites. Whether this and the entry below cure what the first run of the batch found on a Radeon is for the owner's PC.
++
+ ### A shadow map is sampled with no anisotropy    the commit that carries this entry, 28 December 2026
+ Level:      Behaviour (picture)
+ Changed:    `VulkanImage::CreateSampler` makes no anisotropic sampler for a depth image, linear or nearest (before: every one had anisotropy on a GPU with the
+             feature). That is the sun's cascades', the spot lamps' and the point lamps' maps; the shader's own taps are their smoothing now. The scene shader
+-            reads the maps with `texture()` inside the light loop, behind early returns and across the cascade blend, where the implicit derivatives are undefined,
+-            and a map has one mip level and one filter, so anisotropy was the only way those derivatives reached a value: a driver could average any texels along a
+-            footprint made of them. C++ only; no shader and no blob changes.
++            read the maps with `texture()` inside the light loop, behind early returns and across the cascade blend, where the implicit derivatives are undefined
++            (shader batch W6-1 makes those reads `textureLod`, the entry above), and a map has one mip level and one filter, so anisotropy was the only way those
++            derivatives reached a value: a driver could average any texels along a footprint made of them. C++ only; no shader and no blob changes.
+ Affects:    Every lit scene with a shadow-casting light, on a GPU that applied the anisotropy. Lavapipe applies it; which real GPUs did is not measured. Shadow
+             edges differ, most where a shadow is seen at a grazing angle: thin far shadows that were faded or partly lost come out darker and complete, with some
+             speckle. A surface near a point lamp may show faint stripes it did not show (low on the tall skinned model at the left of MainScene on lavapipe, up to 12 of 255): that
+@@ -2168,7 +2185,7 @@ Verified:   `test_nav` (the eight mesh cases fail without the change) on GCC 13.
+ 
+ ### HK8, step 3: four point lamps may cast a shadow    the commit that carries this entry, 25 December 2026
+ Level:      API, Behaviour (the picture of a game that asks for a third or fourth point shadow), Build (shader batch W6-1: `frag.spv` and `frag_compact.spv` change), Limits (the scene pipeline layout)
+-Changed:    `PointShadow::kMaxShadowCasters` and `ShadowSettings::kPointCasters` are 4 (were 2): a budget may ask for up to four point lamps (`shadowCasterBudget`, `--shadow-casters`, `ShadowQualityControl::RequestCasterBudget`), each a cube of six depth passes; four and four is 32 passes and 176 MiB of shadow maps at the default sizes. The default stays two and two. The scene set's binding 3 is four cube samplers, so the scene's fragment stage uses 15 of the 16 samplers a stage and all 16 of the 16 sampled images that Vulkan guarantees (`kSceneFragmentSamplers` 15, `kSceneFragmentSampledImages` 16, `kSamplersPerSceneSet` 10). The third and fourth lamps' cubes are read at level 0.
++Changed:    `PointShadow::kMaxShadowCasters` and `ShadowSettings::kPointCasters` are 4 (were 2): a budget may ask for up to four point lamps (`shadowCasterBudget`, `--shadow-casters`, `ShadowQualityControl::RequestCasterBudget`), each a cube of six depth passes; four and four is 32 passes and 176 MiB of shadow maps at the default sizes. The default stays two and two. The scene set's binding 3 is four cube samplers, so the scene's fragment stage uses 15 of the 16 samplers a stage and all 16 of the 16 sampled images that Vulkan guarantees (`kSceneFragmentSamplers` 15, `kSceneFragmentSampledImages` 16, `kSamplersPerSceneSet` 10). The cubes are read at level 0, as every shadow map is.
+ Affects:    a game whose budget states more than two point lamps: it used to be clamped to two and now gets them. C++ that sizes a descriptor pool or a layout from the old counts. Nothing may add a sampled image to the scene's fragment stage without giving one up.
+ To do:      ship the blobs built from this source. A game's own surface shaders need no rebuild.
+ Fallout:    none at the default budget: the eighteen pictures of the fixtures and reference scenes draw byte for byte as before (scratch blobs on lavapipe, `tools/fixtures.py diff`). With blobs built before this and this C++, a budget of three or four makes the cubes and records their passes and the third and fourth point lamps shine without a shadow.
+@@ -2178,13 +2195,13 @@ Verified:   `test_gpupass` (four point lamps, at budgets two, four, three and tw
+ 
+ ### HK8, step 2: four spot lamps may cast a shadow    the commit that carries this entry, 25 December 2026
+ Level:      API, Behaviour (the picture of a game that asks for a third or fourth spot shadow), Build (shader batch W6-1: `frag.spv` and `frag_compact.spv` change, and so do the bytes of every other blob whose module declares the scene block)
+-Changed:    `SpotLight::kMaxShadowCasters` and `ShadowSettings::kSpotCasters` are 4 (were 2): a budget may ask for up to four spot lamps (`shadowCasterBudget`, `--shadow-casters <points>,<spots>`, `ShadowQualityControl::RequestCasterBudget`). The default stays two point and two spot lamps. `UniformBufferObject::spotViewProj` holds the first two view-projections where it always did and `spotViewProjHi[2]`, appended at the end of the block (offset 688, the block 816 bytes), holds the third and fourth; `scene_ubo.glsl` declares the same (`SPOT_SHADOW_CASTERS` 4, `SPOT_VIEWPROJ_HEAD` 2), so no member a built shader reads has moved. `ShadowCache::kMaxPasses` is 64. The third and fourth lamps' maps are read at level 0, with no anisotropic filtering (the first two keep it): inside the light loop the derivatives anisotropy is aimed by are undefined.
++Changed:    `SpotLight::kMaxShadowCasters` and `ShadowSettings::kSpotCasters` are 4 (were 2): a budget may ask for up to four spot lamps (`shadowCasterBudget`, `--shadow-casters <points>,<spots>`, `ShadowQualityControl::RequestCasterBudget`). The default stays two point and two spot lamps. `UniformBufferObject::spotViewProj` holds the first two view-projections where it always did and `spotViewProjHi[2]`, appended at the end of the block (offset 688, the block 816 bytes), holds the third and fourth; `scene_ubo.glsl` declares the same (`SPOT_SHADOW_CASTERS` 4, `SPOT_VIEWPROJ_HEAD` 2), so no member a built shader reads has moved. `ShadowCache::kMaxPasses` is 64. Every lamp's map is read the same way, at level 0 with no anisotropic filtering.
+ Affects:    a game whose budget states more than two spot lamps: it used to be clamped to two and now gets them. C++ that indexes `UniformBufferObject::spotViewProj` past 1.
+ To do:      ship the blobs built from this source. A game's own surface shaders need no rebuild (they read a prefix of the block).
+ Fallout:    none at the default budget: the eighteen pictures of the fixtures and reference scenes draw byte for byte as before (scratch blobs on lavapipe, `tools/fixtures.py diff`). With blobs built before this and this C++, a budget of three or four makes the maps and records their passes and the third and fourth spot lamps shine without a shadow.
+ Migrator:   none.
+ Switch:     the budget (default two).
+-Verified:   `test_gpupass` (four spot lamps, each with its own slab and its own place in its own map, at budgets two, four, three and two again, and a renderer built at four; only the shadows past the second change; twenty depth passes): seen failing before the C++ and with the older blobs (the third and fourth shadows), and failing with the spot map left at two layers or the new lamps sampled with `texture()`. `test_materials` (the block's std140 offsets; every blob declares the whole block), `test_gameruntime`, `test_launchoptions`, with scratch blobs (not the pinned compiler's). Game suites not run.
++Verified:   `test_gpupass` (four spot lamps, each with its own slab and its own place in its own map, at budgets two, four, three and two again, and a renderer built at four; only the shadows past the second change; twenty depth passes): seen failing before the C++ and with the older blobs (the third and fourth shadows), and failing with the spot map left at two layers (and, while the samplers still had anisotropy, with the new lamps sampled with `texture()`). `test_materials` (the block's std140 offsets; every blob declares the whole block), `test_gameruntime`, `test_launchoptions`, with scratch blobs (not the pinned compiler's). Game suites not run.
+ 
+ ### HK7, step 4: the mist is drawn, by the stock shader and by a game's surface shaders    the commit that carries this entry, 25 December 2026
+ Level:      Behaviour (the picture of a scene whose `FogHeightFalloff` is above 0), Build (shader batch W6-1: `frag.spv` and `frag_compact.spv` change, and so do the bytes of `vert.spv`, `sky_vert.spv`, `sky_frag.spv`, `grid_vert.spv` and `world_shape_vert.spv`, whose modules declare the whole scene block)
+diff --git a/assets/shaders/shader.frag b/assets/shaders/shader.frag
+index 118d817..95a2243 100644
+--- a/assets/shaders/shader.frag
++++ b/assets/shaders/shader.frag
+@@ -16,6 +16,15 @@ layout(location = 0) out vec4 outColor;
+ #include "scene_ubo.glsl"
+ #include "fog.glsl"
+ 
++// EVERY SHADOW MAP IS READ AT LEVEL 0, with textureLod: the sun's cascades, the
++// spot lamps' layers and the point lamps' cubes. The reads are in the light loop,
++// behind early returns and across the cascade blend, where the pixels of a quad
++// need not take the same path, and there the derivatives a texture() read takes
++// from the pixels beside it are undefined (GLSL's rule). A map has one mip level
++// and one filter, so level 0 is all such a read could mean, and the maps' samplers
++// take no anisotropy (VulkanImage::makeSampler). test_materials holds this file
++// to it.
++//
+ // One array image, sampled with a per-fragment layer. An array of separate
+ // sampler2Ds would need a dynamically-uniform index, and the cascade choice
+ // differs within a quad at every seam - which is undefined behaviour, not a
+@@ -315,7 +324,7 @@ float sampleCascade(int layer, vec3 worldPos, vec3 N, float NdotL) {
+     vec2 texel = 1.0 / vec2(textureSize(shadowMaps, 0).xy);
+     for (int x = -1; x <= 1; ++x) {
+         for (int y = -1; y <= 1; ++y) {
+-            float closest = texture(shadowMaps, vec3(uv + vec2(x, y) * texel, float(layer))).r;
++            float closest = textureLod(shadowMaps, vec3(uv + vec2(x, y) * texel, float(layer)), 0.0).r;
+             lit += (proj.z - bias) > closest ? 0.0 : 1.0;
+         }
+     }
+@@ -431,16 +440,15 @@ float pointShadowFactor(int slot, vec3 fragToLight, float range, float NdotL) {
+     float lit = 0.0;
+     for (int tap = 0; tap < 5; ++tap) {
+         vec3 dir = fragToLight + offsets[tap] * radius;
+-        float closest = (slot == 0) ? texture(pointShadowMaps[0], dir).r
+-                                    : texture(pointShadowMaps[1], dir).r;
++        float closest = (slot == 0) ? textureLod(pointShadowMaps[0], dir, 0.0).r
++                                    : textureLod(pointShadowMaps[1], dir, 0.0).r;
+         lit += (current - bias <= closest) ? 1.0 : 0.0;
+     }
+     return lit * 0.2;
+ }
+ 
+-// The same for a point lamp past the second (slot 2 and up, HK8 step 3), in a function of its own so that the first two are computed and
+-// sampled exactly as they were. Its cube is read at level 0 with no implicit derivatives, for the reason spotShadowFactorPast gives. The
+-// indices are constants here too, and the slot chooses between the two results.
++// The same for a point lamp past the second (slot 2 and up, HK8 step 3), in a function of its own, so that where the driver keeps the branch
++// between the two a lamp's tap reads two cubes and not four. The indices are constants here too, and the slot chooses between the two results.
+ float pointShadowFactorPast(int slot, vec3 fragToLight, float range, float NdotL) {
+     // The near plane must match PointShadow::kNearPlane.
+     const float nearPlane = 0.05;
+@@ -528,18 +536,16 @@ float spotShadowFactor(int slot, float NdotL) {
+     vec2 texel = 1.0 / vec2(textureSize(spotShadowMaps, 0).xy);
+     for (int x = -1; x <= 1; ++x) {
+         for (int y = -1; y <= 1; ++y) {
+-            float closest = texture(spotShadowMaps,
+-                                    vec3(uv + vec2(x, y) * texel, float(slot))).r;
++            float closest = textureLod(spotShadowMaps,
++                                       vec3(uv + vec2(x, y) * texel, float(slot)), 0.0).r;
+             lit += (projected.z - bias <= closest) ? 1.0 : 0.0;
+         }
+     }
+     return lit / 9.0;
+ }
+ 
+-// The same for a spot lamp past the second (slot 2 and up, HK8 step 2), in a function of its own so that the first two are computed and
+-// sampled exactly as they were. Its view-projection is at the end of the scene block, and its map is read at level 0 with no implicit
+-// derivatives: the call is inside the light loop, where the pixel next door may be on another lamp, and the derivatives an implicit
+-// sample takes from it (which this sampler's anisotropy is aimed by) are undefined there. It drew wrong shadows on lavapipe.
++// The same for a spot lamp past the second (slot 2 and up, HK8 step 2), in a function of its own: its view-projection is in the second array,
++// at the end of the scene block (scene_ubo.glsl).
+ float spotShadowFactorPast(int slot, float NdotL) {
+     vec4 lightSpace = ubo.spotViewProjHi[slot - SPOT_VIEWPROJ_HEAD] * vec4(fragWorldPos, 1.0);
+     if (lightSpace.w <= 0.0) return 1.0;
+diff --git a/docs/planning/2026-11-27-plan/cards/HK8.md b/docs/planning/2026-11-27-plan/cards/HK8.md
+index bedc866..186df6b 100644
+--- a/docs/planning/2026-11-27-plan/cards/HK8.md
++++ b/docs/planning/2026-11-27-plan/cards/HK8.md
+@@ -3,7 +3,7 @@
+ Part of the [detailed plan](../../2026-11-27-detailed-plan.md); [all cards](../README.md); [tracker](../../2026-11-27-plan-tracker.md). The item is in [items-wave-6.md](../items-wave-6.md).
+ 
+ Wave 6, lane w1 | UPGRADING entries: "HK8, step 1", "HK8, step 4", "HK8, step 2" and "HK8, step 3" | Steps 1 and 4 built in the cloud on 24 December 2026 (branch `cloud/w6-frame`); steps 2 and 3 on 25 December 2026 in shader
+-batch W6-1 (branch `cloud/w6-shaders`), GCC 13.3 and lavapipe, with scratch blobs. Step 3 is its own commit and may be left out of the batch.
++batch W6-1 (branch `cloud/w6-shaders`), GCC 13.3 and lavapipe, with scratch blobs. Step 3 is its own commit; the owner kept HK8 in the batch (28 December 2026).
+ 
+ ## Built
+ 
+@@ -21,22 +21,27 @@ batch W6-1 (branch `cloud/w6-shaders`), GCC 13.3 and lavapipe, with scratch blob
+ - `SpotLight::kMaxShadowCasters` and `ShadowSettings::kSpotCasters` are 4; the default budget stays 2 and 2. `--shadow-casters` takes 0 to 4 spot lamps.
+ - Decision D3 option A: `UniformBufferObject::spotViewProj` stays two matrices where it was, and `spotViewProjHi[2]` is appended after `surfaceClock` (offset 688, the block 816 bytes).
+   `scene_ubo.glsl` declares the same. `test_materials` pins every member's std140 offset.
+-- The shader: `spotShadowFactor`, the first two lamps', is byte for byte what it was. Lamps past the second have `spotShadowFactorPast`, which reads `spotViewProjHi[slot - 2]` and samples
+-  its map with `textureLod` at level 0.
++- The shader: `spotShadowFactor`, the first two lamps', keeps its form. Lamps past the second have `spotShadowFactorPast`, which reads `spotViewProjHi[slot - 2]`. Every shadow map, in
++  these two functions and the others, is read with `textureLod` at level 0 (below).
+ - `ShadowCache::kMaxPasses` is 64, with a `static_assert` in `VulkanRenderer.cpp` that the largest budget's passes fit it. `skin_bench` still models the default budget's eighteen passes.
+ - `test_gpupass`: four spot lamps, one toward each corner, each with a slab of its own. Each aims off its own shadow in a different direction: with four lamps aimed at their shadows the maps are
+   mirror images, and a shadow read from the wrong layer (Vulkan clamps a layer past the end) draws the same picture, which the two-layer control showed before the aims were changed.
+ 
+-## What step 2 found: the light loop's implicit derivatives
++## What step 2 found: the light loop's implicit derivatives, and what was done
+ 
+-The shadow maps are sampled with `texture()` inside the light loop, through a sampler with anisotropy on. The loop's control flow differs from pixel to pixel, so the derivatives such a sample takes
++As step 2 was first built, the shadow maps were sampled with `texture()` inside the light loop, through a sampler with anisotropy on. The loop's control flow differs from pixel to pixel, so the derivatives such a sample takes
+ from the pixels beside it are undefined (GLSL's rule), and on lavapipe they come out wrong where the neighbours are on another lamp. It is older than this item: with scratch blobs of the unchanged
+-shader, two pixels of the four-lamp scene at the default budget differ by 0.09 from the sum of the pictures with one lamp casting at a time. Reading every lamp at level 0 removes all of it, and
+-moves today's pictures (174 pixels of the `spot_shadow` fixture, up to 48 of 255), so the first two lamps keep it. Lamps past the second are new, and are read at level 0.
++shader, two pixels of the four-lamp scene at the default budget differ by 0.09 from the sum of the pictures with one lamp casting at a time. Reading every lamp at level 0 removed all of it, and
++moved the pictures of that day (174 pixels of the `spot_shadow` fixture, up to 48 of 255), so only the lamps past the second were read at level 0 then.
+ 
+ The plan's form (one function choosing `spotViewProj[slot]` or `spotViewProjHi[slot - 2]`) was tried first. Every form that made both products and chose one kept the default pictures and drew
+ false shadows of the third and fourth lamps (6 pixels of the test's scene); every form that branched round the products drew right and moved one pixel of `spot_shadow` by one level. A function of
+-their own, read at level 0, does both: the defaults are identical and the lamps past the second are right.
++their own, read at level 0, did both: the defaults were identical and the lamps past the second right. (Those measurements are with the first two lamps still on `texture()`.)
++
++The first run of batch W6-1 on the owner's AMD PC (28 December 2026) then failed the four-lamp test on RADV at spot shadow edges. Two changes answer it. The maps' samplers take no
++anisotropy (on the development branch before the batch; UPGRADING, "A shadow map is sampled with no anisotropy"), which is where the pictures moved. And the batch reads **every**
++shadow map with `textureLod` at level 0, which GLSL defines in any control flow; on lavapipe that moves no pixel once the samplers take none. Whether the two cure what RADV showed is
++for the owner's PC to say. No picture on lavapipe can tell the two reads apart now, so `test_materials` holds the rule on the text of `shader.frag`.
+ 
+ ## Built, step 3: four point lamps
+ 
+@@ -44,16 +49,16 @@ their own, read at level 0, does both: the defaults are identical and the lamps
+ - Four cube samplers in binding 3. The scene's fragment stage is at 15 of 16 samplers and 16 of 16 sampled images (`SceneLimits.hpp`; `test_materials` reads both counts from the layout). A fifth lamp
+   stops the build: the counts no longer match the layout, and with the constants raised to match, 17 sampled images are past the limit (tried with a five-lamp copy of the headers). That is the end of
+   this design.
+-- The shader: `pointShadowFactor`, the first two lamps', is byte for byte what it was. Lamps past the second have `pointShadowFactorPast`, which reads cubes 2 and 3 at constant indices with
+-  `textureLod` at level 0.
++- The shader: `pointShadowFactor`, the first two lamps', keeps its form. Lamps past the second have `pointShadowFactorPast`, which reads cubes 2 and 3 at constant indices. All four cubes
++  are read with `textureLod` at level 0.
+ - `test_gpupass`: the four-lamp case of step 2 with point lamps (32 passes).
+ 
+ ## Where it differs from the plan
+ 
+ - The plan's four-way constant-index chain is two chains of two, one in each function: a lamp's fragment reads two cubes a tap, as before, where the driver keeps the branch between the
+   functions, and up to four where it does not. What it costs is measured on the owner's hardware (W6.HK8.04).
+-- The plan's `slot < 2 ? spotViewProj[slot] : spotViewProjHi[slot - 2]` is a second function instead, and lamps past the second are sampled with no anisotropy (above). A lamp that moves between
+-  slot 1 and slot 2 changes how soft its shadow's edge is at a grazing angle.
++- The plan's `slot < 2 ? spotViewProj[slot] : spotViewProjHi[slot - 2]` is a second function instead. Every lamp's map is filtered the same way (level 0, no anisotropy), so a lamp that
++  moves between slot 1 and slot 2 does not change how its shadow's edge looks.
+ - "`[Counts]`' out of eighteen wording": `[Counts]` never printed it. The wording was in `Stats`' comment and the editor's statistics line, which now computes it.
+ - No `PlayerSettings` key for the budget: the plan names the manifest, the flag and the control. A game that lets a player choose stores it itself and asks the control.
+ - The room is a high-water mark, not the budget: lowering does not free memory until a new size remakes the maps.
+@@ -82,7 +87,7 @@ their own, read at level 0, does both: the defaults are identical and the lamps
+ - `test_gpupass`, the four spot lamps: at budgets 2, 4, 3 and 2 again and built at 4; the shadows of the lamps past the number absent; every pixel that changes between 2 and 4 is by a
+   shadow of the third or fourth lamp; twenty passes recorded and saved. Red before the C++ (the budget clamped) and red with the committed or unchanged-source scratch blobs (the third and fourth
+   shadows, 7 checks), green with the new scratch blobs, also with the validation layers and `VK_LAYER_VALIDATE_SYNC=1` (no message).
+-- Controls, each failing the case: the lamps past the second sampled with `texture()` (3 pixels changed away from their shadows), their transforms read from the first two's array (7 checks),
++- Controls, each failing the case: the lamps past the second sampled with `texture()` (3 pixels changed away from their shadows; measured while the samplers had anisotropy), their transforms read from the first two's array (7 checks),
+   and the spot map left at two layers (the third and fourth shadows, the layer count and the pass counts).
+ - Default identity: the fixtures' pictures and the two reference scenes, engine and scratch blobs of the sources before this step against this one: 18 of 18 identical, and 18 of 18 with
+   `--compact-scene`.
+@@ -95,7 +100,7 @@ their own, read at level 0, does both: the defaults are identical and the lamps
+ - `test_gpupass`, the four point lamps: as step 2's. Red before the C++ (the budget clamped) and, with the older blobs, on the third and fourth shadows (7 checks); green with the new scratch blobs,
+   also with the validation layers and `VK_LAYER_VALIDATE_SYNC=1` (no message).
+ - Controls, each failing the case: the new function reading cubes 0 and 1, and reading cubes 2 and 3 the wrong way round. Not caught: the new cubes sampled with `texture()`, which lavapipe draws
+-  the same. `textureLod` is there for the rule, and no test holds it for point lamps.
++  the same. `textureLod` is there for the rule; no picture holds it, and `test_materials` holds it on the text.
+ - Default identity: as step 2, 18 of 18 identical, and 18 of 18 with `--compact-scene`.
+ - `test_materials`, `test_device`, `test_gameruntime`, `test_launchoptions`, `test_shadowcache`, `test_pointshadow`, `test_fixturescenes`, `test_assert` with the new scratch blobs.
+ 
+diff --git a/docs/planning/2026-12-05-local-testing-queue.md b/docs/planning/2026-12-05-local-testing-queue.md
+index 814b2f5..7282a87 100644
+--- a/docs/planning/2026-12-05-local-testing-queue.md
++++ b/docs/planning/2026-12-05-local-testing-queue.md
+@@ -1244,8 +1244,8 @@ Merged and deduplicated. Every one has a default in force that the code or the p
+ | HK6 stage A, the colour grade: build S21 first? (D2) | As built: not built; it waits for S21, which is not built. Other way: build S21 first in full, or only its steps 2b and 3 ahead of the rest; never a second grade pass beside S21's. | HK6 card (Not built), plan D2 |
+ | HK6: does the depth prepass stay on demand only, and is ambient occlusion (stage C) scheduled? (D11, D12) | As built: opaque surfaces only, recorded only while something asks (nothing shipped does), no cut-out blob (step 10) and no occlusion. Other way: decide after step 9's measurements; step 10 if HUSK's smoke sits behind leaf cards; stage C 2.5 to 4.5 weeks and a third shader batch. | HK6 card, plan D11 and D12, W6.L07a, W6.L07b |
+ | HK7, HK9: did the uniform block grow the right way? (D3) | As built: option A, new members appended at the end of the block in C++ (the fog's and the surface clock's), so the seven shader jobs that include it get new bytes in their batch. Other way: option B, the free scalar lanes, which lie about their names and cannot hold HK8's spot matrices; it must be decided before the W6-1 GLSL is written. | HK7 and HK9 cards, plan D3 |
+-| HK8: should every shadow map read in the light loop be at level 0? | As built: only spot lamps past the second. The sun's, the point lamps' and the first two spot lamps' samples take implicit derivatives inside the loop, which GLSL leaves undefined; lavapipe draws wrong shadow pixels where neighbouring pixels are on different lamps (2 in the four-lamp test scene, before HK8 step 2 too). Other way: `textureLod` (or `textureGrad` from derivatives taken outside the loop) for all of them, which moves today's shadow edges (174 pixels of the `spot_shadow` fixture with level 0). | HK8 card, W6.HK8.03 |
+-| HK8: how many shadowed lamps does HUSK want? (D22) | As built: two of each by default, a budget of 0 to 4 of each (steps 1 to 4; 2 and 3 in batch W6-1). Step 3 takes the scene stage to 15 of the 16 samplers and all 16 of the 16 sampled images Vulkan guarantees, so the next image the stage needs has to replace one; it can be left out of the batch (its own commit) to keep two samplers and two sampled images free. More than four lamps of a kind needs F12 or an atlas. | HK8 card, plan D22, W6.L10c, W6.L10d, W6.HK8.04 |
++| HK8: should every shadow map read in the light loop be at level 0? | Built on 28 December 2026 and no longer open: yes. Batch W6-1 reads every shadow map with `textureLod` at level 0 (`test_materials` holds it on the text), and the maps' samplers take no anisotropy, which is where the shadow edges moved. | HK8 card, W6.HK8.03 |
++| HK8: how many shadowed lamps does HUSK want? (D22) | As built: two of each by default, a budget of 0 to 4 of each (steps 1 to 4; 2 and 3 in batch W6-1). Decided by the owner on 28 December 2026: HK8 stays in batch W6-1, steps 2 and 3. Step 3 takes the scene stage to 15 of the 16 samplers and all 16 of the 16 sampled images Vulkan guarantees, so the next image the stage needs has to replace one. More than four lamps of a kind needs F12 or an atlas. | HK8 card, plan D22, W6.L10c, W6.L10d, W6.HK8.04 |
+ | HK9, HK10: the lit hook, the fog of war and the projected decal? (D13) | As built: HK9 stage A only (its own shaders, unlit; samples in batch W6-2), no lit hook (stage B) and no projected decal (HK10 stage B, which needs HK6's depth, HK9 and a blob). Other way: stage B after HUSK has used stage A on a real shader and said whether its fog of war depends on world position only (then a screen pass from HK6's depth) or on the surface (then the hook). | HK9 and HK10 cards (Not built), plan D13, W6.HK9.03 |
+ | HK11, HK12: a detail map for any lit mesh, and glTF emissive maps per section? | As built: neither (HK11 step 6, HK12 step 5): each is built only on a need, the second only if HUSK's glow comes from models. Other way: ask HUSK. | HK11 and HK12 cards (Not built) |
+ | HK15 step 4: a filled quad in the world? (D14) | As built: not built. The default is to ask HUSK first whether the depth-tested lines of `WorldShapes` (`AddGroundRect`, `AddLine`) are enough. Other way: build `AddFilledQuad` if tinted squares are wanted. | HK15 card (Not built), plan D14 |
+@@ -3828,7 +3828,7 @@ Card: [HK8.md](2026-11-27-plan/cards/HK8.md). Steps 1 and 4 (branch `cloud/w6-fr
+ | [ ] | one laptop | person | W6.L10e A game asking `ShadowQualityControl::RequestCasterBudget` mid-play, raising from 0 to 2 and lowering back (HUSK when it adopts) | One hitch of a frame or a few on the raise, a `Shadow maps replaced:` line, shadows right from the next frame; nothing on the lowering |
+ | [ ] | PC | agent | W6.HK8.01 (W6.L22) Batch W6-1 with steps 2 and 3: the pinned compiler builds `frag.spv`, `frag_compact.spv` and, because each declares the whole scene block, `vert.spv`, `sky_vert.spv`, `sky_frag.spv`, `grid_vert.spv` and `world_shape_vert.spv`; `tools/shaders.sh lock` and `status --strict`; `test_materials`, `test_gpupass`, `tools/fixtures.py diff` against the build before | Status clean; 0 failures (with the older blobs the `four spot shadows` and `four point shadows` cases fail 7 checks each: the third and fourth lamps shine unshadowed); 0 differing pixels beyond the batch's own entries |
+ | [ ] | RTX 3060 laptop and the R9700 | agent | W6.HK8.02 After the blobs: `test_gpupass` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1`, plain and with `VK_LAYER_VALIDATE_SYNC=1` | No validation message and no hazard, 0 failures |
+-| [ ] | one laptop | person | W6.HK8.03 After the blobs: four spot lamps casting over a floor in a window with `--shadow-casters 2,4`, then `2,2`; then four point lamps with `4,2`, then `2,2`; walk the camera so that the lamps change order | Four distinct shadows at `2,4` and at `4,2`, each following its own lamp; two at `2,2`; nothing else moves. Say whether a shadow's edge visibly changes softness when its lamp becomes the third (lamps past the second are read with no anisotropy) |
++| [ ] | one laptop | person | W6.HK8.03 After the blobs: four spot lamps casting over a floor in a window with `--shadow-casters 2,4`, then `2,2`; then four point lamps with `4,2`, then `2,2`; walk the camera so that the lamps change order | Four distinct shadows at `2,4` and at `4,2`, each following its own lamp and keeping the same edge whichever slot its lamp has; two at `2,2`; nothing else moves |
+ | [ ] | the integrated chip, then both laptops and the R9700 | agent | W6.HK8.04 After the blobs, the cost of step 3 (D22): a scene with four point lamps and four spot lamps casting over something moving, `--hidden --frames 300 --fixed-step --window 1920x1080 --gpu-timers`, with `--shadow-casters 2,2`, `3,2`, `4,2`, `2,4` and `4,4` | The `[Gpu]` Shadow and Scene rows recorded for each; never gated. They say what a third and a fourth lamp cost (the lamps' own shadow passes, and the lit shader reading their maps); the default budget's figures are those of `2,2` |
+ 
+ #### HK7, height fog (lane w1, branch `cloud/w6-frame`; steps 4 and 5 on `cloud/w6-shaders`, shader batch W6-1)
+@@ -3841,7 +3841,7 @@ Card: [HK7.md](2026-11-27-plan/cards/HK7.md). The mist is drawn once the blobs o
+ | [ ] | one laptop | person | W6.L09b The editor: Rendering > Fog with `Height Falloff` and `Base Height`; set falloff 0.2 and base 3, save, reload | The base is greyed at falloff 0; both values come back; with batch W6-1's blobs the picture follows them, with older blobs it does not change |
+ | [ ] | the integrated chip and both laptops | person and agent | W6.L09c After batch W6-1: a scene with hollows and `FogDensity` 0.03, falloff 0 and 0.3, eyes on the mist; `--gpu-timers` of each | Mist that fills the hollows and thins upward; the cost recorded, never gated; NOT CHECKED until the blobs exist |
+ | [ ] | PC | agent | W6.HK7.01 (W6.L22) Batch W6-1: the pinned compiler builds `frag.spv`, `frag_compact.spv`, `vert.spv`, `sky_vert.spv`, `sky_frag.spv`, `grid_vert.spv` and `world_shape_vert.spv` from this branch's GLSL (the last five because each declares the whole scene block), then `tools/shaders.sh lock` and `status --strict`, `test_materials`, `test_gpupass`, `tools/fixtures.py diff` against the build before and `tools/shader-equivalence.sh --control` | Status clean; 0 failures (with the older blobs `test_materials` fails for the seven, 13 members of 15 before HK8 step 2 and of 16 with it, and `test_gpupass` reads the mist 0.5 to 0.9 off); 0 differing pixels on every entry but `emissive_map`, `ground_soils`, `fog_height` and `fog_height_inside`; the control DIFFERENT |
+-| [ ] | PC (lavapipe), then each real GPU | agent and person | W6.HK7.02 After the blobs: `tools/fixtures.py check` of `fog_height` and `fog_height_inside` against the lavapipe baseline (recorded from scratch blobs, not the pinned ones), `record` them for each real GPU and look at both | On lavapipe the md5s e6333f59a89b2a3b9c031c5635ab0350 and 54e0e111e68d194fa80017e8cb307c3d (another one is a finding, read before it is recorded again); a hollow with mist on its floor and the posts' feet under clear banks, and thick mist from inside with the posts clearing upward |
++| [ ] | PC (lavapipe), then each real GPU | agent and person | W6.HK7.02 After the blobs: `tools/fixtures.py check` of `fog_height` and `fog_height_inside` against the lavapipe baseline (recorded from scratch blobs, not the pinned ones), `record` them for each real GPU and look at both | On lavapipe the md5s fa48153b6d38a625610e660565e7cebb and 77d0a81476991aedc2b5917085a960c4 (another one is a finding, read before it is recorded again); a hollow with mist on its floor and the posts' feet under clear banks, and thick mist from inside with the posts clearing upward |
+ | [ ] | each real GPU | agent | W6.HK7.03 After the blobs: `test_gpupass` there (the four `height fog` lines it prints) | Each worst difference under 0.0039 of a visibility (0.0005 on lavapipe); a GPU over it noted with the number |
+ 
+ #### HK6, the scene's depth as a texture, the C++ half (lane w1, branch `cloud/w6-frame`)
+@@ -3887,7 +3887,7 @@ Card: [HK6.md](2026-11-27-plan/cards/HK6.md). Stage B steps 6 to 8: nothing read
+ | [ ] | each laptop | agent | W6.HK11.01 MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `ctest -C Release` | Zero warnings, 0 failures |
+ | [ ] | PC | agent | W6.HK11.02 (W6.L22) Batch W6-1: the pinned compiler builds `frag.spv` and `frag_compact.spv` from this branch's GLSL (step 3 is in), then `tools/shaders.sh lock` and `status --strict`, `test_gpupass`, `tools/fixtures.py diff` against the build before and `tools/shader-equivalence.sh --control` | Status clean; `test_gpupass` passes (its nine soil cases within 1/255, on the full and the compact set; with blobs built before step 3 all nine fail); 0 differing pixels on every entry but `emissive_map`, `ground_soils` and HK7's `fog_height` and `fog_height_inside`; the control DIFFERENT |
+ | [ ] | both laptops and the integrated chip | agent | W6.HK11.03 (W6.L14) After the blobs: a ground filling the screen at 1920x1080 with the soil block and without it, `--gpu-timers` | Scene GPU time with and without recorded (two more fetches and a branch are expected), never gated |
+-| [ ] | PC (lavapipe), then each real GPU | agent and person | W6.HK11.05 After the blobs: `tools/fixtures.py check` of `ground_soils` against the lavapipe baseline (recorded from scratch blobs, not the pinned ones), `record` it for each real GPU, look at the picture, and run `test_gpupass` there (the worst soil difference printed) | On lavapipe the md5 b8ec72d8753693a1a89f7e3f9b02f358 (another one is a finding, read before it is recorded again); grass with a dirt path, sand on the right, rock on the left, soft seams, a shadow from the block; every soil case under 0.0039 of an albedo, a GPU over it noted with the number |
++| [ ] | PC (lavapipe), then each real GPU | agent and person | W6.HK11.05 After the blobs: `tools/fixtures.py check` of `ground_soils` against the lavapipe baseline (recorded from scratch blobs, not the pinned ones), `record` it for each real GPU, look at the picture, and run `test_gpupass` there (the worst soil difference printed) | On lavapipe the md5 5cc4070a6ae23968541a55f523070188 (another one is a finding, read before it is recorded again); grass with a dirt path, sand on the right, rock on the left, soft seams, a shadow from the block; every soil case under 0.0039 of an albedo, a GPU over it noted with the number |
+ | [ ] | PC | person | W6.HK11.04 After the blobs: a ground with four soils and a painted weight map, near and zoomed far out | No hard seam where soils meet, no band along the map's edges (the far-mip edge, see cards/HK11.md), tiling that does not read as a grid at the chosen scale |
+ 
+ #### HK2, HK15, HK17, HK18 and HK19, audio, interface and animation (lane w3, branch `cloud/w6-av`)
+diff --git a/src/renderer/VulkanImage.cpp b/src/renderer/VulkanImage.cpp
+index 062ae99..66a247e 100644
+--- a/src/renderer/VulkanImage.cpp
++++ b/src/renderer/VulkanImage.cpp
+@@ -222,9 +222,9 @@ vk::Sampler VulkanImage::makeSampler(vk::Filter filter, vk::SamplerAddressMode a
+     // Not on a Nearest image: Nearest asks for the texels themselves, and anisotropic filtering takes several and averages them (lavapipe filtered such
+     // a sampler bilinearly, however large the picture was drawn).
+     // Nor on a depth image, whatever its filter: the ones a sampler reads are the shadow maps, and the scene shader reads them inside the light loop, behind
+-    // early returns and across the cascade blend, where the implicit derivatives of a texture() read are undefined. A map has one mip level and the same filter
+-    // both ways, so anisotropy is the only way derivatives could reach the value, and a footprint built from undefined ones can average any texels at all.
+-    // The shader's own taps are the smoothing. test_gpupass holds that such a sampler reads at its point.
++    // early returns and across the cascade blend, where implicit derivatives are undefined (it reads them at level 0 for that reason). A map has one mip level
++    // and the same filter both ways, so anisotropy is the only way derivatives could reach the value of an implicit read, and a footprint built from undefined
++    // ones can average any texels at all. The shader's own taps are the smoothing. test_gpupass holds that such a sampler reads at its point.
+     const bool depth = m_format == vk::Format::eD16Unorm || m_format == vk::Format::eD32Sfloat || m_format == vk::Format::eX8D24UnormPack32 ||
+                        m_format == vk::Format::eD16UnormS8Uint || m_format == vk::Format::eD24UnormS8Uint || m_format == vk::Format::eD32SfloatS8Uint;
+     const bool anisotropy = m_deviceRef.SupportsAnisotropy() && filter != vk::Filter::eNearest && !depth;
+diff --git a/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json b/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json
+index 1c9995f..f60c9f5 100644
+--- a/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json
++++ b/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json
+@@ -104,19 +104,19 @@
+       "size": [640, 360]
+     },
+     "ground_soils": {
+-      "md5": "b8ec72d8753693a1a89f7e3f9b02f358",
++      "md5": "5cc4070a6ae23968541a55f523070188",
+       "frames": 12,
+       "window": "640x360",
+       "size": [640, 360]
+     },
+     "fog_height": {
+-      "md5": "e6333f59a89b2a3b9c031c5635ab0350",
++      "md5": "fa48153b6d38a625610e660565e7cebb",
+       "frames": 12,
+       "window": "640x360",
+       "size": [640, 360]
+     },
+     "fog_height_inside": {
+-      "md5": "54e0e111e68d194fa80017e8cb307c3d",
++      "md5": "77d0a81476991aedc2b5917085a960c4",
+       "frames": 12,
+       "window": "640x360",
+       "size": [640, 360]
+diff --git a/tests/test_gpupass.cpp b/tests/test_gpupass.cpp
+index 1268ca1..cda6ff2 100644
+--- a/tests/test_gpupass.cpp
++++ b/tests/test_gpupass.cpp
+@@ -701,7 +701,8 @@ void testDepthReadsBackTheAnalyticDepth(DeviceFixture& f) {
+ 
+ // The shadow maps are read inside the light loop, where the control flow differs from pixel to pixel, so the derivatives a texture() read takes there are
+ // undefined. A map has one mip level and the same filter both ways, so anisotropy is the only way a derivative could reach the value read: a depth sampler
+-// therefore takes none (VulkanImage::makeSampler).
++// therefore takes none (VulkanImage::makeSampler). The scene shader reads the maps at level 0 besides (test_materials holds that); this case is about the
++// sampler, whoever reads through it.
+ //
+ // A 64 x 64 depth picture, 0.25 in columns 3 and 4 of every eight and 0.75 elsewhere, is drawn into 8 x 64 with the screen overlay's shaders (an implicit-LOD
+ // texture() in uniform control flow): eight texels a pixel across, one down. A read with no anisotropy lands on columns 8i+3 and 8i+4 at every pixel centre,
+diff --git a/tests/test_materials.cpp b/tests/test_materials.cpp
+index dd73405..7cf266d 100644
+--- a/tests/test_materials.cpp
++++ b/tests/test_materials.cpp
+@@ -646,6 +646,32 @@ static void testTheCommittedShadersReadTheSceneBlockWhereCppWritesIt() {
+     CHECK_MSG(wrong == 0, "every member a committed blob declares is at C++'s offset: " + where);
+ }
+ 
++// EVERY SHADOW MAP IS READ AT LEVEL 0. The scene shader reads them in the light loop, behind early returns and across the cascade blend, where the
++// implicit derivatives of a texture() read are undefined. No picture here tells a texture() read from a textureLod one (a map has one level and one
++// filter, and its sampler takes no anisotropy), so the rule is held on the text.
++static void testEveryShadowMapReadIsAtLevelZero() {
++    const std::string frag = withoutComments("assets/shaders/shader.frag");
++    const std::regex call("\\b(texture\\w*)\\s*\\(\\s*(shadowMaps|spotShadowMaps|pointShadowMaps)\\b");
++    std::map<std::string, size_t> reads;
++    for (auto it = std::sregex_iterator(frag.begin(), frag.end(), call); it != std::sregex_iterator(); ++it) {
++        const std::string function = (*it)[1].str(), map = (*it)[2].str();
++        if (function == "textureSize") continue;
++        ++reads[map];
++        CHECK_MSG(function == "textureLod", map + " is read with " + function + "()");
++        // The call's last argument, its parentheses counted.
++        size_t at = frag.find('(', static_cast<size_t>(it->position())), last = at + 1;
++        for (int depth = 0; at < frag.size(); ++at) {
++            if (frag[at] == '(') ++depth;
++            if (frag[at] == ',' && depth == 1) last = at + 1;
++            if (frag[at] == ')' && --depth == 0) break;
++        }
++        const std::string level = std::regex_replace(frag.substr(last, at - last), std::regex("\\s+"), "");
++        CHECK_MSG(level == "0.0", map + " is read at level " + level);
++    }
++    CHECK_MSG(reads["shadowMaps"] > 0 && reads["spotShadowMaps"] > 0 && reads["pointShadowMaps"] > 0,
++              "the reads of all three kinds of shadow map were found");
++}
++
+ static void testReloadKeepsTheIdAndPicksUpTheNewValues() {
+     cleanup();
+     MaterialLibrary library;
+@@ -3248,6 +3274,7 @@ static void runTests() {
+     testRenamingTheMaterialItselfKeepsItsIdAndItsEdits();
+     testTheSpriteOnlySpecialisationIsConstantZeroAndOnlyWidensTheUnlitTest();
+     testTheCommittedShadersReadTheSceneBlockWhereCppWritesIt();
++    testEveryShadowMapReadIsAtLevelZero();
+     cleanup();
+ }
+ 
+-- 
+2.43.0
+

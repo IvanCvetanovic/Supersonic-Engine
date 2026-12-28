@@ -1,7 +1,7 @@
-From d5dc2e1b28838b91c8fdf73303727526f8ca751a Mon Sep 17 00:00:00 2001
+From 539993ded56f03b0015ab68c7a20bea7d9c373bd Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Fri, 25 Dec 2026 01:25:19 +0000
-Subject: [PATCH 1/9] HK12, step 2: the lit shader multiplies the emission by
+Subject: [PATCH 01/10] HK12, step 2: the lit shader multiplies the emission by
  the emissive map
 
 shader.frag declares FLAG_EMISSIVE_MAP (bit 28, PushConstantData::kEmissiveMap) and, where the bit is set, multiplies the lit path's emission by the texel of the overlay slot at the surface's UV. kEmissiveMapSampled is true, so the editor turns a black emission white at strength 1 on the first map chosen, and test_materials holds the flag and the multiply to the text of the file.
@@ -21,10 +21,10 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  7 files changed, 46 insertions(+), 31 deletions(-)
 
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index fb426b92..ff8d9631 100644
+index 68126d5..9ab32d5 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -783,10 +783,11 @@ says so on the renderable (`emissiveMapped`), and `BuildRecord` sets
+@@ -787,10 +787,11 @@ says so on the renderable (`emissiveMapped`), and `BuildRecord` sets
  the switch and the picture it reads cannot disagree for a frame. The emission is
  then the texel times `emissive.rgb`. An unlit surface, a sprite among them, keeps
  its overlay; so does a surface shader's draw, and a mesh with several surfaces
@@ -41,10 +41,10 @@ index fb426b92..ff8d9631 100644
  **Blended soils** (`MaterialComponent::soilBlend`, HK11) take all five slots
  instead. On a LIT surface, not skinned, drawn by the stock shader, whose block
 diff --git a/UPGRADING.md b/UPGRADING.md
-index 3f458733..9de0fd43 100644
+index 19f1349..0fd930b 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
-@@ -2100,6 +2100,16 @@ Verified:   `test_nav` (the eight mesh cases fail without the change) on GCC 13.
+@@ -2166,6 +2166,16 @@ Verified:   `test_nav` (the eight mesh cases fail without the change) on GCC 13.
  **Switch:** the type is opt-in.
  **Verified:** `test_spline` (analytic lengths, golden samples made by `tools/spline_ref.py` and held by `tools/check.sh docs`), on GCC 13.3, Release, Werror.
  
@@ -62,7 +62,7 @@ index 3f458733..9de0fd43 100644
  Level:      Behaviour (the first seconds of an interactive editor or game run whose scene names an HDRI or a probe, and an edited one); source-compatible API additions
  Changed:    The convolution of an HDRI ran inside the frame that first asked for it, seconds of work with nothing on screen. A run a person watches (no `--frames`, `--fixed-step`, `--screenshot`, `--record`, `--replay` or `--hidden`) now does it in a job: the scene is lit as without the HDRI (the analytic hemisphere), or by the previous environment, until the result is swapped in, and a reflection probe lights nothing until its own file is in. What a job computed is kept as `cache/ibl/<16 hex>.ibl` (about 6.3 MB each, at most sixteen, and a half-written one that a killed process left is swept a day later by the next write) under the user data folder, the manifest's title for a game, "Supersonic Engine" for the editor, and a later start reads it. New: `VulkanRenderer::SetEnvironmentLoading`, `GetEnvironmentSlots`, `EnvironmentLoadPending`, `EnvironmentProbe::Adopt`, `core/EnvironmentBake.hpp`, `core/EnvironmentCache.hpp`, `LaunchOptions::loadsEnvironmentsInBackground`; `EnvironmentMap::Irradiance` and `Prefilter` take an optional `Rows` (with a `beforeRow` hook for a suite), `LoadRadiance` an optional cancel flag, `EnvironmentProbe::Load` an optional `EnvironmentBake::Sizes`, and `VulkanRenderer::SetEnvironmentBakeSizes` (for a suite) replaces the sizes a renderer bakes at; the default and the "Loaded ... into a 256 cube" log line are as before.
 diff --git a/assets/shaders/shader.frag b/assets/shaders/shader.frag
-index 5818faf1..7089b163 100644
+index 5818faf..7089b16 100644
 --- a/assets/shaders/shader.frag
 +++ b/assets/shaders/shader.frag
 @@ -53,7 +53,8 @@ layout(set = 1, binding = 1) uniform sampler2D normalMap;
@@ -105,7 +105,7 @@ index 5818faf1..7089b163 100644
      // Distance fog, applied last and in LINEAR space.
      //
 diff --git a/src/core/Components.hpp b/src/core/Components.hpp
-index 91d5f0ef..5172aa99 100644
+index 91d5f0e..5172aa9 100644
 --- a/src/core/Components.hpp
 +++ b/src/core/Components.hpp
 @@ -1057,13 +1057,13 @@ struct MaterialComponent {
@@ -126,7 +126,7 @@ index 91d5f0ef..5172aa99 100644
          const bool first = emissiveTexturePath.empty() && !path.empty();
          emissiveTexturePath = path;
 diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
-index d87b8b76..8a7cd1ac 100644
+index d87b8b7..8a7cd1a 100644
 --- a/src/editor/InspectorPanel.cpp
 +++ b/src/editor/InspectorPanel.cpp
 @@ -1238,21 +1238,12 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
@@ -153,7 +153,7 @@ index d87b8b76..8a7cd1ac 100644
  
              ImGui::Checkbox("Transparent", &material.transparent);
 diff --git a/src/renderer/VulkanPipeline.hpp b/src/renderer/VulkanPipeline.hpp
-index d2158ac1..26e650a0 100644
+index d2158ac..26e650a 100644
 --- a/src/renderer/VulkanPipeline.hpp
 +++ b/src/renderer/VulkanPipeline.hpp
 @@ -245,14 +245,14 @@ struct PushConstantData {
@@ -176,7 +176,7 @@ index d2158ac1..26e650a0 100644
      static constexpr bool kSoilBlendSampled = false;
  
 diff --git a/tests/test_materials.cpp b/tests/test_materials.cpp
-index 4db320b8..57cd7835 100644
+index 4db320b..57cd783 100644
 --- a/tests/test_materials.cpp
 +++ b/tests/test_materials.cpp
 @@ -2821,15 +2821,14 @@ static void testAnEmissiveMapIsOneBitOfTheRecord() {
