@@ -620,6 +620,55 @@ const char* kNodeRigGltf = R"({
   ]
 })";
 
+// A skin that lists its joints DEPTH-FIRST (root, armA, handA, armB), which a branched rig exported bone by bone does: JOINTS_0 counts in skin.joints' order, and the
+// skeleton is reordered parent-before-child (root, armA, armB, handA), so a vertex has to be given the joint's place in the skeleton.
+static const char* kDepthFirstSkinGltf = R"({
+  "asset": { "version": "2.0" },
+  "scene": 0,
+  "scenes": [ { "nodes": [ 0, 1 ] } ],
+  "nodes": [
+    { "name": "skinned", "mesh": 0, "skin": 0 },
+    { "name": "root", "children": [ 2, 4 ] },
+    { "name": "armA", "translation": [ 1, 0, 0 ], "children": [ 3 ] },
+    { "name": "handA", "translation": [ 1, 0, 0 ] },
+    { "name": "armB", "translation": [ -1, 0, 0 ] }
+  ],
+  "skins": [ { "joints": [ 1, 2, 3, 4 ] } ],
+  "meshes": [ { "primitives": [ { "attributes": { "POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2 }, "indices": 3 } ] } ],
+  "accessors": [
+    { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [ 0, 0, 0 ], "max": [ 1, 1, 0 ] },
+    { "bufferView": 1, "componentType": 5121, "count": 3, "type": "VEC4" },
+    { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4" },
+    { "bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR" }
+  ],
+  "bufferViews": [
+    { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 36, "byteLength": 12 },
+    { "buffer": 0, "byteOffset": 48, "byteLength": 48 },
+    { "buffer": 0, "byteOffset": 96, "byteLength": 8 }
+  ],
+  "buffers": [ { "byteLength": 104, "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAgAAAAMAAAABAgAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAA/AAAAPwAAAAAAAAAAAAABAAIAAAA=" } ]
+})";
+
+static void testVertexJointsFollowTheSkeletonsOrderNotTheSkinsList() {
+    const std::string path = writeTempGltf("supersonic_depthfirst_skin.gltf", kDepthFirstSkinGltf);
+    const auto scene = GltfLoader::Load(path);
+    std::filesystem::remove(path);
+    CHECK_MSG(scene.ok, scene.error);
+    if (!scene.ok || scene.skeletons.size() != 1 || scene.submeshes.size() != 1) return;
+    const Skeleton& skeleton = scene.skeletons[0];
+    const auto& vertices = scene.submeshes[0].mesh.vertices;
+    CHECK_EQ(skeleton.joints.size(), size_t{4});
+    CHECK_EQ(vertices.size(), size_t{3});
+    if (skeleton.joints.size() != 4 || vertices.size() != 3) return;
+
+    const auto bound = [&](std::size_t vertex, int slot) { return skeleton.joints[vertices[vertex].jointIndices[slot]].name; };
+    CHECK_MSG(bound(0, 0) == "handA", "the third joint of the skin's list, got " + bound(0, 0));
+    CHECK_MSG(bound(1, 0) == "armB", "the fourth, got " + bound(1, 0));
+    CHECK_MSG(bound(2, 0) == "armA", "the second, got " + bound(2, 0));
+    CHECK_MSG(bound(2, 1) == "handA", "and the third again, in the second slot, got " + bound(2, 1));
+}
+
 static void testAFileThatAnimatesNodesAndHasNoSkinStillAnimates() {
     // The measured motivation: of HUSK's 58 models, 19 are animated and NOT ONE
     // has a skin, so the importer produced no clips whatsoever for that game.
@@ -1276,6 +1325,7 @@ static void testAVeryDeepNodeChainDoesNotOverflowTheStack() {
 
 static void runTests() {
     testAFileThatAnimatesNodesAndHasNoSkinStillAnimates();
+    testVertexJointsFollowTheSkeletonsOrderNotTheSkinsList();
     testAFileWithNoAnimationIsUntouched();
     testBakedVertexColourSurvivesTheImport();
     testAMeshWithNoVertexColourIsStillWhite();

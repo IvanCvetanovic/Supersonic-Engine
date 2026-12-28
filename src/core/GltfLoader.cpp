@@ -414,7 +414,8 @@ void appendPrimitive(const tinygltf::Model& model,
                      const std::string& nodeName,
                      std::vector<GltfLoader::Submesh>& out,
                     int32_t skinIndex,
-                    int32_t rigidJoint) {
+                    int32_t rigidJoint,
+                    const std::vector<uint8_t>* jointRemap) {
 
     // Triangles only. Fans, strips and point/line modes are not something the
     // renderer can draw, so they are skipped loudly rather than silently
@@ -605,7 +606,9 @@ void appendPrimitive(const tinygltf::Model& model,
 
             glm::vec4 weights(0.0f);
             for (size_t c = 0; c < 4; ++c) {
-                const uint32_t index = componentAsIndex(j, jointComponentType, c);
+                uint32_t index = componentAsIndex(j, jointComponentType, c);
+                // JOINTS_0 counts in the order of the skin's own joint list, and the skeleton is reordered parent-before-child (buildSkeletonFromNodes).
+                if (jointRemap != nullptr && index < jointRemap->size()) index = (*jointRemap)[index];
                 // Clamped, not trusted. robustBufferAccess is not enabled on
                 // this device, so an out-of-range palette read is undefined
                 // behaviour - a device loss, not a zeroed lookup.
@@ -1196,6 +1199,16 @@ std::vector<AnimationClip> buildClips(const tinygltf::Model& model,
     return clips;
 }
 
+// For one skin: where each entry of its `joints` list sits in the skeleton made from it. A node the skeleton left out (past the joint limit) maps to joint 0.
+std::vector<uint8_t> jointPlaces(const tinygltf::Skin& skin, const std::unordered_map<int, int32_t>& nodeToJoint) {
+    std::vector<uint8_t> places(skin.joints.size(), 0u);
+    for (size_t i = 0; i < skin.joints.size(); ++i) {
+        const auto found = nodeToJoint.find(skin.joints[i]);
+        if (found != nodeToJoint.end() && found->second < static_cast<int32_t>(jointLimit)) places[i] = static_cast<uint8_t>(found->second);
+    }
+    return places;
+}
+
 // What a node-rigged file needs the walk to know. Absent for a file with a real
 // skin or no animation at all, in which case the walk behaves exactly as before.
 struct NodeRig {
@@ -1243,7 +1256,7 @@ struct NodeRig {
 void visitNode(const tinygltf::Model& model, int root, const glm::mat4& rootParent,
                const std::string& sourcePath, std::vector<GltfLoader::Submesh>& out,
                std::vector<bool>& visited, const NodeRig& rig,
-               const std::vector<int>& parents) {
+               const std::vector<int>& parents, const std::vector<std::vector<uint8_t>>& jointRemaps) {
 
     struct Pending {
         int node;
@@ -1296,8 +1309,11 @@ void visitNode(const tinygltf::Model& model, int root, const glm::mat4& rootPare
                 const int32_t submeshSkin = rigged ? 0 : skin;
                 const int32_t rigidJoint = rigged ? rig.JointFor(nodeIndex, parents) : -1;
 
+                const std::vector<uint8_t>* jointRemap =
+                    skin >= 0 && static_cast<size_t>(skin) < jointRemaps.size() ? &jointRemaps[static_cast<size_t>(skin)] : nullptr;
+
                 appendPrimitive(model, primitive, primitiveMatrix, sourcePath, name, out,
-                                submeshSkin, rigidJoint);
+                                submeshSkin, rigidJoint, jointRemap);
             }
         }
 
@@ -1391,10 +1407,12 @@ GltfLoader::Scene GltfLoader::Load(const std::string& path) {
     // the clips are remapped onto the first skin's joints.
     const std::vector<int> parents = buildParentTable(model);
     std::unordered_map<int, int32_t> nodeToJoint;
+    std::vector<std::vector<uint8_t>> jointRemaps;
     for (size_t i = 0; i < model.skins.size(); ++i) {
         std::unordered_map<int, int32_t> skinNodeToJoint;
         Skeleton skeleton = buildSkeleton(model, model.skins[i], parents, skinNodeToJoint);
         if (i == 0) nodeToJoint = skinNodeToJoint;
+        jointRemaps.push_back(jointPlaces(model.skins[i], skinNodeToJoint));
         scene.skeletons.push_back(std::move(skeleton));
     }
     // No skin, but animated nodes: build a rig out of the node graph instead.
@@ -1423,16 +1441,16 @@ GltfLoader::Scene GltfLoader::Load(const std::string& path) {
     // placed by its parent chain.
     if (model.defaultScene >= 0 && model.defaultScene < static_cast<int>(model.scenes.size())) {
         for (const int root : model.scenes[static_cast<size_t>(model.defaultScene)].nodes) {
-            visitNode(model, root, glm::mat4(1.0f), path, scene.submeshes, visited, rig, parents);
+            visitNode(model, root, glm::mat4(1.0f), path, scene.submeshes, visited, rig, parents, jointRemaps);
         }
     } else if (!model.scenes.empty()) {
         for (const int root : model.scenes[0].nodes) {
-            visitNode(model, root, glm::mat4(1.0f), path, scene.submeshes, visited, rig, parents);
+            visitNode(model, root, glm::mat4(1.0f), path, scene.submeshes, visited, rig, parents, jointRemaps);
         }
     } else {
         // No scene description at all: fall back to every node in the file.
         for (int i = 0; i < static_cast<int>(model.nodes.size()); ++i) {
-            visitNode(model, i, glm::mat4(1.0f), path, scene.submeshes, visited, rig, parents);
+            visitNode(model, i, glm::mat4(1.0f), path, scene.submeshes, visited, rig, parents, jointRemaps);
         }
     }
 

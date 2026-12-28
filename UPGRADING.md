@@ -93,6 +93,21 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A skinned glTF whose joint list is not parent-before-child is skinned to the right joints    the commit that carries this entry, 28 December 2026
+Level:      Behaviour (picture)
+Changed:    The importer reorders a skin's joints so that a parent comes before its child, and left each vertex's `JOINTS_0` counting in the file's order. A vertex now
+            follows the joint the file says. A skin whose list was already ordered by depth is unchanged; one that lists joints bone by bone down each limb (depth
+            first, as exporters of branched rigs commonly do) was drawn with vertices following other joints.
+Affects:    A skinned glTF whose `skins[].joints` is not ordered by depth: its animated and ragdolled picture changes. Nothing the simulation computes reads vertex
+            joint indices, so no state hash, replay or route moves. A model whose `JOINTS_0` was authored to count in the reordered skeleton, against the glTF rule, now
+            draws wrongly: the engine's own `assets/models/bender.gltf` and `bender_u16.gltf` were such, and their `.bin` files were rewritten.
+To do:      Nothing for a model an exporter wrote. Fix a hand-made one that counted in the reordered order.
+Fallout:    A screenshot or picture golden of an affected model.
+Migrator:   none
+Switch:     none
+Verified:   `test_gltf` (the new case fails without the change), `test_skeletal`, and `tools/fixtures.py check` of AllPasses, MainScene, `skinned_caster` and
+            `skin_crowd` on lavapipe: byte for byte the recorded pictures (with the old `bender.bin`, `skinned_caster` differs). No game suite run.
+
 ### Windows: a save near the 259-character path limit no longer fails on its temporary's name    the commit that carries this entry, 27 December 2026
 Level:      Behaviour (Windows only)
 Changed:    A temporary made beside a file is up to seventeen characters longer than a short file's name, so a file that fitted under the limit of 259 characters
