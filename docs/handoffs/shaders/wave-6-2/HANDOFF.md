@@ -145,7 +145,8 @@ finding, never something to explain away. Record every output in the Outcome.
    **Expect** a clean tree, `18 lock rows`, `18 clean, 0 stale`, exit 0. The first run left its five blobs and a 23-row lock
    uncommitted: if that checkout still holds them, `git status` shows them; set them aside with
    `git stash push -u -- assets/shaders` and run this step again (do not reuse them: step 4 builds them). A
-   `../wave-6-2-base` left over from that run is removed with `git worktree remove --force ../wave-6-2-base`.
+   `../wave-6-2-base` left over from that run is removed with `git worktree remove --force ../wave-6-2-base`. The first
+   run's pictures have the names this run's will have: if `../wave-6-2-png` is there, `mv ../wave-6-2-png ../wave-6-2-png-run1`.
 
 0b. `bash tools/check.sh shaders`. **Expect** `18 of 18 identical`, exit 0. It proves the compiler and the base; if it fails,
    stop.
@@ -214,7 +215,10 @@ finding, never something to explain away. Record every output in the Outcome.
    before it did holds them as CRLF (`core.autocrlf=true`) until they are deleted and checked out again ("Before anything" in
    [LOCAL_AGENT.md](../../../LOCAL_AGENT.md)): if exactly those two fail, do that and run them again. A Skipped line names
    what did not run. The `grep` prints the `fxaa` lines of `test_gpupass`, which a passing `ctest` does not show: record them
-   (the `twin` line is how far this GPU sits from the CPU twin, beside its tolerance). The `check` prints two `repeatable`
+   (the `twin` line is how far this GPU sits from the CPU twin, beside its tolerance). An emulation of the code the AMD
+   compiler makes for both cards predicts, without having run on one, `31 values differ` on the `rgb565` line (the first
+   run's count of the double rounding, which the check no longer asks about) and a `twin` largest difference near 0.82:
+   another number with `ctest` passing is worth recording and is not a reason to stop. The `check` prints two `repeatable`
    lines and then `NOT CHECKED against a baseline` with `exit=77`, or, where this GPU already has a baseline file, `the baseline has no entry for it` for both with `exit=1` (the two are new). A validation
    message is a failure. Record the two md5s, look at the two pictures, and record the GPU and the driver. The `diff` draws
    every picture with the build before the patches and the build after, both reading this tree's scenes and blobs: **expect**
@@ -264,6 +268,8 @@ finding, never something to explain away. Record every output in the Outcome.
   `python3 tools/fixtures.py check --require-validation --exe build-check/validation/SupersonicEngine`. **Expect** all 20
   pictures to match the baseline recorded with scratch blobs. A different md5 is a finding to read before anything is
   recorded again. When it matches, append `scratch trust: 20 of 20` to the Outcome and set `Status: confirmed`.
+- The cloud, after the landing: `finishingNumber` in `src/core/SceneSerializer.cpp` puts the default in place of a number that
+  is not finite without a log line, where the writer warned before; give it a warning that names the field.
 
 ## Decisions taken that the owner may change
 
