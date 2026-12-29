@@ -1,4 +1,4 @@
-From afb4df64b96eeb16eccd7e32895730a6ee8f5228 Mon Sep 17 00:00:00 2001
+From 46dfe37b87a0c49a90e5243bba2f460b824dfbe9 Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Sat, 26 Dec 2026 16:57:08 +0000
 Subject: [PATCH 6/6] FXAA on a single-sampled scene target (S21 B2)
@@ -14,7 +14,8 @@ algorithm; one new job, 23 in the table.
 Held by test_screenoverlay (the plan), test_serialize, test_undo and
 test_gpupass: an edge is smoothed while every pixel with a one-colour
 neighbourhood is given back to the byte (a radius two blur as the
-control), a fainter edge is left alone, the key is ignored at four
+control), an edge under either contrast threshold alone is left alone
+(a threshold set to zero fails), the key is ignored at four
 samples, the screen overlay is untouched and a resize goes through.
 
 The edge search is held pixel by pixel against a CPU twin of fxaa.frag
@@ -57,7 +58,7 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  create mode 100644 assets/shaders/fxaa.frag
 
 diff --git a/AGENTS.md b/AGENTS.md
-index 72af9f3..8e405b6 100644
+index 72af9f3e..8e405b6a 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
 @@ -1442,7 +1442,7 @@ built-in scripts only.
@@ -70,7 +71,7 @@ index 72af9f3..8e405b6 100644
  
  ```bash
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index be12dc7..b5eeb80 100644
+index be12dc7b..b5eeb802 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
 @@ -1326,6 +1326,20 @@ are the frame's. A render texture is
@@ -113,7 +114,7 @@ index be12dc7..b5eeb80 100644
  were made by, reaches players unseen. Three things hold that line (`AGENTS.md`, "Shaders", has the commands).
  
 diff --git a/README.md b/README.md
-index 4fb3dc7..76c416a 100644
+index 4fb3dc7b..76c416a0 100644
 --- a/README.md
 +++ b/README.md
 @@ -784,7 +784,7 @@ verified by a screenshot of geometry it never touched.
@@ -135,7 +136,7 @@ index 4fb3dc7..76c416a 100644
  | `test_spline` | Curves and paths (HU8). The four curve types measured with 32 chords a segment against analytic lengths (a line, a parabola written as a Bezier) with a one-chord control, distance against parameter on a bunched curve, tangents, the closest point and its tie rule, degenerate input (no segment, equal points, zero-length stretches, overflow, the point cap), the point layouts, the same bits from four threads, and golden samples made by `tools/spline_ref.py` (a moved bit fails). The components: the scene round trip to the bit, hostile files, undo, a load that renumbers the rail. The follower: once, loop (with the jump across an open seam) and ping-pong, its golden steps, path priority, the rail in the world, facing, kinematic bodies and dynamic ones, order independence, the demo scene (`tests/smoke/splines.scene`) with a crate carried by a lift, a replay (and a changed scene that diverges at the second checkpoint), a Runtime save mid-walk, and what the hash folds. A navigation route (`NavSystem::FindRoute`) walked to its end by `FollowRoute`. The editor's arithmetic: the handles of each curve type, picking and dragging them through a camera (a tangent by three times the drag, a click writing nothing, a snapped drag, a rail in a turned parent), adding and removing points, the outline, and the tool keys |
  | `test_camerarig3d` | 3D camera rigs (HU18). The DetMath camera basis against `CameraComponent::updateCameraVectors` and `PlayerAim`, the look-at angles, pose blending (yaw the short way, with the straight way as the control), the edge pan and the bounds; the scene round trip of every field, the modes' words, a hostile file, the entity references a level switch keeps, and what the state hash folds. The tick: follow and its takeovers, priority, ties, blends tick by tick against hand weights, cuts, trauma and what ends it, an unrigged camera's bits (at an angle where libm and DetMath differ), a world hold, orbit and strategy input fed as a replay feeds it, edge pan and bounds, pointer confinement, first person beside HP10's aim, the rail, the push-in (a wall, easing back, triggers and layers, leaving the floor), the drawn shake and the pointer ray. The inspector (a headless frame changes nothing untouched), Add Component and undo, the demo scene, a replay (and two changed scenes that diverge at tick 60) and a Runtime save in the middle of a blend |
 diff --git a/UPGRADING.md b/UPGRADING.md
-index 9944608..f488317 100644
+index 5e78f059..d86da7b5 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
 @@ -831,6 +831,18 @@ Fallout:    none.
@@ -159,7 +160,7 @@ index 9944608..f488317 100644
  Level: Behaviour (only a game that sets a colour-vision mode), Compile.
 diff --git a/assets/shaders/fxaa.frag b/assets/shaders/fxaa.frag
 new file mode 100644
-index 0000000..d9ae322
+index 00000000..d9ae3225
 --- /dev/null
 +++ b/assets/shaders/fxaa.frag
 @@ -0,0 +1,113 @@
@@ -277,7 +278,7 @@ index 0000000..d9ae322
 +    outColor = vec4(color, 1.0);
 +}
 diff --git a/cmake/ShaderJobs.cmake b/cmake/ShaderJobs.cmake
-index ab010b1..ef7859c 100644
+index ab010b1d..ef7859c7 100644
 --- a/cmake/ShaderJobs.cmake
 +++ b/cmake/ShaderJobs.cmake
 @@ -36,6 +36,8 @@ set(SUPERSONIC_SHADER_JOBS
@@ -290,7 +291,7 @@ index ab010b1..ef7859c 100644
      "screen_overlay.frag|screen_overlay_frag.spv|"
      # The sample surface shaders (HK9), which a material names by their .spv path. Their CPU twins are src/renderer/SurfaceSamples.hpp.
 diff --git a/docs/planning/2026-11-27-plan/cards/S21.md b/docs/planning/2026-11-27-plan/cards/S21.md
-index ea3770b..8cc7cb3 100644
+index ea3770b6..8cc7cb3a 100644
 --- a/docs/planning/2026-11-27-plan/cards/S21.md
 +++ b/docs/planning/2026-11-27-plan/cards/S21.md
 @@ -157,6 +157,8 @@ Design.
@@ -303,10 +304,10 @@ index ea3770b..8cc7cb3 100644
  
  UPGRADING: Data (the key), Build (job and blob).
 diff --git a/docs/planning/2026-12-05-local-testing-queue.md b/docs/planning/2026-12-05-local-testing-queue.md
-index d1808f4..0cdd2c1 100644
+index aa188ff0..536ac06e 100644
 --- a/docs/planning/2026-12-05-local-testing-queue.md
 +++ b/docs/planning/2026-12-05-local-testing-queue.md
-@@ -3961,6 +3961,7 @@ The patches and their handoff are in `docs/handoffs/shaders/wave-6-2/`, applied
+@@ -3961,6 +3961,7 @@ The patches are in `docs/handoffs/shaders/wave-6-2/`, applied after batch W6-1;
  | [ ] | PC | agent | W6.S21.08 Magic Portals' picture gates and a packaged start of both games with the new blobs, before a pin moves | Byte for byte |
  | [ ] | both laptops | agent | W6.S21.09 Everything off against the pre-batch pictures; each finishing feature on under validation and synchronization validation | Identical; 0 messages; the new pictures recorded per GPU |
  | [ ] | both laptops | person | W6.S21.10 The operators, vignette, grain, aberration and dithering on an HDR scene | A judgement; say what to drop, and whether grain should hold still while a game's own pause (`TimeControl`) stops the world (as built it keeps moving there, and holds in the editor's Edit and Pause) |
@@ -315,7 +316,7 @@ index d1808f4..0cdd2c1 100644
  
  ### Backlog
 diff --git a/src/core/RenderSettings.hpp b/src/core/RenderSettings.hpp
-index 1f67182..3aba1c3 100644
+index 8afc80ea..f7f406b6 100644
 --- a/src/core/RenderSettings.hpp
 +++ b/src/core/RenderSettings.hpp
 @@ -161,6 +161,13 @@ struct RenderSettings {
@@ -333,20 +334,20 @@ index 1f67182..3aba1c3 100644
      //
      // A parametric grade of the picture after it is encoded for the screen, in every encoding, DisplayEncoded included (renderer/CompositeMath.hpp's
 diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
-index 5e0f540..8370120 100644
+index 15faac10..4b8cbf12 100644
 --- a/src/core/SceneSerializer.cpp
 +++ b/src/core/SceneSerializer.cpp
-@@ -310,6 +310,9 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
+@@ -324,6 +324,9 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
          if (rendering.dither) {
              file << ", \"Dither\": true";
          }
 +        if (rendering.fxaa) {
 +            file << ", \"Fxaa\": true";
 +        }
-         // The grade (HK6 stage A), all ten numbers or none: an identity grade is not written.
-         if (!(rendering.grade == kRenderDefaults.grade)) {
-             const auto three = [&file](const char* key, const std::array<float, 3>& value) {
-@@ -647,6 +650,7 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
+         // The grade (HK6 stage A), all ten numbers or none: an identity grade is not written. A number that is not finite is the identity's, as it is
+         // drawn (BloomPass::GradeValue).
+         RenderSettings::Grade grade = rendering.grade;
+@@ -669,6 +672,7 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
          rendering.grain = node["Grain"].AsFloat(rendering.grain);
          rendering.chromaticAberration = node["ChromaticAberration"].AsFloat(rendering.chromaticAberration);
          rendering.dither = node["Dither"].AsBool(rendering.dither);
@@ -355,7 +356,7 @@ index 5e0f540..8370120 100644
              // Each key alone: an absent one, or a list that is not three numbers long, is the identity's.
              const auto& grade = node["Grade"];
 diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
-index cbe0080..fa112a4 100644
+index cbe00804..fa112a4b 100644
 --- a/src/editor/InspectorPanel.cpp
 +++ b/src/editor/InspectorPanel.cpp
 @@ -464,6 +464,8 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
@@ -368,7 +369,7 @@ index cbe0080..fa112a4 100644
      ImGui::Spacing();
      ImGui::SeparatorText("Grade");
 diff --git a/src/renderer/BloomPass.cpp b/src/renderer/BloomPass.cpp
-index 2824575..4644145 100644
+index 28245751..46441454 100644
 --- a/src/renderer/BloomPass.cpp
 +++ b/src/renderer/BloomPass.cpp
 @@ -147,10 +147,11 @@ vk::Sampler makeClampedSampler(vk::Device device) {
@@ -533,7 +534,7 @@ index 2824575..4644145 100644
  }
  
 diff --git a/src/renderer/BloomPass.hpp b/src/renderer/BloomPass.hpp
-index 640d472..4aec487 100644
+index 27b45e78..d33a9e38 100644
 --- a/src/renderer/BloomPass.hpp
 +++ b/src/renderer/BloomPass.hpp
 @@ -32,6 +32,10 @@ enum class PostStage : uint8_t;
@@ -583,7 +584,7 @@ index 640d472..4aec487 100644
      // The composite's four numbers, as bloom_composite.frag reads them:
      // x intensity (0 when the chain is not recorded), y exposure, z the
      // encoding's enum value, w 1 to quantise. With the defaults this is
-@@ -217,12 +232,13 @@ public:
+@@ -221,12 +236,13 @@ public:
  
      // What a render texture is composited with. Its composited picture is what a HUD image or a screen-overlay quad shows, drawn after the view has
      // been composited, so nothing finishes it later: the exposure, the operator, the transfer, the grade, the player's colour-vision filter and the
@@ -599,7 +600,7 @@ index 640d472..4aec487 100644
          return settings;
      }
  
-@@ -234,7 +250,7 @@ private:
+@@ -238,7 +254,7 @@ private:
      Settings m_settings{};
      std::function<void(PostStage)> m_passObserver;
  
@@ -608,7 +609,7 @@ index 640d472..4aec487 100644
      // stages the first four floats, as their shaders declare, and the finishing composite all twenty-four (bloom_composite_fx.frag's Params).
      struct Params {
          glm::vec4 value{0.0f};
-@@ -277,13 +293,14 @@ private:
+@@ -281,13 +297,14 @@ private:
      vk::Pipeline buildPipeline(const std::string& fragmentPath, vk::RenderPass pass,
                                 vk::PipelineLayout layout) const;
      Params paramsFor(PostStage step) const;
@@ -624,7 +625,7 @@ index 640d472..4aec487 100644
  
      vk::PipelineCache m_pipelineCache{nullptr};
      vk::RenderPass m_hdrPass{nullptr};     // half-res float targets
-@@ -293,7 +310,9 @@ private:
+@@ -297,7 +314,9 @@ private:
      std::unique_ptr<VulkanImage> m_brightImage;
      std::unique_ptr<VulkanImage> m_blurImage;
      std::unique_ptr<VulkanImage> m_outputImage;
@@ -635,7 +636,7 @@ index 640d472..4aec487 100644
      vk::Framebuffer m_blurFramebuffer{nullptr};
      vk::Framebuffer m_outputFramebuffer{nullptr};
 diff --git a/src/renderer/CompositeMath.hpp b/src/renderer/CompositeMath.hpp
-index f3dcd79..5fc0502 100644
+index f3dcd79c..5fc05024 100644
 --- a/src/renderer/CompositeMath.hpp
 +++ b/src/renderer/CompositeMath.hpp
 @@ -2,11 +2,10 @@
@@ -744,7 +745,7 @@ index f3dcd79..5fc0502 100644
  // a comparison with a device is within one count except where the value has no fraction to round.
  inline std::uint8_t ToUnorm8(float value) {
 diff --git a/src/renderer/PostPlan.hpp b/src/renderer/PostPlan.hpp
-index 9f6084a..330c008 100644
+index 9f6084a9..330c008a 100644
 --- a/src/renderer/PostPlan.hpp
 +++ b/src/renderer/PostPlan.hpp
 @@ -22,6 +22,7 @@ enum class PostStage : uint8_t {
@@ -791,7 +792,7 @@ index 9f6084a..330c008 100644
      applied.grainSeed = BloomPass::GrainSeed(realSeconds);
      return applied;
 diff --git a/src/renderer/RenderTextureTargets.cpp b/src/renderer/RenderTextureTargets.cpp
-index d273129..14199c7 100644
+index d273129a..14199c70 100644
 --- a/src/renderer/RenderTextureTargets.cpp
 +++ b/src/renderer/RenderTextureTargets.cpp
 @@ -45,7 +45,7 @@ void RenderTextureTargets::Sync(const std::vector<RenderTextures::Target>& wante
@@ -804,7 +805,7 @@ index d273129..14199c7 100644
          picture->height = target.height;
          picture->fresh = true;
 diff --git a/src/renderer/VulkanOffscreen.cpp b/src/renderer/VulkanOffscreen.cpp
-index 7a2291a..8e07f48 100644
+index 7a2291a4..8e07f484 100644
 --- a/src/renderer/VulkanOffscreen.cpp
 +++ b/src/renderer/VulkanOffscreen.cpp
 @@ -10,8 +10,9 @@
@@ -829,7 +830,7 @@ index 7a2291a..8e07f48 100644
      // ImGui shows the bloom chain's output, not the scene image. The scene
      // image is linear and floating point; presenting it directly would show
 diff --git a/src/renderer/VulkanOffscreen.hpp b/src/renderer/VulkanOffscreen.hpp
-index a6c8e44..c9adf43 100644
+index a6c8e44a..c9adf43e 100644
 --- a/src/renderer/VulkanOffscreen.hpp
 +++ b/src/renderer/VulkanOffscreen.hpp
 @@ -27,7 +27,8 @@ public:
@@ -852,7 +853,7 @@ index a6c8e44..c9adf43 100644
      vk::Framebuffer m_framebuffer{nullptr};
  
 diff --git a/tests/GpuHarness.hpp b/tests/GpuHarness.hpp
-index 8c8a188..9bad70c 100644
+index 8c8a1880..9bad70cb 100644
 --- a/tests/GpuHarness.hpp
 +++ b/tests/GpuHarness.hpp
 @@ -91,6 +91,8 @@ inline uint32_t BytesPerTexel(vk::Format format) {
@@ -883,7 +884,7 @@ index 8c8a188..9bad70c 100644
  inline ImageF ToFloat16x4(const std::vector<uint8_t>& raw, uint32_t width, uint32_t height) {
      if (raw.size() != static_cast<size_t>(width) * height * 8) {
 diff --git a/tests/shaderlock/run_shaderlock_test.cmake b/tests/shaderlock/run_shaderlock_test.cmake
-index 07854be..dbcfc43 100644
+index 07854bea..dbcfc436 100644
 --- a/tests/shaderlock/run_shaderlock_test.cmake
 +++ b/tests/shaderlock/run_shaderlock_test.cmake
 @@ -223,7 +223,7 @@ endfunction()
@@ -896,7 +897,7 @@ index 07854be..dbcfc43 100644
      surface_lava.spv surface_hologram.spv surface_shield.spv)
  list(SORT SCENE_UBO_JOBS)
 diff --git a/tests/test_gpupass.cpp b/tests/test_gpupass.cpp
-index 09ed85c..0bebf0c 100644
+index 09ed85cd..7a910148 100644
 --- a/tests/test_gpupass.cpp
 +++ b/tests/test_gpupass.cpp
 @@ -103,9 +103,11 @@
@@ -1245,9 +1246,9 @@ index 09ed85c..0bebf0c 100644
 +    CHECK_MSG(countEdges(before, before, 0, 255).between == 0, "control: without it there are none");
 +    const EdgeCounts blurred = countEdges(before, boxBlurred(before), 0, 255);
 +    CHECK_MSG(blurred.flatMoved > 0, "control: a blur of radius two moves flat pixels, so the flat check can fail");
-+    // An edge too faint to be one is left as it is, by both thresholds: a step of 5 levels in the dark (under the floor of 0.0312), and one of 20
-+    // levels in the light (under an eighth of the brighter side).
-+    for (const auto& [below, above] : {std::pair<float, float>{40.0f, 45.0f}, std::pair<float, float>{200.0f, 220.0f}}) {
++    // An edge too faint to be one is left as it is, by each threshold alone: a step of 7 levels in the dark (under the floor of 0.0312, though over an
++    // eighth of the brighter side), and one of 20 levels in the light (under an eighth of the brighter side, though over the floor).
++    for (const auto& [below, above] : {std::pair<float, float>{40.0f, 47.0f}, std::pair<float, float>{200.0f, 220.0f}}) {
 +        const KnownPicture faint = edgeOf(below / 255.0f, above / 255.0f);
 +        const ImageDiff diff = DiffImages(postChainOf(f, faint, off, true), postChainOf(f, faint, on, true), 0.0);
 +        CHECK_MSG(diff.Identical(), "a faint edge, " + std::to_string(below) + " against " + std::to_string(above) + ", is left alone: " + diff.Describe());
@@ -1565,10 +1566,10 @@ index 09ed85c..0bebf0c 100644
          guarded("shadow resize", [&] { testTheShadowMapsAreReplacedAtRunTime(f); });
          guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });
 diff --git a/tests/test_screenoverlay.cpp b/tests/test_screenoverlay.cpp
-index f2265cf..de9eaf0 100644
+index ac1f1bcd..370db423 100644
 --- a/tests/test_screenoverlay.cpp
 +++ b/tests/test_screenoverlay.cpp
-@@ -414,6 +414,23 @@ void testTheCompositeTwinCopiesTheShadersConstants() {
+@@ -415,6 +415,23 @@ void testTheCompositeTwinCopiesTheShadersConstants() {
      CHECK_EQ(static_cast<int>(weights.size()), 5);
      CHECK_MSG(weights.size() == 5 && std::equal(weights.begin(), weights.end(), CompositeMath::kBlurWeights.begin()),
                "bloom_blur.frag's five weights are the twin's");
@@ -1592,8 +1593,8 @@ index f2265cf..de9eaf0 100644
  }
  
  // ---- The finishing arithmetic (renderer/CompositeMath.hpp) ----------------------
-@@ -863,6 +880,34 @@ void testAFinishingNumberThatIsNotFiniteCannotReachTheShader() {
-               "so the loaded scene asks for no vignette, grain or aberration");
+@@ -885,6 +902,34 @@ void testAFinishingNumberThatIsNotFiniteCannotReachTheShader() {
+               "and saved and read back it still asks for none");
  }
  
 +// FXAA (S21 B2): a pass of its own after the composite, only on a single-sampled target, and no reason for the finishing composite.
@@ -1627,7 +1628,7 @@ index f2265cf..de9eaf0 100644
  void testTheGradeIsPushedInThreeVectors() {
      BloomPass::Settings settings{};
      const BloomPass::GradeValues identity = BloomPass::GradeValue(settings);
-@@ -1008,6 +1053,7 @@ void testThePostSettingsCarryEverySceneSetting() {
+@@ -1047,6 +1092,7 @@ void testThePostSettingsCarryEverySceneSetting() {
      scene.grain = 0.03f;
      scene.chromaticAberration = 1.25f;
      scene.dither = true;
@@ -1635,7 +1636,7 @@ index f2265cf..de9eaf0 100644
      scene.grade.lift = {0.1f, 0.2f, 0.3f};
      scene.grade.gamma = {1.1f, 1.2f, 1.3f};
      scene.grade.gain = {0.7f, 0.8f, 0.9f};
-@@ -1018,7 +1064,7 @@ void testThePostSettingsCarryEverySceneSetting() {
+@@ -1057,7 +1103,7 @@ void testThePostSettingsCarryEverySceneSetting() {
      CHECK(s.threshold == 2.0f && s.softKnee == 0.25f && s.intensity == 0.125f && s.exposure == 1.5f);
      CHECK(s.encoding == scene.encoding && s.quantize == scene.quantize);
      CHECK(s.toneMap == scene.toneMap && s.transfer == scene.transfer);
@@ -1644,7 +1645,7 @@ index f2265cf..de9eaf0 100644
      CHECK_EQ(s.grainSeed, 120u);
      const BloomPass::Settings none = PostSettingsFor(nullptr, 2.0, ColourVision::Tritanopia);
      CHECK_MSG(none.colourVision == ColourVision::Tritanopia, "which a scene with no look does not lose");
-@@ -1363,6 +1409,7 @@ static void runTests() {
+@@ -1402,6 +1448,7 @@ static void runTests() {
      testOnlyWhatIsAskedForTakesTheFinishingComposite();
      testTheFinishingCompositeIsPushedItsSettings();
      testAFinishingNumberThatIsNotFiniteCannotReachTheShader();
@@ -1653,7 +1654,7 @@ index f2265cf..de9eaf0 100644
      testTheColourVisionFilterIsTheAccessibilityMatrix();
      testTheFinishingTwinGradesAfterTheEncoding();
 diff --git a/tests/test_serialize.cpp b/tests/test_serialize.cpp
-index 4dcb749..cde23e7 100644
+index 4dcb749b..cde23e72 100644
 --- a/tests/test_serialize.cpp
 +++ b/tests/test_serialize.cpp
 @@ -3095,7 +3095,7 @@ static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
@@ -1707,7 +1708,7 @@ index 4dcb749..cde23e7 100644
  
  static void testTheGradeIsWrittenOnlyWhenItIsNotTheIdentity() {
 diff --git a/tests/test_undo.cpp b/tests/test_undo.cpp
-index 184fa0b..b25975c 100644
+index 184fa0b7..b25975c8 100644
 --- a/tests/test_undo.cpp
 +++ b/tests/test_undo.cpp
 @@ -1390,9 +1390,10 @@ static void testTheFinishingSettingsSurviveUndoRedoAndPlayStop() {

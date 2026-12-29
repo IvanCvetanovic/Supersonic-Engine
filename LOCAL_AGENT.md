@@ -31,7 +31,8 @@ it and found the pins of `tools/check.sh` equal to the cloud's; it ticked no box
   compiler may make:
   - W6-1 (HK7, HK8, HK11, HK12): **landed** on 29 December 2026 and is on the branch, blobs and lock with it (handoff:
     `docs/handoffs/shaders/2026-12-25-wave-6-1.md`; its first run, on 28 December, did not land).
-  - W6-2: **not applied to the branch.** Six patches with `docs/handoffs/shaders/wave-6-2/HANDOFF.md`. They hold HK9's three
+  - W6-2: **not applied to the branch.** Six patches with `docs/handoffs/shaders/wave-6-2/HANDOFF.md` (its step 1 moves that
+    file to `docs/handoffs/shaders/2026-12-26-wave-6-2.md`). They hold HK9's three
     sample surface shaders, S21 group B (the finishing composite with the tone-map operators, and FXAA), HK6's colour grade
     (stage A) and HU10's colour-vision filter. Its first run, on 29 December 2026, built the blobs and stopped at one check of
     `test_gpupass` that was itself wrong; the patches were cut again with it corrected ("The order of work", item 2). Soft
@@ -106,7 +107,8 @@ held patches). What is not built is listed under "The order of work", item 3.
      compiler (step P6b's `glslangValidator` build) would rewrite the committed blobs. Some expected results have changed; the
      F3 handoff lists them at its foot. `local-verification-f3` on origin is the Linux PC's, so name the branch for a Windows
      report `local-verification-f3-windows`.
-   - Batch W6-2, by `docs/handoffs/shaders/wave-6-2/HANDOFF.md` (batch W6-1 has landed). It can run on the Linux PC. The
+   - Batch W6-2, by `docs/handoffs/shaders/wave-6-2/HANDOFF.md`, which its step 1 moves to
+     `docs/handoffs/shaders/2026-12-26-wave-6-2.md` (batch W6-1 has landed). It can run on the Linux PC. The
      Windows PC and its MSVC build are still needed for everything else listed here. The handoff's step 1 makes its branch,
      `shaders/wave-6-2-r2`, from the patches beside it; `shaders/wave-6-2` on origin holds the first run and is left as it is.
      The handoff says what stopped that run and what changed since. If `git am -3` stops, run `git am --abort`, tell the

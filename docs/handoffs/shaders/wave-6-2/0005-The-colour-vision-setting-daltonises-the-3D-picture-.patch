@@ -1,4 +1,4 @@
-From 679bb7310e60dd299c781ad2cadfa0375b75a439 Mon Sep 17 00:00:00 2001
+From 0f65bf4eda6d69a6453181c7f6d75bb3ee450bed Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Sat, 26 Dec 2026 16:42:08 +0000
 Subject: [PATCH 5/6] The colour-vision setting daltonises the 3D picture
@@ -39,11 +39,11 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  src/renderer/PostPlan.hpp                     |  12 +-
  tests/FrameHarness.hpp                        |   3 +-
  tests/test_gpupass.cpp                        | 111 ++++++++++++++++--
- tests/test_screenoverlay.cpp                  | 104 +++++++++++++++-
- 15 files changed, 314 insertions(+), 49 deletions(-)
+ tests/test_screenoverlay.cpp                  | 110 +++++++++++++++--
+ 15 files changed, 317 insertions(+), 52 deletions(-)
 
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index 4d2dfd8..be12dc7 100644
+index 4d2dfd8a..be12dc7b 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
 @@ -1299,15 +1299,23 @@ bloom, running `bloom_composite_fx.frag` with 96 bytes pushed. `NeedsFinishing`
@@ -83,7 +83,7 @@ index 4d2dfd8..be12dc7 100644
  | Not built | The composite colour filter and contrast shader; screen readers and text-to-speech; a phone's OS text scale; an editor options panel; a script ABI block (a game's own C++ options menu uses `PlayerSettings`) |
  
 diff --git a/README.md b/README.md
-index 13212be..4fb3dc7 100644
+index 13212be6..4fb3dc7b 100644
 --- a/README.md
 +++ b/README.md
 @@ -784,7 +784,7 @@ verified by a screenshot of geometry it never touched.
@@ -105,7 +105,7 @@ index 13212be..4fb3dc7 100644
  | `test_spline` | Curves and paths (HU8). The four curve types measured with 32 chords a segment against analytic lengths (a line, a parabola written as a Bezier) with a one-chord control, distance against parameter on a bunched curve, tangents, the closest point and its tie rule, degenerate input (no segment, equal points, zero-length stretches, overflow, the point cap), the point layouts, the same bits from four threads, and golden samples made by `tools/spline_ref.py` (a moved bit fails). The components: the scene round trip to the bit, hostile files, undo, a load that renumbers the rail. The follower: once, loop (with the jump across an open seam) and ping-pong, its golden steps, path priority, the rail in the world, facing, kinematic bodies and dynamic ones, order independence, the demo scene (`tests/smoke/splines.scene`) with a crate carried by a lift, a replay (and a changed scene that diverges at the second checkpoint), a Runtime save mid-walk, and what the hash folds. A navigation route (`NavSystem::FindRoute`) walked to its end by `FollowRoute`. The editor's arithmetic: the handles of each curve type, picking and dragging them through a camera (a tangent by three times the drag, a click writing nothing, a snapped drag, a rail in a turned parent), adding and removing points, the outline, and the tool keys |
  | `test_camerarig3d` | 3D camera rigs (HU18). The DetMath camera basis against `CameraComponent::updateCameraVectors` and `PlayerAim`, the look-at angles, pose blending (yaw the short way, with the straight way as the control), the edge pan and the bounds; the scene round trip of every field, the modes' words, a hostile file, the entity references a level switch keeps, and what the state hash folds. The tick: follow and its takeovers, priority, ties, blends tick by tick against hand weights, cuts, trauma and what ends it, an unrigged camera's bits (at an angle where libm and DetMath differ), a world hold, orbit and strategy input fed as a replay feeds it, edge pan and bounds, pointer confinement, first person beside HP10's aim, the rail, the push-in (a wall, easing back, triggers and layers, leaving the floor), the drawn shake and the pointer ray. The inspector (a headless frame changes nothing untouched), Add Component and undo, the demo scene, a replay (and two changed scenes that diverge at tick 60) and a Runtime save in the middle of a blend |
 diff --git a/UPGRADING.md b/UPGRADING.md
-index ce4b9fd..9944608 100644
+index 9faabaef..5e78f059 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
 @@ -831,6 +831,18 @@ Fallout:    none.
@@ -128,7 +128,7 @@ index ce4b9fd..9944608 100644
  
  Level: Additive.
 diff --git a/assets/shaders/bloom_composite_fx.frag b/assets/shaders/bloom_composite_fx.frag
-index bbcc027..d16937c 100644
+index bbcc027c..d16937c7 100644
 --- a/assets/shaders/bloom_composite_fx.frag
 +++ b/assets/shaders/bloom_composite_fx.frag
 @@ -1,11 +1,12 @@
@@ -217,7 +217,7 @@ index bbcc027..d16937c 100644
      // The vignette: 1 - strength * smoothstep(1 - softness, 1, r), r being 1 at a corner. A softness below 0.0001 is taken as that, because
      // smoothstep with equal edges is undefined.
 diff --git a/docs/planning/2026-11-27-plan-tracker.md b/docs/planning/2026-11-27-plan-tracker.md
-index 2370cc3..2f1eb30 100644
+index 2370cc3f..2f1eb30a 100644
 --- a/docs/planning/2026-11-27-plan-tracker.md
 +++ b/docs/planning/2026-11-27-plan-tracker.md
 @@ -121,7 +121,7 @@ One row per plan item. Update the Status, Commit and Notes columns in the same c
@@ -230,7 +230,7 @@ index 2370cc3..2f1eb30 100644
  | HU12 | Packed archives and platform asset access (virtual file system, Android APK assets) | unplaced | important | 4.5-7 | UPGRADING.md entry, Level: Compile (new ... | E0, S31, S33, X4, X5 | in review | af616a1 (card), 3f98ceb, 4bf0138, 5c29b14, bccad33, bb0a165, 82ee0fd and the closing docs commit; review fixes 079a70c, d1b5b24, 87763a1, 8431a7f, d88ffdb, 7240d53, aacf0f1, bd37fd3, 78a8ce3, ff167d2, 09e747c | Cloud: GCC 13.3 (Release, WERROR); `test_assetio`, `test_packedassets`, `test_packaging`, `test_exportpreset`, the suites of the loaders touched, `test_device` and `test_gpupass` on lavapipe, `tools/verify-package.sh`, `tools/check.sh docs`. The Android source is not compiled with an NDK. Not built: compression, encryption, streaming from a pack, mounts in a replay header (HU11). Review fixes: the Windows path encodings (folder source, pack names, loose glTF, string tables) have no failing case on Linux, so they are held by BK.HU12.06; the rest failed first and pass. Not run: MSVC, a phone, a game (local testing queue BK.HU12). |
  | HU13 | Resource lifetime: unload unused assets, memory budget and VRAM accounting | unplaced | important | 3-5 | UPGRADING.md entry, Level: Behaviour (op... | S10, S19, S28, X4 | in review | 48f9862 (card), 1bc8091, 778bdc3, 5bd02ef, cd20f09, 57cbafe, 0a1155e and the closing docs commit | Cloud: GCC 13.3 (Release, WERROR); `test_resourceledger`, `test_launchoptions`, `test_device` on lavapipe; `tools/check.sh docs`. Not run: MSVC, a real GPU or phone, a game (local testing queue BK.HU13). |
 diff --git a/docs/planning/2026-11-27-plan/cards/HU10.md b/docs/planning/2026-11-27-plan/cards/HU10.md
-index 596d09b..9c84a1d 100644
+index 596d09b8..9c84a1d3 100644
 --- a/docs/planning/2026-11-27-plan/cards/HU10.md
 +++ b/docs/planning/2026-11-27-plan/cards/HU10.md
 @@ -25,7 +25,7 @@ The CPU half of the row. Every setting starts at today's behaviour, so a game th
@@ -261,7 +261,7 @@ index 596d09b..9c84a1d 100644
  **Checked in the cloud** (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`)
  - `test_accessibility` 340 checks, 0 failures, each step seen to fail before its code, floor 320.
 diff --git a/docs/planning/2026-12-05-local-testing-queue.md b/docs/planning/2026-12-05-local-testing-queue.md
-index c5a77db..d1808f4 100644
+index 8432e856..aa188ff0 100644
 --- a/docs/planning/2026-12-05-local-testing-queue.md
 +++ b/docs/planning/2026-12-05-local-testing-queue.md
 @@ -4436,6 +4436,7 @@ Card: [HU10.md](2026-11-27-plan/cards/HU10.md). No game and no editor panel sets
@@ -273,7 +273,7 @@ index c5a77db..d1808f4 100644
  #### HU12, packed archives and platform asset access (branch `cloud/bk-vfs`)
  
 diff --git a/src/core/Accessibility.hpp b/src/core/Accessibility.hpp
-index c54ed96..071255d 100644
+index c54ed96f..071255dd 100644
 --- a/src/core/Accessibility.hpp
 +++ b/src/core/Accessibility.hpp
 @@ -14,15 +14,16 @@
@@ -307,7 +307,7 @@ index c54ed96..071255d 100644
  // redistribution: rgb + shift * (rgb - seen)). None is the identity, and every matrix keeps white white.
  glm::mat3 ColourFilterMatrix(ColourVision mode, bool daltonise);
 diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
-index cffd1e3..e16a80c 100644
+index cffd1e3d..e16a80c1 100644
 --- a/src/core/SupersonicApp.cpp
 +++ b/src/core/SupersonicApp.cpp
 @@ -1,3 +1,4 @@
@@ -326,7 +326,7 @@ index cffd1e3..e16a80c 100644
  
          // Mesh and texture uploads submit their own transfers, so they happen
 diff --git a/src/renderer/BloomPass.hpp b/src/renderer/BloomPass.hpp
-index 59352ed..640d472 100644
+index d5a94fda..27b45e78 100644
 --- a/src/renderer/BloomPass.hpp
 +++ b/src/renderer/BloomPass.hpp
 @@ -11,6 +11,7 @@
@@ -347,7 +347,7 @@ index 59352ed..640d472 100644
          // Which grain pattern, taken from the frame clock by whoever sets these (GrainSeed). The pass has no registry to read it from.
          std::uint32_t grainSeed{0};
      };
-@@ -170,8 +174,9 @@ public:
+@@ -174,8 +178,9 @@ public:
                           static_cast<float>(settings.grainSeed & 0xFFFFFFu));
      }
  
@@ -359,7 +359,7 @@ index 59352ed..640d472 100644
      struct GradeValues {
          glm::vec4 lift{0.0f, 0.0f, 0.0f, 1.0f};
          glm::vec4 gamma{1.0f, 1.0f, 1.0f, 0.0f};
-@@ -188,14 +193,16 @@ public:
+@@ -192,14 +197,16 @@ public:
              values.gain[i] = finite(grade.gain[channel], 1.0f);
          }
          values.lift.w = finite(grade.saturation, 1.0f);
@@ -378,7 +378,7 @@ index 59352ed..640d472 100644
      }
  
      // A finishing strength as the shader takes it: zero for anything that is not a finite number above zero, so a hand-edited scene cannot brighten
-@@ -208,8 +215,10 @@ public:
+@@ -212,8 +219,10 @@ public:
          return realSeconds > 0.0 && std::isfinite(realSeconds) ? static_cast<std::uint32_t>(std::llround(realSeconds * 60.0)) : 0u;
      }
  
@@ -391,7 +391,7 @@ index 59352ed..640d472 100644
      static Settings ForRenderTexture(Settings settings) {
          settings.vignette = 0.0f;
          settings.grain = 0.0f;
-@@ -232,7 +241,7 @@ private:
+@@ -236,7 +245,7 @@ private:
          glm::vec4 effects{0.0f};
          glm::vec4 finish{0.0f};
          glm::vec4 lift{0.0f, 0.0f, 0.0f, 1.0f};    // the grade (GradeValue): lift, saturation
@@ -401,7 +401,7 @@ index 59352ed..640d472 100644
      };
      static_assert(sizeof(Params) == 96, "six vec4, as bloom_composite_fx.frag declares them");
 diff --git a/src/renderer/CompositeMath.hpp b/src/renderer/CompositeMath.hpp
-index 0730e6e..f3dcd79 100644
+index 0730e6ed..f3dcd79c 100644
 --- a/src/renderer/CompositeMath.hpp
 +++ b/src/renderer/CompositeMath.hpp
 @@ -11,8 +11,10 @@
@@ -439,7 +439,7 @@ index 0730e6e..f3dcd79 100644
      color *= Vignette(uv, finish.x, finish.y);
      if (finish.z > 0.0f) color += glm::vec3(Grain(x, y, static_cast<std::uint32_t>(finish.w), finish.z));
 diff --git a/src/renderer/PostPlan.hpp b/src/renderer/PostPlan.hpp
-index e25d47f..9f6084a 100644
+index e25d47f0..9f6084a9 100644
 --- a/src/renderer/PostPlan.hpp
 +++ b/src/renderer/PostPlan.hpp
 @@ -39,13 +39,15 @@ struct PostPlan {
@@ -476,7 +476,7 @@ index e25d47f..9f6084a 100644
      applied.threshold = rendering->bloomThreshold;
      applied.softKnee = rendering->bloomSoftKnee;
 diff --git a/tests/FrameHarness.hpp b/tests/FrameHarness.hpp
-index 31cc701..4d61b1d 100644
+index 31cc7013..4d61b1de 100644
 --- a/tests/FrameHarness.hpp
 +++ b/tests/FrameHarness.hpp
 @@ -220,7 +220,8 @@ private:
@@ -490,7 +490,7 @@ index 31cc701..4d61b1d 100644
  
      // What the app publishes into the registry's context for the renderer and the
 diff --git a/tests/test_gpupass.cpp b/tests/test_gpupass.cpp
-index 3fada72..09ed85c 100644
+index 3fada725..09ed85cd 100644
 --- a/tests/test_gpupass.cpp
 +++ b/tests/test_gpupass.cpp
 @@ -2543,6 +2543,72 @@ void testTheGradeAgreesWithItsCpuTwin(DeviceFixture& f) {
@@ -643,10 +643,10 @@ index 3fada72..09ed85c 100644
          guarded("finishing and render textures", [&] { testAPictureIsCompositedWithoutTheScreensEffects(f); });
          guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });
 diff --git a/tests/test_screenoverlay.cpp b/tests/test_screenoverlay.cpp
-index dbabdbc..f2265cf 100644
+index faf9f878..ac1f1bcd 100644
 --- a/tests/test_screenoverlay.cpp
 +++ b/tests/test_screenoverlay.cpp
-@@ -27,6 +27,7 @@
+@@ -28,6 +28,7 @@
  #include <algorithm>
  #include <array>
  #include <cmath>
@@ -654,7 +654,7 @@ index dbabdbc..f2265cf 100644
  #include <fstream>
  #include <limits>
  #include <map>
-@@ -717,6 +718,11 @@ void testOnlyWhatIsAskedForTakesTheFinishingComposite() {
+@@ -718,6 +719,11 @@ void testOnlyWhatIsAskedForTakesTheFinishingComposite() {
          {"a gamma", with([](auto& s) { s.grade.gamma = {1.0f, 1.2f, 1.0f}; })},
          {"a gain", with([](auto& s) { s.grade.gain = {1.0f, 1.0f, 0.9f}; })},
          {"a saturation", with([](auto& s) { s.grade.saturation = 0.5f; })},
@@ -666,7 +666,7 @@ index dbabdbc..f2265cf 100644
          {"a grade on a DisplayEncoded scene, where it is needed most",
           with([](auto& s) { s.grade.saturation = 0.0f; s.encoding = Encoding::DisplayEncoded; })},
      };
-@@ -852,7 +858,7 @@ void testAFinishingNumberThatIsNotFiniteCannotReachTheShader() {
+@@ -859,7 +865,7 @@ void testAFinishingNumberThatIsNotFiniteCannotReachTheShader() {
      CHECK_MSG(rendering != nullptr && std::isinf(rendering->vignette) && std::isinf(rendering->vignetteSoftness) && std::isinf(rendering->grain) &&
                    std::isinf(rendering->chromaticAberration),
                "control: the file's numbers load as infinities, which is what the push constants must not carry");
@@ -674,8 +674,32 @@ index dbabdbc..f2265cf 100644
 +    const BloomPass::Settings loaded = PostSettingsFor(rendering, 0.0, ColourVision::None);
      CHECK_MSG(BloomPass::FinishValue(loaded) == glm::vec4(0.0f, 0.5f, 0.0f, 0.0f) && BloomPass::EffectsValue(loaded).z == 0.0f,
                "so the loaded scene asks for no vignette, grain or aberration");
+ 
+@@ -873,7 +879,7 @@ void testAFinishingNumberThatIsNotFiniteCannotReachTheShader() {
+     }
+     entt::registry again;
+     CHECK_MSG(SceneSerializer::DeserializeFromString(again, saved).ok, "the saved scene loads");
+-    const BloomPass::Settings reloaded = PostSettingsFor(again.ctx().find<RenderSettings>(), 0.0);
++    const BloomPass::Settings reloaded = PostSettingsFor(again.ctx().find<RenderSettings>(), 0.0, ColourVision::None);
+     CHECK_MSG(BloomPass::FinishValue(reloaded) == glm::vec4(0.0f, 0.5f, 0.0f, 0.0f) && BloomPass::EffectsValue(reloaded).z == 0.0f &&
+                   !NeedsFinishing(reloaded),
+               "and saved and read back it still asks for none");
+@@ -915,12 +921,12 @@ void testTheGradeIsPushedInThreeVectors() {
+     const RenderSettings* rendering = registry.ctx().find<RenderSettings>();
+     CHECK_MSG(rendering != nullptr && std::isinf(rendering->grade.lift[0]) && std::isinf(rendering->grade.saturation),
+               "control: the file's numbers load as infinities");
+-    const BloomPass::GradeValues loaded = BloomPass::GradeValue(PostSettingsFor(rendering, 0.0));
++    const BloomPass::GradeValues loaded = BloomPass::GradeValue(PostSettingsFor(rendering, 0.0, ColourVision::None));
+     const SubstitutionWatch substitutions;
+     entt::registry again;
+     CHECK(SceneSerializer::DeserializeFromString(again, SceneSerializer::SerializeToString(registry)).ok);
+     CHECK_MSG(substitutions.Count() > 0, "a checkpoint of this world is still refused: the text does not hold these numbers");
+-    const BloomPass::GradeValues reloaded = BloomPass::GradeValue(PostSettingsFor(again.ctx().find<RenderSettings>(), 0.0));
++    const BloomPass::GradeValues reloaded = BloomPass::GradeValue(PostSettingsFor(again.ctx().find<RenderSettings>(), 0.0, ColourVision::None));
+     CHECK_MSG(reloaded.lift == loaded.lift && reloaded.gamma == loaded.gamma && reloaded.gain == loaded.gain, "and the saved grade draws as the loaded one");
  }
-@@ -930,6 +936,63 @@ void testTheFinishingTwinGradesAfterTheEncoding() {
+ 
+@@ -969,6 +975,63 @@ void testTheFinishingTwinGradesAfterTheEncoding() {
      CHECK_MSG(corner == glm::vec3(0.0f), "a full vignette at a corner is black even with a lifted black");
  }
  
@@ -739,7 +763,7 @@ index dbabdbc..f2265cf 100644
  void testThePostSettingsCarryEverySceneSetting() {
      RenderSettings scene;
      scene.bloomThreshold = 2.0f;
-@@ -949,15 +1012,43 @@ void testThePostSettingsCarryEverySceneSetting() {
+@@ -988,15 +1051,43 @@ void testThePostSettingsCarryEverySceneSetting() {
      scene.grade.gamma = {1.1f, 1.2f, 1.3f};
      scene.grade.gain = {0.7f, 0.8f, 0.9f};
      scene.grade.saturation = 0.25f;
@@ -786,7 +810,7 @@ index dbabdbc..f2265cf 100644
  }
  
  void testARenderTextureKeepsTheLookAndDropsTheScreensEffects() {
-@@ -971,7 +1062,10 @@ void testARenderTextureKeepsTheLookAndDropsTheScreensEffects() {
+@@ -1010,7 +1101,10 @@ void testARenderTextureKeepsTheLookAndDropsTheScreensEffects() {
      main.chromaticAberration = 3.0f;
      main.grade.saturation = 0.25f;
      main.grade.lift = {0.1f, 0.0f, 0.0f};
@@ -797,7 +821,7 @@ index dbabdbc..f2265cf 100644
      CHECK_MSG(texture.grade == main.grade, "the grade is part of the look, as the exposure and the operator are");
      CHECK(texture.vignette == 0.0f && texture.grain == 0.0f && texture.chromaticAberration == 0.0f);
      CHECK_MSG(texture.exposure == 0.5f && texture.toneMap == main.toneMap && texture.transfer == main.transfer && texture.dither,
-@@ -1270,8 +1364,10 @@ static void runTests() {
+@@ -1309,8 +1403,10 @@ static void runTests() {
      testTheFinishingCompositeIsPushedItsSettings();
      testAFinishingNumberThatIsNotFiniteCannotReachTheShader();
      testTheGradeIsPushedInThreeVectors();

@@ -1,4 +1,4 @@
-From 4062ffb549c07a263f8d050c947dfaa5e4a759ae Mon Sep 17 00:00:00 2001
+From 3dee2f7bfae374775e420588d58c3d316a4e5d55 Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Sat, 26 Dec 2026 16:15:57 +0000
 Subject: [PATCH 3/6] A finishing composite: tone maps, vignette, grain, dither
@@ -25,8 +25,11 @@ pictures match their baselines.
 
 A vignette, grain or aberration that is not a finite number (1e999 in a
 file) asks for nothing, a softness that is not finite is the default 0.5 and
-the aberration is held to 65536 pixels, so no such number reaches the
-shader. Removing any one of those rules fails test_screenoverlay.
+the aberration is held to 65536 pixels and the softness to 65536, so no
+such number reaches the shader. A scene save writes a finishing number
+that is not finite as its default, not as the largest float, which would
+draw at full strength read back. Removing any one of those rules fails
+test_screenoverlay.
 
 No .spv is committed: the pinned compiler makes them.
 
@@ -47,11 +50,11 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  licences/index.tsv                            |   3 +
  licences/three.js.txt                         |  21 +
  src/core/RenderSettings.hpp                   |  32 ++
- src/core/SceneSerializer.cpp                  |  39 ++
+ src/core/SceneSerializer.cpp                  |  53 ++
  src/core/SupersonicApp.cpp                    |  18 +-
  src/editor/InspectorPanel.cpp                 |  21 +
  src/renderer/BloomPass.cpp                    |  15 +-
- src/renderer/BloomPass.hpp                    |  61 ++-
+ src/renderer/BloomPass.hpp                    |  65 ++-
  src/renderer/CompositeMath.hpp                | 104 +++-
  src/renderer/PostPlan.hpp                     |  48 +-
  src/renderer/VulkanRenderer.cpp               |   5 +-
@@ -62,7 +65,7 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  tests/shaderlock/run_shaderlock_test.cmake    |   2 +-
  tests/test_fixturescenes.cpp                  |  28 +-
  tests/test_gpupass.cpp                        | 299 ++++++++++++
- tests/test_screenoverlay.cpp                  | 321 +++++++++++++
+ tests/test_screenoverlay.cpp                  | 343 +++++++++++++
  tests/test_serialize.cpp                      |  78 +++
  tests/test_undo.cpp                           |  31 ++
  third_party/tonemapping/Khronos-LICENSE.md    | 201 ++++++++
@@ -74,7 +77,7 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  .../three-tonemapping_pars_fragment.glsl.js   | 200 ++++++++
  tools/check.sh                                |   4 +-
  tools/fixtures.py                             |   2 +-
- 41 files changed, 2573 insertions(+), 63 deletions(-)
+ 41 files changed, 2613 insertions(+), 63 deletions(-)
  create mode 100644 assets/shaders/bloom_composite_fx.frag
  create mode 100644 licences/Khronos-PBR-Neutral.txt
  create mode 100644 licences/bgfx.txt
@@ -89,7 +92,7 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  create mode 100644 third_party/tonemapping/three-tonemapping_pars_fragment.glsl.js
 
 diff --git a/AGENTS.md b/AGENTS.md
-index f80f8c7..72af9f3 100644
+index f80f8c7d..72af9f3e 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
 @@ -796,7 +796,7 @@ tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (
@@ -120,7 +123,7 @@ index f80f8c7..72af9f3 100644
  
  ```bash
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index a4d7041..bfa049a 100644
+index a4d70419..bfa049a0 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
 @@ -1133,8 +1133,9 @@ There is no cross-fade, no simplifier and no per-section choice: a level is auth
@@ -180,7 +183,7 @@ index a4d7041..bfa049a 100644
  were made by, reaches players unseen. Three things hold that line (`AGENTS.md`, "Shaders", has the commands).
  
 diff --git a/README.md b/README.md
-index f78eb53..6ba3570 100644
+index f78eb539..6ba35709 100644
 --- a/README.md
 +++ b/README.md
 @@ -64,7 +64,7 @@ code quietly contradicts.
@@ -213,7 +216,7 @@ index f78eb53..6ba3570 100644
  | `test_spline` | Curves and paths (HU8). The four curve types measured with 32 chords a segment against analytic lengths (a line, a parabola written as a Bezier) with a one-chord control, distance against parameter on a bunched curve, tangents, the closest point and its tie rule, degenerate input (no segment, equal points, zero-length stretches, overflow, the point cap), the point layouts, the same bits from four threads, and golden samples made by `tools/spline_ref.py` (a moved bit fails). The components: the scene round trip to the bit, hostile files, undo, a load that renumbers the rail. The follower: once, loop (with the jump across an open seam) and ping-pong, its golden steps, path priority, the rail in the world, facing, kinematic bodies and dynamic ones, order independence, the demo scene (`tests/smoke/splines.scene`) with a crate carried by a lift, a replay (and a changed scene that diverges at the second checkpoint), a Runtime save mid-walk, and what the hash folds. A navigation route (`NavSystem::FindRoute`) walked to its end by `FollowRoute`. The editor's arithmetic: the handles of each curve type, picking and dragging them through a camera (a tangent by three times the drag, a click writing nothing, a snapped drag, a rail in a turned parent), adding and removing points, the outline, and the tool keys |
  | `test_camerarig3d` | 3D camera rigs (HU18). The DetMath camera basis against `CameraComponent::updateCameraVectors` and `PlayerAim`, the look-at angles, pose blending (yaw the short way, with the straight way as the control), the edge pan and the bounds; the scene round trip of every field, the modes' words, a hostile file, the entity references a level switch keeps, and what the state hash folds. The tick: follow and its takeovers, priority, ties, blends tick by tick against hand weights, cuts, trauma and what ends it, an unrigged camera's bits (at an angle where libm and DetMath differ), a world hold, orbit and strategy input fed as a replay feeds it, edge pan and bounds, pointer confinement, first person beside HP10's aim, the rail, the push-in (a wall, easing back, triggers and layers, leaving the floor), the drawn shake and the pointer ray. The inspector (a headless frame changes nothing untouched), Add Component and undo, the demo scene, a replay (and two changed scenes that diverge at tick 60) and a Runtime save in the middle of a blend |
 diff --git a/THIRD_PARTY_LICENSES.md b/THIRD_PARTY_LICENSES.md
-index 90b0f34..1633fda 100644
+index 90b0f341..1633fda2 100644
 --- a/THIRD_PARTY_LICENSES.md
 +++ b/THIRD_PARTY_LICENSES.md
 @@ -23,6 +23,9 @@ what you may build with the engine beyond keeping the notices below.
@@ -250,7 +253,7 @@ index 90b0f34..1633fda 100644
  
  `third_party/dr_libs/dr_mp3.h` is the decoder behind `AudioClip::LoadMp3` on
 diff --git a/UPGRADING.md b/UPGRADING.md
-index 4518bb0..2f2675d 100644
+index 4518bb0b..a4883f27 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
 @@ -831,6 +831,18 @@ Fallout:    none.
@@ -261,7 +264,7 @@ index 4518bb0..2f2675d 100644
 +
 +Level: Additive, Build.
 +
-+Changed:    Data: a scene's `"Rendering"` block may hold `"ToneMap"` (`"Aces"`, `"KhronosNeutral"`, `"AgX"`; unknown words read as Reinhard), `"Transfer": "Srgb"`, `"Vignette"`, `"VignetteSoftness"`, `"Grain"`, `"ChromaticAberration"` (pixels at a corner) and `"Dither": true`, each written only when not the default; the inspector has a Finishing section. Build: a new shader job, `bloom_composite_fx.frag` -> `bloom_composite_fx.spv` (22 jobs); `BloomPass` builds its pipeline at start, so the engine needs that blob, as it needs every other. C++: `RenderSettings::ToneMap`, `OutputTransfer` and six fields; `BloomPass::Settings` has the same and `grainSeed`; `BloomPass::Params` is 48 bytes (`value`, `effects`, `finish`); `PostStage` has `FinishingWithBloom` and `FinishingSceneOnly`; `renderer/PostPlan.hpp` has `NeedsFinishing` and `PostSettingsFor`, which the app and the suites' frame harness now push through. A vignette, grain or aberration that is not a finite number (`1e999` in a file) asks for nothing and a softness that is not finite is the default 0.5, so no such number reaches the shader; an aberration over 65536 pixels is pushed as 65536.
++Changed:    Data: a scene's `"Rendering"` block may hold `"ToneMap"` (`"Aces"`, `"KhronosNeutral"`, `"AgX"`; unknown words read as Reinhard), `"Transfer": "Srgb"`, `"Vignette"`, `"VignetteSoftness"`, `"Grain"`, `"ChromaticAberration"` (pixels at a corner) and `"Dither": true`, each written only when not the default; the inspector has a Finishing section. Build: a new shader job, `bloom_composite_fx.frag` -> `bloom_composite_fx.spv` (22 jobs); `BloomPass` builds its pipeline at start, so the engine needs that blob, as it needs every other. C++: `RenderSettings::ToneMap`, `OutputTransfer` and six fields; `BloomPass::Settings` has the same and `grainSeed`; `BloomPass::Params` is 48 bytes (`value`, `effects`, `finish`); `PostStage` has `FinishingWithBloom` and `FinishingSceneOnly`; `renderer/PostPlan.hpp` has `NeedsFinishing` and `PostSettingsFor`, which the app and the suites' frame harness now push through. A vignette, grain or aberration that is not a finite number (`1e999` in a file) asks for nothing and a softness that is not finite is the default 0.5, so no such number reaches the shader; an aberration over 65536 pixels and a softness over 65536 are pushed as 65536. A scene save writes a finishing number that is not finite as its default, so the saved scene asks for what the loaded one did (it is still reported to a `SubstitutionWatch`: a Runtime checkpoint of a world holding one is refused).
 +Affects:    Every game: the engine loads `bloom_composite_fx.spv` at start whether or not a scene asks for any of this, and does not start without it. The picture changes only for a game that asks: `bloom_composite.frag` is not edited and runs as before. A render texture is composited with the main view's look less the vignette, grain and aberration.
 +To do:      Copy `bloom_composite_fx.spv` with the other blobs; a game whose packager or wiring test lists shader blobs by name adds it.
 +Fallout:    None.
@@ -274,7 +277,7 @@ index 4518bb0..2f2675d 100644
  Level: Additive.
 diff --git a/assets/shaders/bloom_composite_fx.frag b/assets/shaders/bloom_composite_fx.frag
 new file mode 100644
-index 0000000..bcc968c
+index 00000000..bcc968ce
 --- /dev/null
 +++ b/assets/shaders/bloom_composite_fx.frag
 @@ -0,0 +1,157 @@
@@ -436,7 +439,7 @@ index 0000000..bcc968c
 +    outColor = vec4(color, 1.0);
 +}
 diff --git a/cmake/ShaderJobs.cmake b/cmake/ShaderJobs.cmake
-index e74db92..ab010b1 100644
+index e74db928..ab010b1d 100644
 --- a/cmake/ShaderJobs.cmake
 +++ b/cmake/ShaderJobs.cmake
 @@ -34,6 +34,8 @@ set(SUPERSONIC_SHADER_JOBS
@@ -449,7 +452,7 @@ index e74db92..ab010b1 100644
      "screen_overlay.frag|screen_overlay_frag.spv|"
      # The sample surface shaders (HK9), which a material names by their .spv path. Their CPU twins are src/renderer/SurfaceSamples.hpp.
 diff --git a/docs/planning/2026-11-27-plan/cards/S21.md b/docs/planning/2026-11-27-plan/cards/S21.md
-index 5819473..ea3770b 100644
+index 5819473a..ea3770b6 100644
 --- a/docs/planning/2026-11-27-plan/cards/S21.md
 +++ b/docs/planning/2026-11-27-plan/cards/S21.md
 @@ -33,7 +33,7 @@ Order: A1, A3, A2 (A2 is independent; A3 is proved by A1's pins), then B1, B2, B
@@ -480,7 +483,7 @@ index 5819473..ea3770b 100644
  
  New blob: `fxaa.spv` (`fullscreen_vert` reused).
 diff --git a/docs/planning/2026-11-27-plan/items-wave-6.md b/docs/planning/2026-11-27-plan/items-wave-6.md
-index 4565bff..e1997e1 100644
+index 4565bff0..e1997e15 100644
 --- a/docs/planning/2026-11-27-plan/items-wave-6.md
 +++ b/docs/planning/2026-11-27-plan/items-wave-6.md
 @@ -134,7 +134,7 @@ Status words: **open** (nothing at the tip does it), **partly done** (the tip do
@@ -529,7 +532,7 @@ index 4565bff..e1997e1 100644
  5. **D5. HK1's default palette.** (a) 8,192 matrices by default, 1 MiB where it is 128 KiB now, for every game, skinned or not (the engine's policy allows a better default; neither live game is skinned). (b) 1,024 by default with `GameManifest::skinPaletteMatrices` as the opt-in. **Recommend (a).** Cost: about 0.9 MiB of device memory, recorded in a Behaviour entry.
 diff --git a/licences/Khronos-PBR-Neutral.txt b/licences/Khronos-PBR-Neutral.txt
 new file mode 100644
-index 0000000..261eeb9
+index 00000000..261eeb9e
 --- /dev/null
 +++ b/licences/Khronos-PBR-Neutral.txt
 @@ -0,0 +1,201 @@
@@ -736,7 +739,7 @@ index 0000000..261eeb9
 +   limitations under the License.
 diff --git a/licences/bgfx.txt b/licences/bgfx.txt
 new file mode 100644
-index 0000000..efd9f77
+index 00000000..efd9f778
 --- /dev/null
 +++ b/licences/bgfx.txt
 @@ -0,0 +1,22 @@
@@ -763,7 +766,7 @@ index 0000000..efd9f77
 +OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
 +OF THE POSSIBILITY OF SUCH DAMAGE.
 diff --git a/licences/index.tsv b/licences/index.tsv
-index 4cba6b9..f27e140 100644
+index 4cba6b9c..f27e140d 100644
 --- a/licences/index.tsv
 +++ b/licences/index.tsv
 @@ -38,5 +38,8 @@ Apache-2.0.txt	third_party/Vulkan-Headers-1.3.290/LICENSES/Apache-2.0.txt	-	-	Vu
@@ -777,7 +780,7 @@ index 4cba6b9..f27e140 100644
  FontAwesome.txt	src/editor/fonts/FontAwesome-LICENSE.txt	-	-	Font Awesome Free
 diff --git a/licences/three.js.txt b/licences/three.js.txt
 new file mode 100644
-index 0000000..8ada2a5
+index 00000000..8ada2a5f
 --- /dev/null
 +++ b/licences/three.js.txt
 @@ -0,0 +1,21 @@
@@ -803,7 +806,7 @@ index 0000000..8ada2a5
 +OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 +THE SOFTWARE.
 diff --git a/src/core/RenderSettings.hpp b/src/core/RenderSettings.hpp
-index 77c457c..3f1b697 100644
+index 77c457c8..7c0abf38 100644
 --- a/src/core/RenderSettings.hpp
 +++ b/src/core/RenderSettings.hpp
 @@ -129,6 +129,38 @@ struct RenderSettings {
@@ -828,7 +831,7 @@ index 77c457c..3f1b697 100644
 +
 +    // Darkens towards the corners: 0 none, 1 black at a corner. The softness is how far in from a corner the darkening starts, as a
 +    // fraction of the distance from the middle to a corner. A finishing number here and below that is not finite (1e999 in a file) asks for
-+    // nothing, a softness for the default (BloomPass::AsStrength, FinishValue).
++    // nothing, a softness for the default (BloomPass::AsStrength, FinishValue), and a scene save writes it as that (core/SceneSerializer).
 +    float vignette{0.0f};
 +    float vignetteSoftness{0.5f};
 +
@@ -846,10 +849,34 @@ index 77c457c..3f1b697 100644
      //
      // How far from the camera the sun's cascades reach, in world units (a fragment past it is lit as if nothing stood between
 diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
-index 54f8999..e6de0ff 100644
+index 54f8999f..dc67559c 100644
 --- a/src/core/SceneSerializer.cpp
 +++ b/src/core/SceneSerializer.cpp
-@@ -284,6 +284,32 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
+@@ -32,6 +32,7 @@
+ #include "core/TransformSystem.hpp"
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <limits>
+ #include <filesystem>
+ #include <fstream>
+@@ -45,6 +46,15 @@ namespace Supersonic {
+ 
+ namespace {
+ 
++// A finishing number that is not finite asks for nothing (renderer/BloomPass), and is written as what it asks for. FiniteNumbers would write it as the
++// largest float, which is finite: read back, it would draw at full strength. Reported to a watcher like any value written as another one, so a
++// checkpoint is still refused over it.
++float finishingNumber(float value, float none) {
++    if (std::isfinite(value)) return value;
++    NoteSubstitution("a finishing number");
++    return none;
++}
++
+ // The solver's tuning numbers (PhysicsSettings::solver) as keys of the scene's Physics object, written ONLY for a value of the sanitised block that is
+ // not its default (so for a block that is all defaults, nothing is written): a scene that never touched them is written byte for byte as
+ // it always was, and one that set one carries that one. At max_digits10, for these keys alone: the stream's precision is raised on entry and put back on the way
+@@ -284,6 +294,36 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
              file << ", \"FogBaseHeight\": " << rendering.fogBaseHeight
                   << ", \"FogHeightFalloff\": " << rendering.fogHeightFalloff;
          }
@@ -864,17 +891,21 @@ index 54f8999..e6de0ff 100644
 +        if (rendering.transfer == RenderSettings::OutputTransfer::Srgb) {
 +            file << ", \"Transfer\": \"Srgb\"";
 +        }
-+        if (rendering.vignette != kRenderDefaults.vignette) {
-+            file << ", \"Vignette\": " << rendering.vignette;
++        const float vignette = finishingNumber(rendering.vignette, kRenderDefaults.vignette);
++        if (vignette != kRenderDefaults.vignette) {
++            file << ", \"Vignette\": " << vignette;
 +        }
-+        if (rendering.vignetteSoftness != kRenderDefaults.vignetteSoftness) {
-+            file << ", \"VignetteSoftness\": " << rendering.vignetteSoftness;
++        const float softness = finishingNumber(rendering.vignetteSoftness, kRenderDefaults.vignetteSoftness);
++        if (softness != kRenderDefaults.vignetteSoftness) {
++            file << ", \"VignetteSoftness\": " << softness;
 +        }
-+        if (rendering.grain != kRenderDefaults.grain) {
-+            file << ", \"Grain\": " << rendering.grain;
++        const float grain = finishingNumber(rendering.grain, kRenderDefaults.grain);
++        if (grain != kRenderDefaults.grain) {
++            file << ", \"Grain\": " << grain;
 +        }
-+        if (rendering.chromaticAberration != kRenderDefaults.chromaticAberration) {
-+            file << ", \"ChromaticAberration\": " << rendering.chromaticAberration;
++        const float aberration = finishingNumber(rendering.chromaticAberration, kRenderDefaults.chromaticAberration);
++        if (aberration != kRenderDefaults.chromaticAberration) {
++            file << ", \"ChromaticAberration\": " << aberration;
 +        }
 +        if (rendering.dither) {
 +            file << ", \"Dither\": true";
@@ -882,7 +913,7 @@ index 54f8999..e6de0ff 100644
          file << " },\n";
      }
  
-@@ -597,6 +623,19 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
+@@ -597,6 +637,19 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
          rendering.quantize = node["Quantize"].AsString("None") == "Rgb565"
                                   ? RenderSettings::OutputQuantize::Rgb565
                                   : RenderSettings::OutputQuantize::None;
@@ -903,7 +934,7 @@ index 54f8999..e6de0ff 100644
      registry.ctx().insert_or_assign<RenderSettings>(std::move(rendering));
  }
 diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
-index d6a855f..cffd1e3 100644
+index d6a855fe..cffd1e3d 100644
 --- a/src/core/SupersonicApp.cpp
 +++ b/src/core/SupersonicApp.cpp
 @@ -63,6 +63,7 @@
@@ -939,7 +970,7 @@ index d6a855f..cffd1e3 100644
  
          // Mesh and texture uploads submit their own transfers, so they happen
 diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
-index c9c6de4..508e84d 100644
+index c9c6de4f..508e84dc 100644
 --- a/src/editor/InspectorPanel.cpp
 +++ b/src/editor/InspectorPanel.cpp
 @@ -444,6 +444,27 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
@@ -971,7 +1002,7 @@ index c9c6de4..508e84d 100644
      ImGui::SeparatorText("Background");
  
 diff --git a/src/renderer/BloomPass.cpp b/src/renderer/BloomPass.cpp
-index 0f2579d..f004ab3 100644
+index 0f2579dd..f004ab3e 100644
 --- a/src/renderer/BloomPass.cpp
 +++ b/src/renderer/BloomPass.cpp
 @@ -272,7 +272,8 @@ void BloomPass::describeStages(vk::ImageView sceneView, vk::Sampler sceneSampler
@@ -1011,7 +1042,7 @@ index 0f2579d..f004ab3 100644
          break;   // not a pass: PlanFor names none
      }
 diff --git a/src/renderer/BloomPass.hpp b/src/renderer/BloomPass.hpp
-index cf92a46..39bc1ad 100644
+index cf92a464..ffe1fe2a 100644
 --- a/src/renderer/BloomPass.hpp
 +++ b/src/renderer/BloomPass.hpp
 @@ -1,6 +1,8 @@
@@ -1044,12 +1075,15 @@ index cf92a46..39bc1ad 100644
      };
  
      // Whether the bright and blur passes are recorded. A scene of display
-@@ -133,6 +149,43 @@ public:
+@@ -133,6 +149,47 @@ public:
                           settings.quantize == RenderSettings::OutputQuantize::Rgb565 ? 1.0f : 0.0f);
      }
  
 +    // The longest chromatic aberration pushed, in pixels at a corner: longer than any picture is wide.
 +    static constexpr float kMaxAberrationPixels = 65536.0f;
++    // The widest vignette softness pushed, in distances from the middle to a corner. Far wider still and the shader's smoothstep would divide by a number
++    // whose reciprocal a device may round to nothing.
++    static constexpr float kMaxVignetteSoftness = 65536.0f;
 +
 +    // bloom_composite_fx.frag's second and third numbers; its first is CompositeValue. x the operator's enum value, y the transfer's, z the aberration in
 +    // pixels, w 1 to dither - never with Rgb565, which the C++ side decides here so the shader need not.
@@ -1061,7 +1095,8 @@ index cf92a46..39bc1ad 100644
 +
 +    // x the vignette's strength, y its softness, z the grain's strength, w its seed: a whole number below 2^24, which a float holds exactly.
 +    static glm::vec4 FinishValue(const Settings& settings) {
-+        const float softness = std::isfinite(settings.vignetteSoftness) ? settings.vignetteSoftness : Settings{}.vignetteSoftness;
++        const float softness = std::isfinite(settings.vignetteSoftness) ? std::min(settings.vignetteSoftness, kMaxVignetteSoftness)
++                                                                        : Settings{}.vignetteSoftness;
 +        return glm::vec4(AsStrength(settings.vignette), softness, AsStrength(settings.grain),
 +                         static_cast<float>(settings.grainSeed & 0xFFFFFFu));
 +    }
@@ -1088,7 +1123,7 @@ index cf92a46..39bc1ad 100644
      void SetSettings(const Settings& settings) { m_settings = settings; }
      const Settings& GetSettings() const { return m_settings; }
      Settings& MutableSettings() { return m_settings; }
-@@ -141,12 +194,14 @@ private:
+@@ -141,12 +198,14 @@ private:
      Settings m_settings{};
      std::function<void(PostStage)> m_passObserver;
  
@@ -1107,7 +1142,7 @@ index cf92a46..39bc1ad 100644
      // One row of the stage table, in PostStage's order: what the constructor
      // makes the stage's descriptor set and pipeline from, and what Record needs
 diff --git a/src/renderer/CompositeMath.hpp b/src/renderer/CompositeMath.hpp
-index 76fbe4d..d2e2ecc 100644
+index 76fbe4d9..d2e2eccf 100644
 --- a/src/renderer/CompositeMath.hpp
 +++ b/src/renderer/CompositeMath.hpp
 @@ -2,7 +2,8 @@
@@ -1243,7 +1278,7 @@ index 76fbe4d..d2e2ecc 100644
  // a comparison with a device is within one count except where the value has no fraction to round.
  inline std::uint8_t ToUnorm8(float value) {
 diff --git a/src/renderer/PostPlan.hpp b/src/renderer/PostPlan.hpp
-index 9dc8517..c7b5b69 100644
+index 9dc85171..c7b5b69e 100644
 --- a/src/renderer/PostPlan.hpp
 +++ b/src/renderer/PostPlan.hpp
 @@ -20,6 +20,8 @@ enum class PostStage : uint8_t {
@@ -1314,7 +1349,7 @@ index 9dc8517..c7b5b69 100644
  
  } // namespace Supersonic
 diff --git a/src/renderer/VulkanRenderer.cpp b/src/renderer/VulkanRenderer.cpp
-index 425d3c8..dbd22c8 100644
+index 425d3c85..dbd22c88 100644
 --- a/src/renderer/VulkanRenderer.cpp
 +++ b/src/renderer/VulkanRenderer.cpp
 @@ -2278,11 +2278,12 @@ void beginRenderTexture(vk::CommandBuffer cmd, const VulkanOffscreen& target, co
@@ -1333,7 +1368,7 @@ index 425d3c8..dbd22c8 100644
  }
  
 diff --git a/tests/FrameHarness.hpp b/tests/FrameHarness.hpp
-index ee88d93..31cc701 100644
+index ee88d936..31cc7013 100644
 --- a/tests/FrameHarness.hpp
 +++ b/tests/FrameHarness.hpp
 @@ -60,8 +60,10 @@
@@ -1367,7 +1402,7 @@ index ee88d93..31cc701 100644
  
      // What the app publishes into the registry's context for the renderer and the
 diff --git a/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json b/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json
-index 6fac245..bc1716a 100644
+index 6fac2451..bc1716a0 100644
 --- a/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json
 +++ b/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json
 @@ -126,6 +126,12 @@
@@ -1385,7 +1420,7 @@ index 6fac245..bc1716a 100644
  }
 diff --git a/tests/fixtures/finishing.scene b/tests/fixtures/finishing.scene
 new file mode 100644
-index 0000000..c4fe9dc
+index 00000000..c4fe9dc0
 --- /dev/null
 +++ b/tests/fixtures/finishing.scene
 @@ -0,0 +1,75 @@
@@ -1465,7 +1500,7 @@ index 0000000..c4fe9dc
 +  ]
 +}
 diff --git a/tests/fixtures/fixtures.json b/tests/fixtures/fixtures.json
-index 46619ff..f993ed7 100644
+index 46619ffb..f993ed7d 100644
 --- a/tests/fixtures/fixtures.json
 +++ b/tests/fixtures/fixtures.json
 @@ -1,7 +1,7 @@
@@ -1497,7 +1532,7 @@ index 46619ff..f993ed7 100644
    ]
  }
 diff --git a/tests/shaderlock/run_shaderlock_test.cmake b/tests/shaderlock/run_shaderlock_test.cmake
-index e866578..07854be 100644
+index e866578f..07854bea 100644
 --- a/tests/shaderlock/run_shaderlock_test.cmake
 +++ b/tests/shaderlock/run_shaderlock_test.cmake
 @@ -223,7 +223,7 @@ endfunction()
@@ -1510,7 +1545,7 @@ index e866578..07854be 100644
      surface_lava.spv surface_hologram.spv surface_shield.spv)
  list(SORT SCENE_UBO_JOBS)
 diff --git a/tests/test_fixturescenes.cpp b/tests/test_fixturescenes.cpp
-index 2ffa37a..3a5805d 100644
+index 2ffa37a9..3a5805da 100644
 --- a/tests/test_fixturescenes.cpp
 +++ b/tests/test_fixturescenes.cpp
 @@ -3,7 +3,7 @@
@@ -1570,7 +1605,7 @@ index 2ffa37a..3a5805d 100644
  
  void testEveryEntryLoadsAndIsWhatItSays(const std::vector<Entry>& entries) {
 diff --git a/tests/test_gpupass.cpp b/tests/test_gpupass.cpp
-index 9969caa..9e67cfd 100644
+index 9969caa3..9e67cfd1 100644
 --- a/tests/test_gpupass.cpp
 +++ b/tests/test_gpupass.cpp
 @@ -106,6 +106,7 @@
@@ -1905,18 +1940,20 @@ index 9969caa..9e67cfd 100644
          guarded("shadow resize", [&] { testTheShadowMapsAreReplacedAtRunTime(f); });
          guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });
 diff --git a/tests/test_screenoverlay.cpp b/tests/test_screenoverlay.cpp
-index 538e8fe..74eacb1 100644
+index 538e8fe2..25a4428e 100644
 --- a/tests/test_screenoverlay.cpp
 +++ b/tests/test_screenoverlay.cpp
-@@ -17,6 +17,7 @@
+@@ -16,7 +16,9 @@
+ 
  #include "TestHarness.hpp"
  #include "core/Accessibility.hpp"
++#include "core/FiniteNumbers.hpp"
  #include "core/RenderSettings.hpp"
 +#include "core/SceneSerializer.hpp"
  #include "core/ScreenOverlay.hpp"
  #include "renderer/BloomPass.hpp"
  #include "renderer/CompositeMath.hpp"
-@@ -27,6 +28,7 @@
+@@ -27,6 +29,7 @@
  #include <array>
  #include <cmath>
  #include <fstream>
@@ -1924,7 +1961,7 @@ index 538e8fe..74eacb1 100644
  #include <map>
  #include <regex>
  #include <sstream>
-@@ -672,6 +674,317 @@ void testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero() {
+@@ -672,6 +675,338 @@ void testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero() {
      }
  }
  
@@ -2030,8 +2067,9 @@ index 538e8fe..74eacb1 100644
 +}
 +
 +// A finishing number that is not finite (a hand-edited 1e999 loads as infinity, and so does 1e300 once it is a float) asks for nothing and cannot reach
-+// the finishing shader, where infinity times nothing and infinity over infinity are NaN: a strength is taken as 0, the softness as its default, and the
-+// aberration is held to a length no picture reaches, because a save writes an infinity back as the largest float and the shader doubles it.
++// the finishing shader, where infinity times nothing and infinity over infinity are NaN: a strength is taken as 0 and the softness as its default. The
++// aberration and the softness are also held to 65536, because the largest float is finite and the shader doubles the one and divides by the other. A
++// save writes what was drawn.
 +void testAFinishingNumberThatIsNotFiniteCannotReachTheShader() {
 +    const float nan = std::numeric_limits<float>::quiet_NaN();
 +    const float inf = std::numeric_limits<float>::infinity();
@@ -2083,6 +2121,11 @@ index 538e8fe..74eacb1 100644
 +    CHECK_EQ(BloomPass::EffectsValue(wide).z, BloomPass::kMaxAberrationPixels);
 +    wide.chromaticAberration = 40000.0f;
 +    CHECK_MSG(BloomPass::EffectsValue(wide).z == 40000.0f, "a length under the bound is pushed as it is written");
++    // A softness as wide as a float would have the shader divide by it, which one device rounds to all of the strength and another to none.
++    wide.vignetteSoftness = largest;
++    CHECK_EQ(BloomPass::FinishValue(wide).y, BloomPass::kMaxVignetteSoftness);
++    wide.vignetteSoftness = 2.5f;
++    CHECK_MSG(BloomPass::FinishValue(wide).y == 2.5f, "a softness under the bound is pushed as it is written");
 +
 +    // What a scene file can hold, through the loader and into what the renderer is handed.
 +    entt::registry registry;
@@ -2096,6 +2139,21 @@ index 538e8fe..74eacb1 100644
 +    const BloomPass::Settings loaded = PostSettingsFor(rendering, 0.0);
 +    CHECK_MSG(BloomPass::FinishValue(loaded) == glm::vec4(0.0f, 0.5f, 0.0f, 0.0f) && BloomPass::EffectsValue(loaded).z == 0.0f,
 +              "so the loaded scene asks for no vignette, grain or aberration");
++
++    // A save of that scene asks for the same. A number that is not finite is written as the largest float (core/FiniteNumbers), which is finite and,
++    // read back, would draw at full strength: the writer puts the default in its place, which is what it drew, and says so to a watcher.
++    const SubstitutionWatch substitutions;
++    const std::string saved = SceneSerializer::SerializeToString(registry);
++    CHECK_MSG(substitutions.Count() > 0, "a checkpoint of this world is still refused: the text does not hold these numbers");
++    for (const char* key : {"\"Vignette\"", "\"VignetteSoftness\"", "\"Grain\"", "\"ChromaticAberration\""}) {
++        CHECK_MSG(saved.find(key) == std::string::npos, std::string("nothing is written for ") + key);
++    }
++    entt::registry again;
++    CHECK_MSG(SceneSerializer::DeserializeFromString(again, saved).ok, "the saved scene loads");
++    const BloomPass::Settings reloaded = PostSettingsFor(again.ctx().find<RenderSettings>(), 0.0);
++    CHECK_MSG(BloomPass::FinishValue(reloaded) == glm::vec4(0.0f, 0.5f, 0.0f, 0.0f) && BloomPass::EffectsValue(reloaded).z == 0.0f &&
++                  !NeedsFinishing(reloaded),
++              "and saved and read back it still asks for none");
 +}
 +
 +void testThePostSettingsCarryEverySceneSetting() {
@@ -2242,7 +2300,7 @@ index 538e8fe..74eacb1 100644
  void testThePlacementDecidesWhereTheOverlayIsDrawn() {
      // A game that sets nothing draws into the picture, whatever the picture's
      // size; WindowWhenScaled leaves the picture only when it is not the image's
-@@ -854,6 +1167,14 @@ static void runTests() {
+@@ -854,6 +1189,14 @@ static void runTests() {
      testAColourMatrixIsAppliedToTheLight();
      testThePlanRunsTheBloomPassesOnlyWhereTheyAddSomething();
      testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero();
@@ -2258,7 +2316,7 @@ index 538e8fe..74eacb1 100644
      testThePlacementDecidesWhereTheOverlayIsDrawn();
      testTheWindowRectIsWhereThePictureIsShown();
 diff --git a/tests/test_serialize.cpp b/tests/test_serialize.cpp
-index 622fcd9..0b177f2 100644
+index 622fcd9d..0b177f22 100644
 --- a/tests/test_serialize.cpp
 +++ b/tests/test_serialize.cpp
 @@ -3084,6 +3084,83 @@ static void testTheHeightFogKeysAreWrittenOnlyWithAFalloffAndAnOldFileReadsNone(
@@ -2354,7 +2412,7 @@ index 622fcd9..0b177f2 100644
      testTheClearFollowsTheEncoding();
      testAShapeWithAKindFromTheFutureLoadsAsARing();
 diff --git a/tests/test_undo.cpp b/tests/test_undo.cpp
-index da3d115..bfe19f6 100644
+index da3d115c..bfe19f62 100644
 --- a/tests/test_undo.cpp
 +++ b/tests/test_undo.cpp
 @@ -1352,6 +1352,36 @@ static void testTheHeightFogIsAStepEachAndSurvivesUndoRedoAndPlayStop() {
@@ -2404,7 +2462,7 @@ index da3d115..bfe19f6 100644
      testTheCompoundColliderSurvivesAnUndoAndPlayStop();
 diff --git a/third_party/tonemapping/Khronos-LICENSE.md b/third_party/tonemapping/Khronos-LICENSE.md
 new file mode 100644
-index 0000000..261eeb9
+index 00000000..261eeb9e
 --- /dev/null
 +++ b/third_party/tonemapping/Khronos-LICENSE.md
 @@ -0,0 +1,201 @@
@@ -2611,7 +2669,7 @@ index 0000000..261eeb9
 +   limitations under the License.
 diff --git a/third_party/tonemapping/README.md b/third_party/tonemapping/README.md
 new file mode 100644
-index 0000000..7950275
+index 00000000..7950275c
 --- /dev/null
 +++ b/third_party/tonemapping/README.md
 @@ -0,0 +1,13 @@
@@ -2630,7 +2688,7 @@ index 0000000..7950275
 +Narkowicz's own write-up, which `toAcesFilmic` cites, was not reachable from where these were fetched; the constants are bgfx's copy of them.
 diff --git a/third_party/tonemapping/bgfx-LICENSE b/third_party/tonemapping/bgfx-LICENSE
 new file mode 100644
-index 0000000..efd9f77
+index 00000000..efd9f778
 --- /dev/null
 +++ b/third_party/tonemapping/bgfx-LICENSE
 @@ -0,0 +1,22 @@
@@ -2658,7 +2716,7 @@ index 0000000..efd9f77
 +OF THE POSSIBILITY OF SUCH DAMAGE.
 diff --git a/third_party/tonemapping/bgfx-shaderlib.sh b/third_party/tonemapping/bgfx-shaderlib.sh
 new file mode 100644
-index 0000000..e43dbc7
+index 00000000..e43dbc79
 --- /dev/null
 +++ b/third_party/tonemapping/bgfx-shaderlib.sh
 @@ -0,0 +1,452 @@
@@ -3116,7 +3174,7 @@ index 0000000..e43dbc7
 +#endif // __SHADERLIB_SH__
 diff --git a/third_party/tonemapping/pbrNeutral.glsl b/third_party/tonemapping/pbrNeutral.glsl
 new file mode 100644
-index 0000000..1e0e7e0
+index 00000000..1e0e7e0b
 --- /dev/null
 +++ b/third_party/tonemapping/pbrNeutral.glsl
 @@ -0,0 +1,21 @@
@@ -3144,7 +3202,7 @@ index 0000000..1e0e7e0
 \ No newline at end of file
 diff --git a/third_party/tonemapping/three-LICENSE b/third_party/tonemapping/three-LICENSE
 new file mode 100644
-index 0000000..8ada2a5
+index 00000000..8ada2a5f
 --- /dev/null
 +++ b/third_party/tonemapping/three-LICENSE
 @@ -0,0 +1,21 @@
@@ -3171,7 +3229,7 @@ index 0000000..8ada2a5
 +THE SOFTWARE.
 diff --git a/third_party/tonemapping/three-tonemapping_pars_fragment.glsl.js b/third_party/tonemapping/three-tonemapping_pars_fragment.glsl.js
 new file mode 100644
-index 0000000..26b24c9
+index 00000000..26b24c90
 --- /dev/null
 +++ b/third_party/tonemapping/three-tonemapping_pars_fragment.glsl.js
 @@ -0,0 +1,200 @@
@@ -3376,7 +3434,7 @@ index 0000000..26b24c9
 +vec3 CustomToneMapping( vec3 color ) { return color; }
 +`;
 diff --git a/tools/check.sh b/tools/check.sh
-index cee31d8..41ad4fe 100755
+index cee31d8d..41ad4fe7 100755
 --- a/tools/check.sh
 +++ b/tools/check.sh
 @@ -105,7 +105,7 @@
@@ -3398,7 +3456,7 @@ index cee31d8..41ad4fe 100755
  # speed is tools/speed.py over a tree of its own (Release, -DSUPERSONIC_BUILD_BENCHMARKS=ON, the suites and the script plugin
  # OFF): the Release tree builds no benchmark, and speed_bench is what writes the scenes the engine is run against. Its controls
 diff --git a/tools/fixtures.py b/tools/fixtures.py
-index 8424b45..f4ddb07 100755
+index 8424b456..f4ddb07e 100755
 --- a/tools/fixtures.py
 +++ b/tools/fixtures.py
 @@ -4,7 +4,7 @@
