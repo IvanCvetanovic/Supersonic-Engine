@@ -1,4 +1,4 @@
-From 187c4ec1edded82f7714fa67a2ebbe94ed6427e5 Mon Sep 17 00:00:00 2001
+From afb4df64b96eeb16eccd7e32895730a6ee8f5228 Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Sat, 26 Dec 2026 16:57:08 +0000
 Subject: [PATCH 6/6] FXAA on a single-sampled scene target (S21 B2)
@@ -17,6 +17,13 @@ neighbourhood is given back to the byte (a radius two blur as the
 control), a fainter edge is left alone, the key is ignored at four
 samples, the screen overlay is untouched and a resize goes through.
 
+The edge search is held pixel by pixel against a CPU twin of fxaa.frag
+(CompositeMath::Fxaa) and, with no twin, against the area a one-in-eight
+line leaves in each column: a shader with the walk removed, turned across
+the edge or its end test inverted fails both. Under Rgb565 the picture is
+held to the quantise of the value FXAA computes, read back from a float
+target, not of its 8-bit copy, which rounds twice.
+
 No .spv is committed: the pinned compiler makes them.
 
 Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
@@ -26,25 +33,27 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  ARCHITECTURE.md                               |  18 +-
  README.md                                     |   4 +-
  UPGRADING.md                                  |  12 +
- assets/shaders/fxaa.frag                      | 113 ++++++++
+ assets/shaders/fxaa.frag                      | 113 ++++
  cmake/ShaderJobs.cmake                        |   2 +
  docs/planning/2026-11-27-plan/cards/S21.md    |   2 +
  .../2026-12-05-local-testing-queue.md         |   1 +
  src/core/RenderSettings.hpp                   |   7 +
  src/core/SceneSerializer.cpp                  |   4 +
  src/editor/InspectorPanel.cpp                 |   2 +
- src/renderer/BloomPass.cpp                    |  66 ++++-
+ src/renderer/BloomPass.cpp                    |  66 +-
  src/renderer/BloomPass.hpp                    |  29 +-
+ src/renderer/CompositeMath.hpp                |  91 ++-
  src/renderer/PostPlan.hpp                     |  19 +-
  src/renderer/RenderTextureTargets.cpp         |   2 +-
  src/renderer/VulkanOffscreen.cpp              |   7 +-
  src/renderer/VulkanOffscreen.hpp              |   5 +-
+ tests/GpuHarness.hpp                          |  13 +
  tests/shaderlock/run_shaderlock_test.cmake    |   2 +-
- tests/test_gpupass.cpp                        | 259 +++++++++++++++++-
- tests/test_screenoverlay.cpp                  |  32 ++-
- tests/test_serialize.cpp                      |   8 +-
+ tests/test_gpupass.cpp                        | 618 +++++++++++++++++-
+ tests/test_screenoverlay.cpp                  |  49 +-
+ tests/test_serialize.cpp                      |  10 +-
  tests/test_undo.cpp                           |   3 +-
- 22 files changed, 552 insertions(+), 47 deletions(-)
+ 24 files changed, 1028 insertions(+), 53 deletions(-)
  create mode 100644 assets/shaders/fxaa.frag
 
 diff --git a/AGENTS.md b/AGENTS.md
@@ -61,10 +70,10 @@ index 72af9f3..8e405b6 100644
  
  ```bash
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index cc76dbf..ce8c251 100644
+index be12dc7..b5eeb80 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -1324,6 +1324,20 @@ same grain every run and it holds still where the clock does. A render texture i
+@@ -1326,6 +1326,20 @@ are the frame's. A render texture is
  composited without the vignette, the grain and the aberration
  (`BloomPass::ForRenderTexture`): those belong to the screen it is shown on.
  
@@ -85,7 +94,7 @@ index cc76dbf..ce8c251 100644
  **Transparency, and where its alpha stops mattering.** A material marked
  transparent is diverted out of the opaque walk and drawn afterwards, sorted back
  to front, through a pipeline with blending on and depth writes off. Particles
-@@ -6504,7 +6518,7 @@ folder outranks the baked root because the root is an absolute path on the
+@@ -6506,7 +6520,7 @@ folder outranks the baked root because the root is an absolute path on the
  machine that built the game; a packaged copy has to ignore it.
  
  It moves the directory rather than resolving each path against a root because
@@ -94,7 +103,7 @@ index cc76dbf..ce8c251 100644
  in two renderers, the pipeline cache, the scene and prefab folders, the asset
  database's scan, every path inside a scene — and a game passes relative paths of
  its own. One move keeps all of them agreeing; a root applied per call site is a
-@@ -7640,7 +7654,7 @@ layout built from two draws in one list differed between them; `test_speed` pins
+@@ -7642,7 +7656,7 @@ layout built from two draws in one list differed between them; `test_speed` pins
  
  ### The shader build path: one compiler, a lock, and what a cloud session may do
  
@@ -104,15 +113,15 @@ index cc76dbf..ce8c251 100644
  were made by, reaches players unseen. Three things hold that line (`AGENTS.md`, "Shaders", has the commands).
  
 diff --git a/README.md b/README.md
-index 2f16389..38b4214 100644
+index 4fb3dc7..76c416a 100644
 --- a/README.md
 +++ b/README.md
 @@ -784,7 +784,7 @@ verified by a screenshot of geometry it never touched.
  | `test_uicanvas` | Canvas layout, anchoring, rect resolution, and a stack landing where one element of its size would at scales other than 1, on its own and through the layout pass with a nested stack. S14 adds the pure widget rules: the skin state order, the slider's parts, the clamp and the snap, the keyboard step, a press on the track and on the handle, the snap while dragging, the vertical slider, the radio group, and the same under a scale. A held drag reads the pointer only when it moved, so a layout that moves under a still pointer, and a value written meanwhile, stand.; a tiled frame (`TileNine`): the tiles, the cut last one, a mirrored window, the cap |
  | `test_uiinput` | UI hit testing, press and release routing. Also the key a click is recorded under: a button's stable id, or 2^62 plus its index when it has none. Also a text field's Enter handed to one tick like a click (`submitPending`, `submittedThisTick`), dropped when nothing ticks, and never heard by a replayed tick. S14 adds the pre-tick pointer-ownership pass in the order the app really runs a frame (a tap on a button is not the game's on the tick of the press, a touch that jumps is judged where it landed, a drag that began on UI stays the UI's, a decorative panel does not block, a disabled, hidden or clipped element, the early out), a toggle's click and its one-tick change, a radio group telling both members, a slider's drag that leaves it, the owner pass, the three registry-side writers, `uiv`'s values handed to a tick and a replayed tick's edges, and a script's UI scale moving where a button is drawn and where a click lands together. The review pass adds the order a full event queue keeps (the lowest keys, whatever order the pools hold the widgets in), the press fold lasting the rest of its frame's ticks and not the next frame, and the fixture's scale slider held under a still pointer with a script that sets the scale from it.; a second finger (`UIMultiTouchSettings`): two widgets at once, a finger keeps what it landed on, sliders and toggles, what covers, off unless asked |
  | `test_uinav` | Focus navigation with pad and keyboard, opt-in (S14): the nearest element in a direction over a column, a row, a grid and a stagger (the sideways offset counted double, ties, wrap), the first focus, the press that only shows the ring, accept and step by kind, the highest layer owning navigation, a focus that hides or is destroyed or survives a scene change, the pointer hiding the ring, a text field suspending it, an accept that is a click a tick reads and a recording keeps, and what the six named actions publish, and, each opt-in, the left stick's thresholds, a held direction's repeat, named neighbours and their round trip through a scene, and text fields as targets |
--| `test_screenoverlay` | The screen overlay drawn after the tone map: where a quad lands in clip space and texture space, that order is draw order, the blend it is drawn with, and that the shader carries the same vertex table. And the composite under it: the four numbers each scene encoding sends, and that the shader's branches are numbered as the enum is. And where it is drawn (`ScreenOverlay::Placement`): which placement leaves the picture for which picture and image sizes, the viewport and scissor that put it on the window where the picture is shown (in framebuffer pixels, the scissor clamped and the viewport not), and that its pipeline blends exactly as ImGui's, read from the backend's source. And that the scene-set choice (full or compact) rides in the overlay's pipeline options, with no default, and changes nothing else about them. And the CPU twin of the post chain (`renderer/CompositeMath.hpp`: the bright pass, the blur's five weights and the composite), held to bytes worked out by hand (LinearHdr 1.0 is 186, a `DisplayEncoded` k/255 is k, a 5/6/5 level of 20 of 31 is 165, and in both linear encodings an exposure of 2 scales the scene plus the bloom) and to the constants still in `bloom_bright`, `bloom_blur` and `bloom_composite.frag`. And which passes the chain records (`renderer/PostPlan.hpp`): the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, with the composite sent no bloom to add, else the bright pass, the two blurs and the composite. And the finishing arithmetic in the same header, which `bloom_composite_fx.frag` reads but for the grade and the colour matrix: the exact sRGB transfer against the standard's values, the vignette, the chromatic aberration's offset, the grain's integer hash, the 4x4 Bayer dither, the parametric grade (with a swapped gamma and gain as the control) and a colour matrix on a display value (with its transpose as the control). And the finishing composite: which settings take it and which stay on the plain one, what it is pushed, what a render texture keeps, the three operators against values worked from their sources, its twin with nothing asked equal to the plain one's, and the shader's constants against the files in `third_party/tonemapping`. And the colour grade (HK6 stage A): its ten numbers as pushed, a number that is not finite read as the identity, the twin grading the encoded picture before the vignette, and the shader's lines against `ApplyGrade`. And the colour-vision filter (HU10): which modes take the finishing composite, the mode in gamma's spare lane, the player's mode reaching a scene with no look and a render texture's composite, and the shader's nine rows against `Accessibility::ColourFilterMatrix` |
-+| `test_screenoverlay` | The screen overlay drawn after the tone map: where a quad lands in clip space and texture space, that order is draw order, the blend it is drawn with, and that the shader carries the same vertex table. And the composite under it: the four numbers each scene encoding sends, and that the shader's branches are numbered as the enum is. And where it is drawn (`ScreenOverlay::Placement`): which placement leaves the picture for which picture and image sizes, the viewport and scissor that put it on the window where the picture is shown (in framebuffer pixels, the scissor clamped and the viewport not), and that its pipeline blends exactly as ImGui's, read from the backend's source. And that the scene-set choice (full or compact) rides in the overlay's pipeline options, with no default, and changes nothing else about them. And the CPU twin of the post chain (`renderer/CompositeMath.hpp`: the bright pass, the blur's five weights and the composite), held to bytes worked out by hand (LinearHdr 1.0 is 186, a `DisplayEncoded` k/255 is k, a 5/6/5 level of 20 of 31 is 165, and in both linear encodings an exposure of 2 scales the scene plus the bloom) and to the constants still in `bloom_bright`, `bloom_blur` and `bloom_composite.frag`. And which passes the chain records (`renderer/PostPlan.hpp`): the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, with the composite sent no bloom to add, else the bright pass, the two blurs and the composite. And the finishing arithmetic in the same header, which `bloom_composite_fx.frag` reads but for the grade and the colour matrix: the exact sRGB transfer against the standard's values, the vignette, the chromatic aberration's offset, the grain's integer hash, the 4x4 Bayer dither, the parametric grade (with a swapped gamma and gain as the control) and a colour matrix on a display value (with its transpose as the control). And the finishing composite: which settings take it and which stay on the plain one, what it is pushed, what a render texture keeps, the three operators against values worked from their sources, its twin with nothing asked equal to the plain one's, and the shader's constants against the files in `third_party/tonemapping`. And the colour grade (HK6 stage A): its ten numbers as pushed, a number that is not finite read as the identity, the twin grading the encoded picture before the vignette, and the shader's lines against `ApplyGrade`. And the colour-vision filter (HU10): which modes take the finishing composite, the mode in gamma's spare lane, the player's mode reaching a scene with no look and a render texture's composite, and the shader's nine rows against `Accessibility::ColourFilterMatrix`. And FXAA's place in the plan: after whichever composite ran, only on a single-sampled target, never for a render texture |
+-| `test_screenoverlay` | The screen overlay drawn after the tone map: where a quad lands in clip space and texture space, that order is draw order, the blend it is drawn with, and that the shader carries the same vertex table. And the composite under it: the four numbers each scene encoding sends, and that the shader's branches are numbered as the enum is. And where it is drawn (`ScreenOverlay::Placement`): which placement leaves the picture for which picture and image sizes, the viewport and scissor that put it on the window where the picture is shown (in framebuffer pixels, the scissor clamped and the viewport not), and that its pipeline blends exactly as ImGui's, read from the backend's source. And that the scene-set choice (full or compact) rides in the overlay's pipeline options, with no default, and changes nothing else about them. And the CPU twin of the post chain (`renderer/CompositeMath.hpp`: the bright pass, the blur's five weights and the composite), held to bytes worked out by hand (LinearHdr 1.0 is 186, a `DisplayEncoded` k/255 is k, a 5/6/5 level of 20 of 31 is 165, and in both linear encodings an exposure of 2 scales the scene plus the bloom) and to the constants still in `bloom_bright`, `bloom_blur` and `bloom_composite.frag`. And which passes the chain records (`renderer/PostPlan.hpp`): the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, with the composite sent no bloom to add, else the bright pass, the two blurs and the composite. And the finishing arithmetic in the same header, which `bloom_composite_fx.frag` reads but for the grade and the colour matrix: the exact sRGB transfer against the standard's values, the vignette, the chromatic aberration's offset, the grain's integer hash, the 4x4 Bayer dither, the parametric grade (with a swapped gamma and gain as the control) and a colour matrix on a display value (with its transpose as the control). And the finishing composite: which settings take it and which stay on the plain one, what it is pushed (a number that is not finite as nothing or the default, the aberration held to 65536 pixels, from a scene file too), what a render texture keeps, the three operators against values worked from their sources, its twin with nothing asked equal to the plain one's, and the shader's constants against the files in `third_party/tonemapping`. And the colour grade (HK6 stage A): its ten numbers as pushed, a number that is not finite read as the identity, the twin grading the encoded picture before the vignette, and the shader's lines against `ApplyGrade`. And the colour-vision filter (HU10): which modes take the finishing composite, the mode in gamma's spare lane, the player's mode reaching a scene with no look and a render texture's composite, and the shader's nine rows against `Accessibility::ColourFilterMatrix` |
++| `test_screenoverlay` | The screen overlay drawn after the tone map: where a quad lands in clip space and texture space, that order is draw order, the blend it is drawn with, and that the shader carries the same vertex table. And the composite under it: the four numbers each scene encoding sends, and that the shader's branches are numbered as the enum is. And where it is drawn (`ScreenOverlay::Placement`): which placement leaves the picture for which picture and image sizes, the viewport and scissor that put it on the window where the picture is shown (in framebuffer pixels, the scissor clamped and the viewport not), and that its pipeline blends exactly as ImGui's, read from the backend's source. And that the scene-set choice (full or compact) rides in the overlay's pipeline options, with no default, and changes nothing else about them. And the CPU twin of the post chain (`renderer/CompositeMath.hpp`: the bright pass, the blur's five weights and the composite), held to bytes worked out by hand (LinearHdr 1.0 is 186, a `DisplayEncoded` k/255 is k, a 5/6/5 level of 20 of 31 is 165, and in both linear encodings an exposure of 2 scales the scene plus the bloom) and to the constants still in `bloom_bright`, `bloom_blur` and `bloom_composite.frag`. And which passes the chain records (`renderer/PostPlan.hpp`): the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, with the composite sent no bloom to add, else the bright pass, the two blurs and the composite. And the finishing arithmetic in the same header, which `bloom_composite_fx.frag` reads but for the grade and the colour matrix: the exact sRGB transfer against the standard's values, the vignette, the chromatic aberration's offset, the grain's integer hash, the 4x4 Bayer dither, the parametric grade (with a swapped gamma and gain as the control) and a colour matrix on a display value (with its transpose as the control). And the finishing composite: which settings take it and which stay on the plain one, what it is pushed (a number that is not finite as nothing or the default, the aberration held to 65536 pixels, from a scene file too), what a render texture keeps, the three operators against values worked from their sources, its twin with nothing asked equal to the plain one's, and the shader's constants against the files in `third_party/tonemapping`. And the colour grade (HK6 stage A): its ten numbers as pushed, a number that is not finite read as the identity, the twin grading the encoded picture before the vignette, and the shader's lines against `ApplyGrade`. And the colour-vision filter (HU10): which modes take the finishing composite, the mode in gamma's spare lane, the player's mode reaching a scene with no look and a render texture's composite, and the shader's nine rows against `Accessibility::ColourFilterMatrix`. And FXAA's place in the plan: after whichever composite ran, only on a single-sampled target, never for a render texture |
  | `test_audiowake` | When an Android app's sound stops and starts (`src/platform/AudioWake.hpp`): the order an API 33 emulator logged for a minimise and return (no wake at RESUME or INIT_WINDOW, exactly one at GAINED_FOCUS), a phone that never sends the focus woken a second after the resume, a pause cancelling that, one suspend per pause, a focus that arrives before its window, and focus arriving after the fallback asking for one fresh stream. Policy only: whether the sound is HEARD needs a device |
  | `test_audiostreamkeeper` | What to do with the output stream (`core/AudioStreamKeeper.hpp`), against a fake that records calls and scripts failures: suspend closes, resume opens a new stream and never reuses one, a repeated resume and a resume over a running stream open nothing, a failed open retried at 1, 2, 4, 8, 16, 30, 30 seconds, a disconnected stream reopened, nothing opening while suspended, and a stream that dies at once not reopened every frame |
  | `test_mixer` | Voice mixing: volume, summing, clamping rather than wrapping (and counting what it cuts), looping, pitch and sample-rate conversion, panning, mono and 8-bit clips; the duck rule and the master limiter against closed-form gains (card HK17): a delayed speech line, the hold, two rules on one target, the ceiling against NaN and overflow, the release ending at exactly 1.0, the same bits in any block split, and nothing set being bit for bit the mixer without them; and the voice core (S10): 128-frame ramps that do not depend on how a backend chunks its blocks, volume groups with Master, the id-ordered sum, the finish flag set in the block that renders a one-shot's last frame, virtual voices whose cursor matches an audible twin's to the bit, a single voice bit-identical to the pre-S10 mixer against a frozen copy of its loop, a thread that mixes while another changes everything, and the voice cap: the order voices are taken from (lowest priority, then quietest by volume times group times Master, then oldest), a newcomer refused rather than cutting a louder one, a silent voice made audible later not taken from, a loop silenced and brought back with the cursor of an uncapped twin and the sound of a mixer that never had it, the best-ranked held voice coming back first, the 256-voice ceiling, and a taken one-shot fading out over 128 frames |
@@ -121,15 +130,15 @@ index 2f16389..38b4214 100644
  | `test_simdriver` | The characterisation of the OLD tick loop that HU17 moves out of `SupersonicApp::Run` (created before any `src/` change; the driver's own cases joined it in C3, and the later stages' join them). `LegacyFrame`, a frozen verbatim transcription of the old frame (the input discard, `SyncScene`, the pacer and the twenty steps of the tick, both of its `break`s, the stall guard, `InterpolationSystem::Apply`, the layers' `OnUpdate`, both transform passes, the scene-load apply and the click discard, with `stepRecording` and the recording's final checkpoint), acting on its own copies, which reproduces by itself what the REAL app recorded: MainScene's four pinned checkpoints (H6, unit form), the parented world at one tick a frame and at two to three (K9, K10: the same tick hashes differently at the two cadences, finding H1, pinned and not repaired) and the interpolated worlds (K11a, K11b, K12: the final checkpoint of an interpolated world is a hash of the drawn pose, H3); the `RefreshingFrame` control, a variant that refreshes the world matrices before every tick, which must differ from it on the parented world at both frame cadences and agree on MainScene, or the world is blind and the case fails; its replay half (K15's replay run past its end, K18a's and K18b's rewritten checkpoints with only the first divergence kept, the last checkpoint's, K16a's H7), its scene-load half (K22: a load asked on the first of two owed ticks) and its stall guard (a replay of 120 ticks paused at tick 40: "stalled at tick 40"), each against the real app's values, with its header saying which transcribed lines no world of the suite reaches; `LegacyFrameDelta`, the frame-delta arithmetic of `Run` copied verbatim, which `ComputeFrameDelta` (`core/FrameTiming.hpp`, C2) is held to bit for bit in all three fields over 10,000 generated frames (four clocks that have run for 0 s, about two minutes, an hour and a million seconds, free-running and at the two fixed steps 1/60 and 0.04) and in the corners the stream reaches by chance (the clamp's boundary, a NaN or negative step, a clock that went backwards); the two corpus fixtures (`tests/smoke/driver_parented.scene`: a parent away from the origin, rotated and moved every tick by `OscillatorScript`, a static child collider under it, a ball that starts in contact with the child's tilted top so that the matrix the first tick reads decides whether it is touching, a live model matrix that differs between tick 1 and tick 2 of a 0.04 frame; `driver_hull.scene`: a ball onto a static glTF hull loaded inside a tick) each failing by name unless it holds what it claims and the ball touches what it is for; and SOURCE-TEXT cases (spelling and order, never meaning, edited by every commit that moves a statement) on what `Run` hands its phases (`Run`'s one call of `ComputeFrameDelta` and the one `rawDelta` that the perf sample and the limiter's work seconds both read, the input discard's expression, the pacer's `BeginFrame`, the stall guard's `--frames`, the click discard's expression, the three constants the transcription copies, two of them read from `core/SimulationClock.hpp` since C1 and the third from `core/FrameTiming.hpp` since C2) and on the order of the twenty-six markers of `SimulationDriver::Simulate` (the tick's twenty steps with `input-latch` counted as its two statements, and the frame's five around them) and of the eighteen phase calls of `Run` around its one call of it (twenty-one until C4 lifted three into the driver), two transform passes and one `Apply`. THE DRIVER (C3, `core/SimulationDriver.hpp`: the tick, moved out of `Run`): `SimulationDriver::Simulate` is held to the frozen `LegacyFrame` world by world, each run once through the transcription and once through the driver in the frame `Run` has around it, and compared in everything observable (the trace layer's `T` and `F` lines, a clock probe's columns, the owners' state after every frame, the recording written byte for byte, the replay's verdict): MainScene at one, one and a half and two ticks a frame and at 0.04 and 0.10, the parented world and the interpolated ones (H1, H3, H1 x H3), a hit-stop, a counted and an indefinite hold, a paused game, time scales of 2, 0.5 and 0, a 20 Hz, a 30 Hz and a 9 Hz tick (the 30 Hz scene holds a contact on every tick, so it is also run in edit mode and with a load asked for), a layer that edits the tick length, a clock step of 0 and a 240 Hz tick, a scene that opts in to sorted contact exits and one that switches them off, a frame handed what the clamp threw away, the editor's Step on a paused game (at a frame as long as the tick and at 144 Hz) and its edit mode, a hull collider loaded inside a tick, a scene load asked for by a tick, a replay past its end, rewritten checkpoints, H7, a replay at another cadence and the stall guard; the driver alone reproduces the six pins the real app recorded (K1, K9, K10, K11a, K11b, K12); and one case each for what only a driver can show: the tick's steps in the app's order (physics and the sprite flipbooks before the layer, the tracker as of the previous tick for a layer and as of this one for a script, an event reaching the next tick, a script's destroy applied inside the tick, the queue closed after it), the input latches (an edge reaches one tick, a frame with no tick keeps it for the next, recorded in the tick that read it and handed back to the same one, nothing standing for `OnUpdate` after a replayed tick), a scene replaced before the first tick, the tracker seeing one tick's contacts however many a frame ran, a held tick telling the tracker nothing started and nothing stopped (an Enter, a Stay and an Exit each delivered once whatever holds there are), the scene's choice of exit order reaching the tracker on every tick, a replay that runs out abandoning the tick, a load asked for by a tick ending the frame's ticks, the tick length read once a frame, the tick length deciding the solver's steps (a 240 Hz tick runs one, a 20 Hz tick three, a step that is not above zero falls back to the default), the parent matrix the physics reads (H1), the paused flag of a frame whose block did not run, the stall guard to the frame, the sinks fed on every tick and not by a held one (the flipbooks stand still through a hold too), and nothing read before it is written (the driver and the session built in storage filled with 0xA5 and with 0x00). THE FRAME'S OTHER PHASES (C4): `PreSimulate`, `Interpolate`, `UpdateLayers`, `ResolveWorldTransforms`, `ApplyPendingSceneLoad` and `CloseFrameInput` are the driver's, each lifted out of `Run` at the statement where it stood, and the suite's `appFrame` is `Run`'s wiring around them (one call per phase, with the editor's gates and edit-mode clears) for the worlds that need an editor operand; the equal-run worlds gain four click worlds (a click made after the ticks is kept, dropped while the game is paused, dropped when a menu resumed the game in the frame it paused it, and dropped when a Stop was requested between the tick and the click discard) and the frame state gains the pending clicks; and one case each for what a phase does: the discard (an edge made while nothing was going to consume it is not handed to the first tick, and is when nothing discarded it), a scene replaced last frame announced before the first tick (and `Simulate` alone announcing nothing), a scene load (nothing pending does nothing; a load that worked clears the tracker and the held list, calls the hook once with the result and only then resets the pacer; a failed one keeps both, still calls the hook and still resets the pacer; the load's message logged at its level in the app's category; a new scene; a hook that is read when it is CALLED, so an editor layer made after the driver is still told), the click discard and the tracker's republish (each operand, the state the frame began with, an Enter), the layers' `OnUpdate` handed the frame's delta, two transform passes a frame and a loaded scene's cache by the end of its frame, H3 (the hash taken in a tick is the plain world's, the hash after the frame is of the drawn pose) and H1 x H3 (a child under an interpolated parent reads the drawn pose of the last frame, and its ball ends up elsewhere). RUNFRAME (C4, the headless composite, `SimulationDriver::RunFrame`): 53 of the 62 equal-run worlds are run through it as well, against the same frozen transcription (a replay world against the transcription run with nobody watching, which is what RunFrame says); the 9 that vary an editor operand it fixes (a frame handed clamped time, the editor's Step, a Stop between the tick and the click discard, edit mode, live input staged between frames) go through `appFrame` only; the cases about the frame's order (the announcement before the first tick, two transform passes and a loaded scene's cache, H3, H1 x H3) run through both frames; the virtual view is published after the first transform pass and before the load (tick 1 of frame 1 sees none, the camera of a scene loaded in a frame has its authored aspect until the next frame) and nothing is published for a driver whose view was never set; `PublishVirtualViewport` makes the editor's two writes; RunFrame feeds the devices the rest snapshot, drops what a paused game will not consume and keeps what a running one will, republishes the tracker's pointer only after the load, and feeds a delta that is NaN, infinite or negative as a frame of 0 seconds (logged once; a long finite one is fed whole, for the pacer to cap), each beside a control handed 0, to the bit; and a SOURCE-TEXT case requires the phase calls of `Run` and of `RunFrame` equal, modulo the omissions the contract lists (the ten that are statements of `Run`, the sprite uv apply among them, each checked to be in `Run` and not in `RunFrame`, and `UIInput::Update`, which the editor's `BuildUI` calls, checked absent from `RunFrame` and present in the UI pass), printing both lists when they differ, and reads the brace depth of every phase call (in `Run`, `Simulate`, `Interpolate` and `UpdateLayers` stand inside the editor's two gates and the other five outside them, so edit mode, an editor Pause and a scrub still make the load, the click discard and both transform passes; in `RunFrame` every call stands at the top of its body), with a second case on the operands RunFrame hands each phase. THE SHARED STARTUP (C5: `SimulationDriver::PublishContext`, `LoadStartupWorld` in `core/StartupWorld.hpp` and `ScriptPluginPath` in `core/ScriptPluginPath.hpp`, moved word for word out of the app's constructor): every one of the 62 equal-run worlds now STARTS through `PublishContext` and `LoadStartupWorld`, the app's own text, and is held to the oracle's hand-written start (`Scenario::start`, untouched); and one case each for what only these functions can show: `PublishContext` publishes the tracker and the scene manager and nothing else, the frame's close republishes the tracker alone and never the manager, `LoadStartupWorld` returns what the load and `Play` returned (a game with no scene, MainScene and the parented world at checkpoint 0 of the pin the unmodified app recorded with Stop restoring that world, the control that ids attached after the load give another hash, a scene that is not there with the start carrying on to Play, Play's own answer, both pointers still published after the load), `ScriptPluginPath` (beside the executable, then Release before Debug under the working directory, then the bare name: two checks in every tree, its working-directory legs run only where no plugin is beside the test binary and print NOT CHECKED where one is), and a SOURCE-TEXT case on the constructor (its calls in the app's order, `LoadStartupWorld` a statement whose answer nothing reads, none of the moved statements left in `SupersonicApp.cpp`, and the moved texts in their new files, statement by statement). It needs no device, no window and no Vulkan loader (`readelf` shows none) And the headless host (HU17, C6), in process with no window and no device: the four pinned recordings reproduced by `RunHeadless` (MainScene always, the three that run the sample plugin where one sits beside the test), both corrupted-checkpoint controls (the last checkpoint, and tick 60 with 120 behind it), the top of the loop (a replay with no `--frames` ends at frame 180 and not 181), the interpolated worlds recorded headless holding the checkpoints the windowed app recorded for K11a and K11b and H7 pinned (the same recording run to `--frames 240` diverges at its final checkpoint), a `--frames` prefix, every refusal (exit 2, one `[Headless]` line, no result line), the input away and the window unfocused, the context contract (the two pointers present, every renderer pointer absent), the virtual view, the same world twice in a process, a second host with the same bindings sharing them and one with others refused before it touches `Input` (and `RunHeadless` beside a live host the same), two peers fed by queues taking turns by frame under three schedules with each trail the solo run's and a swap control that must differ (MainScene, and SignalDemo's events and group), a pressed key shown to reach no host's tick, a host refused or failed beside a live one taking nothing of its plugin world, the quit latch and the plugin's scripts as measured limits (the host that loaded the plugin takes them when it goes), what a refused tick has already latched as a measured limit, and `FeedTick` as the one place a tick is fed (source text), exceptions from `OnAttach` and from a tick, `short`, `stalled`, `RunFrames` and `RunUntil` against the quit latch, the script ABI's animation block absent (with the animation system's sync as the control), a hull collider loaded with no job pool and with four workers (one dispatch group: it holds that the load works, and `test_meshgen` holds that a pool changes no tangent byte), the plugin written beside nothing (the two plugin cases need `GameScripts` beside the test binary, which the build copies there: without it they say NOT CHECKED and the suite ends SKIPPED, exit 77, never a pass), the layers detaching while the world is still whole, a layer whose `OnDetach` throws (exit 2, `fatal`, no result line, and no `std::terminate`), a disabled script nobody registered (not refused: the app is silent about it), a step the parser would refuse (refused by the host), a quit latched before the run (it ends it `short`: `RunHeadless` resets nothing), a game manifest starting its own scene (the asset root anchored once and said once), a recording that cannot be written when the run ends (exit 2, no result line), and the default input bindings present after the constructor; and source-text cases for the host's constructor order and absences, its destructor, `PushLayer`, its member order, `RunHeadless`'s loop and handler order, the app's refusal as its constructor's first statement, and the end-of-replay rule's one site. Also that the scene's solver rate (`StepHz`) splits the tick into the solver steps the settings say, in the driver and in the headless host, bit for bit against a registry stepped by the solver alone; since S1 a layer reads this tick's contact events (the tracker stands above the layers), held by one named exception to the frozen oracle that compares the tracker column of the trace one tick earlier, by a load asked for on a tick with a pair touching (the layer that asks reads that tick's events and the new scene's first tick reads none of the old scene's), and by a world whose state hash reads every field of every contact event, run at four frame steps through both frames and pinned (recorded with GCC and Clang); the approach memory's window is a time, so the driver tells the tracker the tick's length. S14 adds the `UI_VALUE_CHANGED` event delivered the tick after the change (and to a replay on the same ticks), the emit statement's place in the driver's source, and the app's six hot-reload watches of a skin, a toggle and a slider's pictures S18: the tween step runs once a tick after the flipbooks and before the layers and stands still in a held tick, the tick's sprite events are this tick's and a held tick has none, and the tween step sits inside the sprites block (held in the driver's text).. S19 step 2: the tick's `clock` step counts the run's tick beside the scene's and the input phase, the stall guard and the host's tick count read the run's (source-text markers, and the 8f table with them), `ApplyPendingSceneLoad` tells the recording session of a load that succeeded, and a two-scene run (MainScene, then a layer's request opens another at run tick 40) is recorded and replayed headless through the real driver: version 3 with its `load` line, checkpoints at 0, 60 and 100, a corrupted one after the load caught at its tick, a world that never loads or loads ten ticks early diverging at the load in words, and a `--frames` prefix that ends before or after the load reproducing, and a prepared level (X4, step 5): the same load recorded with the decode cache off, inline, on two workers with decoders that sleep and with decoders that fail is the same recording byte for byte, a replay in each mode and a replay of the control across the modes reproduce, and a layer that asks `Progress` and `IsPrepared` from inside a tick is never told a number. S26 round 2's review pass: a real host fed by a `QueuedInputProvider` through six stall histories (refused ticks, frames of other lengths, bursts) hashes every tick of `MainScene` exactly as the unstalled run does, while the two limits lockstep has are measured and held as such: H1 (`driver_parented` gives another trail in 6 of 6 histories) and H3 (an interpolated world's hash after the last frame differs) |
  | `test_fixturescenes` | The fixture catalogue (`tests/fixtures/fixtures.json`) on the CPU, no device: each of the eighteen fixture scenes loads and holds what its `covers` tags claim (a spot that casts, a lone sun that does not, a flat environment file that exists, a probe with an object inside and one outside, a cut-out whose texture has texels on both sides of the cutoff, a skinned Animator naming a real clip, a 2D light that reaches a lit sprite, a DisplayEncoded scene, a crowd of more joint matrices than the palette once held, units the camera's distance puts at three levels of detail, a blended ring with the ground bias on a layer below zero under another blended pane, a lit emissive map that has lit and dark texels, a soil blend whose weight map paints two soils with a seam between them, a layer of mist something stands through seen from above it and from inside it, the three sample surface shaders, a scene that asks for every part of the finishing composite) and LOSES the claim when the feature is taken out of the scene, so a predicate that cannot fail is caught; no fixture has a body, a script or an emitter; AllPasses and MainScene satisfy none of the tags that mark the gap the fixtures close; at least one baseline is committed (a checkout that lost them fails, it does not pass having compared nothing) and the committed baselines name exactly the catalogue's entries at its frames and window. The pictures themselves are `tools/fixtures.py`'s and need a device |
 -| `test_gpupass` | What the engine's own passes put in an image, read back through `tests/GpuHarness.hpp` and `tests/FrameHarness.hpp` and held against a CPU oracle within a stated tolerance, never against a recorded picture (Skipped, exit 77, without a device): the image-diff helper telling equal images, a one-byte change and a larger step apart, and seeing a NaN or an infinity in a float image as an infinite difference (it once reported an image of nothing but NaN as identical to zeros); half floats decoded exactly; an R8 image reading back what it was cleared to; a depth-only pass through the shadow shaders into D32 against the analytic perspective depth within 1e-5, in both draw orders; the HDR scene image reading 3.0 where 3.0 was drawn, at one sample and at four, and having no transfer-src usage until `VulkanOffscreen::SetSceneReadable` asks (at both places the image is made); the picture the right way up; the screen overlay at alpha 0.47 over mid grey and near black landing at the display-space blend within 1/255; a world-shape line in the overlay list showing through an opaque quad in front of it, the same line in the depth-tested list hidden by it, both drawn where nothing is in front, and the depth-tested line behind a BLENDED quad not hidden (a blended draw writes no depth); a reset of the harness's scene putting back every context entry the renderer reads (the scene's look and environment, the runtime-only 2D light state), and the harness leaving no pipeline-cache file in the temp directory once it is destroyed; the 2D light shader against `Light2D::Contribution` and `SpecularContribution` at nine points, over a flat and a tilted normal map, a highlight, a range that leaves some points beyond it and a layer the lamp does not share, with a 30% dimmer oracle shown to be seen; a code-built `Light2DShadowsComponent` and `Light2DShadowMask` against `Light2D::ShadowKeep` for a sprite that takes shadows and one that does not; `ScreenCapture::ReadRgba` against `WritePng` (the alpha forced to 255 there and left alone here); the renderer's GPU pass timers through the real `DrawFrame` (off until asked and then no query pool, the first two frames reading nothing, every later read finite, not negative, with the total the sum of the five zones and the frame numbers consecutive and two behind; the values are software time and mean nothing about a GPU); the capture labels (a labelled frame draws the same pixels as an unlabelled one, and every region is closed when it should be, counted through the label functions because the validation layers do not call an unclosed region an error); and the validation layers' error count, which says when it is vacuous. And S9: a present preference rebuilds the swapchain once and a request equal to what is in force costs nothing (each preference builds what the pure rule chooses from this surface's modes), both world-shape pipelines still draw on the rebuilt swapchain; a cursor mode written behind the engine's back is found, counted and put back; and the real ImGui backend on the fixture's window writes Normal over a Hidden pointer within one frame unless the engine owns the shape. And the post chain (S21): `BloomPass` driven on a known RGBA16F image, what it writes held to the CPU twin for a ramp in the two linear encodings at exposure 1.0 and 1.1, `DisplayEncoded` levels exact at exposure 1.0 and in 5/6/5, a flat 4.0 that blooms, and a flat 1.0 at the threshold, where only the knee keeps anything, held to one level (each with a control that must differ); which passes a frame records, held to the plan (the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, where the picture would not show a pass too many); and at four samples an edge through a pixel's middle resolved before the tone map (155, not the 93 of tone mapping each sample). The finishing composite (S21 B1): each operator, the sRGB transfer, the vignette, the grain and the aberration against the CPU twin, the aberration splitting the bloom as it splits the scene, dithering taking a shallow gradient to more distinct block means, a vanishing vignette equal to the plain composite, and a render texture's settings drawing none of the screen's effects. HK6 stage A: the colour grade against the CPU twin in `LinearHdr` and `DisplayEncoded` (gamma and gain swapped as the control), and a render texture graded as the view around it is. HU10: the colour-vision filter of each mode against the twin in both (the matrix transposed as the control), no mode on the plain composite, the filter before the vignette and the grain, and a render texture's picture filtered where a screen-overlay quad shows it and once where a surface wears it. HK12: a lit material's emissive map (four blocks of texels on a quad no light or ambient reaches) glows with each texel times colour times strength, above 1.0 included, through the surface's UV offset too, and with the switch off, or with the same picture as an additive overlay, the emission is the constant one. HK11: a soil blend's pixels against the CPU twin (`core/SoilBlend.hpp`) applied to the lighting measured from the same surface with a black and a white tint: pure corners and an even mix, a tint, shares that sum to more than one, less than one and nothing, a weight map that is not square, each soil repeated by its scale, and the weight map read at its base level, on the full and the compact scene set. HK9: the three sample surface shaders (`surface_lava`, `surface_hologram`, `surface_shield`) against their CPU twins at nine points and two world times, and once more in fog, blended as their materials say, with controls (a twin with its lanes shifted or its vectors swapped, the first time against the second picture, the stock picture) that must not match; the compact scene set draws the stock shader and counts the fallback, and a sample whose blob is missing reads NOT CHECKED. |
-+| `test_gpupass` | What the engine's own passes put in an image, read back through `tests/GpuHarness.hpp` and `tests/FrameHarness.hpp` and held against a CPU oracle within a stated tolerance, never against a recorded picture (Skipped, exit 77, without a device): the image-diff helper telling equal images, a one-byte change and a larger step apart, and seeing a NaN or an infinity in a float image as an infinite difference (it once reported an image of nothing but NaN as identical to zeros); half floats decoded exactly; an R8 image reading back what it was cleared to; a depth-only pass through the shadow shaders into D32 against the analytic perspective depth within 1e-5, in both draw orders; the HDR scene image reading 3.0 where 3.0 was drawn, at one sample and at four, and having no transfer-src usage until `VulkanOffscreen::SetSceneReadable` asks (at both places the image is made); the picture the right way up; the screen overlay at alpha 0.47 over mid grey and near black landing at the display-space blend within 1/255; a world-shape line in the overlay list showing through an opaque quad in front of it, the same line in the depth-tested list hidden by it, both drawn where nothing is in front, and the depth-tested line behind a BLENDED quad not hidden (a blended draw writes no depth); a reset of the harness's scene putting back every context entry the renderer reads (the scene's look and environment, the runtime-only 2D light state), and the harness leaving no pipeline-cache file in the temp directory once it is destroyed; the 2D light shader against `Light2D::Contribution` and `SpecularContribution` at nine points, over a flat and a tilted normal map, a highlight, a range that leaves some points beyond it and a layer the lamp does not share, with a 30% dimmer oracle shown to be seen; a code-built `Light2DShadowsComponent` and `Light2DShadowMask` against `Light2D::ShadowKeep` for a sprite that takes shadows and one that does not; `ScreenCapture::ReadRgba` against `WritePng` (the alpha forced to 255 there and left alone here); the renderer's GPU pass timers through the real `DrawFrame` (off until asked and then no query pool, the first two frames reading nothing, every later read finite, not negative, with the total the sum of the five zones and the frame numbers consecutive and two behind; the values are software time and mean nothing about a GPU); the capture labels (a labelled frame draws the same pixels as an unlabelled one, and every region is closed when it should be, counted through the label functions because the validation layers do not call an unclosed region an error); and the validation layers' error count, which says when it is vacuous. And S9: a present preference rebuilds the swapchain once and a request equal to what is in force costs nothing (each preference builds what the pure rule chooses from this surface's modes), both world-shape pipelines still draw on the rebuilt swapchain; a cursor mode written behind the engine's back is found, counted and put back; and the real ImGui backend on the fixture's window writes Normal over a Hidden pointer within one frame unless the engine owns the shape. And the post chain (S21): `BloomPass` driven on a known RGBA16F image, what it writes held to the CPU twin for a ramp in the two linear encodings at exposure 1.0 and 1.1, `DisplayEncoded` levels exact at exposure 1.0 and in 5/6/5, a flat 4.0 that blooms, and a flat 1.0 at the threshold, where only the knee keeps anything, held to one level (each with a control that must differ); which passes a frame records, held to the plan (the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, where the picture would not show a pass too many); and at four samples an edge through a pixel's middle resolved before the tone map (155, not the 93 of tone mapping each sample). The finishing composite (S21 B1): each operator, the sRGB transfer, the vignette, the grain and the aberration against the CPU twin, the aberration splitting the bloom as it splits the scene, dithering taking a shallow gradient to more distinct block means, a vanishing vignette equal to the plain composite, and a render texture's settings drawing none of the screen's effects. HK6 stage A: the colour grade against the CPU twin in `LinearHdr` and `DisplayEncoded` (gamma and gain swapped as the control), and a render texture graded as the view around it is. HU10: the colour-vision filter of each mode against the twin in both (the matrix transposed as the control), no mode on the plain composite, the filter before the vignette and the grain, and a render texture's picture filtered where a screen-overlay quad shows it and once where a surface wears it. HK12: a lit material's emissive map (four blocks of texels on a quad no light or ambient reaches) glows with each texel times colour times strength, above 1.0 included, through the surface's UV offset too, and with the switch off, or with the same picture as an additive overlay, the emission is the constant one. HK11: a soil blend's pixels against the CPU twin (`core/SoilBlend.hpp`) applied to the lighting measured from the same surface with a black and a white tint: pure corners and an even mix, a tint, shares that sum to more than one, less than one and nothing, a weight map that is not square, each soil repeated by its scale, and the weight map read at its base level, on the full and the compact scene set. HK9: the three sample surface shaders (`surface_lava`, `surface_hologram`, `surface_shield`) against their CPU twins at nine points and two world times, and once more in fog, blended as their materials say, with controls (a twin with its lanes shifted or its vectors swapped, the first time against the second picture, the stock picture) that must not match; the compact scene set draws the stock shader and counts the fallback, and a sample whose blob is missing reads NOT CHECKED.. And FXAA on a single-sampled target: an edge gets values between its sides while every pixel with a one-colour neighbourhood is given back to the byte (a blur of radius two as the control), a fainter edge is left alone, a multisampled pass ignores the key, the key flips between records of one command buffer, `Rgb565` is quantised after it, and through the renderer the screen overlay is drawn over it and a resize keeps it |
++| `test_gpupass` | What the engine's own passes put in an image, read back through `tests/GpuHarness.hpp` and `tests/FrameHarness.hpp` and held against a CPU oracle within a stated tolerance, never against a recorded picture (Skipped, exit 77, without a device): the image-diff helper telling equal images, a one-byte change and a larger step apart, and seeing a NaN or an infinity in a float image as an infinite difference (it once reported an image of nothing but NaN as identical to zeros); half floats decoded exactly; an R8 image reading back what it was cleared to; a depth-only pass through the shadow shaders into D32 against the analytic perspective depth within 1e-5, in both draw orders; the HDR scene image reading 3.0 where 3.0 was drawn, at one sample and at four, and having no transfer-src usage until `VulkanOffscreen::SetSceneReadable` asks (at both places the image is made); the picture the right way up; the screen overlay at alpha 0.47 over mid grey and near black landing at the display-space blend within 1/255; a world-shape line in the overlay list showing through an opaque quad in front of it, the same line in the depth-tested list hidden by it, both drawn where nothing is in front, and the depth-tested line behind a BLENDED quad not hidden (a blended draw writes no depth); a reset of the harness's scene putting back every context entry the renderer reads (the scene's look and environment, the runtime-only 2D light state), and the harness leaving no pipeline-cache file in the temp directory once it is destroyed; the 2D light shader against `Light2D::Contribution` and `SpecularContribution` at nine points, over a flat and a tilted normal map, a highlight, a range that leaves some points beyond it and a layer the lamp does not share, with a 30% dimmer oracle shown to be seen; a code-built `Light2DShadowsComponent` and `Light2DShadowMask` against `Light2D::ShadowKeep` for a sprite that takes shadows and one that does not; `ScreenCapture::ReadRgba` against `WritePng` (the alpha forced to 255 there and left alone here); the renderer's GPU pass timers through the real `DrawFrame` (off until asked and then no query pool, the first two frames reading nothing, every later read finite, not negative, with the total the sum of the five zones and the frame numbers consecutive and two behind; the values are software time and mean nothing about a GPU); the capture labels (a labelled frame draws the same pixels as an unlabelled one, and every region is closed when it should be, counted through the label functions because the validation layers do not call an unclosed region an error); and the validation layers' error count, which says when it is vacuous. And S9: a present preference rebuilds the swapchain once and a request equal to what is in force costs nothing (each preference builds what the pure rule chooses from this surface's modes), both world-shape pipelines still draw on the rebuilt swapchain; a cursor mode written behind the engine's back is found, counted and put back; and the real ImGui backend on the fixture's window writes Normal over a Hidden pointer within one frame unless the engine owns the shape. And the post chain (S21): `BloomPass` driven on a known RGBA16F image, what it writes held to the CPU twin for a ramp in the two linear encodings at exposure 1.0 and 1.1, `DisplayEncoded` levels exact at exposure 1.0 and in 5/6/5, a flat 4.0 that blooms, and a flat 1.0 at the threshold, where only the knee keeps anything, held to one level (each with a control that must differ); which passes a frame records, held to the plan (the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, where the picture would not show a pass too many); and at four samples an edge through a pixel's middle resolved before the tone map (155, not the 93 of tone mapping each sample). The finishing composite (S21 B1): each operator, the sRGB transfer, the vignette, the grain and the aberration against the CPU twin, the aberration splitting the bloom as it splits the scene, dithering taking a shallow gradient to more distinct block means, a vanishing vignette equal to the plain composite, and a render texture's settings drawing none of the screen's effects. HK6 stage A: the colour grade against the CPU twin in `LinearHdr` and `DisplayEncoded` (gamma and gain swapped as the control), and a render texture graded as the view around it is. HU10: the colour-vision filter of each mode against the twin in both (the matrix transposed as the control), no mode on the plain composite, the filter before the vignette and the grain, and a render texture's picture filtered where a screen-overlay quad shows it and once where a surface wears it. HK12: a lit material's emissive map (four blocks of texels on a quad no light or ambient reaches) glows with each texel times colour times strength, above 1.0 included, through the surface's UV offset too, and with the switch off, or with the same picture as an additive overlay, the emission is the constant one. HK11: a soil blend's pixels against the CPU twin (`core/SoilBlend.hpp`) applied to the lighting measured from the same surface with a black and a white tint: pure corners and an even mix, a tint, shares that sum to more than one, less than one and nothing, a weight map that is not square, each soil repeated by its scale, and the weight map read at its base level, on the full and the compact scene set. HK9: the three sample surface shaders (`surface_lava`, `surface_hologram`, `surface_shield`) against their CPU twins at nine points and two world times, and once more in fog, blended as their materials say, with controls (a twin with its lanes shifted or its vectors swapped, the first time against the second picture, the stock picture) that must not match; the compact scene set draws the stock shader and counts the fallback, and a sample whose blob is missing reads NOT CHECKED.. And FXAA on a single-sampled target: an edge gets values between its sides while every pixel with a one-colour neighbourhood is given back to the byte (a blur of radius two as the control), a fainter edge is left alone, a multisampled pass ignores the key, the key flips between records of one command buffer, its picture is a CPU twin's pixel for pixel within a level and the filter's own precision, a one-in-eight edge ramps to within 0.2 of the line's area in every column (both fail when the end search is taken out, turned across the edge or its end test inverted), `Rgb565` is quantised after it (held to the value the shader computes, read back in floats), and through the renderer the screen overlay is drawn over it and a resize keeps it |
  | `test_device` | The renderer's device-facing code on a real Vulkan device (a GPU, or lavapipe under Xvfb; Skipped, exit 77, without one): texture uploads read back from the GPU, the mip chain, a replace that must keep its size and slot, a mesh replace that keeps its id, a host-visible mesh (`MeshResidency::HostVisible`) uploaded and replaced without one queue drain, into fresh buffers whose mapping holds the bytes, with the old ones queued for the deferred destroy (and the default path's four drains as the negative control), the pipeline cache saved and reloaded, the deferred-destroy queue freeing in order, and the screen overlay's pipeline built with the full scene set and with the compact one on this device, each answering the choice it was asked, and the capture labels' request (`VK_EXT_debug_utils` asked for only when asked, or wanted by the validation layers, and offered by the loader; its four functions found on an instance that has it and none on one that has not; a scope over no functions opening nothing). Run four ways by `tools/check.sh validation` (the default, an instance made for Vulkan 1.0, the compact scene set, and synchronization validation), the first three asserted to have taken effect, with the check that the settings' own test can tell one that did not; `VulkanBuffer::UploadData` with an offset writing exactly where it was asked and refusing a range past the end (including a size that would wrap) without writing any of it; and, only when `SUPERSONIC_TEST_SYNC_HAZARD=1`, instead of the rest, the control for the synchronization-validation leg: one deliberate write-after-write hazard, which the layer must report with `VK_LAYER_VALIDATE_SYNC=1` and which the same run without it must fail for not reporting. S31: a file edited on disk read again after the watcher's invalidation, on real files: a PNG by its size, an OBJ by its index count (each answering the cached entry until `Invalidate` is called with the key the watcher's callback uses, and the edited file after), and a Radiance file through the real renderer (the sky is the environment: an edit alone leaves the picture red, `VulkanRenderer::InvalidateEnvironment` makes the next frame blue and logs how long the convolution took, and a further edit with no invalidation is not read; on the compact scene set, which draws no sky, the three colour checks are not made and the renderer's answers and the timing line still are); and (X4, step 3) a picture and a model prefetched on workers are installed as the ones read on the main thread are (the same size, the same sections, the same log line, the entry the one the registry took), a decode that failed on the worker is the registry's own failure, a decode of bytes edited since is dropped by the invalidate, and `PrewarmStep` uploads in the fixed order and stops at its budget; and (review pass) a prefetched picture the device refuses (16385 pixels wide) is left to the consumer's own `Acquire` through the app's installer, `TextureRegistry::Prewarm`, so a normal map gets its flat normal, with the one log line, as with the cache off; on lavapipe an upload is a CPU copy, so what is checked is counts and equality, never a hitch; and (S25, step 4) a heightmap terrain through the real `MeshRegistry` and `RenderSystem::SyncResources`: a mesh of its own under the key the system names (not the cube a primitive the registry has never heard of would draw), its bounds, a settled frame costing nothing, a new scale replacing the mesh behind its id, and an entity handed back to what it draws without a terrain when its primitive changes, its `MeshComponent` is removed (the last terrain in the world included) or its collider is (S21 A2) The environment loaded in a job: the first load leaves the scene lit as without it, then draws byte for byte what the synchronous load draws; a superseded, edited, cancelled or unclaimed load is never adopted; a probe is placed only with cubes of its own file; a destroyed renderer cancels its job; a job that throws is recorded once; the disk cache is written for an adopted result only (a bake that finished and was superseded before a frame applied it writes nothing) and read back to the same picture. |
  | `test_spline` | Curves and paths (HU8). The four curve types measured with 32 chords a segment against analytic lengths (a line, a parabola written as a Bezier) with a one-chord control, distance against parameter on a bunched curve, tangents, the closest point and its tie rule, degenerate input (no segment, equal points, zero-length stretches, overflow, the point cap), the point layouts, the same bits from four threads, and golden samples made by `tools/spline_ref.py` (a moved bit fails). The components: the scene round trip to the bit, hostile files, undo, a load that renumbers the rail. The follower: once, loop (with the jump across an open seam) and ping-pong, its golden steps, path priority, the rail in the world, facing, kinematic bodies and dynamic ones, order independence, the demo scene (`tests/smoke/splines.scene`) with a crate carried by a lift, a replay (and a changed scene that diverges at the second checkpoint), a Runtime save mid-walk, and what the hash folds. A navigation route (`NavSystem::FindRoute`) walked to its end by `FollowRoute`. The editor's arithmetic: the handles of each curve type, picking and dragging them through a camera (a tangent by three times the drag, a click writing nothing, a snapped drag, a rail in a turned parent), adding and removing points, the outline, and the tool keys |
  | `test_camerarig3d` | 3D camera rigs (HU18). The DetMath camera basis against `CameraComponent::updateCameraVectors` and `PlayerAim`, the look-at angles, pose blending (yaw the short way, with the straight way as the control), the edge pan and the bounds; the scene round trip of every field, the modes' words, a hostile file, the entity references a level switch keeps, and what the state hash folds. The tick: follow and its takeovers, priority, ties, blends tick by tick against hand weights, cuts, trauma and what ends it, an unrigged camera's bits (at an angle where libm and DetMath differ), a world hold, orbit and strategy input fed as a replay feeds it, edge pan and bounds, pointer confinement, first person beside HP10's aim, the rail, the push-in (a wall, easing back, triggers and layers, leaving the floor), the drawn shake and the pointer ray. The inspector (a headless frame changes nothing untouched), Add Component and undo, the demo scene, a replay (and two changed scenes that diverge at tick 60) and a Runtime save in the middle of a blend |
 diff --git a/UPGRADING.md b/UPGRADING.md
-index d5f2b63..688a88e 100644
+index 9944608..f488317 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
-@@ -830,6 +830,18 @@ Fallout:    none.
+@@ -831,6 +831,18 @@ Fallout:    none.
  Migrator:   none.
  Switch:     do not use it.
  Verified:   not run against a game (no game sources here); `test_highlight`; `test_gpupass` (`testAHighlightOnASpriteStopsAtWhite`, lavapipe); `tests/highlight_host.cpp` under Xvfb on lavapipe (the pictures with and without it differ only at the highlighted units, their rings and their bars). Not seen on a real GPU.
@@ -281,7 +290,7 @@ index ab010b1..ef7859c 100644
      "screen_overlay.frag|screen_overlay_frag.spv|"
      # The sample surface shaders (HK9), which a material names by their .spv path. Their CPU twins are src/renderer/SurfaceSamples.hpp.
 diff --git a/docs/planning/2026-11-27-plan/cards/S21.md b/docs/planning/2026-11-27-plan/cards/S21.md
-index f4eb9dc..83905cd 100644
+index ea3770b..8cc7cb3 100644
 --- a/docs/planning/2026-11-27-plan/cards/S21.md
 +++ b/docs/planning/2026-11-27-plan/cards/S21.md
 @@ -157,6 +157,8 @@ Design.
@@ -294,22 +303,22 @@ index f4eb9dc..83905cd 100644
  
  UPGRADING: Data (the key), Build (job and blob).
 diff --git a/docs/planning/2026-12-05-local-testing-queue.md b/docs/planning/2026-12-05-local-testing-queue.md
-index 98bdc70..43da44a 100644
+index d1808f4..0cdd2c1 100644
 --- a/docs/planning/2026-12-05-local-testing-queue.md
 +++ b/docs/planning/2026-12-05-local-testing-queue.md
-@@ -3958,6 +3958,7 @@ The patches and their handoff are in `docs/handoffs/shaders/wave-6-2/`, applied
+@@ -3961,6 +3961,7 @@ The patches and their handoff are in `docs/handoffs/shaders/wave-6-2/`, applied
  | [ ] | PC | agent | W6.S21.08 Magic Portals' picture gates and a packaged start of both games with the new blobs, before a pin moves | Byte for byte |
  | [ ] | both laptops | agent | W6.S21.09 Everything off against the pre-batch pictures; each finishing feature on under validation and synchronization validation | Identical; 0 messages; the new pictures recorded per GPU |
- | [ ] | both laptops | person | W6.S21.10 The operators, vignette, grain, aberration and dithering on an HDR scene | A judgement; say what to drop |
+ | [ ] | both laptops | person | W6.S21.10 The operators, vignette, grain, aberration and dithering on an HDR scene | A judgement; say what to drop, and whether grain should hold still while a game's own pause (`TimeControl`) stops the world (as built it keeps moving there, and holds in the editor's Edit and Pause) |
 +| [ ] | both laptops | agent | W6.S21.11 With one sample (a temporary edit that is never committed: `static_cast<vk::SampleCountFlagBits>(1)` in place of `ResolveSceneSamples` where `SupersonicApp` starts the editor layer), `--gpu-timers` at 1920x1080 on MainScene: `"Fxaa": true` against off, and against the four-sample build without it | The `Post` row's rise and the total for both, written down; say how soft the picture is beside multisampling and whether grain survives |
  | [ ] | one laptop | person | W6.L07c HK6 stage A: in the editor, Rendering > Grade on MainScene and on a `DisplayEncoded` scene (a 2D one): lift, gamma, gain, saturation, Reset Grade, then save and reload | The picture follows each control at once, the HUD does not; reload keeps it; Reset gives back the ungraded picture |
  
  ### Backlog
 diff --git a/src/core/RenderSettings.hpp b/src/core/RenderSettings.hpp
-index 3f4d9cd..5277b61 100644
+index 1f67182..3aba1c3 100644
 --- a/src/core/RenderSettings.hpp
 +++ b/src/core/RenderSettings.hpp
-@@ -160,6 +160,13 @@ struct RenderSettings {
+@@ -161,6 +161,13 @@ struct RenderSettings {
      // Ordered 4x4 Bayer dithering of one 8-bit step before the store. Never with Rgb565, which is there to show its own levels.
      bool dither{false};
  
@@ -524,10 +533,10 @@ index 2824575..4644145 100644
  }
  
 diff --git a/src/renderer/BloomPass.hpp b/src/renderer/BloomPass.hpp
-index d2990d6..28ab4a9 100644
+index 640d472..4aec487 100644
 --- a/src/renderer/BloomPass.hpp
 +++ b/src/renderer/BloomPass.hpp
-@@ -31,6 +31,10 @@ enum class PostStage : uint8_t;
+@@ -32,6 +32,10 @@ enum class PostStage : uint8_t;
  // the end of shader.frag, which was right while that shader produced the image
  // on screen; with a floating-point scene target feeding this chain, tone mapping
  // before the bright pass would flatten exactly the highlights it looks for.
@@ -538,7 +547,7 @@ index d2990d6..28ab4a9 100644
  class BloomPass {
  public:
      // sceneView/sceneSampler are the resolved scene image. They are sampled, so
-@@ -40,9 +44,10 @@ public:
+@@ -41,9 +45,10 @@ public:
      // drag recompiling three pipelines from source on every resize, while the
      // renderer's own cache - which exists, persists to disk and is validated
      // against the driver UUID - sat unused two frames away.
@@ -550,7 +559,7 @@ index d2990d6..28ab4a9 100644
      ~BloomPass();
  
      BloomPass(const BloomPass&) = delete;
-@@ -126,6 +131,9 @@ public:
+@@ -127,6 +132,9 @@ public:
          float chromaticAberration{0.0f};
          bool dither{false};
  
@@ -560,7 +569,7 @@ index d2990d6..28ab4a9 100644
          // The parametric grade (HK6 stage A), identity at the defaults.
          RenderSettings::Grade grade{};
  
-@@ -143,6 +151,13 @@ public:
+@@ -144,6 +152,13 @@ public:
          return settings.encoding != RenderSettings::SceneEncoding::DisplayEncoded;
      }
  
@@ -574,7 +583,7 @@ index d2990d6..28ab4a9 100644
      // The composite's four numbers, as bloom_composite.frag reads them:
      // x intensity (0 when the chain is not recorded), y exposure, z the
      // encoding's enum value, w 1 to quantise. With the defaults this is
-@@ -212,12 +227,13 @@ public:
+@@ -217,12 +232,13 @@ public:
  
      // What a render texture is composited with. Its composited picture is what a HUD image or a screen-overlay quad shows, drawn after the view has
      // been composited, so nothing finishes it later: the exposure, the operator, the transfer, the grade, the player's colour-vision filter and the
@@ -590,7 +599,7 @@ index d2990d6..28ab4a9 100644
          return settings;
      }
  
-@@ -229,7 +245,7 @@ private:
+@@ -234,7 +250,7 @@ private:
      Settings m_settings{};
      std::function<void(PostStage)> m_passObserver;
  
@@ -599,7 +608,7 @@ index d2990d6..28ab4a9 100644
      // stages the first four floats, as their shaders declare, and the finishing composite all twenty-four (bloom_composite_fx.frag's Params).
      struct Params {
          glm::vec4 value{0.0f};
-@@ -272,13 +288,14 @@ private:
+@@ -277,13 +293,14 @@ private:
      vk::Pipeline buildPipeline(const std::string& fragmentPath, vk::RenderPass pass,
                                 vk::PipelineLayout layout) const;
      Params paramsFor(PostStage step) const;
@@ -615,7 +624,7 @@ index d2990d6..28ab4a9 100644
  
      vk::PipelineCache m_pipelineCache{nullptr};
      vk::RenderPass m_hdrPass{nullptr};     // half-res float targets
-@@ -288,7 +305,9 @@ private:
+@@ -293,7 +310,9 @@ private:
      std::unique_ptr<VulkanImage> m_brightImage;
      std::unique_ptr<VulkanImage> m_blurImage;
      std::unique_ptr<VulkanImage> m_outputImage;
@@ -625,8 +634,117 @@ index d2990d6..28ab4a9 100644
      vk::Framebuffer m_brightFramebuffer{nullptr};
      vk::Framebuffer m_blurFramebuffer{nullptr};
      vk::Framebuffer m_outputFramebuffer{nullptr};
+diff --git a/src/renderer/CompositeMath.hpp b/src/renderer/CompositeMath.hpp
+index f3dcd79..5fc0502 100644
+--- a/src/renderer/CompositeMath.hpp
++++ b/src/renderer/CompositeMath.hpp
+@@ -2,11 +2,10 @@
+ 
+ // The post chain's shader arithmetic, on the CPU.
+ //
+-// bloom_bright.frag, bloom_blur.frag, bloom_composite.frag and bloom_composite_fx.frag are the only statement of what the passes after the scene do to a
+-// pixel, and a suite cannot hold
+-// a statement it can only run on a GPU. This is their twin: the same operations in the same order, in 32-bit floats, so a picture read back from BloomPass can
+-// be compared with arithmetic (tests/test_gpupass.cpp) and the constants it copies can be held to the shader sources (tests/test_screenoverlay.cpp). The
+-// shaders are the authority: a change there is a change here.
++// bloom_bright.frag, bloom_blur.frag, bloom_composite.frag, bloom_composite_fx.frag and fxaa.frag are the only statement of what the passes after the
++// scene do to a pixel, and a suite cannot hold a statement it can only run on a GPU. This is their twin: the same operations in the same order, in 32-bit
++// floats, so a picture read back from BloomPass can be compared with arithmetic (tests/test_gpupass.cpp) and the constants it copies can be held to the
++// shader sources (tests/test_screenoverlay.cpp). The shaders are the authority: a change there is a change here.
+ //
+ // Header only, glm only, and no shader named as a file to load, so that a test, and whatever later wants to know what the composite would write, can use it
+ // without a device. Nothing in the engine includes it.
+@@ -256,6 +255,88 @@ inline glm::vec3 CompositeFx(const glm::vec3& scene, const glm::vec3& bloom, con
+     return color;
+ }
+ 
++// ---- FXAA (fxaa.frag, card S21 B2) ----------------------------------------------
++
++// fxaa.frag's numbers, as it writes them.
++inline constexpr float kFxaaContrast = 0.125f;
++inline constexpr float kFxaaContrastFloor = 0.0312f;
++inline constexpr float kFxaaSinglePixel = 0.75f;
++inline constexpr std::array<float, 10> kFxaaSteps{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.5f, 2.0f, 2.0f, 4.0f, 8.0f};
++
++// fxaa.frag for the pixel whose uv is `uv`, of a picture whose texel is `texel` (1 over its size): the colour it writes, before its quantise. `centre` is
++// that pixel's own texel, and `sample(uv)` the picture through a linear, edge-clamped sampler at level 0.
++template <typename Sample>
++inline glm::vec3 Fxaa(const glm::vec2& uv, const glm::vec2& texel, const glm::vec3& centre, const Sample& sample) {
++    const auto lumaOf = [](const glm::vec3& color) { return glm::dot(color, glm::vec3(0.299f, 0.587f, 0.114f)); };
++    const auto lumaAt = [&](const glm::vec2& at) { return lumaOf(sample(at)); };
++    const float m = lumaOf(centre);
++    const float n = lumaAt(uv + glm::vec2(0.0f, -texel.y));
++    const float s = lumaAt(uv + glm::vec2(0.0f, texel.y));
++    const float w = lumaAt(uv + glm::vec2(-texel.x, 0.0f));
++    const float e = lumaAt(uv + glm::vec2(texel.x, 0.0f));
++    const float highest = std::max(m, std::max(std::max(n, s), std::max(w, e)));
++    const float lowest = std::min(m, std::min(std::min(n, s), std::min(w, e)));
++    const float range = highest - lowest;
++    if (range < std::max(kFxaaContrastFloor, highest * kFxaaContrast)) return centre;
++
++    const float nw = lumaAt(uv + glm::vec2(-texel.x, -texel.y));
++    const float ne = lumaAt(uv + glm::vec2(texel.x, -texel.y));
++    const float sw = lumaAt(uv + glm::vec2(-texel.x, texel.y));
++    const float se = lumaAt(uv + glm::vec2(texel.x, texel.y));
++    const float horizontal = std::fabs(nw + sw - 2.0f * w) + 2.0f * std::fabs(n + s - 2.0f * m) + std::fabs(ne + se - 2.0f * e);
++    const float vertical = std::fabs(nw + ne - 2.0f * n) + 2.0f * std::fabs(w + e - 2.0f * m) + std::fabs(sw + se - 2.0f * s);
++    const bool isHorizontal = horizontal >= vertical;
++
++    const float before = isHorizontal ? n : w;
++    const float after = isHorizontal ? s : e;
++    const bool onBefore = std::fabs(before - m) >= std::fabs(after - m);
++    float across = isHorizontal ? texel.y : texel.x;
++    if (onBefore) across = -across;
++    const float edgeLuma = 0.5f * (m + (onBefore ? before : after));
++    const float enough = 0.25f * std::max(std::fabs(before - m), std::fabs(after - m));
++
++    glm::vec2 start = uv;
++    if (isHorizontal) start.y += 0.5f * across;
++    else start.x += 0.5f * across;
++    const glm::vec2 along = isHorizontal ? glm::vec2(texel.x, 0.0f) : glm::vec2(0.0f, texel.y);
++    glm::vec2 back = start - along * kFxaaSteps[0];
++    glm::vec2 ahead = start + along * kFxaaSteps[0];
++    float backLuma = lumaAt(back) - edgeLuma;
++    float aheadLuma = lumaAt(ahead) - edgeLuma;
++    bool backDone = std::fabs(backLuma) >= enough;
++    bool aheadDone = std::fabs(aheadLuma) >= enough;
++    for (std::size_t i = 1; i < kFxaaSteps.size() && !(backDone && aheadDone); ++i) {
++        if (!backDone) {
++            back -= along * kFxaaSteps[i];
++            backLuma = lumaAt(back) - edgeLuma;
++            backDone = std::fabs(backLuma) >= enough;
++        }
++        if (!aheadDone) {
++            ahead += along * kFxaaSteps[i];
++            aheadLuma = lumaAt(ahead) - edgeLuma;
++            aheadDone = std::fabs(aheadLuma) >= enough;
++        }
++    }
++    const float toBack = isHorizontal ? uv.x - back.x : uv.y - back.y;
++    const float toAhead = isHorizontal ? ahead.x - uv.x : ahead.y - uv.y;
++    const float nearest = std::min(toBack, toAhead);
++    const float span = toBack + toAhead;
++
++    const bool centreBelow = m - edgeLuma < 0.0f;
++    const bool endBelow = (toBack < toAhead ? backLuma : aheadLuma) < 0.0f;
++    float offset = endBelow != centreBelow ? 0.5f - nearest / span : 0.0f;
++
++    const float average = (2.0f * (n + s + w + e) + nw + ne + sw + se) / 12.0f;
++    float alone = std::clamp(std::fabs(average - m) / range, 0.0f, 1.0f);
++    alone = alone * alone * (3.0f - 2.0f * alone);
++    offset = std::max(offset, alone * alone * kFxaaSinglePixel);
++
++    glm::vec2 at = uv;
++    if (isHorizontal) at.y += offset * across;
++    else at.x += offset * across;
++    return sample(at);
++}
++
+ // The byte a UNORM8 store of `value` reads back as, rounded to nearest. A driver may round either way (bloom_composite.frag records one that rounded down), so
+ // a comparison with a device is within one count except where the value has no fraction to round.
+ inline std::uint8_t ToUnorm8(float value) {
 diff --git a/src/renderer/PostPlan.hpp b/src/renderer/PostPlan.hpp
-index 17c38ec..67ee318 100644
+index 9f6084a..330c008 100644
 --- a/src/renderer/PostPlan.hpp
 +++ b/src/renderer/PostPlan.hpp
 @@ -22,6 +22,7 @@ enum class PostStage : uint8_t {
@@ -637,7 +755,7 @@ index 17c38ec..67ee318 100644
      Count
  };
  
-@@ -52,15 +53,20 @@ inline bool NeedsFinishing(const BloomPass::Settings& settings) {
+@@ -55,15 +56,20 @@ inline bool NeedsFinishing(const BloomPass::Settings& settings) {
  
  // The composite alone for a DisplayEncoded scene, and for one that turned the bloom down to exactly nothing: the composite reads scene + bloom * intensity, so
  // at zero the three passes that make the bloom would make a term that adds nothing (for every finite value bloom * 0 is a zero, and scene + 0 is scene).
@@ -664,7 +782,7 @@ index 17c38ec..67ee318 100644
  }
  
  // The post chain's settings for a scene's look (RenderSettings, null for a scene that never said), the frame clock's real seconds and the player's
-@@ -85,6 +91,7 @@ inline BloomPass::Settings PostSettingsFor(const RenderSettings* rendering, doub
+@@ -88,6 +94,7 @@ inline BloomPass::Settings PostSettingsFor(const RenderSettings* rendering, doub
      applied.grain = rendering->grain;
      applied.chromaticAberration = rendering->chromaticAberration;
      applied.dither = rendering->dither;
@@ -733,6 +851,37 @@ index a6c8e44..c9adf43 100644
      std::unique_ptr<BloomPass> m_bloom;
      vk::Framebuffer m_framebuffer{nullptr};
  
+diff --git a/tests/GpuHarness.hpp b/tests/GpuHarness.hpp
+index 8c8a188..9bad70c 100644
+--- a/tests/GpuHarness.hpp
++++ b/tests/GpuHarness.hpp
+@@ -91,6 +91,8 @@ inline uint32_t BytesPerTexel(vk::Format format) {
+         return 4;
+     case vk::Format::eR16G16B16A16Sfloat:
+         return 8;
++    case vk::Format::eR32G32B32A32Sfloat:
++        return 16;
+     default:
+         throw std::runtime_error("GpuHarness: no reader for " + vk::to_string(format));
+     }
+@@ -283,6 +285,17 @@ inline float HalfToFloat(uint16_t half) {
+     return value;
+ }
+ 
++// R32G32B32A32Sfloat as four floats a pixel: what a shader wrote, with nothing rounded.
++inline ImageF ToFloat32x4(const std::vector<uint8_t>& raw, uint32_t width, uint32_t height) {
++    if (raw.size() != static_cast<size_t>(width) * height * 16) {
++        throw std::runtime_error("GpuHarness::ToFloat32x4: " + std::to_string(raw.size()) + " bytes is not " +
++                                 std::to_string(width) + "x" + std::to_string(height) + " RGBA32F");
++    }
++    ImageF image{width, height, 4, std::vector<float>(static_cast<size_t>(width) * height * 4)};
++    std::memcpy(image.data.data(), raw.data(), raw.size());
++    return image;
++}
++
+ // R16G16B16A16Sfloat as four floats a pixel.
+ inline ImageF ToFloat16x4(const std::vector<uint8_t>& raw, uint32_t width, uint32_t height) {
+     if (raw.size() != static_cast<size_t>(width) * height * 8) {
 diff --git a/tests/shaderlock/run_shaderlock_test.cmake b/tests/shaderlock/run_shaderlock_test.cmake
 index 07854be..dbcfc43 100644
 --- a/tests/shaderlock/run_shaderlock_test.cmake
@@ -747,10 +896,22 @@ index 07854be..dbcfc43 100644
      surface_lava.spv surface_hologram.spv surface_shield.spv)
  list(SORT SCENE_UBO_JOBS)
 diff --git a/tests/test_gpupass.cpp b/tests/test_gpupass.cpp
-index f7fcab0..4b9e982 100644
+index 09ed85c..0bebf0c 100644
 --- a/tests/test_gpupass.cpp
 +++ b/tests/test_gpupass.cpp
-@@ -2084,25 +2084,35 @@ struct KnownPicture {
+@@ -103,9 +103,11 @@
+ #include <sstream>
+ #include <fstream>
+ #include <functional>
++#include <iterator>
+ #include <limits>
+ #include <map>
+ #include <memory>
++#include <optional>
+ #include <set>
+ #include <string>
+ #include <tuple>
+@@ -2089,25 +2091,35 @@ struct KnownPicture {
      }
  };
  
@@ -775,13 +936,13 @@ index f7fcab0..4b9e982 100644
 +    VulkanImage::UploadLayeredImage(*f.device, f.pool, staging.GetBuffer(), image->GetImage(), 1, 1, {region});
 +    return image;
 +}
-+
+ 
+-    BloomPass bloom(*f.device, scene.width, scene.height, image.GetImageView(), image.GetSampler());
 +Image8 readPost(DeviceFixture& f, const BloomPass& bloom, uint32_t width, uint32_t height) {
 +    return ToRgba8(ReadImage(f, bloom.GetOutputImage(), BloomPass::kOutputFormat, width, height, vk::ImageLayout::eShaderReadOnlyOptimal),
 +                   width, height);
 +}
- 
--    BloomPass bloom(*f.device, scene.width, scene.height, image.GetImageView(), image.GetSampler());
++
 +// The picture BloomPass writes over `scene` with `settings`: the scene image uploaded, the chain recorded once, the output image read back.
 +// `singleSampled` is what the pass is built for (FXAA's image and row exist only then).
 +Image8 postChainOf(DeviceFixture& f, const KnownPicture& scene, const BloomPass::Settings& settings, bool singleSampled = false) {
@@ -796,7 +957,7 @@ index f7fcab0..4b9e982 100644
  }
  
  // What the twin writes over `scene`, with the same bloom under every pixel: Composite(scene, bloom, value), alpha 255.
-@@ -2288,6 +2298,18 @@ void testTheChainRecordsThePassesOfItsPlan(DeviceFixture& f) {
+@@ -2293,6 +2305,18 @@ void testTheChainRecordsThePassesOfItsPlan(DeviceFixture& f) {
      CHECK_MSG(passesOf(settings) == chain, "and an identity grade the plain one");
      // And back, on the same pass: the plan is read at every record and not once.
      CHECK_MSG(passesOf(BloomPass::Settings{}) == chain, "turning the bloom on again records the chain again");
@@ -815,7 +976,7 @@ index f7fcab0..4b9e982 100644
  }
  
  // The picture sampled at `uv` as the composite's sampler does it: bilinear between texel centres, clamped to the edge.
-@@ -2649,6 +2671,220 @@ void testDitheringSpreadsAShallowSlope(DeviceFixture& f) {
+@@ -2654,6 +2678,575 @@ void testDitheringSpreadsAShallowSlope(DeviceFixture& f) {
                  before.size(), worstAfter, worstBefore, diff.maxDelta);
  }
  
@@ -878,6 +1039,186 @@ index f7fcab0..4b9e982 100644
 +    return counts;
 +}
 +
++// fxaa.frag run over `picture`, an R8G8B8A8Unorm image as the composite's, into a 32-bit float target of the test's own, so that what the shader writes is
++// read before any store rounds it: the engine's own blob, the same push constant (one texel, no quantise), the same kind of sampler as BloomPass's (linear,
++// clamped). Nothing when the device cannot draw into R32G32B32A32Sfloat.
++std::optional<ImageF> fxaaInFloats(DeviceFixture& f, const Image8& picture) {
++    constexpr vk::Format kFloats = vk::Format::eR32G32B32A32Sfloat;
++    const vk::FormatFeatureFlags needed = vk::FormatFeatureFlagBits::eColorAttachment | vk::FormatFeatureFlagBits::eTransferSrc;
++    if ((f.device->GetPhysicalDevice().getFormatProperties(kFloats).optimalTilingFeatures & needed) != needed) return std::nullopt;
++    vk::Device device = f.device->GetDevice();
++
++    VulkanImage source(*f.device, picture.width, picture.height, vk::Format::eR8G8B8A8Unorm,
++                       vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst, vk::ImageAspectFlagBits::eColor);
++    VulkanBuffer staging(f.device->GetAllocator(), picture.data.size(), vk::BufferUsageFlagBits::eTransferSrc, VMA_MEMORY_USAGE_CPU_ONLY);
++    staging.UploadData(picture.data.data(), picture.data.size());
++    vk::BufferImageCopy region{};
++    region.imageSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
++    region.imageExtent = vk::Extent3D{picture.width, picture.height, 1};
++    VulkanImage::UploadLayeredImage(*f.device, f.pool, staging.GetBuffer(), source.GetImage(), 1, 1, {region});
++    VulkanImage target(*f.device, picture.width, picture.height, kFloats,
++                       vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc, vk::ImageAspectFlagBits::eColor);
++
++    vk::SamplerCreateInfo samplerInfo{};
++    samplerInfo.magFilter = vk::Filter::eLinear;
++    samplerInfo.minFilter = vk::Filter::eLinear;
++    samplerInfo.addressModeU = vk::SamplerAddressMode::eClampToEdge;
++    samplerInfo.addressModeV = vk::SamplerAddressMode::eClampToEdge;
++    samplerInfo.addressModeW = vk::SamplerAddressMode::eClampToEdge;
++    samplerInfo.mipmapMode = vk::SamplerMipmapMode::eLinear;
++    const vk::Sampler sampler = device.createSampler(samplerInfo);
++
++    vk::AttachmentDescription attachment{};
++    attachment.format = kFloats;
++    attachment.samples = vk::SampleCountFlagBits::e1;
++    attachment.loadOp = vk::AttachmentLoadOp::eDontCare;
++    attachment.storeOp = vk::AttachmentStoreOp::eStore;
++    attachment.stencilLoadOp = vk::AttachmentLoadOp::eDontCare;
++    attachment.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
++    attachment.initialLayout = vk::ImageLayout::eUndefined;
++    attachment.finalLayout = vk::ImageLayout::eColorAttachmentOptimal;
++    vk::AttachmentReference reference{0, vk::ImageLayout::eColorAttachmentOptimal};
++    vk::SubpassDescription subpass{};
++    subpass.pipelineBindPoint = vk::PipelineBindPoint::eGraphics;
++    subpass.colorAttachmentCount = 1;
++    subpass.pColorAttachments = &reference;
++    vk::RenderPassCreateInfo passInfo{};
++    passInfo.attachmentCount = 1;
++    passInfo.pAttachments = &attachment;
++    passInfo.subpassCount = 1;
++    passInfo.pSubpasses = &subpass;
++    const vk::RenderPass pass = device.createRenderPass(passInfo);
++
++    const vk::ImageView targetView = target.GetImageView();
++    vk::FramebufferCreateInfo framebufferInfo{};
++    framebufferInfo.renderPass = pass;
++    framebufferInfo.attachmentCount = 1;
++    framebufferInfo.pAttachments = &targetView;
++    framebufferInfo.width = picture.width;
++    framebufferInfo.height = picture.height;
++    framebufferInfo.layers = 1;
++    const vk::Framebuffer framebuffer = device.createFramebuffer(framebufferInfo);
++
++    vk::DescriptorSetLayoutBinding binding{0, vk::DescriptorType::eCombinedImageSampler, 1, vk::ShaderStageFlagBits::eFragment};
++    vk::DescriptorSetLayoutCreateInfo setLayoutInfo{};
++    setLayoutInfo.bindingCount = 1;
++    setLayoutInfo.pBindings = &binding;
++    const vk::DescriptorSetLayout setLayout = device.createDescriptorSetLayout(setLayoutInfo);
++    const vk::PushConstantRange range{vk::ShaderStageFlagBits::eFragment, 0, static_cast<uint32_t>(sizeof(glm::vec4))};
++    vk::PipelineLayoutCreateInfo layoutInfo{};
++    layoutInfo.setLayoutCount = 1;
++    layoutInfo.pSetLayouts = &setLayout;
++    layoutInfo.pushConstantRangeCount = 1;
++    layoutInfo.pPushConstantRanges = &range;
++    const vk::PipelineLayout layout = device.createPipelineLayout(layoutInfo);
++
++    const auto moduleOf = [&device](const char* path) {
++        std::ifstream file(path, std::ios::binary);
++        const std::vector<char> code((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
++        if (code.empty() || code.size() % 4 != 0) throw std::runtime_error(std::string("not a SPIR-V blob: ") + path);
++        std::vector<uint32_t> words(code.size() / 4);
++        std::memcpy(words.data(), code.data(), code.size());
++        vk::ShaderModuleCreateInfo info{};
++        info.codeSize = code.size();
++        info.pCode = words.data();
++        return device.createShaderModule(info);
++    };
++    const vk::ShaderModule vertex = moduleOf("assets/shaders/fullscreen_vert.spv");
++    const vk::ShaderModule fragment = moduleOf("assets/shaders/fxaa.spv");
++    std::array<vk::PipelineShaderStageCreateInfo, 2> stages{};
++    stages[0].stage = vk::ShaderStageFlagBits::eVertex;
++    stages[0].module = vertex;
++    stages[0].pName = "main";
++    stages[1].stage = vk::ShaderStageFlagBits::eFragment;
++    stages[1].module = fragment;
++    stages[1].pName = "main";
++    vk::PipelineVertexInputStateCreateInfo vertexInput{};
++    vk::PipelineInputAssemblyStateCreateInfo inputAssembly{};
++    inputAssembly.topology = vk::PrimitiveTopology::eTriangleList;
++    vk::PipelineViewportStateCreateInfo viewportState{};
++    viewportState.viewportCount = 1;
++    viewportState.scissorCount = 1;
++    vk::PipelineRasterizationStateCreateInfo rasterizer{};
++    rasterizer.polygonMode = vk::PolygonMode::eFill;
++    rasterizer.cullMode = vk::CullModeFlagBits::eNone;
++    rasterizer.lineWidth = 1.0f;
++    vk::PipelineMultisampleStateCreateInfo multisampling{};
++    multisampling.rasterizationSamples = vk::SampleCountFlagBits::e1;
++    vk::PipelineColorBlendAttachmentState blend{};
++    blend.colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG | vk::ColorComponentFlagBits::eB |
++                           vk::ColorComponentFlagBits::eA;
++    vk::PipelineColorBlendStateCreateInfo blending{};
++    blending.attachmentCount = 1;
++    blending.pAttachments = &blend;
++    const std::array<vk::DynamicState, 2> dynamicStates{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
++    vk::PipelineDynamicStateCreateInfo dynamic{};
++    dynamic.dynamicStateCount = 2;
++    dynamic.pDynamicStates = dynamicStates.data();
++    vk::GraphicsPipelineCreateInfo pipelineInfo{};
++    pipelineInfo.stageCount = 2;
++    pipelineInfo.pStages = stages.data();
++    pipelineInfo.pVertexInputState = &vertexInput;
++    pipelineInfo.pInputAssemblyState = &inputAssembly;
++    pipelineInfo.pViewportState = &viewportState;
++    pipelineInfo.pRasterizationState = &rasterizer;
++    pipelineInfo.pMultisampleState = &multisampling;
++    pipelineInfo.pColorBlendState = &blending;
++    pipelineInfo.pDynamicState = &dynamic;
++    pipelineInfo.layout = layout;
++    pipelineInfo.renderPass = pass;
++    const auto made = device.createGraphicsPipeline(nullptr, pipelineInfo);
++    if (made.result != vk::Result::eSuccess) throw std::runtime_error("the float FXAA pipeline was not made");
++    const vk::Pipeline pipeline = made.value;
++
++    const vk::DescriptorPoolSize poolSize{vk::DescriptorType::eCombinedImageSampler, 1};
++    vk::DescriptorPoolCreateInfo poolInfo{};
++    poolInfo.maxSets = 1;
++    poolInfo.poolSizeCount = 1;
++    poolInfo.pPoolSizes = &poolSize;
++    const vk::DescriptorPool descriptorPool = device.createDescriptorPool(poolInfo);
++    vk::DescriptorSetAllocateInfo allocate{};
++    allocate.descriptorPool = descriptorPool;
++    allocate.descriptorSetCount = 1;
++    allocate.pSetLayouts = &setLayout;
++    const vk::DescriptorSet set = device.allocateDescriptorSets(allocate)[0];
++    const vk::DescriptorImageInfo imageInfo{sampler, source.GetImageView(), vk::ImageLayout::eShaderReadOnlyOptimal};
++    vk::WriteDescriptorSet write{};
++    write.dstSet = set;
++    write.descriptorCount = 1;
++    write.descriptorType = vk::DescriptorType::eCombinedImageSampler;
++    write.pImageInfo = &imageInfo;
++    device.updateDescriptorSets(write, {});
++
++    OneShot(f, [&](vk::CommandBuffer cmd) {
++        vk::RenderPassBeginInfo begin{};
++        begin.renderPass = pass;
++        begin.framebuffer = framebuffer;
++        begin.renderArea = vk::Rect2D{{0, 0}, {picture.width, picture.height}};
++        cmd.beginRenderPass(begin, vk::SubpassContents::eInline);
++        cmd.setViewport(0, vk::Viewport{0.0f, 0.0f, static_cast<float>(picture.width), static_cast<float>(picture.height), 0.0f, 1.0f});
++        cmd.setScissor(0, vk::Rect2D{{0, 0}, {picture.width, picture.height}});
++        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
++        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, set, {});
++        const glm::vec4 push(1.0f / static_cast<float>(picture.width), 1.0f / static_cast<float>(picture.height), 0.0f, 0.0f);
++        cmd.pushConstants(layout, vk::ShaderStageFlagBits::eFragment, 0, static_cast<uint32_t>(sizeof push), &push);
++        cmd.draw(3, 1, 0, 0);
++        cmd.endRenderPass();
++    });
++    const ImageF out = ToFloat32x4(ReadImage(f, target.GetImage(), kFloats, picture.width, picture.height, vk::ImageLayout::eColorAttachmentOptimal),
++                                   picture.width, picture.height);
++
++    device.destroyPipeline(pipeline);
++    device.destroyShaderModule(vertex);
++    device.destroyShaderModule(fragment);
++    device.destroyDescriptorPool(descriptorPool);
++    device.destroyPipelineLayout(layout);
++    device.destroyDescriptorSetLayout(setLayout);
++    device.destroyFramebuffer(framebuffer);
++    device.destroyRenderPass(pass);
++    device.destroySampler(sampler);
++    return out;
++}
++
 +// FXAA (S21 B2) on a known picture: a hard edge of slope a quarter in a DisplayEncoded scene, where the composite writes the levels exactly.
 +void testFxaaSmoothsAnEdgeAndLeavesFlatPixels(DeviceFixture& f) {
 +    constexpr uint32_t kSide = 64;
@@ -932,32 +1273,207 @@ index f7fcab0..4b9e982 100644
 +    CHECK_MSG(DiffImages(after, record({&on, &off, &on}), 0.0).Identical(), "on, off, on in one command buffer ends on the anti-aliased picture");
 +    CHECK_MSG(DiffImages(before, record({&off, &on, &off}), 0.0).Identical(), "and off, on, off on the plain one");
 +
-+    // Under Rgb565 FXAA does the quantise the composite would have done, so the picture it writes holds only 5/6/5 readings, and it is the
-+    // quantise of the picture FXAA writes without it: the composite in front of it did not quantise first.
++    // Under Rgb565 FXAA does the quantise the composite would have done, so the picture it writes holds only 5/6/5 readings, and it is the quantise of
++    // what FXAA computes over the composite's unquantised picture: the composite in front of it did not quantise first. That is FXAA's own value, not the
++    // 8-bit picture it writes without Rgb565: quantising that rounds twice, and where a GPU filters finer than 8 bits (RADV, its 8-bit store and then
++    // 5/6/5) the two part at a value next to a boundary. So the value is read from a float target of the test's own (fxaaInFloats).
 +    const KnownPicture levels = edgeOf(101.0f / 255.0f, 181.0f / 255.0f);
 +    BloomPass::Settings onQuantised = on;
 +    onQuantised.quantize = RenderSettings::OutputQuantize::Rgb565;
++    const Image8 composited = postChainOf(f, levels, off, true);
 +    const Image8 plain = postChainOf(f, levels, on, true);
 +    const Image8 quantised = postChainOf(f, levels, onQuantised, true);
-+    const auto to565 = [](int value, int steps) {
-+        const float level = std::floor(static_cast<float>(value) / 255.0f * static_cast<float>(steps) + 0.5f);
++    const std::optional<ImageF> computed = fxaaInFloats(f, composited);
++    if (!computed) {
++        ::test::notChecked("FXAA under Rgb565 against what it computes: this device cannot draw into R32G32B32A32Sfloat");
++        return;
++    }
++    const auto to565 = [](float value, int steps) {
++        const float level = std::floor(value * static_cast<float>(steps) + 0.5f);
 +        return static_cast<int>(std::floor(level * 255.0f / static_cast<float>(steps) + 0.5f));
 +    };
-+    int notQuantised = 0, notOfThePlain = 0, plainOffGrid = 0;
++    int notQuantised = 0, notOfTheValue = 0, plainElsewhere = 0, plainOffGrid = 0, twiceDiffers = 0, filtered = 0;
 +    for (uint32_t y = 0; y < kSide; ++y) {
 +        for (uint32_t x = 0; x < kSide; ++x) {
 +            for (uint32_t c = 0; c < 3; ++c) {
 +                const int steps = c == 1 ? 63 : 31;
 +                const int value = quantised.At(x, y, c);
-+                if (to565(value, steps) != value) ++notQuantised;
-+                if (to565(plain.At(x, y, c), steps) != value) ++notOfThePlain;
-+                if (to565(plain.At(x, y, c), steps) != plain.At(x, y, c)) ++plainOffGrid;
++                const float exact = computed->At(x, y, c);
++                if (to565(static_cast<float>(value) / 255.0f, steps) != value) ++notQuantised;
++                if (to565(exact, steps) != value) ++notOfTheValue;
++                // The picture FXAA writes without Rgb565 is that value stored: within a step of it, whichever way the driver rounds.
++                if (!(std::fabs(static_cast<float>(plain.At(x, y, c)) - 255.0f * exact) < 1.0f)) ++plainElsewhere;
++                if (to565(static_cast<float>(plain.At(x, y, c)) / 255.0f, steps) != plain.At(x, y, c)) ++plainOffGrid;
++                if (to565(static_cast<float>(plain.At(x, y, c)) / 255.0f, steps) != value) ++twiceDiffers;
++                if (std::fabs(255.0f * exact - static_cast<float>(composited.At(x, y, c))) > 1.0f) ++filtered;
 +            }
 +        }
 +    }
++    CHECK_MSG(plainElsewhere == 0, "the float target holds what FXAA writes without Rgb565: " + std::to_string(plainElsewhere) + " values are not");
++    CHECK_MSG(filtered > 0, "control: and it is not the composite's picture unchanged");
 +    CHECK_MSG(notQuantised == 0, "every value is a 5/6/5 reading: " + std::to_string(notQuantised) + " are not");
-+    CHECK_MSG(notOfThePlain == 0, "and the quantise of what FXAA writes without it: " + std::to_string(notOfThePlain) + " differ");
++    CHECK_MSG(notOfTheValue == 0, "and the quantise of what FXAA computes: " + std::to_string(notOfTheValue) + " differ");
 +    CHECK_MSG(plainOffGrid > 0, "control: without Rgb565 the levels are not 5/6/5 readings");
++    std::printf("  fxaa rgb565: %d values differ from the quantise of the 8-bit picture (rounding twice), 0 allowed from the value itself\n", twiceDiffers);
++}
++
++// An 8-bit picture through a linear, edge-clamped sampler at `uv`, at full precision; a GPU keeps its weights to subTexelPrecisionBits.
++glm::vec3 bilinearBytes(const Image8& picture, const glm::vec2& uv) {
++    const glm::vec2 at = uv * glm::vec2(static_cast<float>(picture.width), static_cast<float>(picture.height)) - glm::vec2(0.5f);
++    const glm::vec2 low = glm::floor(at);
++    const glm::vec2 blend = at - low;
++    const auto texel = [&picture](int x, int y) {
++        const auto cx = static_cast<uint32_t>(std::clamp(x, 0, static_cast<int>(picture.width) - 1));
++        const auto cy = static_cast<uint32_t>(std::clamp(y, 0, static_cast<int>(picture.height) - 1));
++        return glm::vec3(picture.At(cx, cy, 0), picture.At(cx, cy, 1), picture.At(cx, cy, 2)) / 255.0f;
++    };
++    const int x = static_cast<int>(low.x);
++    const int y = static_cast<int>(low.y);
++    return glm::mix(glm::mix(texel(x, y), texel(x + 1, y), blend.x), glm::mix(texel(x, y + 1), texel(x + 1, y + 1), blend.x), blend.y);
++}
++
++// The FXAA output over a picture of the two colours below (hi wherever `above`), a DisplayEncoded scene so that the composite hands FXAA the bytes
++// written here, with the composite alone beside it.
++struct FxaaOver {
++    Image8 before;
++    Image8 after;
++};
++FxaaOver fxaaOver(DeviceFixture& f, uint32_t side, const std::array<int, 3>& lo, const std::array<int, 3>& hi,
++                  const std::function<bool(uint32_t, uint32_t)>& above) {
++    KnownPicture picture(side, side);
++    for (uint32_t y = 0; y < side; ++y) {
++        for (uint32_t x = 0; x < side; ++x) {
++            const std::array<int, 3>& c = above(x, y) ? hi : lo;
++            picture.Set(x, y, halfNearest(c[0] / 255.0f), halfNearest(c[1] / 255.0f), halfNearest(c[2] / 255.0f));
++        }
++    }
++    const BloomPass::Settings off = compositeOnly(RenderSettings::SceneEncoding::DisplayEncoded);
++    BloomPass::Settings on = off;
++    on.fxaa = true;
++    return FxaaOver{postChainOf(f, picture, off, true), postChainOf(f, picture, on, true)};
++}
++
++// fxaa.frag against its CPU twin (CompositeMath::Fxaa), pixel by pixel, over a picture of edges both ways and both sides up, at slopes of an eighth, a
++// quarter, one and four, with single pixels and lines one wide; three channels of different contrast. The tolerance is the GPU's filter: a weight kept to
++// subTexelPrecisionBits is off by 2^-bits of a step at most, plus one for the two 8-bit roundings.
++//
++// Some of FXAA's comparisons are exact ties on a picture like this (the two directions of a corner; the 2x2 sample at a step against the walk's end
++// threshold), and which side of one a device's float sum falls is its last bit. So the twin runs on the picture as it is and 64 more times with every
++// sample nudged by a hundred-thousandth, and the device's pixel must be one of the pixels those runs give.
++void testFxaaAgreesWithItsCpuTwin(DeviceFixture& f) {
++    constexpr uint32_t kSide = 64;
++    constexpr int kNudges = 64;
++    const std::array<int, 3> lo{20, 40, 60};
++    const std::array<int, 3> hi{220, 200, 100};   // every channel's contrast divides by four, so a quarter of it is a whole byte
++    const auto above = [](uint32_t x, uint32_t y) {
++        const float px = static_cast<float>(x) + 0.5f;
++        const float py = static_cast<float>(y) + 0.5f;
++        if (y < 16) return py > px / 8.0f + 4.0f;                                   // near horizontal, hi below
++        if (y < 32) return x < 32 ? px > (py - 16.0f) / 4.0f + 14.0f : px < 50.0f - (py - 16.0f) / 4.0f;   // near vertical, hi right and hi left
++        if (y < 48) return x < 32 ? py - 32.0f < px / 4.0f + 4.0f : py - 32.0f > px - 40.0f;                // a quarter, hi above; and the diagonal
++        if (y == 52) return x >= 8 && x < 40;                                       // a line one pixel high
++        if (x == 48 && y > 49) return true;                                         // and one wide
++        return y >= 55 && x < 44 && x % 9 == 4 && y % 6 == 1;                       // single pixels
++    };
++    const FxaaOver drawn = fxaaOver(f, kSide, lo, hi, above);
++
++    const uint32_t bits = f.device->GetPhysicalDevice().getProperties().limits.subTexelPrecisionBits;
++    const float tolerance = 1.0f + 255.0f / static_cast<float>(1u << std::min(bits, 16u));
++    const glm::vec2 texel(1.0f / kSide);
++    const auto channelDistance = [&drawn](const glm::vec3& twin, uint32_t x, uint32_t y) {
++        float worst = 0.0f;
++        for (int c = 0; c < 3; ++c) {
++            worst = std::max(worst, std::fabs(255.0f * twin[c] - static_cast<float>(drawn.after.At(x, y, static_cast<uint32_t>(c)))));
++        }
++        return worst;
++    };
++    int off = 0, moved = 0, open = 0;
++    float worst = 0.0f;
++    std::string first;
++    for (uint32_t y = 0; y < kSide; ++y) {
++        for (uint32_t x = 0; x < kSide; ++x) {
++            const glm::vec2 uv = (glm::vec2(static_cast<float>(x), static_cast<float>(y)) + glm::vec2(0.5f)) / static_cast<float>(kSide);
++            const glm::vec3 centre(drawn.before.At(x, y, 0) / 255.0f, drawn.before.At(x, y, 1) / 255.0f, drawn.before.At(x, y, 2) / 255.0f);
++            const glm::vec3 twin = CompositeMath::Fxaa(uv, texel, centre, [&drawn](const glm::vec2& at) { return bilinearBytes(drawn.before, at); });
++            float nearest = channelDistance(twin, x, y);
++            bool decided = true;
++            for (int k = 1; k <= kNudges; ++k) {
++                const auto nudged = [&drawn, k](const glm::vec2& at) {
++                    uint32_t bitsOfAt[2];
++                    std::memcpy(bitsOfAt, &at, sizeof bitsOfAt);
++                    const uint32_t h = CompositeMath::GrainHash(bitsOfAt[0], bitsOfAt[1], static_cast<uint32_t>(k));
++                    return bilinearBytes(drawn.before, at) + glm::vec3((static_cast<float>(h >> 8) / 8388608.0f - 1.0f) * 1e-5f);
++                };
++                const glm::vec3 other = CompositeMath::Fxaa(uv, texel, centre, nudged);
++                nearest = std::min(nearest, channelDistance(other, x, y));
++                if (glm::any(glm::greaterThan(glm::abs(other - twin), glm::vec3(1.0f / 255.0f)))) decided = false;
++            }
++            worst = std::max(worst, nearest);
++            if (nearest > tolerance) {
++                ++off;
++                if (first.empty()) {
++                    first = "the first at " + std::to_string(x) + "," + std::to_string(y) + ": " + describePixel(drawn.after, x, y) + " against " +
++                            describeColor(twin) + " from " + describePixel(drawn.before, x, y);
++                }
++            }
++            if (!decided) ++open;
++            if (std::fabs(255.0f * twin.r - static_cast<float>(drawn.before.At(x, y, 0))) > tolerance) ++moved;
++        }
++    }
++    CHECK_MSG(off == 0, "FXAA's picture is its twin's: " + std::to_string(off) + " pixels are further than " + std::to_string(tolerance) + "; " + first);
++    CHECK_MSG(moved >= 200, "control: the twin moves the picture, or agreeing with it says nothing: " + std::to_string(moved) + " pixels");
++    CHECK_MSG(open < static_cast<int>(kSide * kSide / 50), "and only a few pixels hang on a tie: " + std::to_string(open));
++    std::printf("  fxaa twin: largest difference %g (tolerance %g), %d pixels moved by more, %d on a tie\n", worst, tolerance, moved, open);
++}
++
++// The walk along an edge, as the picture shows it, with no twin: on an edge of slope an eighth, what each column of a step holds in the step's two pixels
++// is the area of that column the true line leaves above it. FXAA finds the step's two ends and blends by the distance to the nearer (Lottes: an offset
++// of a half less that distance over the span), which over a step of eight is a ramp of one ninth a column where the line's is one eighth: within 0.2 of the
++// line at every column, both ways and both sides up. A walk that is not made, that goes across the edge instead of along it, or whose end test is turned
++// round leaves a column 0.3 or more from it.
++void testFxaaRampsAStepAsTheLineCrossesIt(DeviceFixture& f) {
++    constexpr uint32_t kSide = 64;
++    constexpr int kLo = 30, kHi = 222;
++    constexpr float kOffset = 20.0f;
++    const auto lineAt = [](int along) { return (static_cast<float>(along) + 0.5f) / 8.0f + kOffset; };
++    for (const bool vertical : {false, true}) {
++        for (const bool hiBeyond : {true, false}) {
++            const std::string label = std::string(vertical ? "near vertical" : "near horizontal") + (hiBeyond ? ", hi beyond the line" : ", hi before it");
++            const FxaaOver drawn = fxaaOver(f, kSide, {kLo, kLo, kLo}, {kHi, kHi, kHi}, [&](uint32_t x, uint32_t y) {
++                const int along = static_cast<int>(vertical ? y : x);
++                const float across = static_cast<float>(vertical ? x : y) + 0.5f;
++                return (across > lineAt(along)) == hiBeyond;
++            });
++            const auto pixel = [&](int along, int across) {
++                return static_cast<float>(drawn.after.At(static_cast<uint32_t>(vertical ? across : along), static_cast<uint32_t>(vertical ? along : across)));
++            };
++            int steps = 0;
++            float worst = 0.0f, backwards = 0.0f;
++            std::string at;
++            // Every step of eight that lies well inside the picture, so that its ends are steps and not the picture's edge.
++            for (int a = 8; a + 7 <= 55; ++a) {
++                const int row = static_cast<int>(std::floor(lineAt(a) - 0.5f));
++                if (static_cast<int>(std::floor(lineAt(a - 1) - 0.5f)) == row) continue;
++                ++steps;
++                float last = 0.0f;
++                for (int i = 0; i < 8; ++i) {
++                    const float held = (pixel(a + i, row) + pixel(a + i, row + 1) - 2.0f * kLo) / static_cast<float>(kHi - kLo);
++                    const float beyond = static_cast<float>(row + 2) - lineAt(a + i);
++                    const float area = hiBeyond ? beyond : 2.0f - beyond;
++                    if (std::fabs(held - area) > worst) {
++                        worst = std::fabs(held - area);
++                        at = "column " + std::to_string(a + i) + " holds " + std::to_string(held) + " for an area of " + std::to_string(area);
++                    }
++                    if (i > 0) backwards = std::max(backwards, hiBeyond ? held - last : last - held);
++                    last = held;
++                }
++            }
++            CHECK_MSG(steps >= 4, label + ": the picture has steps of eight: " + std::to_string(steps));
++            CHECK_MSG(worst <= 0.2f, label + ": each column holds the line's area within 0.2: " + at);
++            CHECK_MSG(backwards <= 0.03f, label + ": and the ramp never runs back: " + std::to_string(backwards));
++            std::printf("  fxaa ramp %s: %d steps, at most %g from the line's area, %g backwards\n", label.c_str(), steps, worst, backwards);
++        }
++    }
 +}
 +
 +// The same through the renderer: a turned quad on one sample is smoothed where its edges are and nowhere else, on four samples the key changes
@@ -1036,22 +1552,48 @@ index f7fcab0..4b9e982 100644
  // An edge through the middle of a pixel, drawn at four samples: the scene's resolve averages the radiance BEFORE the composite tone maps it, so a half covered
  // pixel of a white surface is the tone map of 0.5 (155), not the mean of two tone mapped samples (93).
  void testAHalfCoveredEdgeIsResolvedBeforeTheToneMap(DeviceFixture& f) {
-@@ -6675,6 +6911,9 @@ int main() {
+@@ -6680,6 +7273,11 @@ int main() {
          guarded("colour vision against its twin", [&] { testTheColourVisionFilterAgreesWithItsCpuTwin(f); });
          guarded("finishing dither", [&] { testDitheringSpreadsAShallowSlope(f); });
          guarded("finishing and render textures", [&] { testAPictureIsCompositedWithoutTheScreensEffects(f); });
 +        guarded("fxaa on a known edge", [&] { testFxaaSmoothsAnEdgeAndLeavesFlatPixels(f); });
++        guarded("fxaa against its twin", [&] { testFxaaAgreesWithItsCpuTwin(f); });
++        guarded("fxaa on a long step", [&] { testFxaaRampsAStepAsTheLineCrossesIt(f); });
 +        guarded("fxaa on a rendered frame", [&] { testFxaaOnARenderedFrame(f); });
 +        guarded("a render texture's chain", [&] { testARenderTexturesChainMakesNoFxaaImage(f); });
          guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });
          guarded("shadow resize", [&] { testTheShadowMapsAreReplacedAtRunTime(f); });
          guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });
 diff --git a/tests/test_screenoverlay.cpp b/tests/test_screenoverlay.cpp
-index f3389c9..fdfb7c1 100644
+index f2265cf..de9eaf0 100644
 --- a/tests/test_screenoverlay.cpp
 +++ b/tests/test_screenoverlay.cpp
-@@ -793,6 +793,34 @@ void testTheFinishingCompositeIsPushedItsSettings() {
-     CHECK_EQ(BloomPass::GrainSeed(std::numeric_limits<double>::infinity()), 0u);
+@@ -414,6 +414,23 @@ void testTheCompositeTwinCopiesTheShadersConstants() {
+     CHECK_EQ(static_cast<int>(weights.size()), 5);
+     CHECK_MSG(weights.size() == 5 && std::equal(weights.begin(), weights.end(), CompositeMath::kBlurWeights.begin()),
+               "bloom_blur.frag's five weights are the twin's");
++
++    // FXAA's twin, as far as text can hold it; test_gpupass holds the picture.
++    const std::string fxaa = read("assets/shaders/fxaa.frag");
++    has(fxaa, "const float kContrast = 0.125;");
++    has(fxaa, "const float kContrastFloor = 0.0312;");
++    has(fxaa, "const float kSinglePixel = 0.75;");
++    has(fxaa, "const float kSteps[10] = float[10](1.0, 1.0, 1.0, 1.0, 1.0, 1.5, 2.0, 2.0, 4.0, 8.0);");
++    has(fxaa, "float lumaOf(vec3 color) { return dot(color, vec3(0.299, 0.587, 0.114)); }");
++    has(fxaa, "if (range < max(kContrastFloor, highest * kContrast)) return centre;");
++    has(fxaa, "bool isHorizontal = horizontal >= vertical;");
++    has(fxaa, "bool onBefore = abs(before - m) >= abs(after - m);");
++    has(fxaa, "float enough = 0.25 * max(abs(before - m), abs(after - m));");
++    has(fxaa, "float offset = endBelow != centreBelow ? 0.5 - nearest / span : 0.0;");
++    has(fxaa, "float average = (2.0 * (n + s + w + e) + nw + ne + sw + se) / 12.0;");
++    has(fxaa, "offset = max(offset, alone * alone * kSinglePixel);");
++    CHECK(CompositeMath::kFxaaContrast == 0.125f && CompositeMath::kFxaaContrastFloor == 0.0312f && CompositeMath::kFxaaSinglePixel == 0.75f);
++    CHECK((CompositeMath::kFxaaSteps == std::array<float, 10>{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.5f, 2.0f, 2.0f, 4.0f, 8.0f}));
+ }
+ 
+ // ---- The finishing arithmetic (renderer/CompositeMath.hpp) ----------------------
+@@ -863,6 +880,34 @@ void testAFinishingNumberThatIsNotFiniteCannotReachTheShader() {
+               "so the loaded scene asks for no vignette, grain or aberration");
  }
  
 +// FXAA (S21 B2): a pass of its own after the composite, only on a single-sampled target, and no reason for the finishing composite.
@@ -1085,7 +1627,7 @@ index f3389c9..fdfb7c1 100644
  void testTheGradeIsPushedInThreeVectors() {
      BloomPass::Settings settings{};
      const BloomPass::GradeValues identity = BloomPass::GradeValue(settings);
-@@ -938,6 +966,7 @@ void testThePostSettingsCarryEverySceneSetting() {
+@@ -1008,6 +1053,7 @@ void testThePostSettingsCarryEverySceneSetting() {
      scene.grain = 0.03f;
      scene.chromaticAberration = 1.25f;
      scene.dither = true;
@@ -1093,7 +1635,7 @@ index f3389c9..fdfb7c1 100644
      scene.grade.lift = {0.1f, 0.2f, 0.3f};
      scene.grade.gamma = {1.1f, 1.2f, 1.3f};
      scene.grade.gain = {0.7f, 0.8f, 0.9f};
-@@ -948,7 +977,7 @@ void testThePostSettingsCarryEverySceneSetting() {
+@@ -1018,7 +1064,7 @@ void testThePostSettingsCarryEverySceneSetting() {
      CHECK(s.threshold == 2.0f && s.softKnee == 0.25f && s.intensity == 0.125f && s.exposure == 1.5f);
      CHECK(s.encoding == scene.encoding && s.quantize == scene.quantize);
      CHECK(s.toneMap == scene.toneMap && s.transfer == scene.transfer);
@@ -1102,16 +1644,16 @@ index f3389c9..fdfb7c1 100644
      CHECK_EQ(s.grainSeed, 120u);
      const BloomPass::Settings none = PostSettingsFor(nullptr, 2.0, ColourVision::Tritanopia);
      CHECK_MSG(none.colourVision == ColourVision::Tritanopia, "which a scene with no look does not lose");
-@@ -1268,6 +1297,7 @@ static void runTests() {
-     testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero();
+@@ -1363,6 +1409,7 @@ static void runTests() {
      testOnlyWhatIsAskedForTakesTheFinishingComposite();
      testTheFinishingCompositeIsPushedItsSettings();
+     testAFinishingNumberThatIsNotFiniteCannotReachTheShader();
 +    testFxaaFollowsTheCompositeOnlyOnASingleSample();
      testTheGradeIsPushedInThreeVectors();
      testTheColourVisionFilterIsTheAccessibilityMatrix();
      testTheFinishingTwinGradesAfterTheEncoding();
 diff --git a/tests/test_serialize.cpp b/tests/test_serialize.cpp
-index 1d51fc7..7829feb 100644
+index 4dcb749..cde23e7 100644
 --- a/tests/test_serialize.cpp
 +++ b/tests/test_serialize.cpp
 @@ -3095,7 +3095,7 @@ static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
@@ -1131,7 +1673,16 @@ index 1d51fc7..7829feb 100644
      };
      for (const auto& [text, change] : one) {
          RenderSettings look;
-@@ -3130,12 +3131,13 @@ static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
+@@ -3125,7 +3126,7 @@ static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
+         const RenderSettings& read = again.ctx().get<RenderSettings>();
+         CHECK_MSG(read.toneMap == look.toneMap && read.transfer == look.transfer && read.vignette == look.vignette &&
+                       read.vignetteSoftness == look.vignetteSoftness && read.grain == look.grain &&
+-                      read.chromaticAberration == look.chromaticAberration && read.dither == look.dither,
++                      read.chromaticAberration == look.chromaticAberration && read.dither == look.dither && read.fxaa == look.fxaa,
+                   std::string("reads back ") + text);
+     }
+ 
+@@ -3138,12 +3139,13 @@ static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
      fine.grain = 0.0123456789f;
      fine.chromaticAberration = 1.23456789f;
      fine.dither = true;
@@ -1146,7 +1697,7 @@ index 1d51fc7..7829feb 100644
      CHECK(back.vignette == fine.vignette && back.vignetteSoftness == fine.vignetteSoftness && back.grain == fine.grain &&
            back.chromaticAberration == fine.chromaticAberration);
  
-@@ -3150,7 +3152,7 @@ static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
+@@ -3158,7 +3160,7 @@ static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
      std::remove(path.c_str());
      const RenderSettings& read = stale.ctx().get<RenderSettings>();
      CHECK(read.toneMap == RenderSettings::ToneMap::Reinhard && read.transfer == RenderSettings::OutputTransfer::Gamma22);

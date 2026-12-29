@@ -1,4 +1,4 @@
-From 629faf5a35c0ed4d4afdb9b384a3a96a1c0297fc Mon Sep 17 00:00:00 2001
+From 3957b50af42841b07a5160773e0c5cc9558dee2d Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Sat, 26 Dec 2026 16:32:59 +0000
 Subject: [PATCH 4/6] A parametric colour grade in the finishing composite (HK6
@@ -45,7 +45,7 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  18 files changed, 402 insertions(+), 22 deletions(-)
 
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index ca7f52f..5f267d0 100644
+index bfa049a..4d2dfd8 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
 @@ -1295,14 +1295,19 @@ and the pipelines are all made. A pass that is added is a row there and a name i
@@ -72,15 +72,15 @@ index ca7f52f..5f267d0 100644
  sources in `third_party/tonemapping`. The grain is an unsigned integer hash of the pixel
  and a seed, so the CPU twin (`renderer/CompositeMath.hpp`, `CompositeFx`) makes the same
 diff --git a/README.md b/README.md
-index 4934806..0f610ba 100644
+index 6ba3570..13212be 100644
 --- a/README.md
 +++ b/README.md
 @@ -784,7 +784,7 @@ verified by a screenshot of geometry it never touched.
  | `test_uicanvas` | Canvas layout, anchoring, rect resolution, and a stack landing where one element of its size would at scales other than 1, on its own and through the layout pass with a nested stack. S14 adds the pure widget rules: the skin state order, the slider's parts, the clamp and the snap, the keyboard step, a press on the track and on the handle, the snap while dragging, the vertical slider, the radio group, and the same under a scale. A held drag reads the pointer only when it moved, so a layout that moves under a still pointer, and a value written meanwhile, stand.; a tiled frame (`TileNine`): the tiles, the cut last one, a mirrored window, the cap |
  | `test_uiinput` | UI hit testing, press and release routing. Also the key a click is recorded under: a button's stable id, or 2^62 plus its index when it has none. Also a text field's Enter handed to one tick like a click (`submitPending`, `submittedThisTick`), dropped when nothing ticks, and never heard by a replayed tick. S14 adds the pre-tick pointer-ownership pass in the order the app really runs a frame (a tap on a button is not the game's on the tick of the press, a touch that jumps is judged where it landed, a drag that began on UI stays the UI's, a decorative panel does not block, a disabled, hidden or clipped element, the early out), a toggle's click and its one-tick change, a radio group telling both members, a slider's drag that leaves it, the owner pass, the three registry-side writers, `uiv`'s values handed to a tick and a replayed tick's edges, and a script's UI scale moving where a button is drawn and where a click lands together. The review pass adds the order a full event queue keeps (the lowest keys, whatever order the pools hold the widgets in), the press fold lasting the rest of its frame's ticks and not the next frame, and the fixture's scale slider held under a still pointer with a script that sets the scale from it.; a second finger (`UIMultiTouchSettings`): two widgets at once, a finger keeps what it landed on, sliders and toggles, what covers, off unless asked |
  | `test_uinav` | Focus navigation with pad and keyboard, opt-in (S14): the nearest element in a direction over a column, a row, a grid and a stagger (the sideways offset counted double, ties, wrap), the first focus, the press that only shows the ring, accept and step by kind, the highest layer owning navigation, a focus that hides or is destroyed or survives a scene change, the pointer hiding the ring, a text field suspending it, an accept that is a click a tick reads and a recording keeps, and what the six named actions publish, and, each opt-in, the left stick's thresholds, a held direction's repeat, named neighbours and their round trip through a scene, and text fields as targets |
--| `test_screenoverlay` | The screen overlay drawn after the tone map: where a quad lands in clip space and texture space, that order is draw order, the blend it is drawn with, and that the shader carries the same vertex table. And the composite under it: the four numbers each scene encoding sends, and that the shader's branches are numbered as the enum is. And where it is drawn (`ScreenOverlay::Placement`): which placement leaves the picture for which picture and image sizes, the viewport and scissor that put it on the window where the picture is shown (in framebuffer pixels, the scissor clamped and the viewport not), and that its pipeline blends exactly as ImGui's, read from the backend's source. And that the scene-set choice (full or compact) rides in the overlay's pipeline options, with no default, and changes nothing else about them. And the CPU twin of the post chain (`renderer/CompositeMath.hpp`: the bright pass, the blur's five weights and the composite), held to bytes worked out by hand (LinearHdr 1.0 is 186, a `DisplayEncoded` k/255 is k, a 5/6/5 level of 20 of 31 is 165, and in both linear encodings an exposure of 2 scales the scene plus the bloom) and to the constants still in `bloom_bright`, `bloom_blur` and `bloom_composite.frag`. And which passes the chain records (`renderer/PostPlan.hpp`): the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, with the composite sent no bloom to add, else the bright pass, the two blurs and the composite. And the finishing arithmetic in the same header, which `bloom_composite_fx.frag` reads but for the grade and the colour matrix: the exact sRGB transfer against the standard's values, the vignette, the chromatic aberration's offset, the grain's integer hash, the 4x4 Bayer dither, the parametric grade (with a swapped gamma and gain as the control) and a colour matrix on a display value (with its transpose as the control). And the finishing composite: which settings take it and which stay on the plain one, what it is pushed, what a render texture keeps, the three operators against values worked from their sources, its twin with nothing asked equal to the plain one's, and the shader's constants against the files in `third_party/tonemapping` |
-+| `test_screenoverlay` | The screen overlay drawn after the tone map: where a quad lands in clip space and texture space, that order is draw order, the blend it is drawn with, and that the shader carries the same vertex table. And the composite under it: the four numbers each scene encoding sends, and that the shader's branches are numbered as the enum is. And where it is drawn (`ScreenOverlay::Placement`): which placement leaves the picture for which picture and image sizes, the viewport and scissor that put it on the window where the picture is shown (in framebuffer pixels, the scissor clamped and the viewport not), and that its pipeline blends exactly as ImGui's, read from the backend's source. And that the scene-set choice (full or compact) rides in the overlay's pipeline options, with no default, and changes nothing else about them. And the CPU twin of the post chain (`renderer/CompositeMath.hpp`: the bright pass, the blur's five weights and the composite), held to bytes worked out by hand (LinearHdr 1.0 is 186, a `DisplayEncoded` k/255 is k, a 5/6/5 level of 20 of 31 is 165, and in both linear encodings an exposure of 2 scales the scene plus the bloom) and to the constants still in `bloom_bright`, `bloom_blur` and `bloom_composite.frag`. And which passes the chain records (`renderer/PostPlan.hpp`): the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, with the composite sent no bloom to add, else the bright pass, the two blurs and the composite. And the finishing arithmetic in the same header, which `bloom_composite_fx.frag` reads but for the grade and the colour matrix: the exact sRGB transfer against the standard's values, the vignette, the chromatic aberration's offset, the grain's integer hash, the 4x4 Bayer dither, the parametric grade (with a swapped gamma and gain as the control) and a colour matrix on a display value (with its transpose as the control). And the finishing composite: which settings take it and which stay on the plain one, what it is pushed, what a render texture keeps, the three operators against values worked from their sources, its twin with nothing asked equal to the plain one's, and the shader's constants against the files in `third_party/tonemapping`. And the colour grade (HK6 stage A): its ten numbers as pushed, a number that is not finite read as the identity, the twin grading the encoded picture before the vignette, and the shader's lines against `ApplyGrade` |
+-| `test_screenoverlay` | The screen overlay drawn after the tone map: where a quad lands in clip space and texture space, that order is draw order, the blend it is drawn with, and that the shader carries the same vertex table. And the composite under it: the four numbers each scene encoding sends, and that the shader's branches are numbered as the enum is. And where it is drawn (`ScreenOverlay::Placement`): which placement leaves the picture for which picture and image sizes, the viewport and scissor that put it on the window where the picture is shown (in framebuffer pixels, the scissor clamped and the viewport not), and that its pipeline blends exactly as ImGui's, read from the backend's source. And that the scene-set choice (full or compact) rides in the overlay's pipeline options, with no default, and changes nothing else about them. And the CPU twin of the post chain (`renderer/CompositeMath.hpp`: the bright pass, the blur's five weights and the composite), held to bytes worked out by hand (LinearHdr 1.0 is 186, a `DisplayEncoded` k/255 is k, a 5/6/5 level of 20 of 31 is 165, and in both linear encodings an exposure of 2 scales the scene plus the bloom) and to the constants still in `bloom_bright`, `bloom_blur` and `bloom_composite.frag`. And which passes the chain records (`renderer/PostPlan.hpp`): the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, with the composite sent no bloom to add, else the bright pass, the two blurs and the composite. And the finishing arithmetic in the same header, which `bloom_composite_fx.frag` reads but for the grade and the colour matrix: the exact sRGB transfer against the standard's values, the vignette, the chromatic aberration's offset, the grain's integer hash, the 4x4 Bayer dither, the parametric grade (with a swapped gamma and gain as the control) and a colour matrix on a display value (with its transpose as the control). And the finishing composite: which settings take it and which stay on the plain one, what it is pushed (a number that is not finite as nothing or the default, the aberration held to 65536 pixels, from a scene file too), what a render texture keeps, the three operators against values worked from their sources, its twin with nothing asked equal to the plain one's, and the shader's constants against the files in `third_party/tonemapping` |
++| `test_screenoverlay` | The screen overlay drawn after the tone map: where a quad lands in clip space and texture space, that order is draw order, the blend it is drawn with, and that the shader carries the same vertex table. And the composite under it: the four numbers each scene encoding sends, and that the shader's branches are numbered as the enum is. And where it is drawn (`ScreenOverlay::Placement`): which placement leaves the picture for which picture and image sizes, the viewport and scissor that put it on the window where the picture is shown (in framebuffer pixels, the scissor clamped and the viewport not), and that its pipeline blends exactly as ImGui's, read from the backend's source. And that the scene-set choice (full or compact) rides in the overlay's pipeline options, with no default, and changes nothing else about them. And the CPU twin of the post chain (`renderer/CompositeMath.hpp`: the bright pass, the blur's five weights and the composite), held to bytes worked out by hand (LinearHdr 1.0 is 186, a `DisplayEncoded` k/255 is k, a 5/6/5 level of 20 of 31 is 165, and in both linear encodings an exposure of 2 scales the scene plus the bloom) and to the constants still in `bloom_bright`, `bloom_blur` and `bloom_composite.frag`. And which passes the chain records (`renderer/PostPlan.hpp`): the composite alone for a `DisplayEncoded` scene and for a bloom of exactly zero, with the composite sent no bloom to add, else the bright pass, the two blurs and the composite. And the finishing arithmetic in the same header, which `bloom_composite_fx.frag` reads but for the grade and the colour matrix: the exact sRGB transfer against the standard's values, the vignette, the chromatic aberration's offset, the grain's integer hash, the 4x4 Bayer dither, the parametric grade (with a swapped gamma and gain as the control) and a colour matrix on a display value (with its transpose as the control). And the finishing composite: which settings take it and which stay on the plain one, what it is pushed (a number that is not finite as nothing or the default, the aberration held to 65536 pixels, from a scene file too), what a render texture keeps, the three operators against values worked from their sources, its twin with nothing asked equal to the plain one's, and the shader's constants against the files in `third_party/tonemapping`. And the colour grade (HK6 stage A): its ten numbers as pushed, a number that is not finite read as the identity, the twin grading the encoded picture before the vignette, and the shader's lines against `ApplyGrade` |
  | `test_audiowake` | When an Android app's sound stops and starts (`src/platform/AudioWake.hpp`): the order an API 33 emulator logged for a minimise and return (no wake at RESUME or INIT_WINDOW, exactly one at GAINED_FOCUS), a phone that never sends the focus woken a second after the resume, a pause cancelling that, one suspend per pause, a focus that arrives before its window, and focus arriving after the fallback asking for one fresh stream. Policy only: whether the sound is HEARD needs a device |
  | `test_audiostreamkeeper` | What to do with the output stream (`core/AudioStreamKeeper.hpp`), against a fake that records calls and scripts failures: suspend closes, resume opens a new stream and never reuses one, a repeated resume and a resume over a running stream open nothing, a failed open retried at 1, 2, 4, 8, 16, 30, 30 seconds, a disconnected stream reopened, nothing opening while suspended, and a stream that dies at once not reopened every frame |
  | `test_mixer` | Voice mixing: volume, summing, clamping rather than wrapping (and counting what it cuts), looping, pitch and sample-rate conversion, panning, mono and 8-bit clips; the duck rule and the master limiter against closed-form gains (card HK17): a delayed speech line, the hold, two rules on one target, the ceiling against NaN and overflow, the release ending at exactly 1.0, the same bits in any block split, and nothing set being bit for bit the mixer without them; and the voice core (S10): 128-frame ramps that do not depend on how a backend chunks its blocks, volume groups with Master, the id-ordered sum, the finish flag set in the block that renders a one-shot's last frame, virtual voices whose cursor matches an audible twin's to the bit, a single voice bit-identical to the pre-S10 mixer against a frozen copy of its loop, a thread that mixes while another changes everything, and the voice cap: the order voices are taken from (lowest priority, then quietest by volume times group times Master, then oldest), a newcomer refused rather than cutting a louder one, a silent voice made audible later not taken from, a loop silenced and brought back with the cursor of an uncapped twin and the sound of a mixer that never had it, the best-ranked held voice coming back first, the 256-voice ceiling, and a taken one-shot fading out over 128 frames |
@@ -94,10 +94,10 @@ index 4934806..0f610ba 100644
  | `test_spline` | Curves and paths (HU8). The four curve types measured with 32 chords a segment against analytic lengths (a line, a parabola written as a Bezier) with a one-chord control, distance against parameter on a bunched curve, tangents, the closest point and its tie rule, degenerate input (no segment, equal points, zero-length stretches, overflow, the point cap), the point layouts, the same bits from four threads, and golden samples made by `tools/spline_ref.py` (a moved bit fails). The components: the scene round trip to the bit, hostile files, undo, a load that renumbers the rail. The follower: once, loop (with the jump across an open seam) and ping-pong, its golden steps, path priority, the rail in the world, facing, kinematic bodies and dynamic ones, order independence, the demo scene (`tests/smoke/splines.scene`) with a crate carried by a lift, a replay (and a changed scene that diverges at the second checkpoint), a Runtime save mid-walk, and what the hash folds. A navigation route (`NavSystem::FindRoute`) walked to its end by `FollowRoute`. The editor's arithmetic: the handles of each curve type, picking and dragging them through a camera (a tangent by three times the drag, a click writing nothing, a snapped drag, a rail in a turned parent), adding and removing points, the outline, and the tool keys |
  | `test_camerarig3d` | 3D camera rigs (HU18). The DetMath camera basis against `CameraComponent::updateCameraVectors` and `PlayerAim`, the look-at angles, pose blending (yaw the short way, with the straight way as the control), the edge pan and the bounds; the scene round trip of every field, the modes' words, a hostile file, the entity references a level switch keeps, and what the state hash folds. The tick: follow and its takeovers, priority, ties, blends tick by tick against hand weights, cuts, trauma and what ends it, an unrigged camera's bits (at an angle where libm and DetMath differ), a world hold, orbit and strategy input fed as a replay feeds it, edge pan and bounds, pointer confinement, first person beside HP10's aim, the rail, the push-in (a wall, easing back, triggers and layers, leaving the floor), the drawn shake and the pointer ray. The inspector (a headless frame changes nothing untouched), Add Component and undo, the demo scene, a replay (and two changed scenes that diverge at tick 60) and a Runtime save in the middle of a blend |
 diff --git a/UPGRADING.md b/UPGRADING.md
-index 9e0115e..9975c1b 100644
+index 2f2675d..ce4b9fd 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
-@@ -830,6 +830,18 @@ Fallout:    none.
+@@ -831,6 +831,18 @@ Fallout:    none.
  Migrator:   none.
  Switch:     do not use it.
  Verified:   not run against a game (no game sources here); `test_highlight`; `test_gpupass` (`testAHighlightOnASpriteStopsAtWhite`, lavapipe); `tests/highlight_host.cpp` under Xvfb on lavapipe (the pictures with and without it differ only at the highlighted units, their rings and their bars). Not seen on a real GPU.
@@ -173,7 +173,7 @@ index bcc968c..bbcc027 100644
      // smoothstep with equal edges is undefined.
      float radius = length(fragUV - vec2(0.5)) / length(vec2(0.5));
 diff --git a/docs/planning/2026-11-27-plan-tracker.md b/docs/planning/2026-11-27-plan-tracker.md
-index af2c280..a5c27f7 100644
+index 98fe045..2370cc3 100644
 --- a/docs/planning/2026-11-27-plan-tracker.md
 +++ b/docs/planning/2026-11-27-plan-tracker.md
 @@ -58,7 +58,7 @@ One row per plan item. Update the Status, Commit and Notes columns in the same c
@@ -221,10 +221,10 @@ index 1e0b3fb..990a2bd 100644
  
  - `test_camera` (911 checks): the twin against both camera types. `test_gpupass` (870): with nothing asking, no prepass and the same pixels; asked either way, the same scene pixels bit for bit,
 diff --git a/docs/planning/2026-12-05-local-testing-queue.md b/docs/planning/2026-12-05-local-testing-queue.md
-index bc3005e..1c62904 100644
+index 2843e7c..c5a77db 100644
 --- a/docs/planning/2026-12-05-local-testing-queue.md
 +++ b/docs/planning/2026-12-05-local-testing-queue.md
-@@ -3948,6 +3948,18 @@ no card: write the Outcome under this table, on branch `local-verification-shado
+@@ -3951,6 +3951,18 @@ real GPU does is for eyes. It has no card: write the Outcome under this table, o
  |---|---|---|---|---|
  | [ ] | RTX 3060 laptop and the R9700 | person | W6.SM.01 Eyes, shadows seen at a grazing angle: `SupersonicEngine` in a window on `assets/scenes/MainScene.scene` (sun and point lamps) and on `tests/fixtures/spot_shadow.scene` (a spot lamp), built at commit `a541759` (before) and at the tip (after), the camera brought low so the floor and its shadows are seen nearly edge on, then slowly moved | Say what differs. Known on lavapipe: thin far shadows come out darker and more complete with some speckle, and the tall skinned model at the left of MainScene gets faint horizontal stripes low on its side (the point lamps' self-shadow acne, smeared before). Say whether those stripes show on this GPU and how much they matter, and whether edges crawl or shimmer as the camera moves; save both pictures |
  
@@ -237,17 +237,17 @@ index bc3005e..1c62904 100644
 +| [ ] | PC | agent | W6.S21.07 After batch W6-1: the steps of `docs/handoffs/shaders/wave-6-2/HANDOFF.md` (apply the patches, pinned compiler, lock, `status --strict`) | Only the new blobs its plan lists change; `status --strict` clean |
 +| [ ] | PC | agent | W6.S21.08 Magic Portals' picture gates and a packaged start of both games with the new blobs, before a pin moves | Byte for byte |
 +| [ ] | both laptops | agent | W6.S21.09 Everything off against the pre-batch pictures; each finishing feature on under validation and synchronization validation | Identical; 0 messages; the new pictures recorded per GPU |
-+| [ ] | both laptops | person | W6.S21.10 The operators, vignette, grain, aberration and dithering on an HDR scene | A judgement; say what to drop |
++| [ ] | both laptops | person | W6.S21.10 The operators, vignette, grain, aberration and dithering on an HDR scene | A judgement; say what to drop, and whether grain should hold still while a game's own pause (`TimeControl`) stops the world (as built it keeps moving there, and holds in the editor's Edit and Pause) |
 +| [ ] | one laptop | person | W6.L07c HK6 stage A: in the editor, Rendering > Grade on MainScene and on a `DisplayEncoded` scene (a 2D one): lift, gamma, gain, saturation, Reset Grade, then save and reload | The picture follows each control at once, the HUD does not; reload keeps it; Reset gives back the ungraded picture |
 +
  ### Backlog
  
  Items of the backlog rows ([hidden-rows.md](2026-11-27-plan/hidden-rows.md)), built in the cloud by the backlog lanes after Wave 6; each lane adds its rows below. Nothing here was compiled by MSVC or run on a real GPU.
 diff --git a/src/core/RenderSettings.hpp b/src/core/RenderSettings.hpp
-index 1dc9128..3f4d9cd 100644
+index 3f1b697..1f67182 100644
 --- a/src/core/RenderSettings.hpp
 +++ b/src/core/RenderSettings.hpp
-@@ -160,6 +160,22 @@ struct RenderSettings {
+@@ -161,6 +161,22 @@ struct RenderSettings {
      // Ordered 4x4 Bayer dithering of one 8-bit step before the store. Never with Rgb565, which is there to show its own levels.
      bool dither{false};
  
@@ -354,10 +354,10 @@ index f004ab3..2824575 100644
          break;   // not a pass: PlanFor names none
      }
 diff --git a/src/renderer/BloomPass.hpp b/src/renderer/BloomPass.hpp
-index 36df5d6..21ad089 100644
+index 39bc1ad..59352ed 100644
 --- a/src/renderer/BloomPass.hpp
 +++ b/src/renderer/BloomPass.hpp
-@@ -125,6 +125,9 @@ public:
+@@ -126,6 +126,9 @@ public:
          float chromaticAberration{0.0f};
          bool dither{false};
  
@@ -367,7 +367,7 @@ index 36df5d6..21ad089 100644
          // Which grain pattern, taken from the frame clock by whoever sets these (GrainSeed). The pass has no registry to read it from.
          std::uint32_t grainSeed{0};
      };
-@@ -162,6 +165,34 @@ public:
+@@ -167,6 +170,34 @@ public:
                           static_cast<float>(settings.grainSeed & 0xFFFFFFu));
      }
  
@@ -399,10 +399,10 @@ index 36df5d6..21ad089 100644
 +        return grade.lift != identity.lift || grade.gamma != identity.gamma || grade.gain != identity.gain;
 +    }
 +
-     // A finishing strength as the shader takes it: zero for anything that is not above zero, a NaN included, so a hand-edited scene cannot brighten
-     // the corners or poison a pixel.
-     static float AsStrength(float value) { return value > 0.0f ? value : 0.0f; }
-@@ -173,7 +204,7 @@ public:
+     // A finishing strength as the shader takes it: zero for anything that is not a finite number above zero, so a hand-edited scene cannot brighten
+     // the corners or poison a pixel (infinity times the nothing in the middle of a vignette, or of an aberration, is NaN).
+     static float AsStrength(float value) { return value > 0.0f && std::isfinite(value) ? value : 0.0f; }
+@@ -178,7 +209,7 @@ public:
      }
  
      // What a render texture is composited with: the main view's look, less what belongs to the screen it is shown on - the vignette, the grain and the
@@ -411,7 +411,7 @@ index 36df5d6..21ad089 100644
      static Settings ForRenderTexture(Settings settings) {
          settings.vignette = 0.0f;
          settings.grain = 0.0f;
-@@ -189,13 +220,17 @@ private:
+@@ -194,13 +225,17 @@ private:
      Settings m_settings{};
      std::function<void(PostStage)> m_passObserver;
  
@@ -472,10 +472,10 @@ index d2e2ecc..0730e6e 100644
      if (finish.z > 0.0f) color += glm::vec3(Grain(x, y, static_cast<std::uint32_t>(finish.w), finish.z));
      if (effects.w > 0.5f) color += glm::vec3(DitherOffset(x, y));
 diff --git a/src/renderer/PostPlan.hpp b/src/renderer/PostPlan.hpp
-index 339fe8c..8a7a63d 100644
+index c7b5b69..e25d47f 100644
 --- a/src/renderer/PostPlan.hpp
 +++ b/src/renderer/PostPlan.hpp
-@@ -38,9 +38,11 @@ struct PostPlan {
+@@ -38,12 +38,14 @@ struct PostPlan {
  
  // Whether the frame's composite is the finishing one: only when the settings ask for something the plain composite cannot draw. A DisplayEncoded scene's
  // numbers are display values already, so naming an operator or a transfer asks for nothing there; dithering asks for nothing under Rgb565, where it is
@@ -483,12 +483,15 @@ index 339fe8c..8a7a63d 100644
 +// never done. A strength that is zero, negative or not a number asks for nothing, and so does a grade that is the identity (a number in it that is not
 +// finite counts as the identity's). A grade that is not the identity asks for it in every encoding, DisplayEncoded included.
  inline bool NeedsFinishing(const BloomPass::Settings& settings) {
-     if (settings.vignette > 0.0f || settings.grain > 0.0f || settings.chromaticAberration > 0.0f) return true;
+     if (BloomPass::AsStrength(settings.vignette) > 0.0f || BloomPass::AsStrength(settings.grain) > 0.0f ||
+         BloomPass::AsStrength(settings.chromaticAberration) > 0.0f) {
+         return true;
+     }
 +    if (BloomPass::IsGraded(settings)) return true;
      if (BloomPass::EffectsValue(settings).w > 0.0f) return true;
      if (settings.encoding == RenderSettings::SceneEncoding::LinearHdr && settings.toneMap != RenderSettings::ToneMap::Reinhard) return true;
      return settings.encoding != RenderSettings::SceneEncoding::DisplayEncoded && settings.transfer != RenderSettings::OutputTransfer::Gamma22;
-@@ -79,6 +81,7 @@ inline BloomPass::Settings PostSettingsFor(const RenderSettings* rendering, doub
+@@ -82,6 +84,7 @@ inline BloomPass::Settings PostSettingsFor(const RenderSettings* rendering, doub
      applied.grain = rendering->grain;
      applied.chromaticAberration = rendering->chromaticAberration;
      applied.dither = rendering->dither;
@@ -497,7 +500,7 @@ index 339fe8c..8a7a63d 100644
      return applied;
  }
 diff --git a/tests/test_gpupass.cpp b/tests/test_gpupass.cpp
-index 4f3d157..f4e15ba 100644
+index 9e67cfd..3fada72 100644
 --- a/tests/test_gpupass.cpp
 +++ b/tests/test_gpupass.cpp
 @@ -108,6 +108,7 @@
@@ -508,7 +511,7 @@ index 4f3d157..f4e15ba 100644
  #include <vector>
  
  using namespace Supersonic;
-@@ -2280,6 +2281,11 @@ void testTheChainRecordsThePassesOfItsPlan(DeviceFixture& f) {
+@@ -2285,6 +2286,11 @@ void testTheChainRecordsThePassesOfItsPlan(DeviceFixture& f) {
      CHECK_MSG(passesOf(settings) == finished, "a scene with a vignette records the finishing composite");
      settings.intensity = 0.0f;
      CHECK_MSG(passesOf(settings) == std::vector<PostStage>{PostStage::FinishingSceneOnly}, "and without bloom, the finishing composite alone");
@@ -520,7 +523,7 @@ index 4f3d157..f4e15ba 100644
      // And back, on the same pass: the plan is read at every record and not once.
      CHECK_MSG(passesOf(BloomPass::Settings{}) == chain, "turning the bloom on again records the chain again");
  }
-@@ -2303,6 +2309,7 @@ Image8 twinOfFinishing(const KnownPicture& scene, const glm::vec3& bloom, const
+@@ -2308,6 +2314,7 @@ Image8 twinOfFinishing(const KnownPicture& scene, const glm::vec3& bloom, const
      const glm::vec4 value = BloomPass::CompositeValue(settings);
      const glm::vec4 effects = BloomPass::EffectsValue(settings);
      const glm::vec4 finish = BloomPass::FinishValue(settings);
@@ -528,7 +531,7 @@ index 4f3d157..f4e15ba 100644
      const glm::vec2 size(static_cast<float>(scene.width), static_cast<float>(scene.height));
      Image8 out{scene.width, scene.height, 4, std::vector<uint8_t>(static_cast<size_t>(scene.width) * scene.height * 4, 255)};
      for (uint32_t y = 0; y < scene.height; ++y) {
-@@ -2313,7 +2320,8 @@ Image8 twinOfFinishing(const KnownPicture& scene, const glm::vec3& bloom, const
+@@ -2318,7 +2325,8 @@ Image8 twinOfFinishing(const KnownPicture& scene, const glm::vec3& bloom, const
                  const glm::vec2 offset = CompositeMath::AberrationOffset(uv, size, effects.z);
                  sampled = glm::vec3(bilinearAt(scene, uv + offset).r, sampled.g, bilinearAt(scene, uv - offset).b);
              }
@@ -538,7 +541,7 @@ index 4f3d157..f4e15ba 100644
              for (uint32_t c = 0; c < 3; ++c) out.data[(static_cast<size_t>(y) * scene.width + x) * 4 + c] = CompositeMath::ToUnorm8(color[static_cast<int>(c)]);
          }
      }
-@@ -2492,6 +2500,44 @@ void testTheFinishingCompositeWithNothingToAddIsThePlainOne(DeviceFixture& f) {
+@@ -2497,6 +2505,44 @@ void testTheFinishingCompositeWithNothingToAddIsThePlainOne(DeviceFixture& f) {
      same("LinearHdr with bloom", flat, BloomPass::Settings{});
  }
  
@@ -583,7 +586,7 @@ index 4f3d157..f4e15ba 100644
  // Dithering a slope of two levels over 64 pixels: the means of 4x4 blocks take more values, and lie nearer the slope, than without it.
  void testDitheringSpreadsAShallowSlope(DeviceFixture& f) {
      constexpr uint32_t kSide = 64;
-@@ -6223,7 +6269,7 @@ void testATargetSeesNoTargetAndSurvivesAResize(DeviceFixture& f) {
+@@ -6228,7 +6274,7 @@ void testATargetSeesNoTargetAndSurvivesAResize(DeviceFixture& f) {
  
  // The composited picture: what a screen overlay quad and a HUD image show. A quad or a UI command drawing it is enough to have it drawn.
  // A render texture is composited with the main view's look and not the screen's effects (BloomPass::ForRenderTexture), through the renderer: the
@@ -592,7 +595,7 @@ index 4f3d157..f4e15ba 100644
  void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
      FrameHarness h(f, kSize, kSize);
      entt::registry& registry = h.Registry();
-@@ -6233,6 +6279,7 @@ void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
+@@ -6238,6 +6284,7 @@ void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
      settings.toneMap = RenderSettings::ToneMap::Aces;
      settings.vignette = 0.9f;
      settings.vignetteSoftness = 1.0f;
@@ -600,7 +603,7 @@ index 4f3d157..f4e15ba 100644
      registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
      addQuad(registry, glm::vec2(0.0f), glm::vec2(10.0f), flatColor(glm::vec3(0.6f)));   // the whole main view
      addSubject(registry, glm::vec3(0.6f));
-@@ -6252,6 +6299,9 @@ void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
+@@ -6257,6 +6304,9 @@ void testAPictureIsCompositedWithoutTheScreensEffects(DeviceFixture& f) {
      const int want = CompositeMath::ToUnorm8(std::pow(radiance, 1.0f / 2.2f));
      CHECK_MSG(std::abs(shown.At(32, 32, 0) - want) <= 2, "the picture is tone mapped with the main view's operator: " + describePixel(shown, 32, 32) +
                                                              ", wanted " + std::to_string(want));
@@ -610,7 +613,7 @@ index 4f3d157..f4e15ba 100644
      CHECK_MSG(std::abs(shown.At(1, 1, 0) - shown.At(32, 32, 0)) <= 1,
                "and its corner is not vignetted: " + describePixel(shown, 1, 1) + " against " + describePixel(shown, 32, 32));
  }
-@@ -6529,6 +6579,7 @@ int main() {
+@@ -6534,6 +6584,7 @@ int main() {
          guarded("passes of the plan", [&] { testTheChainRecordsThePassesOfItsPlan(f); });
          guarded("finishing against its twin", [&] { testTheFinishingCompositeAgreesWithItsCpuTwin(f); });
          guarded("finishing with nothing to add", [&] { testTheFinishingCompositeWithNothingToAddIsThePlainOne(f); });
@@ -619,10 +622,10 @@ index 4f3d157..f4e15ba 100644
          guarded("finishing and render textures", [&] { testAPictureIsCompositedWithoutTheScreensEffects(f); });
          guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });
 diff --git a/tests/test_screenoverlay.cpp b/tests/test_screenoverlay.cpp
-index 4138668..d017708 100644
+index 74eacb1..dbabdbc 100644
 --- a/tests/test_screenoverlay.cpp
 +++ b/tests/test_screenoverlay.cpp
-@@ -676,7 +676,7 @@ void testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero() {
+@@ -677,7 +677,7 @@ void testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero() {
  // ---- The finishing composite (card S21 B1) ---------------------------------------
  //
  // Which frames take bloom_composite_fx.frag, what it is pushed, what a render texture keeps, its CPU twin, and the constants it copies from the
@@ -631,7 +634,7 @@ index 4138668..d017708 100644
  
  std::string textOf(const char* path) {
      std::ifstream file(path);
-@@ -712,6 +712,12 @@ void testOnlyWhatIsAskedForTakesTheFinishingComposite() {
+@@ -713,6 +713,12 @@ void testOnlyWhatIsAskedForTakesTheFinishingComposite() {
           with([](auto& s) { s.vignette = 0.5f; s.encoding = Encoding::DisplayEncoded; })},
          {"dithering a DisplayEncoded scene",
           with([](auto& s) { s.dither = true; s.encoding = Encoding::DisplayEncoded; })},
@@ -644,7 +647,7 @@ index 4138668..d017708 100644
      };
      for (const auto& [name, settings] : asked) CHECK_MSG(NeedsFinishing(settings), std::string("takes the finishing composite: ") + name);
  
-@@ -725,6 +731,13 @@ void testOnlyWhatIsAskedForTakesTheFinishingComposite() {
+@@ -726,6 +732,13 @@ void testOnlyWhatIsAskedForTakesTheFinishingComposite() {
           with([](auto& s) { s.dither = true; s.quantize = RenderSettings::OutputQuantize::Rgb565; })},
          {"negative strengths", with([](auto& s) { s.vignette = -1.0f; s.grain = -0.1f; s.chromaticAberration = -2.0f; })},
          {"strengths that are not numbers", with([nan](auto& s) { s.vignette = nan; s.grain = nan; s.chromaticAberration = nan; })},
@@ -658,8 +661,8 @@ index 4138668..d017708 100644
          {"a softness or a seed alone, which change nothing without their effect",
           with([](auto& s) { s.vignetteSoftness = 0.1f; s.grainSeed = 123u; })},
          {"the bloom, exposure and quantising, which the plain composite draws",
-@@ -774,6 +787,79 @@ void testTheFinishingCompositeIsPushedItsSettings() {
-     CHECK_EQ(BloomPass::GrainSeed(std::numeric_limits<double>::infinity()), 0u);
+@@ -844,6 +857,79 @@ void testAFinishingNumberThatIsNotFiniteCannotReachTheShader() {
+               "so the loaded scene asks for no vignette, grain or aberration");
  }
  
 +void testTheGradeIsPushedInThreeVectors() {
@@ -738,7 +741,7 @@ index 4138668..d017708 100644
  void testThePostSettingsCarryEverySceneSetting() {
      RenderSettings scene;
      scene.bloomThreshold = 2.0f;
-@@ -789,7 +875,12 @@ void testThePostSettingsCarryEverySceneSetting() {
+@@ -859,7 +945,12 @@ void testThePostSettingsCarryEverySceneSetting() {
      scene.grain = 0.03f;
      scene.chromaticAberration = 1.25f;
      scene.dither = true;
@@ -751,7 +754,7 @@ index 4138668..d017708 100644
      CHECK(s.threshold == 2.0f && s.softKnee == 0.25f && s.intensity == 0.125f && s.exposure == 1.5f);
      CHECK(s.encoding == scene.encoding && s.quantize == scene.quantize);
      CHECK(s.toneMap == scene.toneMap && s.transfer == scene.transfer);
-@@ -808,7 +899,10 @@ void testARenderTextureKeepsTheLookAndDropsTheScreensEffects() {
+@@ -878,7 +969,10 @@ void testARenderTextureKeepsTheLookAndDropsTheScreensEffects() {
      main.vignette = 0.5f;
      main.grain = 0.1f;
      main.chromaticAberration = 3.0f;
@@ -762,7 +765,7 @@ index 4138668..d017708 100644
      CHECK(texture.vignette == 0.0f && texture.grain == 0.0f && texture.chromaticAberration == 0.0f);
      CHECK_MSG(texture.exposure == 0.5f && texture.toneMap == main.toneMap && texture.transfer == main.transfer && texture.dither,
                "and keeps the exposure, the operator, the transfer and the dithering");
-@@ -902,6 +996,11 @@ void testTheFinishingShaderCarriesItsSourcesConstants() {
+@@ -972,6 +1066,11 @@ void testTheFinishingShaderCarriesItsSourcesConstants() {
          both(three, number, "three's tone mapping");
      }
      for (const char* number : {"2.51", "0.03", "2.43", "0.59", "0.14"}) both(bgfx, number, "bgfx's toAcesFilmic");
@@ -774,20 +777,20 @@ index 4138668..d017708 100644
  
      // And the engine's own parts, which the CPU twin mirrors.
      for (const char* text : {"0x8DA6B343u", "0xD8163841u", "0xCB1AB31Fu", "0x27D4EB2Fu", "0x7FEB352Du", "0x846CA68Bu",
-@@ -1099,6 +1198,8 @@ static void runTests() {
-     testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero();
+@@ -1170,6 +1269,8 @@ static void runTests() {
      testOnlyWhatIsAskedForTakesTheFinishingComposite();
      testTheFinishingCompositeIsPushedItsSettings();
+     testAFinishingNumberThatIsNotFiniteCannotReachTheShader();
 +    testTheGradeIsPushedInThreeVectors();
 +    testTheFinishingTwinGradesAfterTheEncoding();
      testThePostSettingsCarryEverySceneSetting();
      testARenderTextureKeepsTheLookAndDropsTheScreensEffects();
      testTheToneOperatorsAreTheirSourcesFormulae();
 diff --git a/tests/test_serialize.cpp b/tests/test_serialize.cpp
-index c32e00a..1d51fc7 100644
+index 0b177f2..4dcb749 100644
 --- a/tests/test_serialize.cpp
 +++ b/tests/test_serialize.cpp
-@@ -3153,6 +3153,66 @@ static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
+@@ -3161,6 +3161,66 @@ static void testTheFinishingKeysAreWrittenOnlyWhenChosen() {
      CHECK(read.vignette == 0.0f && read.vignetteSoftness == 0.5f && read.grain == 0.0f && read.chromaticAberration == 0.0f && !read.dither);
  }
  
@@ -854,7 +857,7 @@ index c32e00a..1d51fc7 100644
  static void testA2DLightSurvivesARoundTripUnderItsOwnKey() {
      // A 2D light is its own component under its own key. Saved as a "Light" it
      // would come back a PBR point light, lit by the froxel grid and lighting
-@@ -6032,6 +6092,7 @@ static void runTests() {
+@@ -6040,6 +6100,7 @@ static void runTests() {
      testTheShadowSettingsAreWrittenOnlyWhenChosenAndAnOldFileReadsTheDefaults();
      testTheHeightFogKeysAreWrittenOnlyWithAFalloffAndAnOldFileReadsNone();
      testTheFinishingKeysAreWrittenOnlyWhenChosen();

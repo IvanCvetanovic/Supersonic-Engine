@@ -1,4 +1,4 @@
-From b176045ce551a293c76adfb8898821f47c3b2aa8 Mon Sep 17 00:00:00 2001
+From 58f89482d1d8da94b765982fcad8ce5e8c036578 Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Sat, 26 Dec 2026 15:38:40 +0000
 Subject: [PATCH 1/6] The surface shader include moves to assets/shaders (HK9)
@@ -61,10 +61,10 @@ index ebc35dd..9463de0 100644
  ```cmake
  supersonic_add_surface_shader(MyGame shaders/lava.frag ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders)
 diff --git a/UPGRADING.md b/UPGRADING.md
-index db05c2d..2dd64dc 100644
+index 1b29426..2be2262 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
-@@ -830,6 +830,15 @@ Fallout:    none.
+@@ -831,6 +831,15 @@ Fallout:    none.
  Migrator:   none.
  Switch:     do not use it.
  Verified:   not run against a game (no game sources here); `test_highlight`; `test_gpupass` (`testAHighlightOnASpriteStopsAtWhite`, lavapipe); `tests/highlight_host.cpp` under Xvfb on lavapipe (the pictures with and without it differ only at the highlighted units, their rings and their bars). Not seen on a real GPU.
@@ -166,7 +166,7 @@ index e8fedd2..26e790d 100644
      // shader reads them as SURFACE_PARAM0 to 2), so the numbers above do not reach it and it owns every discard it makes;
      // shadows are still cast with alphaCutoff. A shader that cannot be used (a bad file, the compact scene set) leaves the
 diff --git a/src/core/SurfaceClock.hpp b/src/core/SurfaceClock.hpp
-index d0b974c..01a05fa 100644
+index 62c8509..2c7edfc 100644
 --- a/src/core/SurfaceClock.hpp
 +++ b/src/core/SurfaceClock.hpp
 @@ -7,7 +7,7 @@
@@ -177,7 +177,7 @@ index d0b974c..01a05fa 100644
 +// assets/shaders/surface_interface.glsl, written into the scene block by the renderer.
  //
  // WORLD advances by the seconds the world was fed (TimeControl::worldDelta), so it stops when the game is paused,
- // held or hit-stopped and follows the time scale. REAL advances by the frame's own seconds. Both wrap at 4096 s, so
+ // held or hit-stopped and follows the time scale. REAL advances by the frame's own seconds, so it goes on under a
 diff --git a/src/renderer/SurfaceContract.hpp b/src/renderer/SurfaceContract.hpp
 index 8142989..4e10077 100644
 --- a/src/renderer/SurfaceContract.hpp

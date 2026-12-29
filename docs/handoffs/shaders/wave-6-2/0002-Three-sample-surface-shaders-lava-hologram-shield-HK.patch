@@ -1,4 +1,4 @@
-From c5ba56b57bde10182ae46b588ac6912492f0a115 Mon Sep 17 00:00:00 2001
+From fb0fb88c84b83e1f705ed530aef27bc033e82c72 Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Sat, 26 Dec 2026 16:00:19 +0000
 Subject: [PATCH 2/6] Three sample surface shaders: lava, hologram, shield
@@ -27,7 +27,7 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  README.md                                     |  10 +-
  UPGRADING.md                                  |  12 ++
  assets/shaders/surface_hologram.frag          |  25 ++++
- assets/shaders/surface_lava.frag              |  25 ++++
+ assets/shaders/surface_lava.frag              |  26 ++++
  assets/shaders/surface_shield.frag            |  25 ++++
  cmake/ShaderJobs.cmake                        |   4 +
  docs/planning/2026-11-27-plan-tracker.md      |   2 +-
@@ -41,7 +41,7 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  tests/test_gpupass.cpp                        | 140 ++++++++++++++++++
  tools/check.sh                                |   4 +-
  tools/fixtures.py                             |   2 +-
- 19 files changed, 449 insertions(+), 23 deletions(-)
+ 19 files changed, 450 insertions(+), 23 deletions(-)
  create mode 100644 assets/shaders/surface_hologram.frag
  create mode 100644 assets/shaders/surface_lava.frag
  create mode 100644 assets/shaders/surface_shield.frag
@@ -130,10 +130,10 @@ index 9463de0..f78eb53 100644
  | `test_spline` | Curves and paths (HU8). The four curve types measured with 32 chords a segment against analytic lengths (a line, a parabola written as a Bezier) with a one-chord control, distance against parameter on a bunched curve, tangents, the closest point and its tie rule, degenerate input (no segment, equal points, zero-length stretches, overflow, the point cap), the point layouts, the same bits from four threads, and golden samples made by `tools/spline_ref.py` (a moved bit fails). The components: the scene round trip to the bit, hostile files, undo, a load that renumbers the rail. The follower: once, loop (with the jump across an open seam) and ping-pong, its golden steps, path priority, the rail in the world, facing, kinematic bodies and dynamic ones, order independence, the demo scene (`tests/smoke/splines.scene`) with a crate carried by a lift, a replay (and a changed scene that diverges at the second checkpoint), a Runtime save mid-walk, and what the hash folds. A navigation route (`NavSystem::FindRoute`) walked to its end by `FollowRoute`. The editor's arithmetic: the handles of each curve type, picking and dragging them through a camera (a tangent by three times the drag, a click writing nothing, a snapped drag, a rail in a turned parent), adding and removing points, the outline, and the tool keys |
  | `test_camerarig3d` | 3D camera rigs (HU18). The DetMath camera basis against `CameraComponent::updateCameraVectors` and `PlayerAim`, the look-at angles, pose blending (yaw the short way, with the straight way as the control), the edge pan and the bounds; the scene round trip of every field, the modes' words, a hostile file, the entity references a level switch keeps, and what the state hash folds. The tick: follow and its takeovers, priority, ties, blends tick by tick against hand weights, cuts, trauma and what ends it, an unrigged camera's bits (at an angle where libm and DetMath differ), a world hold, orbit and strategy input fed as a replay feeds it, edge pan and bounds, pointer confinement, first person beside HP10's aim, the rail, the push-in (a wall, easing back, triggers and layers, leaving the floor), the drawn shake and the pointer ray. The inspector (a headless frame changes nothing untouched), Add Component and undo, the demo scene, a replay (and two changed scenes that diverge at tick 60) and a Runtime save in the middle of a blend |
 diff --git a/UPGRADING.md b/UPGRADING.md
-index 2dd64dc..1b8c709 100644
+index 2be2262..4518bb0 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
-@@ -830,6 +830,18 @@ Fallout:    none.
+@@ -831,6 +831,18 @@ Fallout:    none.
  Migrator:   none.
  Switch:     do not use it.
  Verified:   not run against a game (no game sources here); `test_highlight`; `test_gpupass` (`testAHighlightOnASpriteStopsAtWhite`, lavapipe); `tests/highlight_host.cpp` under Xvfb on lavapipe (the pictures with and without it differ only at the highlighted units, their rings and their bars). Not seen on a real GPU.
@@ -185,10 +185,10 @@ index 0000000..af94543
 +}
 diff --git a/assets/shaders/surface_lava.frag b/assets/shaders/surface_lava.frag
 new file mode 100644
-index 0000000..654dd25
+index 0000000..e6c0f2b
 --- /dev/null
 +++ b/assets/shaders/surface_lava.frag
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,26 @@
 +#version 450
 +#extension GL_GOOGLE_include_directive : require
 +// A sample surface shader (HK9): molten ground, lit by nothing but itself. A material names assets/shaders/surface_lava.spv.
@@ -198,8 +198,9 @@ index 0000000..654dd25
 +//   SURFACE_PARAM2: not read
 +//
 +// The pattern is a function of the world position (x + z and y + z, so that a floor and a wall both show it) and of the world clock, so it stops
-+// when the game is paused and follows the time scale. It loops without a seam at the clock's 4096 s wrap only when speed x frequency x 4096 is a
-+// whole number. No screen derivative and no texture: its CPU twin is SurfaceSamples::Lava (src/renderer/SurfaceSamples.hpp), line for line.
++// when the game is paused and follows the time scale. It loops without a seam at the clock's 4096 s wrap only when speed x frequency x 4096 is an
++// EVEN whole number: the veins repeat every pattern unit along x, the pools every two. No screen derivative and no texture: its CPU twin is
++// SurfaceSamples::Lava (src/renderer/SurfaceSamples.hpp), line for line.
 +#include "surface_interface.glsl"
 +
 +void main() {
@@ -261,7 +262,7 @@ index a45f226..e74db92 100644
  
  # supersonic_shader_job_split(<row> <source var> <output var> <arguments var>)
 diff --git a/docs/planning/2026-11-27-plan-tracker.md b/docs/planning/2026-11-27-plan-tracker.md
-index 871cefd..af2c280 100644
+index d16cb4a..98fe045 100644
 --- a/docs/planning/2026-11-27-plan-tracker.md
 +++ b/docs/planning/2026-11-27-plan-tracker.md
 @@ -61,7 +61,7 @@ One row per plan item. Update the Status, Commit and Notes columns in the same c
@@ -609,7 +610,7 @@ index 12d7186..2ffa37a 100644
  
  void testEveryEntryLoadsAndIsWhatItSays(const std::vector<Entry>& entries) {
 diff --git a/tests/test_gpupass.cpp b/tests/test_gpupass.cpp
-index cda6ff2..674f62a 100644
+index 70d38c3..9969caa 100644
 --- a/tests/test_gpupass.cpp
 +++ b/tests/test_gpupass.cpp
 @@ -72,6 +72,7 @@
@@ -620,7 +621,7 @@ index cda6ff2..674f62a 100644
  #include "renderer/SurfaceShaders.hpp"
  #include "renderer/UIImageStore.hpp"
  #include "renderer/VulkanBuffer.hpp"
-@@ -3080,6 +3081,144 @@ void testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(DeviceFixtur
+@@ -3085,6 +3086,144 @@ void testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(DeviceFixtur
      fs::remove_all(dir);
  }
  
@@ -765,7 +766,7 @@ index cda6ff2..674f62a 100644
  // HK10's calibrated oracle. A ground quad and a decal quad in one plane, the decal pushed AWAY from the camera by a gap the test finds
  // itself: it doubles the gap from a ten-millionth of a unit until the unbiased decal stops showing through the ground, which is the
  // smallest depth difference this rasteriser can tell, so the number is not tied to one driver. A biased decal at that gap must be
-@@ -6064,6 +6203,7 @@ int main() {
+@@ -6069,6 +6208,7 @@ int main() {
              guarded("emissive map", [&] { testAnEmissiveMapGlowsWhereItsTextureSays(f, h); });
              guarded("soil blend", [&] { testASoilBlendIsTheWeightsTimesTheSoils(h); });
              guarded("surface shaders", [&] { testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(f, h); });

@@ -1,8 +1,8 @@
-# Shader handoff: wave 6-2, 26 December 2026
+# Shader handoff: wave 6-2, 26 December 2026, cut again 29 December 2026
 
 Status: pending
-Branch: shaders/wave-6-2
-Base: the development branch with wave 6-1 landed (step 1 records this machine's commit; the cloud's was d26d657 plus the ten W6-1 patches)
+Branch: shaders/wave-6-2-r2
+Base: the development branch with wave 6-1 landed (step 1 records this machine's commit; the cloud's was 6adfb18)
 Head: the commit that contains this file
 Stale-jobs: bloom_composite_fx.spv fxaa.spv surface_lava.spv surface_hologram.spv surface_shield.spv
 May-change: bloom_composite_fx.spv fxaa.spv surface_lava.spv surface_hologram.spv surface_shield.spv
@@ -21,12 +21,9 @@ The work travels as six patches in [wave-6-2/](wave-6-2/) and step 1 makes the b
 subfolder because `tools/shaders.sh status --strict`, which wave 6-1 runs, fails on any pending handoff in
 `docs/handoffs/shaders/` itself. Step 1 moves this file up, where the shader tool reads it.
 
-**It applies only after [wave 6-1](2026-12-25-wave-6-1.md) has landed** (its status `built` or `confirmed`; the
-lock has its 18 rows before that too, so the row count does not show it). The patches were made on `d26d657` plus the ten
-patches of W6-1's second cut. They are the patches of the cut before, moved there on 28 December 2026 with no change of
-content: two places where they met new lines of the branch (an include list in `test_gpupass.cpp`, two neighbouring
-sections of the testing queue) keep both. If the development branch has since changed a line a patch touches, step 1
-stops and the cloud makes the patches again.
+**It applies only after [wave 6-1](2026-12-25-wave-6-1.md) has landed**, which it has (29 December 2026, `75b87f4`, on the
+development branch). The patches were made on `6adfb18`: `75b87f4` plus commits that change comments and documents only. If
+the development branch has since changed a line a patch touches, step 1 stops and the cloud makes the patches again.
 
 | Patch | What it does |
 |---|---|
@@ -41,6 +38,35 @@ stops and the cloud makes the patches again.
 the folder, and without it the three lists, the job count, step 1's `fxaa.frag` hash and the counts of the later steps all
 change. To drop FXAA, stop before step 1 and ask the cloud for a five-patch handoff. The others cannot be dropped: 0004 and
 0005 edit what 0003 adds.
+
+## What changed since the first run, and why
+
+The first run (29 December 2026, below) built the blobs and stopped at step 7 on one check of `test_gpupass`. The check was
+wrong: it quantised to 5/6/5 the picture FXAA stores without `Rgb565`, which is already rounded to eight bits, so it rounded
+twice, while `fxaa.frag` quantises the filtered sample once. A GPU that filters finer than eight bits (the Radeons under
+RADV) parts from it where the sample is within half a byte of a 5/6/5 boundary. The check now runs `fxaa.spv` once more into
+a 32-bit float target and requires the `Rgb565` picture to be the quantise of that value.
+
+The patches also take what the first run saw by reading:
+
+- 0002: the header of `surface_lava.frag` says the pattern loops only when its product is an **even** whole number.
+- 0003: a vignette, grain or aberration that is not a finite number asks for nothing, a softness that is not finite is the
+  default 0.5 and the aberration is held to 65536 pixels, so no such number reaches the shader; the grain's pause is stated
+  as it is; a test reads the `ToneMap` words back from a saved scene.
+- 0005: a test runs the post settings with each colour-vision mode, as the app's call makes them.
+- 0006: the FXAA edge search is held against a CPU twin of `fxaa.frag` (`CompositeMath::Fxaa`) and, with no twin, against
+  the area a line leaves in each column.
+
+No shader's code changed; one comment in `surface_lava.frag` did, so its source hash below is new. Branch `shaders/wave-6-2`
+on origin holds the first run's commits and its Outcome: **leave it as it is, and never force-push over it**. This handoff's
+branch has a new name.
+
+**What lavapipe can and cannot show.** Lavapipe did not catch the wrong check: it appears to hold a filtered sample to eight
+bits (inferred from a host model of the shader, not measured), and then both forms of the check agree. The new check is shown
+on lavapipe to fail for a composite that quantises before FXAA, a shader that does not quantise, one that quantises to 5/5/5
+and one that quantises before it blends. That it passes on a Radeon rests on the reasoning above and that host model: it has
+not run on one. The same holds for the twin: its tolerance allows for the device's filter weights
+(`subTexelPrecisionBits`), and how far a Radeon sits from it is not measured until step 7 prints it.
 
 ## The batch
 
@@ -61,22 +87,35 @@ checks) and `test_shaderlock` (no committed blob for five jobs, and a lock that 
 
 ## What the cloud checked, and with what
 
-Linux, GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, lavapipe under Xvfb, on 28 December 2026, with **scratch blobs** made by
+Linux, GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, lavapipe under Xvfb, on 29 December 2026, with **scratch blobs** made by
 `tools/glslc_shim.py` over libshaderc 2023.8: not the pinned compiler, so every result with them is **provisional**.
 
-On these patches (on `d26d657` plus the ten W6-1 patches):
+In a fresh clone of the development branch with these patches, with a stand-in that answers as the pin:
 
-- In a fresh clone, after W6-1 had been rehearsed and landed there, steps 0a to 6 (without the fetch, the pull and
-  `spirv-val`) gave each line and hash below, with a stand-in that answers as the pin. Step 1 also applies with no conflict in
-  a `core.autocrlf=true` clone.
-- Build: every target, no warning. `ctest`: 155 entries, 0 failed, 1 Skipped by its own line (`test_hotreload`).
-  `test_device` 540 checks, `test_gpupass` 1586. `tools/check.sh docs` passed.
-- All 20 pictures match the lavapipe baseline. The entries `surface_lava` and `finishing` were recorded with scratch blobs:
-  **they are provisional** and no evidence about the pinned compiler until the check under Afterwards passes.
+- Steps 0a to 4 (without the fetch and the pull) gave each line and hash below. Step 1 also applies with no conflict, with
+  the same four hashes, in a `core.autocrlf=true` clone.
+- Between step 1 and step 4, `ctest` failed the three entries named above and no other.
+- Steps 5 and 6 cannot be done there as written: the 18 committed blobs are the pinned compiler's, and libshaderc 2023.8
+  makes other bytes for 15 of them. With all 23 built by the stand-in in that throwaway clone, `lock` wrote 23 rows,
+  `status --strict` was clean, and `test_shaderlock` and `tools/check.sh docs` passed.
+- Step 7, with the 18 committed blobs and the five scratch ones: every target built with no warning. `ctest`: 155 entries,
+  1 failed (`test_shaderlock`, for the five rows the lock does not have yet), 1 Skipped by its own line (`test_hotreload`).
+  `test_device` 540 checks, `test_gpupass` 1603, `test_screenoverlay` 525, `test_serialize` 1781. In a validation build,
+  plain and with synchronization validation: `test_device` 539 and `test_gpupass` 1604 checks, no failure and no message.
+  All 20 pictures match the lavapipe baseline, with and without the layers. The `diff` against the build before the patches
+  (that of `75b87f4`, which differs in comments only): 19 identical, `finishing` different.
+- The commits of patches 0003, 0004 and 0005 each build `test_screenoverlay`, `test_serialize` and `test_gpupass` with no
+  warning, and the first two suites pass.
+- Mutants: the FXAA walk removed, or its 5/6/5 quantise removed, fails `test_gpupass`; each of the four rules for numbers
+  that are not finite, removed alone, fails `test_screenoverlay`. With scratch blobs, `surface_lava.spv` is byte for byte
+  the same before and after its changed comment.
+- Clang 18.1.3 accepts each `.cpp` file the patches change (`-fsyntax-only -Werror`; no Clang build or run).
 
-On the cut before (on `732aab1`), and not repeated: the device suites under validation, synchronization validation, a Vulkan
-1.0 instance and the compact scene set (no message, and a planted hazard was reported); step 7's `diff` (19 identical,
-`finishing` different); `tools/check.sh mingw`; steps 8 to 10. The first cut also built with Clang 18.1.3.
+The pictures of `surface_lava` and `finishing` were recorded with scratch blobs: **they are provisional** and no evidence
+about the pinned compiler until the check under Afterwards passes.
+
+Not repeated this time: the Vulkan 1.0 instance and the compact scene set under the layers, the planted hazard,
+`tools/check.sh mingw` and steps 8 to 10 (the cut on `732aab1` ran them). The first cut also built with Clang 18.1.3.
 
 ## What the cloud could not do
 
@@ -96,8 +135,10 @@ finding, never something to explain away. Record every output in the Outcome.
    **Expect** a first line that starts `shaderc v2026.3` and is followed by a space or the end of the line. Record every line.
 
 0a. `git fetch origin; git switch claude/beautiful-cray-qs85oy; git pull --ff-only; git status --short; bash tools/shaders.sh status --strict; echo "exit=$?"`.
-   **Expect** a clean tree, `18 lock rows`, `18 clean, 0 stale`, exit 0. If it names a pending handoff,
-   [wave 6-1](2026-12-25-wave-6-1.md) comes first. `no lock yet` means the first sitting's commits have not reached this branch.
+   **Expect** a clean tree, `18 lock rows`, `18 clean, 0 stale`, exit 0. The first run left its five blobs and a 23-row lock
+   uncommitted: if that checkout still holds them, `git status` shows them; set them aside with
+   `git stash push -u -- assets/shaders` and run this step again (do not reuse them: step 4 builds them). A
+   `../wave-6-2-base` left over from that run is removed with `git worktree remove --force ../wave-6-2-base`.
 
 0b. `bash tools/check.sh shaders`. **Expect** `18 of 18 identical`, exit 0. It proves the compiler and the base; if it fails,
    stop.
@@ -109,7 +150,7 @@ finding, never something to explain away. Record every output in the Outcome.
    BASE=$(git rev-parse HEAD); echo "BASE=$BASE"
    A="$(git rev-parse --git-path info/attributes)"; mkdir -p "${A%/*}"
    printf 'UPGRADING.md merge=union\n' >> "$A"
-   git switch -c shaders/wave-6-2 && git am -3 docs/handoffs/shaders/wave-6-2/*.patch; echo "exit=$?"
+   git switch -c shaders/wave-6-2-r2 && git am -3 docs/handoffs/shaders/wave-6-2/*.patch; echo "exit=$?"
    sed -i '/^UPGRADING.md merge=union$/d' "$A"
    git mv docs/handoffs/shaders/wave-6-2/HANDOFF.md docs/handoffs/shaders/2026-12-26-wave-6-2.md
    git commit -m "Shader batch W6-2: the handoff"
@@ -124,7 +165,7 @@ finding, never something to explain away. Record every output in the Outcome.
    |---|---|
    | `bloom_composite_fx.frag` | `d16937c79338021ea42e7c9e654d4f1cddb51c1c` |
    | `fxaa.frag` | `d9ae32253e2606fd6508fe7f798242341a8db97d` |
-   | `surface_lava.frag` | `654dd2549a65290663b87bb3b34358fe248855c8` |
+   | `surface_lava.frag` | `e6c0f2b8eb3c64e51556144fe4693d1c35b50b21` |
    | `surface_interface.glsl` | `71f3f58fed20195d39e8fd333b8b158a5b5630f9` |
 
 2. `bash tools/shaders.sh plan --base "$BASE" --handoff docs/handoffs/shaders/2026-12-26-wave-6-2.md; echo "exit=$?"`.
@@ -169,17 +210,19 @@ finding, never something to explain away. Record every output in the Outcome.
    `19 of 20 fixtures identical, 1 differ` and `exit=1`, the one being `finishing` (the old build does not know its keys;
    `surface_lava` is identical because the old build loads the new surface blobs too). Any other fixture differing is a
    finding. Then `git worktree remove --force ../wave-6-2-base`.
+   No shader's code and none of the two fixtures' numbers changed since the first run, so on the same card and driver its two
+   md5s are expected again (inferred, not measured; the first run's table is below).
    The per-item rows (cost, eyes) are W6.S21.07 to W6.S21.11, W6.L07c and BK.HU10.08 in
    [the local testing queue](../../planning/2026-12-05-local-testing-queue.md).
 
-8. Commit the five blobs, `assets/shaders/shaders.lock` and this file (with its Outcome) on `shaders/wave-6-2`. Commits are
+8. Commit the five blobs, `assets/shaders/shaders.lock` and this file (with its Outcome) on `shaders/wave-6-2-r2`. Commits are
    the owner's, with no trailer.
 
 9. LAND:
 
    ```bash
    git switch claude/beautiful-cray-qs85oy && git pull --ff-only
-   git merge --squash shaders/wave-6-2
+   git merge --squash shaders/wave-6-2-r2
    git commit -m "Shader batch W6-2: HK9, S21, HK6 stage A and HU10"
    ```
 
@@ -214,9 +257,71 @@ finding, never something to explain away. Record every output in the Outcome.
   operator, transfer, grade and dithering and the player's colour-vision filter, but not the vignette, grain, aberration or
   FXAA. A surface wearing the texture samples its scene image, which none of these has touched, and gets them once, with the
   view around it.
-- Grain follows the surface clock, so it holds still in the editor's Edit mode and while the game is paused.
+- Grain follows the surface clock's real seconds, so it holds still in the editor's Edit mode and Pause, and goes on under a game's own pause (`TimeControl`).
 - A vignette is one per picture: split views share it.
+- A finishing strength that a scene file cannot hold as a number (`1e999`, or `1e300`, which is infinity as a float) asks for
+  nothing. A save writes it back as the largest float, which is finite: reloaded, such a scene draws at full strength. The
+  strengths have no upper bound but the aberration's 65536 pixels.
 - FXAA has no manifest key or flag for the sample count. A single-sampled view holds FXAA's second image whether or not a
   scene asks for FXAA (about 33 MB at 3840x2160); a render texture holds none.
+
+## The first run (history, not a step list): the same six patches as first cut, on `75b87f4`, not landed
+
+Its step numbers are the same as above; `Status:` in it speaks of that run's branch, `shaders/wave-6-2` on origin,
+which holds the run's commits. What it saw is answered under "What changed since the first run, and why".
+
+#### Sitting on the Linux PC, 29 December 2026: NOT LANDED (step 7, one check of `test_gpupass`)
+
+Radeon AI PRO R9700 and the Raphael iGPU, both RADV, Mesa 26.2.4 (driver 109060100, Vulkan 1.4.354), validation layer
+1.4.341, GCC 15.2, SDK 1.4.357.0. All six patches on `75b87f46` (W6-1 as landed). `Status:` stays `built`; the blobs were
+built and locked on the PC and are **not committed**. Only this file is added to the branch.
+
+**As expected:** steps 0 to 6 (`18 of 18 identical`, the four hashes, the three lists, `5 rewritten` of 23 and only the
+five under `May-change:`, `23 of 23 identical`, `spirv-val` silent, `wrote 23 rows`, `23 clean`). Step 7, both builds from
+clean with no warning; on each card the two new pictures repeat byte for byte with validation required (`exit=77`) and look
+right, and against the base build `19 of 20 fixtures identical, 1 differ` (`finishing`, 230116 pixels, `exit=1`).
+
+| Picture | R9700 md5 | iGPU md5 |
+|---|---|---|
+| surface_lava | 775b39f8b69ce31e44fe8a72659eddfc | 40e9f88abbe9c1f4516a63d0b75fff72 |
+| finishing | c64599658ec4bd44beaff7c6cff13b33 | 067cac7268d01b6c6673cd38d0694505 |
+
+**Not as expected:** both `ctest` runs have one failure, on both cards: `test_gpupass.cpp:2816`,
+`and the quantise of what FXAA writes without it: 31 differ` (1 of 1584 checks; 1 of 1585 under the layers), and
+`test_device` had 0 failures. The full 155 entries ran on the R9700 only, where the other 154 passed or skipped themselves
+(the six of W6-1's sitting); the iGPU ran the two device suites of each build.
+
+- It is not flaky: 48 of 48 repeats (12 release and 12 synchronization validation on each card) fail that line and no
+  other. The compact scene set and the Vulkan 1.0 instance fail on the same line only.
+- **What it is, by experiment** (a temporary print in the test, then put back): all 31 values, in 16 pixels and the same
+  list on both cards, are the 5/6/5 reading of something within half a byte of what the run without `Rgb565` stored. For
+  example pixel (3,20), red: that run stores 103, which quantises to 107; FXAA with `Rgb565` writes 99. The test rounds
+  twice (the 8-bit store, then 5/6/5); `fxaa.frag` quantises the filtered sample once, so the two part where the sample is
+  next to a boundary. So the shader is not shown to be wrong; the test's expected value is.
+- A host model of `fxaa.frag` with 8-bit filter weights (a review on this PC) gives exactly 31; with the filtered result
+  held to 8 bits it gives 0, which would explain lavapipe passing (inferred, not measured).
+- For the cloud to decide: accepting, at each value, the reading of `plain`, `plain - 0.5` or `plain + 0.5` would leave 0
+  of the 31. Nothing in the test or the shader was changed.
+
+**Run beyond the handoff:** `tools/verify-frames.sh --require-validation` on each card, plain, compact set and
+synchronization validation: exit 0. `tools/fixtures.py selftest` (R9700): 96 checks, 0 failed, so each flip of
+`surface_lava` and `finishing` changes its picture. `tools/check.sh validation` was not used: it stops at this failure.
+
+**Seen by reading while it ran (not tested on a GPU, nothing changed; worth a look before the next cut):**
+
+- The FXAA cases hardly test the edge search. In a host model of the slope-1/4 edge, the real shader, one with the walk
+  removed and one with the walk turned across the edge each give 98 in-between pixels and pass, and an inverted end test
+  passes with 128. The other FXAA checks compare the shader with itself or only ask for some change.
+- `vignetteSoftness` reaches the push constants as written (`BloomPass.hpp`, `FinishValue`), and `AsStrength` lets an
+  infinite strength through: `1e999` in a scene file loads as infinity and the vignette computes `inf / inf`.
+- `surface_lava.frag`'s header: the pattern loops without a seam only when speed x frequency x 4096 is an **even** whole
+  number (the `pools` term has period 2 in x).
+- "Decisions taken that the owner may change" says grain holds still while the game is paused. That is so for the editor's Pause; `SupersonicApp.cpp`
+  advances the surface clock's real time by the frame's delta under a game's own `TimeControl` pause.
+- No test reads back the `ToneMap` words `Aces` or `KhronosNeutral`, and none runs the app's own `PostSettingsFor` call
+  with a colour-vision mode.
+
+**Not run:** MSVC and Windows, the per-item rows (W6.S21.07 to .11, W6.L07c, BK.HU10.08), the second laptop, steps 8
+(as a landing), 9 and 10.
 
 ## Outcome
