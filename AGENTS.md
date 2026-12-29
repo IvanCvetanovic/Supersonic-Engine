@@ -796,7 +796,7 @@ tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (
 tools/check.sh headless       # the window-less run held by real processes, NO display needed (one control, (b) of the two-process leg, opens a window where it can: NOT CHECKED without one, a failure under SUPERSONIC_REQUIRE_DISPLAY=1): the four pins and K9 to K12 through SupersonicHeadless, two processes beside one plugin, the exit-code table, the link check (about fifteen seconds with the tree built)
 tools/check.sh device         # the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 tools/check.sh validation     # the same, and a rendered scene, with the validation layers PROVEN on
-tools/check.sh fixtures       # the sixteen fixture scenes and the two reference scenes, twice each, against this GPU's md5s
+tools/check.sh fixtures       # the eighteen fixture scenes and the two reference scenes, twice each, against this GPU's md5s
 tools/check.sh speed          # the four speed scenes: [Counts] and [Sim] held exactly to tools/speed/counts.json; ms only warned about
 tools/check.sh bench          # physics_bench's four checksums (stacks, queries, chains, triggers), audio_bench's one and skin_bench's, held to the recorded ones, with controls that must fail; no display needed
 tools/check.sh net            # two and three PROCESSES of tests/net_peer_host over real UDP on 127.0.0.1 (S26, round 3: tools/verify-net-udp.sh): the hash of every tick of MainScene equal (the plain pair also equal to the pinned oracle's trail), plain and behind a wifi LinkSimulator that is shown to have damaged datagrams, the negative control that must differ at its tick, and a recorded peer replayed by the same program with no socket; no display and no GPU; NOT CHECKED (77) with no UDP socket or none that carries a datagram, in any pair, a failure under SUPERSONIC_REQUIRE_NET=1
@@ -1082,7 +1082,7 @@ so run it before pushing a change to the renderer.
 
 `AllPasses` and `MainScene` have one casting sun, two casting points, no environment, no spot, no probe, no cut-out
 and no 2D light, so a picture gate over them says nothing about the shader paths an edit to `shader.frag` or
-`scene_ubo.glsl` touches. `tests/fixtures/` holds sixteen small scenes that do (`tests/fixtures/fixtures.json` lists
+`scene_ubo.glsl` touches. `tests/fixtures/` holds eighteen small scenes that do (`tests/fixtures/fixtures.json` lists
 each with what it covers and how to see the feature change the picture), and `tools/fixtures.py` renders them and the
 two reference scenes with the capture path every script here uses (`--hidden --fixed-step --frames N --window WxH
 --scene S --screenshot P`), **as a packaged game**: it copies the engine beside a `game.manifest` and runs the copy from
@@ -1442,7 +1442,7 @@ built-in scripts only.
 
 ## Shaders
 
-CMake compiles the jobs of `cmake/ShaderJobs.cmake` - one `source|output|arguments` row each, eighteen today, the one table
+CMake compiles the jobs of `cmake/ShaderJobs.cmake` - one `source|output|arguments` row each, twenty-three today, the one table
 `CMakeLists.txt`, `tools/check.sh`, the pre-push hook and CI all read - to SPIR-V when a compiler is available. To do it by hand:
 
 ```bash

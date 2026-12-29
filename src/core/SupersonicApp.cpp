@@ -1,3 +1,4 @@
+#include "core/Accessibility.hpp"
 #include "core/Localisation.hpp"
 #include "core/Locale.hpp"
 #include "core/SupersonicApp.hpp"
@@ -63,6 +64,7 @@
 #include "core/TransformSystem.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SurfaceClock.hpp"
+#include "renderer/PostPlan.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TouchControls.hpp"
 #include "core/PhysicsSettings.hpp"
@@ -2323,20 +2325,10 @@ void SupersonicApp::Run() {
         // are rebuilt whenever the viewport resizes, so a value written once
         // would be lost the first time the panel edge is dragged.
         if (auto* bloom = m_editorLayer->GetOffscreen().GetBloom()) {
-            const auto* rendering = m_registry.ctx().find<RenderSettings>();
-            BloomPass::Settings applied;
-            if (rendering) {
-                applied.threshold = rendering->bloomThreshold;
-                applied.softKnee = rendering->bloomSoftKnee;
-                applied.intensity = rendering->bloomIntensity;
-                applied.exposure = rendering->exposure;
-                // The encoding decides whether the bloom runs at all
-                // (BloomPass::RunsBloomChain), so a DisplayEncoded scene gets
-                // no bloom whatever its intensity says.
-                applied.encoding = rendering->encoding;
-                applied.quantize = rendering->quantize;
-            }
-            bloom->SetSettings(applied);
+            // The grain moves with the frame clock that surface shaders read (core/SurfaceClock.hpp).
+            const auto* clock = m_registry.ctx().find<SurfaceClock>();
+            bloom->SetSettings(PostSettingsFor(m_registry.ctx().find<RenderSettings>(), clock != nullptr ? clock->real : 0.0,
+                                               Accessibility::Of(m_registry).colourVision));
         }
 
         // Mesh and texture uploads submit their own transfers, so they happen

@@ -23,6 +23,9 @@ what you may build with the engine beyond keeping the notices below.
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | 1.3.290 | Apache-2.0 **or** MIT, at your option | © 2015–2023 The Khronos Group Inc. |
 | [Inter](https://github.com/rsms/inter) | 4.0 | SIL Open Font License 1.1 | © 2016 The Inter Project Authors |
 | [Font Awesome Free](https://fontawesome.com) (Solid) | 6.x | SIL Open Font License 1.1 (fonts) | © Fonticons, Inc. |
+| [Khronos PBR Neutral tone mapper](https://github.com/KhronosGroup/ToneMapping) | `main`, fetched 26 December 2026 | Apache-2.0 | © The Khronos Group Inc. |
+| [three.js](https://github.com/mrdoob/three.js) (its AgX tone mapping, after Filament's and Blender's) | `dev`, fetched 26 December 2026 | MIT | © 2010–2026 three.js authors |
+| [bgfx](https://github.com/bkaradzic/bgfx) (its ACES filmic fit, K. Narkowicz's) | `master`, fetched 26 December 2026 | BSD-2-Clause | © 2010–2026 Branimir Karadzic |
 | [Android NDK](https://developer.android.com/ndk) (`native_app_glue`, Android builds only) | the NDK the game is built with | Apache-2.0 | © The Android Open Source Project |
 | [MoltenVK](https://github.com/KhronosGroup/MoltenVK) (Apple builds, only when `SUPERSONIC_MOLTENVK_LIBRARY` names it) | the one linked | Apache-2.0 | © The Brenwill Workshop Ltd. |
 
@@ -43,6 +46,9 @@ third_party/imgui/LICENSE.txt
 third_party/VulkanMemoryAllocator-3.1.0/LICENSE.txt
 third_party/Vulkan-Headers-1.3.290/LICENSE.md
 third_party/Vulkan-Headers-1.3.290/LICENSES/          Apache-2.0.txt, MIT.txt
+third_party/tonemapping/Khronos-LICENSE.md
+third_party/tonemapping/three-LICENSE
+third_party/tonemapping/bgfx-LICENSE
 ```
 
 Seven carry their licence in a comment in the file rather than in a separate file:
@@ -56,6 +62,12 @@ third_party/stb/stb_image_write.h      dual public-domain / MIT, at the foot of 
 third_party/stb/stb_vorbis.c           dual public-domain / MIT, at the foot of the file
 third_party/tinygltf/tiny_gltf.h       MIT, at the top of the file
 ```
+
+## The tone-map operators
+
+`third_party/tonemapping` holds no code that is compiled. It holds the three sources the finishing composite's operators are copied from, each
+with its licence: `assets/shaders/bloom_composite_fx.frag` and its CPU twin `src/renderer/CompositeMath.hpp` carry their constants, and
+`tests/test_screenoverlay.cpp` holds the two to these files' numbers. A built game holds the shader's SPIR-V, so it carries their notices.
 
 ## dr_mp3
 

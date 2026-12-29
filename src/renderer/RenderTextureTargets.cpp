@@ -45,7 +45,7 @@ void RenderTextureTargets::Sync(const std::vector<RenderTextures::Target>& wante
         } else {
             retire(*picture);
         }
-        picture->target = std::make_shared<VulkanOffscreen>(m_device, target.width, target.height, samples, cache);
+        picture->target = std::make_shared<VulkanOffscreen>(m_device, target.width, target.height, samples, cache, false);   // no FXAA (BloomPass::ForRenderTexture)
         picture->width = target.width;
         picture->height = target.height;
         picture->fresh = true;

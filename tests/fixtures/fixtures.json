@@ -1,7 +1,7 @@
 {
   "format": 1,
   "rules": [
-    "Each entry is rendered by tools/fixtures.py as a packaged game (it copies the engine beside a game.manifest) with --hidden --fixed-step --frames N --window WxH --scene S, so the picture is the scene's own at exactly the window's size: 640x360 for the sixteen fixtures, 1280x720 for the two references (the size of the 11 November comparison, whose pictures were the editor's viewport panel and are not comparable with these).",
+    "Each entry is rendered by tools/fixtures.py as a packaged game (it copies the engine beside a game.manifest) with --hidden --fixed-step --frames N --window WxH --scene S, so the picture is the scene's own at exactly the window's size: 640x360 for the eighteen fixtures, 1280x720 for the two references (the size of the 11 November comparison, whose pictures were the editor's viewport panel and are not comparable with these).",
     "A fixture lives under tests/fixtures/, never assets/, which a packaged game copies. It has no RigidBody, Script or ParticleEmitter, so a solver or particle-RNG change cannot move it: only AllPasses and MainScene carry those.",
     "The pictures are captured as a game because the editor's viewport capture, which this catalogue first used, is not a picture of the scene: its size follows the editor's layout and imgui.ini, and the editor draws its own grid into it. The cream drawable and the translucent ones it also showed were not the viewport's: a --frames run that is not a packaged game checks itself half way, and that check made two materials half transparent and one emissive from frame N/2 on, which a run that takes a picture no longer does (tools/verify-capture-scene.sh). A fixture used to carry a Decoy cube as the third-from-last drawable to take the emissive material; a game never did the rewrite, and the decoys are gone. Cream or translucent objects in a fixture's picture now mean the engine moved, not the capture path (docs/planning/2026-11-28-f13-local-handoff.md).",
     "flips: each entry is a set of edits that takes the covered feature out of the scene (or turns it round), and the picture it renders must differ from the fixture's own. `tools/fixtures.py selftest` renders every flip. An edit names an entity by Tag (no `entity` means the scene header) and a dotted path; a `manifest` edit changes keys of the game.manifest the engine is run with instead.",
@@ -81,6 +81,23 @@
     {"name": "fog_height_inside", "scene": "tests/fixtures/fog_height_inside.scene", "frames": 12, "window": "640x360", "flags": [],
      "covers": ["mist-from-inside"],
      "shows": "The same hollow from a camera inside the layer, looking level: the far end is lost in the mist and the posts clear upward. With the falloff switched off it is the distance fog.",
-     "flips": [[{"set": "Rendering.FogHeightFalloff", "to": 0}]]}
+     "flips": [[{"set": "Rendering.FogHeightFalloff", "to": 0}]]},
+    {"name": "surface_lava", "scene": "tests/fixtures/surface_lava.scene", "frames": 12, "window": "640x360", "flags": [],
+     "covers": ["surface-samples"],
+     "shows": "The engine's three sample surface shaders (HK9): a floor of surface_lava (molten, veined, dimmed by the fog with distance), a blue surface_hologram sphere with scanlines and a bright rim, alpha blended, and a violet surface_shield sphere pulsing additively round a stock grey cube. Needs their compiled .spv in assets/shaders; on a compact scene set all three are drawn with the stock shader, so this picture differs there by design.",
+     "flips": [[{"entity": "Lava Ground", "set": "Material.SurfaceShader", "to": ""}],
+               [{"entity": "Hologram", "set": "Material.SurfaceShader", "to": ""}],
+               [{"entity": "Shield", "set": "Material.SurfaceShader", "to": ""}]]},
+    {"name": "finishing", "scene": "tests/fixtures/finishing.scene", "frames": 12, "window": "640x360", "flags": [],
+     "covers": ["finishing"],
+     "shows": "The finishing composite (card S21 B1): a lit floor with coloured blocks, a ball and a bright lamp that blooms, on a blue-grey background, tone mapped with AgX, encoded with the exact sRGB transfer, with a vignette, film grain, four pixels of chromatic aberration at the corners and dithering. Needs bloom_composite_fx.spv. Each flip takes one of them away.",
+     "flips": [[{"set": "Rendering.ToneMap", "to": "Aces"}],
+               [{"set": "Rendering.ToneMap", "to": "KhronosNeutral"}],
+               [{"remove": "Rendering.ToneMap"}],
+               [{"remove": "Rendering.Transfer"}],
+               [{"remove": "Rendering.Vignette"}],
+               [{"remove": "Rendering.Grain"}],
+               [{"remove": "Rendering.ChromaticAberration"}],
+               [{"remove": "Rendering.Dither"}]]}
   ]
 }

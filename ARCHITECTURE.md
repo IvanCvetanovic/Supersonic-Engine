@@ -1133,8 +1133,9 @@ There is no cross-fade, no simplifier and no per-section choice: a level is auth
 
 There is exactly **one** sRGB encode in the chain. It used to happen at the end of
 `shader.frag`, which was correct while that shader produced the final image; it
-now happens in `bloom_composite.frag`, at the end of the bloom chain, and nowhere
-else.
+now happens in the composite, at the end of the bloom chain, and nowhere else:
+`bloom_composite.frag`, or the finishing composite `bloom_composite_fx.frag` when a
+scene asks for one of its additions (below).
 
 `shader.frag` writes linear radiance, unbounded and un-encoded. It has to: the
 bright pass thresholds at `kThreshold`, which is 1.0, so tone mapping before it
@@ -1293,6 +1294,52 @@ bytes it is pushed), from which the descriptor pool, the sets, the pipeline layo
 and the pipelines are all made. A pass that is added is a row there and a name in the
 plan, and a pass that needs more than the 16 bytes pushes them from its own row.
 
+**The finishing composite** (card S21 B1) is one of those: two rows, with and without
+bloom, running `bloom_composite_fx.frag` with 96 bytes pushed. `NeedsFinishing`
+(`renderer/PostPlan.hpp`) picks it only when the settings ask for something the plain
+composite cannot draw: a tone-map operator other than Reinhard (in `LinearHdr`), the
+exact sRGB transfer (in either linear encoding), chromatic aberration, a vignette, film
+grain, dithering (never with `Rgb565`), a grade that is not the identity, or a player's
+colour-vision mode. A scene at the defaults runs the plain
+shader, which was not edited, so its picture cannot move. The order is aberration (red
+and blue sampled either side of the pixel, for scene and bloom alike), bloom, exposure,
+operator, transfer, grade, colour-vision filter, vignette, grain, a 4x4 Bayer step of one
+8-bit level, quantise.
+The grade (HK6 stage A, `RenderSettings::Grade`) is per channel
+`pow(max(gain * (c + lift * (1 - c)), 0), 1 / gamma)` and then a saturation about Rec. 709
+luma, on the encoded value, so it is the same arithmetic in every encoding and grades a
+`DisplayEncoded` scene's numbers as the screen shows them. It is pushed as three `vec4`
+(`BloomPass::GradeValue`), and the shader skips it at the identity. No lookup table. The
+colour-vision filter (HU10) is the player's, not the scene's: the mode travels in the spare
+lane of the grade's gamma, the three matrices are shader constants held to
+`Accessibility::ColourFilterMatrix` by `test_screenoverlay`. A render texture's composited
+picture is filtered too: a HUD image or a screen-overlay quad shows it after the view has
+been composited, so nothing would filter it later. A surface wearing the texture samples
+its scene image and is filtered once, with the view around it.
+The operators are Narkowicz's ACES fit, Khronos PBR Neutral and AgX, copied from the
+sources in `third_party/tonemapping`. The grain is an unsigned integer hash of the pixel
+and a seed, so the CPU twin (`renderer/CompositeMath.hpp`, `CompositeFx`) makes the same
+bits; the seed is `SurfaceClock::real` in sixtieths, so a fixed-step capture draws the
+same grain every run and it holds still where the clock does: in the editor's Edit and
+Pause, and not under a game's own pause (`TimeControl`), since the clock's real seconds
+are the frame's. A render texture is
+composited without the vignette, the grain and the aberration
+(`BloomPass::ForRenderTexture`): those belong to the screen it is shown on.
+
+**FXAA** (card S21 B2, `RenderSettings::fxaa`) is one more row, `fxaa.frag`, and only on a
+single-sampled target: `VulkanOffscreen` tells the pass how many samples it has, and only
+then is the second full-resolution image made. When it runs, the composite (plain or
+finishing) writes that image and FXAA writes the output image, so ImGui's texture,
+`--screenshot` and the screen overlay see nothing new, the key can change between two frames,
+and the HUD is not smeared. It is the published FXAA (contrast test, edge direction, a walk to
+both ends of the edge, a blend for a pixel that stands alone), a pixel with no edge around it
+copied texel for texel, and it does the `Rgb565` quantise in the composite's place. On a
+multisampled target the key is ignored with one log line. The sample count is fixed when the
+app starts (`GameManifest::sceneSamples`, four by default), so a game must ask for one sample
+to draw it. A render texture is never anti-aliased by FXAA and its target makes no second
+image: a surface wearing it is anti-aliased with the view around it, a HUD image or a
+screen-overlay quad of it is not.
+
 **Transparency, and where its alpha stops mattering.** A material marked
 transparent is diverted out of the opaque walk and drawn afterwards, sorted back
 to front, through a pipeline with blending on and depth writes off. Particles
@@ -1329,7 +1376,7 @@ blended surface) and turn Ground Bias on. `test_gpupass` holds it by a calibrate
 no projected decal yet (stage B of HK10, after S21).
 
 **A game's own surface shaders (HK9).** `MaterialComponent::surfaceShaderPath` names a compiled fragment shader (`.spv`) that draws that material's surface instead of the engine's, with the stock vertex
-shader. The contract it is written against is `src/renderer/surface/surface_interface.glsl` (the six varyings and the record index, the scene block, the five material maps, the material's three `vec4`
+shader. The contract it is written against is `assets/shaders/surface_interface.glsl` (the six varyings and the record index, the scene block, the five material maps, the material's three `vec4`
 `surfaceParams` in place of the record's `albedoColor`, `material` and `emissive`, the two clocks and the stock fog, which is `assets/shaders/fog.glsl` in both), and `renderer/SurfaceContract.hpp` holds its numbers; `test_materials` holds the include to
 `shader.frag`. A shader owns every `discard` it makes; shadows are drawn from the component's own cutout and never by it. `SurfaceShaders` builds one pipeline per (path, opaque or blend equation, biased) when
 `RenderSystem::SyncResources` first meets it (so no first draw waits), and `ScenePipelines` binds it: an opaque batch and a blended run are cut where the shader changes, never regrouped, and a draw that names
@@ -6222,7 +6269,7 @@ A player's choices so a game can be read, followed and played. Every default is 
 | Hold-to-toggle | `Input::SetToggleActions`: a named action becomes a switch (a press flips it). Applied before the edges are latched, so the tick, the recording and a replay see the switched levels; a recording names the switched actions (`toggle <name>` header lines, file version 3 only when there are any). Play and Stop, `DiscardPendingTickInput` and an action leaving the map reset or undo; on a discarded frame the switched action's `WasPressed`/`WasReleased` answer for the key |
 | Captions | `core/Captions.hpp`: a `CaptionTracks` table per clip path or file name (`{"Font": "body", "Captions": {"clip.wav": [{"At": 0, "For": 2.5, "Key": "caption.hello"}]}}`; `Font`, optional, is the face of the UI font table (S13) the lines are drawn in, else the default font), refused whole on any bad entry. `AudioSystem` writes the lines of the voices that sound into `ShownCaptions` when `captions` is on; `UISystem::Render` draws up to four bottom middle, through the string tables, also with the HUD hidden |
 | Persistence | `PlayerSettings` has the `"Accessibility"` section, per field, and `Apply` sets only what is stated; Play's Stop puts the context's settings back |
-| Colour vision | `Accessibility::ColourFilterMatrix(mode, daltonise)`, a 3x3 linear-RGB matrix (Machado 2009, severity 1; daltonised by error redistribution). Nothing draws with it: the composite filter that reads `colourVision` and `highContrast` is a later shader batch |
+| Colour vision | `Accessibility::ColourFilterMatrix(mode, daltonise)`, a 3x3 linear-RGB matrix (Machado 2009, severity 1; daltonised by error redistribution). The finishing composite applies the daltonising one of `colourVision` to the 3D picture (not the HUD or the screen overlay); `highContrast` is stored and drawn by nothing |
 | Held by | `test_accessibility`. Whether captions read well and the choices feel right is the local testing queue's, BK.HU10 |
 | Not built | The composite colour filter and contrast shader; screen readers and text-to-speech; a phone's OS text scale; an editor options panel; a script ABI block (a game's own C++ options menu uses `PlayerSettings`) |
 
@@ -6473,7 +6520,7 @@ folder outranks the baked root because the root is an absolute path on the
 machine that built the game; a packaged copy has to ignore it.
 
 It moves the directory rather than resolving each path against a root because
-the engine opens its files by relative path from many places — eighteen `.spv`
+the engine opens its files by relative path from many places — twenty-three `.spv`
 in two renderers, the pipeline cache, the scene and prefab folders, the asset
 database's scan, every path inside a scene — and a game passes relative paths of
 its own. One move keeps all of them agreeing; a root applied per call site is a
@@ -7609,7 +7656,7 @@ layout built from two draws in one list differed between them; `test_speed` pins
 
 ### The shader build path: one compiler, a lock, and what a cloud session may do
 
-The renderer reads eighteen `.spv` files from `assets/shaders`, and they are COMMITTED: a game ships them as they are, and the games
+The renderer reads twenty-three `.spv` files from `assets/shaders`, and they are COMMITTED: a game ships them as they are, and the games
 never build the engine's `Shaders` target. So a blob that is stale, or made by a compiler that is not the one the others
 were made by, reaches players unseen. Three things hold that line (`AGENTS.md`, "Shaders", has the commands).
 

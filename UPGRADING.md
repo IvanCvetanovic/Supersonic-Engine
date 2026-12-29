@@ -831,6 +831,75 @@ Fallout:    none.
 Migrator:   none.
 Switch:     do not use it.
 Verified:   not run against a game (no game sources here); `test_highlight`; `test_gpupass` (`testAHighlightOnASpriteStopsAtWhite`, lavapipe); `tests/highlight_host.cpp` under Xvfb on lavapipe (the pictures with and without it differ only at the highlighted units, their rings and their bars). Not seen on a real GPU.
+### FXAA on a single-sampled scene target (S21 B2)    the commit that carries this entry, 26 December 2026
+
+Level: Additive, Build.
+
+Changed:    A scene may ask for FXAA (`"Fxaa": true` in `"Rendering"`, `RenderSettings::fxaa`, a checkbox in the inspector). It anti-aliases the composite's picture before the screen overlay, on a target with one sample; on a multisampled one (the default is four) it is ignored with one log line. With `Rgb565` it does the quantise the composite did. A render texture's picture is not anti-aliased by FXAA; a surface wearing it is anti-aliased with the view. Build: a new job, `fxaa.spv`, that a game's packager must copy with the others, and that `BloomPass` loads when it is built for a single-sampled target. C++: `RenderSettings::fxaa`, `BloomPass::Settings::fxaa`, `PostStage::Fxaa`, a defaulted `singleSampled` argument of `BloomPass`'s constructor and of `PlanFor`, a defaulted `fxaaAllowed` argument of `VulkanOffscreen`'s constructor, `BloomPass::HasFxaaImage`.
+Affects:    Every single-sampled view, whether or not a scene asks: it loads `fxaa.spv`, does not start without it, and holds one more image of the view's size (about 33 MB at 3840x2160). The picture changes only for a scene that asks. A game that walks `PostStage` values or builds a `BloomPass` of its own. Magic Portals' wiring test needs every shader the renderer names to exist as a blob.
+To do:      Copy the new `.spv` with the others. To use it, set `GameManifest::sceneSamples` to 1 in the game's own `main` and `"Fxaa": true` in the scene.
+Fallout:    None for a scene without the key.
+Migrator:   None.
+Switch:     Leave `fxaa` off, the default.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (the plan and the shader's text), `test_serialize`, `test_undo`, `test_gpupass` (an edge smoothed with every flat pixel kept to the byte, a radius two blur as the control, an edge under the contrast thresholds left alone, the key ignored at four samples, the screen overlay untouched, on/off in one command buffer, a resize, only 5/6/5 readings under `Rgb565`), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set. The fixture pictures are unchanged. What it costs and how soft it looks are the local testing queue's (W6.S21.11); the pinned compiler's blob has not been made. No game suite run.
+
+### The colour-vision setting daltonises the 3D picture (HU10)    the commit that carries this entry, 26 December 2026
+
+Level: Behaviour (only a game that sets a colour-vision mode), Compile.
+
+Changed:    `AccessibilitySettings::colourVision` (and so `PlayerSettings`' `"ColourVision"`) was stored and drawn by nothing. It now runs the finishing composite, which decodes the picture's display values to linear light, applies the daltonising matrix of `Accessibility::ColourFilterMatrix(mode, true)` (protanopia, deuteranopia or tritanopia), holds it to [0, 1] and encodes it again, after the grade and before the vignette, grain and dithering, in every encoding. The HUD, the screen overlay and the captions are drawn after it and are not filtered. A render texture's composited picture is filtered, since a HUD image or a screen-overlay quad shows it after the view has been composited; a surface wearing the texture samples its scene image and is filtered once, with the view. `highContrast` is still only stored. Build: `bloom_composite_fx.spv` changes. C++: `BloomPass::Settings::colourVision`; `PostSettingsFor` takes the mode as a third argument.
+Affects:    A game whose options menu already sets a colour-vision mode, and a player whose settings file states one: the 3D picture changes. A game that calls `PostSettingsFor` itself.
+To do:      A game that does not want the engine's filter (it does its own, or its menu only stored the choice) leaves `colourVision` at None.
+Fallout:    None for a game that sets no mode.
+Migrator:   None.
+Switch:     `colourVision = ColourVision::None`, the default.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (the shader's constants against the C++ matrices, which settings take it), `test_gpupass` (a colour ramp in each mode within 2/255 of the CPU twin in `LinearHdr` and `DisplayEncoded`, the matrix transposed as the control, no mode draws the plain composite, the filter before the vignette and the grain, a render texture's picture filtered on an overlay quad and once on a surface), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set. Whether it helps a viewer is eyes (the local testing queue); the pinned compiler's blobs have not been made. No game suite run.
+
+### A parametric colour grade: lift, gamma, gain, saturation (HK6 stage A)    the commit that carries this entry, 26 December 2026
+
+Level: Additive.
+
+Changed:    Data: a scene's `"Rendering"` block may hold `"Grade": { "Lift": [r, g, b], "Gamma": [r, g, b], "Gain": [r, g, b], "Saturation": s }`, written only when the grade is not the identity (lift 0, gamma 1, gain 1, saturation 1); an absent key is the identity's. A number that is not finite is drawn as the identity's and saved as it. It grades the encoded picture in every encoding, `DisplayEncoded` included, before the vignette, the grain and the dithering; a render texture keeps it. The HUD and the screen overlay are not graded. The inspector has a Grade section with a reset button. Build: `bloom_composite_fx.spv` changes (its block is 96 bytes, was 48). C++: `RenderSettings::Grade` and `RenderSettings::grade`; `BloomPass::Settings::grade`, `BloomPass::GradeValue`, `BloomPass::IsGraded`; `CompositeMath::CompositeFx` takes three more arguments, defaulted to the identity; `NeedsFinishing` is true for a grade that is not the identity.
+Affects:    Nothing with no grade: the finishing composite's branch is skipped, and a scene that asks for nothing still runs `bloom_composite.frag`. No lookup table: a `.cube` or image table waits for artists' tables.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   None.
+Switch:     The identity grade.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (what is pushed, numbers that are not finite read as the identity, the twin's order, the shader's constants), `test_serialize`, `test_undo`, `test_gpupass` (a ramp with all ten numbers away from the identity within 1/255 of the CPU twin in `LinearHdr` and `DisplayEncoded`, gamma and gain swapped as the control; a render texture keeps the grade), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set; the fixture pictures unchanged against the lavapipe baseline. The pinned compiler's blobs have not been made. No game suite run.
+
+### A finishing composite: tone-map operators, exact sRGB, vignette, grain, aberration, dithering (S21)    the commit that carries this entry, 26 December 2026
+
+Level: Additive, Build.
+
+Changed:    Data: a scene's `"Rendering"` block may hold `"ToneMap"` (`"Aces"`, `"KhronosNeutral"`, `"AgX"`; unknown words read as Reinhard), `"Transfer": "Srgb"`, `"Vignette"`, `"VignetteSoftness"`, `"Grain"`, `"ChromaticAberration"` (pixels at a corner) and `"Dither": true`, each written only when not the default; the inspector has a Finishing section. Build: a new shader job, `bloom_composite_fx.frag` -> `bloom_composite_fx.spv` (22 jobs); `BloomPass` builds its pipeline at start, so the engine needs that blob, as it needs every other. C++: `RenderSettings::ToneMap`, `OutputTransfer` and six fields; `BloomPass::Settings` has the same and `grainSeed`; `BloomPass::Params` is 48 bytes (`value`, `effects`, `finish`); `PostStage` has `FinishingWithBloom` and `FinishingSceneOnly`; `renderer/PostPlan.hpp` has `NeedsFinishing` and `PostSettingsFor`, which the app and the suites' frame harness now push through. A vignette, grain or aberration that is not a finite number (`1e999` in a file) asks for nothing and a softness that is not finite is the default 0.5, so no such number reaches the shader; an aberration over 65536 pixels and a softness over 65536 are pushed as 65536. A scene save writes a finishing number that is not finite as its default, so the saved scene asks for what the loaded one did (it is still reported to a `SubstitutionWatch`: a Runtime checkpoint of a world holding one is refused).
+Affects:    Every game: the engine loads `bloom_composite_fx.spv` at start whether or not a scene asks for any of this, and does not start without it. The picture changes only for a game that asks: `bloom_composite.frag` is not edited and runs as before. A render texture is composited with the main view's look less the vignette, grain and aberration.
+To do:      Copy `bloom_composite_fx.spv` with the other blobs; a game whose packager or wiring test lists shader blobs by name adds it.
+Fallout:    None.
+Migrator:   None.
+Switch:     The scene keys above.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (which settings take it; the operators against values worked from their sources; `NeedsFinishing` stubbed to always and to never say yes both fail), `test_serialize`, `test_undo`, `test_gpupass` (each operator and effect within 2/255 of the CPU twin, dithering, the plain composite reproduced by the finishing one, a render texture), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set; the fixture `finishing` and its flips; every older fixture and reference picture unchanged against the lavapipe baseline. The pinned compiler's blobs have not been made. No game suite run.
+
+### Three sample surface shaders (HK9)    the commit that carries this entry, 26 December 2026
+
+Level: Additive.
+
+Changed:    `assets/shaders/surface_lava.frag`, `surface_hologram.frag` and `surface_shield.frag`, three jobs of the engine's shader build (`cmake/ShaderJobs.cmake`, 21 rows), with their CPU twins in `renderer/SurfaceSamples.hpp`. A material names `assets/shaders/surface_lava.spv` (opaque), `surface_hologram.spv` (Transparent) or `surface_shield.spv` (Transparent, blend Additive) and sets `surfaceParams[0]` and `[1]`, whose meaning each shader's header comment gives. The `.spv` are compiled by the pinned compiler, as every engine blob; until they are, a material naming one is drawn with the stock shader and counted.
+Affects:    Nothing that does not name one. No existing job's source or include changed, so no existing blob is stale.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   None.
+Switch:     The material's `surfaceShaderPath`.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_gpupass` against the twins at two world times with controls that fail; the fixture `surface_lava` and its flips; `test_shaderlock` (an edit to `surface_interface.glsl` makes exactly these three jobs stale). The pinned compiler's blobs have not been made. No game suite run.
+
+### The surface shader include moved to `assets/shaders` (HK9)    the commit that carries this entry, 26 December 2026
+Level:      Build
+Changed:    `surface_interface.glsl` is in `assets/shaders/`, beside `scene_ubo.glsl` and `fog.glsl`, not in `src/renderer/surface/`, which is gone. `supersonic_add_surface_shader` passes `-I <engine>/assets/shaders` only. The file's text is as it was but for its own comment.
+Affects:    Only a game that compiles a surface shader by hand with `-I <engine>/src/renderer/surface`. A game that uses the CMake function is not affected, and no live game uses surface shaders.
+To do:      Pass `-I <engine>/assets/shaders` instead. No shader source changes: the `#include` is by name.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_materials` (the include against `shader.frag` at the new path; a moved location still fails it), the probe's surface shader compiled through `supersonic_add_surface_shader` with the cloud's scratch compiler (the whole subproject was not built); no game suite run.
 
 ### A switch that keeps a ragdoll's limb out of the floor, off (HP8)    the commit that carries this entry, 26 December 2026
 Level:      Compile (only additions)

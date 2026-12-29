@@ -1,7 +1,7 @@
 #pragma once
 
 // The numbers a game's own surface shader is written against (HK9). The GLSL
-// half is renderer/surface/surface_interface.glsl, which a shader includes.
+// half is assets/shaders/surface_interface.glsl, which a shader includes.
 // test_materials reads that include and shader.frag as text and holds both to
 // these: SPIR-V reports no mismatch between a vertex stage and a fragment stage
 // that was compiled against an older include.

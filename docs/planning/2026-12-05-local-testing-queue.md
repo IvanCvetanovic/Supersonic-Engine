@@ -3951,6 +3951,19 @@ real GPU does is for eyes. It has no card: write the Outcome under this table, o
 |---|---|---|---|---|
 | [ ] | RTX 3060 laptop and the R9700 | person | W6.SM.01 Eyes, shadows seen at a grazing angle: `SupersonicEngine` in a window on `assets/scenes/MainScene.scene` (sun and point lamps) and on `tests/fixtures/spot_shadow.scene` (a spot lamp), built at commit `a541759` (before) and at the tip (after), the camera brought low so the floor and its shadows are seen nearly edge on, then slowly moved | Say what differs. Known on lavapipe: thin far shadows come out darker and more complete with some speckle, and the tall skinned model at the left of MainScene gets faint horizontal stripes low on its side (the point lamps' self-shadow acne, smeared before). Say whether those stripes show on this GPU and how much they matter, and whether edges crawl or shimmer as the camera moves; save both pictures |
 
+#### Shader batch W6-2: the finishing composite, sample shaders, grade and colour-vision filter (held patches)
+
+The patches are in `docs/handoffs/shaders/wave-6-2/`, applied after batch W6-1; their handoff is `docs/handoffs/shaders/2026-12-26-wave-6-2.md`, where its step 1 moved it from that folder. These rows are counted apart from the Wave 6 total at the head of Section 8. Until the blobs are built, neither the engine nor a device suite starts from the patched tree.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | W6.S21.07 After batch W6-1: the steps of the W6-2 handoff (`docs/handoffs/shaders/2026-12-26-wave-6-2.md`; `wave-6-2/HANDOFF.md` before its step 1): apply the patches, pinned compiler, lock, `status --strict` | Only the new blobs its plan lists change; `status --strict` clean |
+| [ ] | PC | agent | W6.S21.08 Magic Portals' picture gates and a packaged start of both games with the new blobs, before a pin moves | Byte for byte |
+| [ ] | both laptops | agent | W6.S21.09 Everything off against the pre-batch pictures; each finishing feature on under validation and synchronization validation | Identical; 0 messages; the new pictures recorded per GPU |
+| [ ] | both laptops | person | W6.S21.10 The operators, vignette, grain, aberration and dithering on an HDR scene | A judgement; say what to drop, and whether grain should hold still while a game's own pause (`TimeControl`) stops the world (as built it keeps moving there, and holds in the editor's Edit and Pause) |
+| [ ] | both laptops | agent | W6.S21.11 With one sample (a temporary edit that is never committed: `static_cast<vk::SampleCountFlagBits>(1)` in place of `ResolveSceneSamples` where `SupersonicApp` starts the editor layer), `--gpu-timers` at 1920x1080 on MainScene: `"Fxaa": true` against off, and against the four-sample build without it | The `Post` row's rise and the total for both, written down; say how soft the picture is beside multisampling and whether grain survives |
+| [ ] | one laptop | person | W6.L07c HK6 stage A: in the editor, Rendering > Grade on MainScene and on a `DisplayEncoded` scene (a 2D one): lift, gamma, gain, saturation, Reset Grade, then save and reload | The picture follows each control at once, the HUD does not; reload keeps it; Reset gives back the ungraded picture |
+
 ### Backlog
 
 Items of the backlog rows ([hidden-rows.md](2026-11-27-plan/hidden-rows.md)), built in the cloud by the backlog lanes after Wave 6; each lane adds its rows below. Nothing here was compiled by MSVC or run on a real GPU.
@@ -4424,6 +4437,7 @@ Card: [HU10.md](2026-11-27-plan/cards/HU10.md). No game and no editor panel sets
 | [ ] | one laptop | person | BK.HU10.05: an action named in `holdToToggle` on a keyboard key and on a pad button: press, let go, press; open a pause menu, press there, close it; record with `--record` and replay on the other laptop | One press switches it on, the next off; nothing pressed in the pause menu counts; the replay reproduces every tick |
 | [ ] | one laptop | person | BK.HU10.06: camera shake, first-person bob and field-of-view kick, then `reduceMotion` | No shake, bob or kick on the screen; aim, hits and the pointer's clicks are where they look |
 | [ ] | one laptop | person | BK.HU10.07: a muzzle flash effect at `flashLimit` 1, 0.25 and 0 | Dimmer, then none; the fade as before |
+| [ ] | both laptops | person | BK.HU10.08: after shader batch W6-2, a scene with strong reds and greens (MainScene and the fixtures will do) and a settings file with `"ColourVision"` set to each of the three modes, then back to none; a HUD label and a quad of the same colours over it | The 3D picture shifts for each mode (reds and greens part for protanopia and deuteranopia, blues and greens for tritanopia), greys stay grey, the HUD keeps its colours, and none draws as before. Whether a colour-blind player is helped is that player's word; say who looked |
 
 #### HU12, packed archives and platform asset access (branch `cloud/bk-vfs`)
 

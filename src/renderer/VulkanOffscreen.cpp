@@ -10,8 +10,9 @@
 namespace Supersonic {
 
 VulkanOffscreen::VulkanOffscreen(VulkanDevice& device, uint32_t width, uint32_t height, vk::SampleCountFlagBits maxSamples,
-                                 vk::PipelineCache pipelineCache)
-    : m_deviceRef(device), m_width(width > 0 ? width : 1), m_height(height > 0 ? height : 1), m_pipelineCache(pipelineCache) {
+                                 vk::PipelineCache pipelineCache, bool fxaaAllowed)
+    : m_deviceRef(device), m_width(width > 0 ? width : 1), m_height(height > 0 ? height : 1), m_pipelineCache(pipelineCache),
+      m_fxaaAllowed(fxaaAllowed) {
     
     // Chosen before anything else: the render pass, the images and every
     // pipeline drawing into this target all have to agree on it.
@@ -359,7 +360,7 @@ void VulkanOffscreen::createBloom() {
                                                    : m_colorImage->GetImageView();
 
     m_bloom = std::make_unique<BloomPass>(m_deviceRef, m_width, m_height, sceneView,
-                                          m_sampler, m_pipelineCache);
+                                          m_sampler, m_pipelineCache, m_fxaaAllowed && m_samples == vk::SampleCountFlagBits::e1);
 
     // ImGui shows the bloom chain's output, not the scene image. The scene
     // image is linear and floating point; presenting it directly would show

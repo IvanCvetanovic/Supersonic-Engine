@@ -32,6 +32,7 @@
 #include "core/TransformSystem.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <filesystem>
 #include <fstream>
@@ -44,6 +45,15 @@
 namespace Supersonic {
 
 namespace {
+
+// A finishing or grade number that is not finite asks for nothing (renderer/BloomPass), and is written as what it asks for. FiniteNumbers would write it as the
+// largest float, which is finite: read back, it would draw at full strength. Reported to a watcher like any value written as another one, so a
+// checkpoint is still refused over it.
+float finishingNumber(float value, float none) {
+    if (std::isfinite(value)) return value;
+    NoteSubstitution("a finishing number");
+    return none;
+}
 
 // The solver's tuning numbers (PhysicsSettings::solver) as keys of the scene's Physics object, written ONLY for a value of the sanitised block that is
 // not its default (so for a block that is all defaults, nothing is written): a scene that never touched them is written byte for byte as
@@ -283,6 +293,58 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
         if (rendering.fogHeightFalloff > 0.0f) {
             file << ", \"FogBaseHeight\": " << rendering.fogBaseHeight
                  << ", \"FogHeightFalloff\": " << rendering.fogHeightFalloff;
+        }
+        // The finishing (card S21 B1), each key only when a scene chose it, the two words as words.
+        if (rendering.toneMap != kRenderDefaults.toneMap) {
+            file << ", \"ToneMap\": \""
+                 << (rendering.toneMap == RenderSettings::ToneMap::Aces              ? "Aces"
+                     : rendering.toneMap == RenderSettings::ToneMap::KhronosNeutral ? "KhronosNeutral"
+                                                                                    : "AgX")
+                 << "\"";
+        }
+        if (rendering.transfer == RenderSettings::OutputTransfer::Srgb) {
+            file << ", \"Transfer\": \"Srgb\"";
+        }
+        const float vignette = finishingNumber(rendering.vignette, kRenderDefaults.vignette);
+        if (vignette != kRenderDefaults.vignette) {
+            file << ", \"Vignette\": " << vignette;
+        }
+        const float softness = finishingNumber(rendering.vignetteSoftness, kRenderDefaults.vignetteSoftness);
+        if (softness != kRenderDefaults.vignetteSoftness) {
+            file << ", \"VignetteSoftness\": " << softness;
+        }
+        const float grain = finishingNumber(rendering.grain, kRenderDefaults.grain);
+        if (grain != kRenderDefaults.grain) {
+            file << ", \"Grain\": " << grain;
+        }
+        const float aberration = finishingNumber(rendering.chromaticAberration, kRenderDefaults.chromaticAberration);
+        if (aberration != kRenderDefaults.chromaticAberration) {
+            file << ", \"ChromaticAberration\": " << aberration;
+        }
+        if (rendering.dither) {
+            file << ", \"Dither\": true";
+        }
+        if (rendering.fxaa) {
+            file << ", \"Fxaa\": true";
+        }
+        // The grade (HK6 stage A), all ten numbers or none: an identity grade is not written. A number that is not finite is the identity's, as it is
+        // drawn (BloomPass::GradeValue).
+        RenderSettings::Grade grade = rendering.grade;
+        for (std::size_t i = 0; i < 3; ++i) {
+            grade.lift[i] = finishingNumber(grade.lift[i], 0.0f);
+            grade.gamma[i] = finishingNumber(grade.gamma[i], 1.0f);
+            grade.gain[i] = finishingNumber(grade.gain[i], 1.0f);
+        }
+        grade.saturation = finishingNumber(grade.saturation, 1.0f);
+        if (!(grade == kRenderDefaults.grade)) {
+            const auto three = [&file](const char* key, const std::array<float, 3>& value) {
+                file << "\"" << key << "\": [" << value[0] << ", " << value[1] << ", " << value[2] << "], ";
+            };
+            file << ", \"Grade\": { ";
+            three("Lift", grade.lift);
+            three("Gamma", grade.gamma);
+            three("Gain", grade.gain);
+            file << "\"Saturation\": " << grade.saturation << " }";
         }
         file << " },\n";
     }
@@ -597,6 +659,32 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         rendering.quantize = node["Quantize"].AsString("None") == "Rgb565"
                                  ? RenderSettings::OutputQuantize::Rgb565
                                  : RenderSettings::OutputQuantize::None;
+
+        const std::string toneMap = node["ToneMap"].AsString("Reinhard");
+        rendering.toneMap = toneMap == "Aces"             ? RenderSettings::ToneMap::Aces
+                            : toneMap == "KhronosNeutral" ? RenderSettings::ToneMap::KhronosNeutral
+                            : toneMap == "AgX"            ? RenderSettings::ToneMap::AgX
+                                                          : RenderSettings::ToneMap::Reinhard;
+        rendering.transfer = node["Transfer"].AsString("Gamma22") == "Srgb" ? RenderSettings::OutputTransfer::Srgb
+                                                                            : RenderSettings::OutputTransfer::Gamma22;
+        rendering.vignette = node["Vignette"].AsFloat(rendering.vignette);
+        rendering.vignetteSoftness = node["VignetteSoftness"].AsFloat(rendering.vignetteSoftness);
+        rendering.grain = node["Grain"].AsFloat(rendering.grain);
+        rendering.chromaticAberration = node["ChromaticAberration"].AsFloat(rendering.chromaticAberration);
+        rendering.dither = node["Dither"].AsBool(rendering.dither);
+        rendering.fxaa = node["Fxaa"].AsBool(rendering.fxaa);
+        if (node["Grade"].IsObject()) {
+            // Each key alone: an absent one, or a list that is not three numbers long, is the identity's.
+            const auto& grade = node["Grade"];
+            const auto three = [&grade](const char* key, std::array<float, 3>& value) {
+                if (!grade[key].IsArray() || grade[key].AsArray().size() != 3) return;
+                for (size_t i = 0; i < 3; ++i) value[i] = grade[key].AsArray()[i].AsFloat(value[i]);
+            };
+            three("Lift", rendering.grade.lift);
+            three("Gamma", rendering.grade.gamma);
+            three("Gain", rendering.grade.gain);
+            rendering.grade.saturation = grade["Saturation"].AsFloat(rendering.grade.saturation);
+        }
     }
     registry.ctx().insert_or_assign<RenderSettings>(std::move(rendering));
 }

@@ -3,8 +3,8 @@
 #     supersonic_add_surface_shader(<target> <source.frag> <output dir>)
 #
 # compiles <source.frag> into <output dir>/<name>.spv, where <name> is the source's file name without its last extension, and
-# makes <target> depend on it. The shader is written against surface_interface.glsl (src/renderer/surface/), which it
-# includes by name; the compiler is given -I for that folder and for the engine's assets/shaders.
+# makes <target> depend on it. The shader is written against surface_interface.glsl (assets/shaders/), which it
+# includes by name; the compiler is given -I for that folder.
 #
 # The compiler is the one the engine's own Shaders target found (GLSL_COMPILER: glslc or glslang), and the same pin guard
 # applies to it (cmake/ShaderPin.cmake): with a populated assets/shaders/shaders.lock, a compiler that is not the pin writes
@@ -47,14 +47,14 @@ function(supersonic_add_surface_shader target source outputDir)
     set(_output "${_outDir}/${_name}.spv")
 
     get_filename_component(_compilerName "${GLSL_COMPILER}" NAME_WE)
-    set(_flags -I "${_engine}/src/renderer/surface" -I "${_engine}/assets/shaders")
+    set(_flags -I "${_engine}/assets/shaders")
     if (_compilerName MATCHES "^glslang")
-        set(_command "${GLSL_COMPILER}" -V "-I${_engine}/src/renderer/surface" "-I${_engine}/assets/shaders" "${_source}" -o "${_output}")
+        set(_command "${GLSL_COMPILER}" -V "-I${_engine}/assets/shaders" "${_source}" -o "${_output}")
     else()
         set(_command "${GLSL_COMPILER}" ${_flags} "${_source}" -o "${_output}")
     endif()
 
-    file(GLOB _includes CONFIGURE_DEPENDS "${_engine}/assets/shaders/*.glsl" "${_engine}/src/renderer/surface/*.glsl")
+    file(GLOB _includes CONFIGURE_DEPENDS "${_engine}/assets/shaders/*.glsl")
     add_custom_command(
         OUTPUT "${_output}"
         COMMAND ${_command}

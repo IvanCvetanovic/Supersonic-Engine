@@ -129,6 +129,61 @@ struct RenderSettings {
     // upload and the signature that decides when to re-resolve must agree.
     bool decodesColourTextures() const { return encoding != SceneEncoding::DisplayEncoded; }
 
+    // ---- Finishing ---------------------------------------------------------
+    //
+    // What the composite may add to the picture (card S21 B1). At these defaults it adds nothing and the composite that always ran runs
+    // (assets/shaders/bloom_composite.frag); any of them asked for runs bloom_composite_fx.frag instead (renderer/PostPlan.hpp, NeedsFinishing).
+    // Written to a scene only when not the default. The shader reads the two enums as their values, so a new one goes at the end.
+
+    // How radiance is brought into range, in LinearHdr only: Reinhard (today's), Narkowicz's fit of ACES, Khronos PBR Neutral, or AgX
+    // (third_party/tonemapping).
+    enum class ToneMap : uint8_t { Reinhard, Aces, KhronosNeutral, AgX };
+    ToneMap toneMap{ToneMap::Reinhard};
+
+    // How linear values are encoded for the screen, in LinearHdr and LinearNoToneMap: today's 2.2 power, or the sRGB transfer of
+    // IEC 61966-2-1.
+    enum class OutputTransfer : uint8_t { Gamma22, Srgb };
+    OutputTransfer transfer{OutputTransfer::Gamma22};
+
+    // Darkens towards the corners: 0 none, 1 black at a corner. The softness is how far in from a corner the darkening starts, as a
+    // fraction of the distance from the middle to a corner. A finishing number here and below that is not finite (1e999 in a file) asks for
+    // nothing, a softness for the default (BloomPass::AsStrength, FinishValue), and a scene save writes it as that (core/SceneSerializer).
+    float vignette{0.0f};
+    float vignetteSoftness{0.5f};
+
+    // Film grain added to the encoded picture, in display units (0.02 is about 5 of 255 either way). It moves with the frame clock
+    // (core/SurfaceClock.hpp), so it holds still where that does.
+    float grain{0.0f};
+
+    // Red and blue pulled apart, in pixels at a corner of the picture.
+    float chromaticAberration{0.0f};
+
+    // Ordered 4x4 Bayer dithering of one 8-bit step before the store. Never with Rgb565, which is there to show its own levels.
+    bool dither{false};
+
+    // ---- Anti-aliasing of the finished picture (card S21 B2) --------------
+    //
+    // FXAA on the composite's encoded picture, before the screen overlay (assets/shaders/fxaa.frag). Only on a single-sampled target: with
+    // multisampling on the key is ignored, with one line in the log. The sample count is fixed when the app starts (GameManifest::sceneSamples,
+    // four by default), so only a game that asks for one sample draws it. Grain runs before it and is softened; Rgb565 is quantised after it.
+    bool fxaa{false};
+
+    // ---- The grade (HK6 stage A) -----------------------------------------
+    //
+    // A parametric grade of the picture after it is encoded for the screen, in every encoding, DisplayEncoded included (renderer/CompositeMath.hpp's
+    // ApplyGrade is the arithmetic): per channel c = pow(max(gain * (c + lift * (1 - c)), 0), 1 / gamma), then mix(luma, c, saturation) with Rec. 709
+    // luma, held to [0, 1]. Lift raises black and keeps white, gain scales white and keeps black, gamma 1 changes nothing, saturation 0 is grey. The
+    // defaults change nothing and leave the composite that would have run. Written to a scene as a "Grade" object, only when it is not the identity; a number that is not finite is drawn and written as the identity's.
+    struct Grade {
+        std::array<float, 3> lift{0.0f, 0.0f, 0.0f};
+        std::array<float, 3> gamma{1.0f, 1.0f, 1.0f};
+        std::array<float, 3> gain{1.0f, 1.0f, 1.0f};
+        float saturation{1.0f};
+
+        bool operator==(const Grade&) const = default;
+    };
+    Grade grade{};
+
     // ---- The sun's shadows -----------------------------------------------
     //
     // How far from the camera the sun's cascades reach, in world units (a fragment past it is lit as if nothing stood between

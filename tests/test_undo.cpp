@@ -1352,6 +1352,51 @@ static void testTheHeightFogIsAStepEachAndSurvivesUndoRedoAndPlayStop() {
     CHECK_MSG(now().fogBaseHeight == 7.0f && now().fogHeightFalloff == 0.2f, "Stop restores the mist the scene had at Play");
 }
 
+// Card S21 B1: the finishing settings, edited in place like the fog.
+static void testTheFinishingSettingsSurviveUndoRedoAndPlayStop() {
+    entt::registry registry;
+    addEntity(registry, "Cube");
+    registry.ctx().insert_or_assign<RenderSettings>(RenderSettings{});
+    const auto now = [&]() { return registry.ctx().get<RenderSettings>(); };
+
+    EditHistory history;
+    history.Reset(registry);
+    registry.ctx().get<RenderSettings>().toneMap = RenderSettings::ToneMap::AgX;
+    CHECK_MSG(history.CommitIfChanged(registry), "choosing a tone map is a step");
+    registry.ctx().get<RenderSettings>().vignette = 0.5f;
+    CHECK_MSG(history.CommitIfChanged(registry), "and so is a vignette");
+
+    CHECK(history.Undo(registry));
+    CHECK_MSG(now().vignette == 0.0f && now().toneMap == RenderSettings::ToneMap::AgX, "undo gives the vignette back and leaves the tone map");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(now().toneMap == RenderSettings::ToneMap::Reinhard, "and a second the tone map");
+    CHECK(history.Redo(registry));
+    CHECK(history.Redo(registry));
+    CHECK_MSG(now().vignette == 0.5f && now().toneMap == RenderSettings::ToneMap::AgX, "redo puts both back");
+
+    // The grade (HK6 stage A) is a step of its own, and the reset the inspector offers is one too.
+    registry.ctx().get<RenderSettings>().grade.saturation = 0.25f;
+    CHECK_MSG(history.CommitIfChanged(registry), "a grade is a step");
+    registry.ctx().get<RenderSettings>().grade = RenderSettings::Grade{};
+    CHECK_MSG(history.CommitIfChanged(registry), "and so is resetting it");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(now().grade.saturation == 0.25f, "undoing the reset gives the grade back");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(now().grade == RenderSettings::Grade{} && now().vignette == 0.5f, "and a second takes it away, leaving the vignette");
+    CHECK(history.Redo(registry));
+    CHECK_MSG(now().grade.saturation == 0.25f, "redo puts it back");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    registry.ctx().get<RenderSettings>().grain = 0.1f;
+    registry.ctx().get<RenderSettings>().dither = true;
+    registry.ctx().get<RenderSettings>().fxaa = true;
+    registry.ctx().get<RenderSettings>().grade.gain = {2.0f, 2.0f, 2.0f};
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(now().grain == 0.0f && !now().dither && !now().fxaa && now().vignette == 0.5f, "Stop restores the finishing the scene had at Play");
+    CHECK_MSG(now().grade.gain[0] == 1.0f && now().grade.saturation == 0.25f, "and the grade it had");
+}
+
 // S2: the RigidBody's three opt-in fields and the character controller's authored fields survive an undo, a redo and a Play/Stop (which all work by serialising the registry), and the
 // controller's runtime State does not: it is reset by each, like a sleeping flag, because a scene saved with a character "grounded on" an entity that no longer exists would be wrong.
 static void testTheBodyFieldsAndTheControllerSurviveAnUndoAndPlayStop() {
@@ -2294,6 +2339,7 @@ static void runTests() {
     // HK5.
     testTheShadowSettingsAreAStepEachAndSurviveUndoRedoAndPlayStop();
     testTheHeightFogIsAStepEachAndSurvivesUndoRedoAndPlayStop();
+    testTheFinishingSettingsSurviveUndoRedoAndPlayStop();
     // HK2.
     testAnAnimatorsStartPhaseSurvivesAnUndoAndPlayStop();
     testTheCompoundColliderSurvivesAnUndoAndPlayStop();

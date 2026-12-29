@@ -445,6 +445,38 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
                         "For 2D art authored for an 8-bit framebuffer.");
 
     ImGui::Spacing();
+    ImGui::SeparatorText("Finishing");
+    // In the enums' order, which is the order the finishing composite numbers them.
+    static const char* kToneMaps[] = { "Reinhard", "ACES (Narkowicz)", "Khronos PBR Neutral", "AgX" };
+    int toneMap = static_cast<int>(rendering.toneMap);
+    if (ImGui::Combo("Tone Map", &toneMap, kToneMaps, IM_ARRAYSIZE(kToneMaps))) {
+        rendering.toneMap = static_cast<RenderSettings::ToneMap>(toneMap);
+    }
+    static const char* kTransfers[] = { "Gamma 2.2", "sRGB" };
+    int transfer = static_cast<int>(rendering.transfer);
+    if (ImGui::Combo("Output Transfer", &transfer, kTransfers, IM_ARRAYSIZE(kTransfers))) {
+        rendering.transfer = static_cast<RenderSettings::OutputTransfer>(transfer);
+    }
+    ImGui::DragFloat("Vignette", &rendering.vignette, 0.005f, 0.0f, 1.0f, "%.2f");
+    ImGui::DragFloat("Vignette Softness", &rendering.vignetteSoftness, 0.005f, 0.0f, 1.0f, "%.2f");
+    ImGui::DragFloat("Grain", &rendering.grain, 0.001f, 0.0f, 0.2f, "%.3f");
+    ImGui::DragFloat("Aberration (px)", &rendering.chromaticAberration, 0.05f, 0.0f, 16.0f, "%.2f");
+    ImGui::Checkbox("Dither", &rendering.dither);
+    ImGui::TextDisabled("The tone map is for Linear HDR only and the transfer for both linear encodings. "
+                        "Grain moves with the frame clock; dithering is never done with RGB565.");
+    ImGui::Checkbox("FXAA", &rendering.fxaa);
+    ImGui::TextDisabled("Only on a single-sampled scene target (the editor's is four samples, where it does nothing). It softens grain.");
+
+    ImGui::Spacing();
+    ImGui::SeparatorText("Grade");
+    ImGui::DragFloat3("Lift", rendering.grade.lift.data(), 0.002f, -0.5f, 0.5f, "%.3f");
+    ImGui::DragFloat3("Gamma", rendering.grade.gamma.data(), 0.005f, 0.2f, 4.0f, "%.2f");
+    ImGui::DragFloat3("Gain", rendering.grade.gain.data(), 0.005f, 0.0f, 4.0f, "%.2f");
+    ImGui::DragFloat("Saturation", &rendering.grade.saturation, 0.005f, 0.0f, 3.0f, "%.2f");
+    if (ImGui::Button("Reset Grade")) rendering.grade = RenderSettings::Grade{};
+    ImGui::TextDisabled("Red, green, blue, after the encoding, in every encoding: lift raises black, gain scales white.");
+
+    ImGui::Spacing();
     ImGui::SeparatorText("Background");
 
     static const char* kBackgrounds[] = { "Sky", "Colour" };

@@ -14,7 +14,8 @@
 //   }
 //
 // Compile it with the CMake function supersonic_add_surface_shader, which passes
-// -I for this folder and for assets/shaders (where scene_ubo.glsl and fog.glsl are).
+// -I for assets/shaders, this file's folder (scene_ubo.glsl and fog.glsl are beside it).
+// A sample of the engine's own that sits in assets/shaders needs no -I at all.
 //
 // Must match renderer/SurfaceContract.hpp and assets/shaders/shader.frag;
 // test_materials holds it to both. A change here means every game's .spv has to

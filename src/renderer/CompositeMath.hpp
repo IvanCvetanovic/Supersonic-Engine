@@ -2,15 +2,18 @@
 
 // The post chain's shader arithmetic, on the CPU.
 //
-// bloom_bright.frag, bloom_blur.frag and bloom_composite.frag are the only statement of what the passes after the scene do to a pixel, and a suite cannot hold
-// a statement it can only run on a GPU. This is their twin: the same operations in the same order, in 32-bit floats, so a picture read back from BloomPass can
-// be compared with arithmetic (tests/test_gpupass.cpp) and the constants it copies can be held to the shader sources (tests/test_screenoverlay.cpp). The
-// shaders are the authority: a change there is a change here.
+// bloom_bright.frag, bloom_blur.frag, bloom_composite.frag, bloom_composite_fx.frag and fxaa.frag are the only statement of what the passes after the
+// scene do to a pixel, and a suite cannot hold a statement it can only run on a GPU. This is their twin: the same operations in the same order, in 32-bit
+// floats, so a picture read back from BloomPass can be compared with arithmetic (tests/test_gpupass.cpp) and the constants it copies can be held to the
+// shader sources (tests/test_screenoverlay.cpp). The shaders are the authority: a change there is a change here.
 //
 // Header only, glm only, and no shader named as a file to load, so that a test, and whatever later wants to know what the composite would write, can use it
 // without a device. Nothing in the engine includes it.
 //
-// The finishing arithmetic below the composite (the exact sRGB transfer, vignette, aberration, grain, dither, grade, colour matrix) is no shader's yet.
+// Of the finishing arithmetic below the composite, the sRGB transfer, grade, colour matrix, vignette, aberration, grain, dither and the tone-map
+// operators are bloom_composite_fx.frag's (CompositeFx).
+
+#include "core/Accessibility.hpp"
 
 #include <algorithm>
 #include <array>
@@ -66,8 +69,8 @@ inline glm::vec3 Composite(const glm::vec3& scene, const glm::vec3& bloom, const
 
 // ---- The finishing arithmetic ---------------------------------------------------
 //
-// The pieces a finishing composite is built from, each on its own. No shader reads them yet; tests/test_screenoverlay.cpp holds their properties, and a
-// shader that does is held to them the way the composite is held to Composite above.
+// The pieces the finishing composite (bloom_composite_fx.frag) is built from, each on its own, and after them the composite itself (CompositeFx).
+// tests/test_screenoverlay.cpp holds their properties and tests/test_gpupass.cpp the shader to them.
 
 // The exact sRGB transfer of IEC 61966-2-1, one channel. Composite above applies pow(1/2.2), which is not this.
 inline float SrgbEncode(float linear) {
@@ -143,6 +146,195 @@ inline glm::vec3 ApplyColourMatrix(const glm::vec3& encoded, const glm::mat3& ma
     const glm::vec3 light(SrgbDecode(encoded.x), SrgbDecode(encoded.y), SrgbDecode(encoded.z));
     const glm::vec3 out = glm::clamp(matrix * light, glm::vec3(0.0f), glm::vec3(1.0f));
     return glm::vec3(SrgbEncode(out.x), SrgbEncode(out.y), SrgbEncode(out.z));
+}
+
+// ---- The tone-map operators (third_party/tonemapping) ----------------------------
+
+// Reinhard, the plain composite's.
+inline glm::vec3 ToneReinhard(const glm::vec3& color) {
+    return color / (color + glm::vec3(1.0f));
+}
+
+// ACES filmic, K. Narkowicz's fit (bgfx-shaderlib.sh, toAcesFilmic).
+inline glm::vec3 ToneAces(const glm::vec3& x) {
+    return glm::clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), glm::vec3(0.0f), glm::vec3(1.0f));
+}
+
+// Khronos PBR Neutral (pbrNeutral.glsl).
+inline glm::vec3 ToneKhronosNeutral(glm::vec3 color) {
+    constexpr float kStartCompression = 0.8f - 0.04f;
+    constexpr float kDesaturation = 0.15f;
+
+    const float x = std::min(color.r, std::min(color.g, color.b));
+    const float offset = x < 0.08f ? x - 6.25f * x * x : 0.04f;
+    color -= offset;
+
+    const float peak = std::max(color.r, std::max(color.g, color.b));
+    if (peak < kStartCompression) return color;
+
+    const float d = 1.0f - kStartCompression;
+    const float newPeak = 1.0f - d * d / (peak + d - kStartCompression);
+    color *= newPeak / peak;
+
+    const float g = 1.0f - 1.0f / (kDesaturation * (peak - newPeak) + 1.0f);
+    return glm::mix(color, newPeak * glm::vec3(1.0f), g);
+}
+
+// AgX (three-tonemapping_pars_fragment.glsl.js: AgXToneMapping and agxDefaultContrastApprox).
+inline glm::vec3 ToneAgX(glm::vec3 color) {
+    const glm::mat3 rec709ToRec2020(glm::vec3(0.6274f, 0.0691f, 0.0164f), glm::vec3(0.3293f, 0.9195f, 0.0880f),
+                                    glm::vec3(0.0433f, 0.0113f, 0.8956f));
+    const glm::mat3 rec2020ToRec709(glm::vec3(1.6605f, -0.1246f, -0.0182f), glm::vec3(-0.5876f, 1.1329f, -0.1006f),
+                                    glm::vec3(-0.0728f, -0.0083f, 1.1187f));
+    const glm::mat3 inset(glm::vec3(0.856627153315983f, 0.137318972929847f, 0.11189821299995f),
+                          glm::vec3(0.0951212405381588f, 0.761241990602591f, 0.0767994186031903f),
+                          glm::vec3(0.0482516061458583f, 0.101439036467562f, 0.811302368396859f));
+    const glm::mat3 outset(glm::vec3(1.1271005818144368f, -0.1413297634984383f, -0.14132976349843826f),
+                           glm::vec3(-0.11060664309660323f, 1.157823702216272f, -0.11060664309660294f),
+                           glm::vec3(-0.016493938717834573f, -0.016493938717834257f, 1.2519364065950405f));
+    constexpr float kMinEv = -12.47393f;
+    constexpr float kMaxEv = 4.026069f;
+
+    color = inset * (rec709ToRec2020 * color);
+    color = glm::max(color, glm::vec3(1e-10f));
+    color = glm::vec3(std::log2(color.r), std::log2(color.g), std::log2(color.b));
+    color = glm::clamp((color - kMinEv) / (kMaxEv - kMinEv), glm::vec3(0.0f), glm::vec3(1.0f));
+    const glm::vec3 x2 = color * color;
+    const glm::vec3 x4 = x2 * x2;
+    color = 15.5f * x4 * x2 - 40.14f * x4 * color + 31.96f * x4 - 6.868f * x2 * color + 0.4298f * x2 + 0.1191f * color - 0.00232f;
+    color = glm::pow(glm::max(glm::vec3(0.0f), outset * color), glm::vec3(2.2f));
+    return glm::clamp(rec2020ToRec709 * color, glm::vec3(0.0f), glm::vec3(1.0f));
+}
+
+// bloom_composite_fx.frag, for the pixel (x, y) whose uv is `uv`: the colour it writes, before the UNORM store, for the scene and bloom it sampled (a
+// split sample's channels already chosen: AberrationOffset) and the three push vectors (BloomPass::CompositeValue, EffectsValue, FinishValue).
+// The last three are BloomPass::GradeValue's (the grade: lift and saturation, gamma, gain; in gamma.w the colour-vision filter's mode), identity and
+// no filter when not given.
+inline glm::vec3 CompositeFx(const glm::vec3& scene, const glm::vec3& bloom, const glm::vec4& value, const glm::vec4& effects,
+                             const glm::vec4& finish, const glm::vec2& uv, std::uint32_t x, std::uint32_t y,
+                             const glm::vec4& lift = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), const glm::vec4& gamma = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f),
+                             const glm::vec4& gain = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f)) {
+    const float exposure = std::max(value.y, 0.0001f);
+    glm::vec3 color = (scene + bloom * value.x) * exposure;
+
+    const auto encode = [&effects](const glm::vec3& linear) {
+        if (effects.y < 0.5f) return glm::pow(linear, glm::vec3(1.0f / 2.2f));
+        return glm::vec3(SrgbEncode(linear.r), SrgbEncode(linear.g), SrgbEncode(linear.b));
+    };
+    if (value.z < 0.5f) {
+        color = glm::max(color, glm::vec3(0.0f));
+        if (effects.x < 0.5f) color = ToneReinhard(color);
+        else if (effects.x < 1.5f) color = ToneAces(color);
+        else if (effects.x < 2.5f) color = ToneKhronosNeutral(color);
+        else color = ToneAgX(color);
+        color = encode(color);
+    } else if (value.z < 1.5f) {
+        color = encode(glm::clamp(color, 0.0f, 1.0f));
+    } else {
+        color = glm::clamp(scene * exposure, 0.0f, 1.0f);
+    }
+
+    const glm::vec4 identityLift(0.0f, 0.0f, 0.0f, 1.0f);
+    if (lift != identityLift || glm::vec3(gamma) != glm::vec3(1.0f) || glm::vec3(gain) != glm::vec3(1.0f)) {
+        color = ApplyGrade(color, Grade{glm::vec3(lift), glm::vec3(gamma), glm::vec3(gain), lift.w});
+    }
+    const int vision = static_cast<int>(gamma.w + 0.5f);
+    if (vision >= 1 && vision <= 3) {
+        color = ApplyColourMatrix(color, Accessibility::ColourFilterMatrix(static_cast<ColourVision>(vision), true));
+    }
+
+    color *= Vignette(uv, finish.x, finish.y);
+    if (finish.z > 0.0f) color += glm::vec3(Grain(x, y, static_cast<std::uint32_t>(finish.w), finish.z));
+    if (effects.w > 0.5f) color += glm::vec3(DitherOffset(x, y));
+    color = glm::clamp(color, 0.0f, 1.0f);
+
+    if (value.w > 0.5f) {
+        const glm::vec3 levels(31.0f, 63.0f, 31.0f);
+        color = glm::floor(glm::floor(color * levels + 0.5f) * 255.0f / levels + 0.5f) / 255.0f;
+    }
+    return color;
+}
+
+// ---- FXAA (fxaa.frag, card S21 B2) ----------------------------------------------
+
+// fxaa.frag's numbers, as it writes them.
+inline constexpr float kFxaaContrast = 0.125f;
+inline constexpr float kFxaaContrastFloor = 0.0312f;
+inline constexpr float kFxaaSinglePixel = 0.75f;
+inline constexpr std::array<float, 10> kFxaaSteps{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.5f, 2.0f, 2.0f, 4.0f, 8.0f};
+
+// fxaa.frag for the pixel whose uv is `uv`, of a picture whose texel is `texel` (1 over its size): the colour it writes, before its quantise. `centre` is
+// that pixel's own texel, and `sample(uv)` the picture through a linear, edge-clamped sampler at level 0.
+template <typename Sample>
+inline glm::vec3 Fxaa(const glm::vec2& uv, const glm::vec2& texel, const glm::vec3& centre, const Sample& sample) {
+    const auto lumaOf = [](const glm::vec3& color) { return glm::dot(color, glm::vec3(0.299f, 0.587f, 0.114f)); };
+    const auto lumaAt = [&](const glm::vec2& at) { return lumaOf(sample(at)); };
+    const float m = lumaOf(centre);
+    const float n = lumaAt(uv + glm::vec2(0.0f, -texel.y));
+    const float s = lumaAt(uv + glm::vec2(0.0f, texel.y));
+    const float w = lumaAt(uv + glm::vec2(-texel.x, 0.0f));
+    const float e = lumaAt(uv + glm::vec2(texel.x, 0.0f));
+    const float highest = std::max(m, std::max(std::max(n, s), std::max(w, e)));
+    const float lowest = std::min(m, std::min(std::min(n, s), std::min(w, e)));
+    const float range = highest - lowest;
+    if (range < std::max(kFxaaContrastFloor, highest * kFxaaContrast)) return centre;
+
+    const float nw = lumaAt(uv + glm::vec2(-texel.x, -texel.y));
+    const float ne = lumaAt(uv + glm::vec2(texel.x, -texel.y));
+    const float sw = lumaAt(uv + glm::vec2(-texel.x, texel.y));
+    const float se = lumaAt(uv + glm::vec2(texel.x, texel.y));
+    const float horizontal = std::fabs(nw + sw - 2.0f * w) + 2.0f * std::fabs(n + s - 2.0f * m) + std::fabs(ne + se - 2.0f * e);
+    const float vertical = std::fabs(nw + ne - 2.0f * n) + 2.0f * std::fabs(w + e - 2.0f * m) + std::fabs(sw + se - 2.0f * s);
+    const bool isHorizontal = horizontal >= vertical;
+
+    const float before = isHorizontal ? n : w;
+    const float after = isHorizontal ? s : e;
+    const bool onBefore = std::fabs(before - m) >= std::fabs(after - m);
+    float across = isHorizontal ? texel.y : texel.x;
+    if (onBefore) across = -across;
+    const float edgeLuma = 0.5f * (m + (onBefore ? before : after));
+    const float enough = 0.25f * std::max(std::fabs(before - m), std::fabs(after - m));
+
+    glm::vec2 start = uv;
+    if (isHorizontal) start.y += 0.5f * across;
+    else start.x += 0.5f * across;
+    const glm::vec2 along = isHorizontal ? glm::vec2(texel.x, 0.0f) : glm::vec2(0.0f, texel.y);
+    glm::vec2 back = start - along * kFxaaSteps[0];
+    glm::vec2 ahead = start + along * kFxaaSteps[0];
+    float backLuma = lumaAt(back) - edgeLuma;
+    float aheadLuma = lumaAt(ahead) - edgeLuma;
+    bool backDone = std::fabs(backLuma) >= enough;
+    bool aheadDone = std::fabs(aheadLuma) >= enough;
+    for (std::size_t i = 1; i < kFxaaSteps.size() && !(backDone && aheadDone); ++i) {
+        if (!backDone) {
+            back -= along * kFxaaSteps[i];
+            backLuma = lumaAt(back) - edgeLuma;
+            backDone = std::fabs(backLuma) >= enough;
+        }
+        if (!aheadDone) {
+            ahead += along * kFxaaSteps[i];
+            aheadLuma = lumaAt(ahead) - edgeLuma;
+            aheadDone = std::fabs(aheadLuma) >= enough;
+        }
+    }
+    const float toBack = isHorizontal ? uv.x - back.x : uv.y - back.y;
+    const float toAhead = isHorizontal ? ahead.x - uv.x : ahead.y - uv.y;
+    const float nearest = std::min(toBack, toAhead);
+    const float span = toBack + toAhead;
+
+    const bool centreBelow = m - edgeLuma < 0.0f;
+    const bool endBelow = (toBack < toAhead ? backLuma : aheadLuma) < 0.0f;
+    float offset = endBelow != centreBelow ? 0.5f - nearest / span : 0.0f;
+
+    const float average = (2.0f * (n + s + w + e) + nw + ne + sw + se) / 12.0f;
+    float alone = std::clamp(std::fabs(average - m) / range, 0.0f, 1.0f);
+    alone = alone * alone * (3.0f - 2.0f * alone);
+    offset = std::max(offset, alone * alone * kFxaaSinglePixel);
+
+    glm::vec2 at = uv;
+    if (isHorizontal) at.y += offset * across;
+    else at.x += offset * across;
+    return sample(at);
 }
 
 // The byte a UNORM8 store of `value` reads back as, rounded to nearest. A driver may round either way (bloom_composite.frag records one that rounded down), so

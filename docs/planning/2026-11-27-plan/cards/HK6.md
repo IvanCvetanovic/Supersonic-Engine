@@ -1,9 +1,9 @@
-# HK6: the scene's depth as a texture (stage B, the C++ half)
+# HK6: the scene's depth as a texture (stage B, the C++ half), and the colour grade (stage A)
 
 Part of the [detailed plan](../../2026-11-27-detailed-plan.md); [all cards](../README.md); [tracker](../../2026-11-27-plan-tracker.md). The item is in [items-wave-6.md](../items-wave-6.md).
 
 Wave 6, lane w1 | UPGRADING entries: "HK6, step 7" and "HK6, step 8" | Built in the cloud on 24 December 2026 (branch `cloud/w6-frame`), GCC 13.3 and lavapipe. **Stage B, steps 6 to 8 only. Nothing
-reads the depth yet, and it is recorded only when something asks.**
+reads the depth yet, and it is recorded only when something asks.** Stage A, the colour grade, was built on 26 December 2026 as a held patch of shader batch W6-2 (below).
 
 ## Built
 
@@ -26,8 +26,16 @@ reads the depth yet, and it is recorded only when something asks.**
 
 ## Not built
 
-Stage A, the grade (waits for S21, decision D2). Step 9, the measurement (the owner's machines). Step 10, a fragment blob so cut-outs occlude (only if step 9 and a consumer ask). Stage C, ambient
+Step 9, the measurement (the owner's machines). Step 10, a fragment blob so cut-outs occlude (only if step 9 and a consumer ask). Stage C, ambient
 occlusion (not scheduled). No shader reads binding 14, there is no quality setting and no ABI.
+
+## Stage A, the grade (held patch, batch W6-2)
+
+- `RenderSettings::Grade` (lift, gamma, gain, saturation; identity by default), the `"Grade"` scene object written only when not the identity, an inspector section with a reset, undo and Play/Stop.
+- In `bloom_composite_fx.frag`, the finishing composite S21 B1 adds (not in `bloom_composite.frag`): after the encoding and before the vignette, on the encoded value in every encoding, `DisplayEncoded` included. Per channel `pow(max(gain * (c + lift * (1 - c)), 0), 1 / gamma)`, then a saturation about Rec. 709 luma. Ten numbers in three `vec4` (the block is 96 of the guaranteed 128 bytes). `NeedsFinishing` says yes only for a grade that is not the identity, so a scene without one still runs the plain composite.
+- A render texture's composited picture keeps the grade, as it keeps the exposure and the operator, so a HUD image or a screen-overlay quad of it reads as the view does. A surface wearing the texture samples the scene image, which is not graded, and is graded once, with the view around it.
+- No lookup table (D10: parametric first; a table waits for artists' tables).
+- Proof, scratch blobs on lavapipe only: a ramp through `BloomPass` within 1/255 of the CPU twin in `LinearHdr` and `DisplayEncoded` with all ten numbers away from the identity, gamma and gain swapped as the control; a shader with the lift applied wrongly fails it; every fixture picture unchanged.
 
 ## Verified
 

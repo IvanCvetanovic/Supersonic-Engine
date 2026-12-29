@@ -27,7 +27,8 @@ public:
     // `maxSamples` caps the multisampling: the device's best up to it (4, the default, is the engine as it was). `pipelineCache` is what SetPipelineCache sets, given at
     // once so that the first bloom chain uses it too.
     VulkanOffscreen(VulkanDevice& device, uint32_t width, uint32_t height,
-                    vk::SampleCountFlagBits maxSamples = vk::SampleCountFlagBits::e4, vk::PipelineCache pipelineCache = nullptr);
+                    vk::SampleCountFlagBits maxSamples = vk::SampleCountFlagBits::e4, vk::PipelineCache pipelineCache = nullptr,
+                    bool fxaaAllowed = true);
     ~VulkanOffscreen();
 
     // The renderer's persistent pipeline cache, handed down so the bloom chain
@@ -128,6 +129,8 @@ private:
 
     // Rebuilt with the target, because every image in the chain is sized to it.
     vk::PipelineCache m_pipelineCache{nullptr};
+    // False for a picture that is never anti-aliased (a render texture): its chain then makes no image for FXAA.
+    bool m_fxaaAllowed{true};
     std::unique_ptr<BloomPass> m_bloom;
     vk::Framebuffer m_framebuffer{nullptr};
 

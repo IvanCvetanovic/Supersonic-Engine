@@ -223,8 +223,9 @@ endfunction()
 # Two pins, each written once. Literals on purpose, not derived from the table: a job added or an include reached by one
 # more source has to be said here. SHADER_JOB_COUNT is the number of rows of cmake/ShaderJobs.cmake; SCENE_UBO_JOBS is the
 # jobs whose source reaches scene_ubo.glsl, so that an edit to it makes exactly these stale. The counts below follow.
-set(SHADER_JOB_COUNT 18)
-set(SCENE_UBO_JOBS vert.spv frag.spv frag_compact.spv world_shape_vert.spv grid_vert.spv sky_vert.spv sky_frag.spv)
+set(SHADER_JOB_COUNT 23)
+set(SCENE_UBO_JOBS vert.spv frag.spv frag_compact.spv world_shape_vert.spv grid_vert.spv sky_vert.spv sky_frag.spv
+    surface_lava.spv surface_hologram.spv surface_shield.spv)
 list(SORT SCENE_UBO_JOBS)
 list(LENGTH SCENE_UBO_JOBS SCENE_UBO_COUNT)
 math(EXPR OTHER_JOB_COUNT "${SHADER_JOB_COUNT} - ${SCENE_UBO_COUNT}")
@@ -537,6 +538,19 @@ eq("and the other ${OTHER_JOB_COUNT} are CLEAN" "${_nClean}" ${OTHER_JOB_COUNT})
 file(WRITE "${ST}/assets/shaders/scene_ubo.glsl" "${_uboOriginal}")
 run_tool(S3b "${ST}" status)
 eq("reverting the include is clean again" "${S3b_EXIT}" 0)
+
+# The surface shader include (HK9): the three sample surface shaders reach it, and nothing else does. A literal list, like the two above.
+set(SURFACE_JOBS surface_lava.spv surface_hologram.spv surface_shield.spv)
+list(SORT SURFACE_JOBS)
+read_text("${REAL_SHADERS}/surface_interface.glsl" _surfaceOriginal)
+append_text("${ST}/assets/shaders/surface_interface.glsl" "// a comment in the surface include\n")
+run_tool(S3s "${ST}" status)
+eq("the surface include edited is stale (exit)" "${S3s_EXIT}" 1)
+class_list("${S3s_OUT}" STALE _stale)
+eq("exactly the three sample shaders are STALE" "${_stale}" "${SURFACE_JOBS}")
+file(WRITE "${ST}/assets/shaders/surface_interface.glsl" "${_surfaceOriginal}")
+run_tool(S3sb "${ST}" status)
+eq("reverting the surface include is clean again" "${S3sb_EXIT}" 0)
 
 # A job's arguments.
 read_text("${ST}/cmake/ShaderJobs.cmake" _jobsOriginal)

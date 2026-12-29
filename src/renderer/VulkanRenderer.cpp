@@ -2278,11 +2278,12 @@ void beginRenderTexture(vk::CommandBuffer cmd, const VulkanOffscreen& target, co
     cmd.beginRenderPass(pass, vk::SubpassContents::eInline);
 }
 
-// The composite with the main view's look, so a picture on a surface and the view around it are graded alike.
+// The composite with the main view's look, so a picture on a surface and the view around it are graded alike, less what belongs to the screen
+// (BloomPass::ForRenderTexture).
 void compositeRenderTexture(vk::CommandBuffer cmd, VulkanOffscreen& main, VulkanOffscreen& target) {
     BloomPass* own = target.GetBloom();
     BloomPass* look = main.GetBloom();
-    if (own != nullptr && look != nullptr) own->SetSettings(look->GetSettings());
+    if (own != nullptr && look != nullptr) own->SetSettings(BloomPass::ForRenderTexture(look->GetSettings()));
     target.RecordPostProcess(cmd);
 }
 

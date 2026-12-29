@@ -91,6 +91,8 @@ inline uint32_t BytesPerTexel(vk::Format format) {
         return 4;
     case vk::Format::eR16G16B16A16Sfloat:
         return 8;
+    case vk::Format::eR32G32B32A32Sfloat:
+        return 16;
     default:
         throw std::runtime_error("GpuHarness: no reader for " + vk::to_string(format));
     }
@@ -281,6 +283,17 @@ inline float HalfToFloat(uint16_t half) {
     float value = 0.0f;
     std::memcpy(&value, &bits, sizeof value);
     return value;
+}
+
+// R32G32B32A32Sfloat as four floats a pixel: what a shader wrote, with nothing rounded.
+inline ImageF ToFloat32x4(const std::vector<uint8_t>& raw, uint32_t width, uint32_t height) {
+    if (raw.size() != static_cast<size_t>(width) * height * 16) {
+        throw std::runtime_error("GpuHarness::ToFloat32x4: " + std::to_string(raw.size()) + " bytes is not " +
+                                 std::to_string(width) + "x" + std::to_string(height) + " RGBA32F");
+    }
+    ImageF image{width, height, 4, std::vector<float>(static_cast<size_t>(width) * height * 4)};
+    std::memcpy(image.data.data(), raw.data(), raw.size());
+    return image;
 }
 
 // R16G16B16A16Sfloat as four floats a pixel.
