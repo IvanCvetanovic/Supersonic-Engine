@@ -417,7 +417,7 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
     ImGui::DragFloat("Base Height", &rendering.fogBaseHeight, 0.05f, -10000.0f, 10000.0f, "%.2f");
     ImGui::EndDisabled();
     ImGui::TextDisabled("Above zero the fog lies in hollows: full up to the base height, "
-                        "thinning above it. Saved now, DRAWN with the next shader batch.");
+                        "thinning above it.");
 
     ImGui::Spacing();
     ImGui::SeparatorText("Sun Shadows");
@@ -1238,20 +1238,11 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             // Where it glows (HK12): a picture the emission above is multiplied by. Lit surfaces only, since an unlit one adds no emission.
             if (!material.unlit) {
                 std::string mapPath = material.emissiveTexturePath;
-                if (drawImagePathField("Emissive Map", mapPath)) {
-                    // Only once the shader samples the map: before that, turning a black emission white would light the whole surface.
-                    if constexpr (PushConstantData::kEmissiveMapSampled) material.AssignEmissiveMap(mapPath);
-                    else material.emissiveTexturePath = mapPath;
-                }
+                if (drawImagePathField("Emissive Map", mapPath)) material.AssignEmissiveMap(mapPath);
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetTooltip("The glow is this picture's colour x Emissive x Emissive Strength, texel by texel.\n"
                                       "It takes the Overlay Map's slot, and is ignored on a surface with a shader of its\n"
                                       "own and on a mesh with several surfaces (each draws the file's maps).");
-                }
-                if constexpr (!PushConstantData::kEmissiveMapSampled) {
-                    if (!material.emissiveTexturePath.empty()) {
-                        ImGui::TextDisabled("Not sampled yet (shader batch W6-1): the whole surface glows with the colour and strength.");
-                    }
                 }
             }
 
@@ -1398,9 +1389,6 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                     ImGui::DragFloat("Soil Scale", &soil.scale, 0.25f, 0.01f, 1000.0f, "%.2f");
                     if (ImGui::IsItemHovered()) {
                         ImGui::SetTooltip("How many times each soil repeats across the mesh's UV square.");
-                    }
-                    if constexpr (!PushConstantData::kSoilBlendSampled) {
-                        ImGui::TextDisabled("Not sampled yet (shader batch W6-1): the surface draws with its own maps.");
                     }
                 }
             }

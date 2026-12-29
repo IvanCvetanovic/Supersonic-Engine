@@ -96,6 +96,30 @@
       "frames": 12,
       "window": "640x360",
       "size": [640, 360]
+    },
+    "emissive_map": {
+      "md5": "b98c6b2e16223f5e991e62971a35c702",
+      "frames": 12,
+      "window": "640x360",
+      "size": [640, 360]
+    },
+    "ground_soils": {
+      "md5": "5cc4070a6ae23968541a55f523070188",
+      "frames": 12,
+      "window": "640x360",
+      "size": [640, 360]
+    },
+    "fog_height": {
+      "md5": "fa48153b6d38a625610e660565e7cebb",
+      "frames": 12,
+      "window": "640x360",
+      "size": [640, 360]
+    },
+    "fog_height_inside": {
+      "md5": "77d0a81476991aedc2b5917085a960c4",
+      "frames": 12,
+      "window": "640x360",
+      "size": [640, 360]
     }
   }
 }

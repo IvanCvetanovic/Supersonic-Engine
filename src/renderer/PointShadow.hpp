@@ -29,7 +29,10 @@ inline constexpr uint32_t kFaceCount = 6;
 // How many point lights can cast at once. Fixed and allocated up front: growing
 // this per light would put image lifetime on the same code path as a window
 // resize, and a light created mid-play is far harder to stress than a resize.
-inline constexpr uint32_t kMaxShadowCasters = 2;
+// A game's budget says how many of them do (ShadowCasterBudget, two by default).
+// Four is the end of it: one more cube is one more sampled image a stage, and
+// the scene stage then has the sixteen every device guarantees (SceneLimits.hpp).
+inline constexpr uint32_t kMaxShadowCasters = 4;
 
 // Near plane for every face. Small enough not to clip geometry hugging the
 // light, large enough that the depth range stays usable.

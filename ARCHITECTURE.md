@@ -537,8 +537,9 @@ nothing visible.
 |---|---|---|---|
 | Placement | `direction`, pointing **toward** the light | world position | world position, `direction` for aim |
 | Shadow target | 4 layers of one 2048² array image | one 1024² cube per caster | one 1024² array layer per caster |
-| Casters | 1, and it must be `lights[0]` | `PointShadow::kMaxShadowCasters` (2) | `SpotLight::kMaxShadowCasters` (2) |
-| Lookup | pick a cascade by view depth, project, 3×3 PCF | sample by direction, 5 taps | project through `spotViewProj[slot]`, 3×3 PCF |
+| Casters | 1, and it must be `lights[0]` | `PointShadow::kMaxShadowCasters` (4; two by default) | `SpotLight::kMaxShadowCasters` (4; two by default) |
+| Lookup | pick a cascade by view depth, project, 3×3 PCF | sample by direction, 5 taps | project through `spotViewProj[slot]`, 3×3 PCF; past the second, `spotViewProjHi` |
+| Map read | `textureLod`, level 0 | `textureLod`, level 0 | `textureLod`, level 0 |
 | Slot index | implicit: index 0 | `attenuation.y`, or -1 | `attenuation.w`, or -1 |
 
 Placement goes through `LightWorldPosition`, which reads
@@ -582,8 +583,10 @@ manifest's (`ShadowMapSizes`: the sun's cascades, the lamps' cubes, the spot arr
 `ShadowSettings::MemoryBytes` says what another choice costs), and `VulkanRenderer::ApplyShadowResolution` replaces them while running:
 each map builds its replacement image and framebuffers against the render pass it already has (no pipeline is rebuilt), the GPU is waited for,
 they are swapped, bindings 1, 3 and 4 are written again and the shadow cache forgets everything. A request that fails keeps the old maps.
-**How many lamps cast** (HK8) is a budget, `ShadowCasterBudget{point, spot}`, two and two by default (the capacity, what the scene shader reads) and
-clamped to it: the manifest's `shadowCasterBudget`, `--shadow-casters`, and `ShadowQualityControl::RequestCasterBudget` while running. Slots are still
+**How many lamps cast** (HK8) is a budget, `ShadowCasterBudget{point, spot}`, two and two by default and clamped to the capacity, four point lamps
+(`PointShadow::kMaxShadowCasters`) and four spot lamps (`SpotLight::kMaxShadowCasters`). The scene block holds the first two spot view-projections
+where it always did and the rest at its end (`spotViewProjHi`), so no member a built shader reads moved: a blob or a game's surface shader built
+before reads a prefix of the block, and draws the third and fourth lamps of either kind unshadowed. The number is set by the manifest's `shadowCasterBudget`, `--shadow-casters`, and `ShadowQualityControl::RequestCasterBudget` while running. Slots are still
 given in `SelectLights` order, so a lamp past the number simply does not cast; a map left past the budget is cleared once and its passes are not counted
 as saved. The lamps' maps are made for the budget (step 4): one cube and one layer of the spot array (a 2D_ARRAY view even of one, which is what the
 shader declares) per lamp that may cast, and one of the smallest size where none may, since the shader's descriptors must name an image; the elements of
@@ -594,10 +597,10 @@ What filters a shadow does not all scale with its size: the sun's and the spot l
 normal offset follows its texel, so their soft edge shrinks in world units as the map grows; the point lamps' five taps have a fixed angular
 radius (`0.006` of the major axis) and a depth-space bias, so a cube at 512 and at 3072 filters over the same angle (about 1.5 texels apart
 at 512, 9 at 3072). That stays as it is: a change would be GLSL and would move every point-lit picture.
-**The maps' samplers take no anisotropy** (`VulkanImage::makeSampler`: none for a depth format, whatever the filter). The scene shader reads them inside
-the light loop, behind early returns and across the cascade blend, where the implicit derivatives of a `texture()` read are undefined; a map has one mip
-level and one filter, so anisotropy was the only way those derivatives reached the value, and a driver could average any texels along a footprint made of
-them. `test_gpupass` draws a striped depth picture through the maps' samplers and reads the texels at its points.
+**Every shadow map is read at level 0, through a sampler with no anisotropy.** The scene shader reads them inside the light loop, behind early returns and
+across the cascade blend, where the implicit derivatives of a `texture()` read are undefined, so each read is `textureLod` (`test_materials` holds it on the
+text). `VulkanImage::makeSampler` gives no depth format anisotropy, whatever the filter: a map has one mip level and one filter, so anisotropy was the only
+way such derivatives reached the value. `test_gpupass` draws a striped depth picture through the maps' samplers and reads the texels at its points.
 
 **Cascades.** The directional shadow is four cascades in the layers of one array
 image. The splits blend a uniform division with a logarithmic one (`lambda` = 0.85):
@@ -762,8 +765,11 @@ Set 1 is albedo, a tangent-space normal map, one packed map holding
 occlusion, roughness and metallic in R, G and B - the channels glTF packs them
 into - an additive **overlay** (binding 3) and a **gloss** map (binding 4). A
 single set is what previously forced every object to sample one globally bound
-texture. Five, with the scene set's eight, is thirteen samplers in the fragment
-stage, under the sixteen `maxPerStageDescriptorSamplers` every device guarantees.
+texture. Five, with the scene set's ten (four of them the point lamps' cubes), is
+fifteen samplers in the fragment stage, under the sixteen
+`maxPerStageDescriptorSamplers` every device guarantees; with the scene's depth it is
+sixteen sampled images, all of `maxPerStageDescriptorSampledImages`
+(`renderer/SceneLimits.hpp`).
 
 The overlay is `MaterialComponent::overlayTexturePath`: a map sampled at the
 surface's own coordinates and added after everything that multiplies the albedo,
@@ -787,24 +793,37 @@ says so on the renderable (`emissiveMapped`), and `BuildRecord` sets
 the switch and the picture it reads cannot disagree for a frame. The emission is
 then the texel times `emissive.rgb`. An unlit surface, a sprite among them, keeps
 its overlay; so does a surface shader's draw, and a mesh with several surfaces
-draws its file's maps, with no switch. `shader.frag` does not sample it yet
-(shader batch W6-1): `kEmissiveMapSampled` says so and `test_materials` holds it
-to the file, and until then a surface with a map glows by its colour and strength
-alone.
+draws its file's maps, with no switch. `shader.frag` samples it in the lit
+path's emission alone (shader batch W6-1; `kEmissiveMapSampled`, which
+`test_materials` holds to the file, and `test_gpupass` holds the picture): shader
+blobs built before that batch glow by the colour and strength alone. The compact
+scene set has no lit surface, so it has no emissive map either.
 
 **Blended soils** (`MaterialComponent::soilBlend`, HK11) take all five slots
 instead. On a LIT surface, not skinned, drawn by the stock shader, whose block
-is on and names a weight map (`RenderSystem::UsesSoilBlend`), the sync loads
-the weight map as DATA into binding 0 and soils A to D as colour into bindings
-1 to 4 (`soilBlended`), and `BuildRecord` sets `PushConstantData::kSoilBlend`
+is on and names a weight map (`RenderSystem::UsesSoilBlend`), and on a mesh of
+one surface, the sync loads the weight map as DATA into binding 0 and soils A to
+D as colour into bindings 1 to 4 (`soilBlended`). A mesh of several surfaces
+draws each with its file's maps and ignores the block: its sampler and its
+cut-out shadow are those of the same entity without it. A level of detail of
+several surfaces on a blended ground draws its file's maps too, with a repeating
+sampler and a solid shadow, as the ground's own mesh decides the block.
+`BuildRecord` sets `PushConstantData::kSoilBlend`
 (bit 29) with the soil scale in `skinJointCount` as a float's bits, the UV slot
-cleared and no cut-out; the set repeats, and the shadow caster is solid. The
-arithmetic is `core/SoilBlend.hpp`: the weight map's channels divided by their
-sum (nothing painted is soil A), read half a texel inside, each soil at the
-mesh UV times the scale. The emissive map, the overlay and the gloss are not
-used on such a surface. `shader.frag` does not sample it yet (batch W6-1):
-`kSoilBlendSampled` says so, and until then the sync hands nothing over and a
-surface with the block draws with its own maps.
+cleared and no cut-out; the set repeats, and the shadow caster is solid.
+`shader.frag`'s `soilAlbedo` is `core/SoilBlend.hpp` on the GPU: the weight
+map's channels divided by their sum (nothing painted is soil A), each soil read
+at the mesh UV times the scale, the mix taking the albedo map's place before the
+vertex colour and the tint, on the compact scene set too. The weight map is read
+at its BASE level, half a texel inside: the clamp that stops the repeating
+sampler bleeding one edge into the other is a base-level half texel, so a smaller
+level would bleed again, and a weight map with many more texels than the ground
+covers can shimmer seen from far. There is no normal map and no ORM on such a
+surface (its own normal, roughness, metallic and AO constants), and the emissive
+map, the overlay and the gloss are not used. `test_materials` holds the shader
+to the record and `test_gpupass` the picture to the twin
+(`PushConstantData::kSoilBlendSampled`): shader blobs built before batch W6-1
+do not know the bit and draw the slots as ordinary maps.
 
 The gloss map is `MaterialComponent::glossTexturePath`, sampled as **data** by
 the 2D sprite path's highlight alone (below): white when unnamed, so a specular
@@ -1001,8 +1020,8 @@ with the three other declarations of it — a mismatch nothing diagnoses.
 
 ### 4d. Recording the depth passes, and not recording them
 
-A frame has **eighteen** depth passes: four cascades, six cube faces for each of
-two point-light slots, and one for each of two spot slots.
+A frame has **eighteen** depth passes at the default budget: four cascades, six cube faces for each of
+two point-light slots, and one for each of two spot slots (32 at four and four).
 
 Every one of them used to walk the registry from scratch — two component
 lookups per entity, a mesh-registry lookup, a `try_get` for the skin, and an
@@ -1311,7 +1330,7 @@ no projected decal yet (stage B of HK10, after S21).
 
 **A game's own surface shaders (HK9).** `MaterialComponent::surfaceShaderPath` names a compiled fragment shader (`.spv`) that draws that material's surface instead of the engine's, with the stock vertex
 shader. The contract it is written against is `src/renderer/surface/surface_interface.glsl` (the six varyings and the record index, the scene block, the five material maps, the material's three `vec4`
-`surfaceParams` in place of the record's `albedoColor`, `material` and `emissive`, the two clocks and the stock fog), and `renderer/SurfaceContract.hpp` holds its numbers; `test_materials` holds the include to
+`surfaceParams` in place of the record's `albedoColor`, `material` and `emissive`, the two clocks and the stock fog, which is `assets/shaders/fog.glsl` in both), and `renderer/SurfaceContract.hpp` holds its numbers; `test_materials` holds the include to
 `shader.frag`. A shader owns every `discard` it makes; shadows are drawn from the component's own cutout and never by it. `SurfaceShaders` builds one pipeline per (path, opaque or blend equation, biased) when
 `RenderSystem::SyncResources` first meets it (so no first draw waits), and `ScenePipelines` binds it: an opaque batch and a blended run are cut where the shader changes, never regrouped, and a draw that names
 none is bound and recorded exactly as before. A path that cannot be built is logged once, drawn with the stock shader and counted (`Surface shader fallbacks` in `[Counts]`, only when a frame had one). It is not

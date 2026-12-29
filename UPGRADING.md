@@ -93,13 +93,30 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Every shadow map is read at level 0    the commit that carries this entry, 28 December 2026
+Level:      Build (shader batch W6-1: `frag.spv` changes), Behaviour (picture, only on a GPU whose implicit read gave something else)
+Changed:    `shader.frag` reads the sun's cascades, the spot lamps' layers and the point lamps' cubes with `textureLod(..., 0.0)` (before: `texture()`, in the light
+            loop, behind early returns and across the cascade blend, where its implicit derivatives are undefined). A map has one mip level, and since the entry
+            below its sampler takes no anisotropy.
+Affects:    Every lit scene with a shadow-casting light, through the engine's own lit shader. A game's surface shaders read no shadow map.
+To do:      ship the blobs built from this source (batch W6-1 builds them anyway).
+Fallout:    none on lavapipe from this change: all eighteen fixtures draw byte for byte as without it (scratch blobs). Three of the batch's own lavapipe
+            baseline entries, recorded while the samplers still had anisotropy, are recorded again here, for the sampler change below (shadow edges only):
+            `ground_soils` b8ec72d8753693a1a89f7e3f9b02f358 -> 5cc4070a6ae23968541a55f523070188, `fog_height` e6333f59a89b2a3b9c031c5635ab0350 ->
+            fa48153b6d38a625610e660565e7cebb, `fog_height_inside` 54e0e111e68d194fa80017e8cb307c3d -> 77d0a81476991aedc2b5917085a960c4.
+Migrator:   none
+Switch:     none
+Verified:   Cloud, lavapipe, scratch blobs (not the pinned compiler's): the compiled `frag.spv` holds no implicit-LOD sample of a shadow map, and
+            `test_materials` holds the reads to `textureLod` at level 0 on the source text (seen failing on the source before). Not run: any real GPU, MSVC, the
+            games' suites. Whether this and the entry below cure what the first run of the batch found on a Radeon is for the owner's PC.
+
 ### A shadow map is sampled with no anisotropy    the commit that carries this entry, 28 December 2026
 Level:      Behaviour (picture)
 Changed:    `VulkanImage::CreateSampler` makes no anisotropic sampler for a depth image, linear or nearest (before: every one had anisotropy on a GPU with the
             feature). That is the sun's cascades', the spot lamps' and the point lamps' maps; the shader's own taps are their smoothing now. The scene shader
-            reads the maps with `texture()` inside the light loop, behind early returns and across the cascade blend, where the implicit derivatives are undefined,
-            and a map has one mip level and one filter, so anisotropy was the only way those derivatives reached a value: a driver could average any texels along a
-            footprint made of them. C++ only; no shader and no blob changes.
+            read the maps with `texture()` inside the light loop, behind early returns and across the cascade blend, where the implicit derivatives are undefined
+            (shader batch W6-1 makes those reads `textureLod`, the entry above), and a map has one mip level and one filter, so anisotropy was the only way those
+            derivatives reached a value: a driver could average any texels along a footprint made of them. C++ only; no shader and no blob changes.
 Affects:    Every lit scene with a shadow-casting light, on a GPU that applied the anisotropy. Lavapipe applies it; which real GPUs did is not measured. Shadow
             edges differ, most where a shadow is seen at a grazing angle: thin far shadows that were faded or partly lost come out darker and complete, with some
             speckle. A surface near a point lamp may show faint stripes it did not show (low on the tall skinned model at the left of MainScene on lavapipe, up to 12 of 255): that
@@ -2167,6 +2184,56 @@ Verified:   `test_nav` (the eight mesh cases fail without the change) on GCC 13.
 **Switch:** the type is opt-in.
 **Verified:** `test_spline` (analytic lengths, golden samples made by `tools/spline_ref.py` and held by `tools/check.sh docs`), on GCC 13.3, Release, Werror.
 
+### HK8, step 3: four point lamps may cast a shadow    the commit that carries this entry, 25 December 2026
+Level:      API, Behaviour (the picture of a game that asks for a third or fourth point shadow), Build (shader batch W6-1: `frag.spv` and `frag_compact.spv` change), Limits (the scene pipeline layout)
+Changed:    `PointShadow::kMaxShadowCasters` and `ShadowSettings::kPointCasters` are 4 (were 2): a budget may ask for up to four point lamps (`shadowCasterBudget`, `--shadow-casters`, `ShadowQualityControl::RequestCasterBudget`), each a cube of six depth passes; four and four is 32 passes and 176 MiB of shadow maps at the default sizes. The default stays two and two. The scene set's binding 3 is four cube samplers, so the scene's fragment stage uses 15 of the 16 samplers a stage and all 16 of the 16 sampled images that Vulkan guarantees (`kSceneFragmentSamplers` 15, `kSceneFragmentSampledImages` 16, `kSamplersPerSceneSet` 10). The cubes are read at level 0, as every shadow map is.
+Affects:    a game whose budget states more than two point lamps: it used to be clamped to two and now gets them. C++ that sizes a descriptor pool or a layout from the old counts. Nothing may add a sampled image to the scene's fragment stage without giving one up.
+To do:      ship the blobs built from this source. A game's own surface shaders need no rebuild.
+Fallout:    none at the default budget: the eighteen pictures of the fixtures and reference scenes draw byte for byte as before (scratch blobs on lavapipe, `tools/fixtures.py diff`). With blobs built before this and this C++, a budget of three or four makes the cubes and records their passes and the third and fourth point lamps shine without a shadow.
+Migrator:   none.
+Switch:     the budget (default two).
+Verified:   `test_gpupass` (four point lamps, at budgets two, four, three and two again, and a renderer built at four; only the shadows past the second change; 32 depth passes): seen failing before the C++ and with the older blobs. `test_materials` (both counts, read from the layout), `test_gameruntime`, `test_launchoptions`, with scratch blobs (not the pinned compiler's). Game suites not run.
+
+### HK8, step 2: four spot lamps may cast a shadow    the commit that carries this entry, 25 December 2026
+Level:      API, Behaviour (the picture of a game that asks for a third or fourth spot shadow), Build (shader batch W6-1: `frag.spv` and `frag_compact.spv` change, and so do the bytes of every other blob whose module declares the scene block)
+Changed:    `SpotLight::kMaxShadowCasters` and `ShadowSettings::kSpotCasters` are 4 (were 2): a budget may ask for up to four spot lamps (`shadowCasterBudget`, `--shadow-casters <points>,<spots>`, `ShadowQualityControl::RequestCasterBudget`). The default stays two point and two spot lamps. `UniformBufferObject::spotViewProj` holds the first two view-projections where it always did and `spotViewProjHi[2]`, appended at the end of the block (offset 688, the block 816 bytes), holds the third and fourth; `scene_ubo.glsl` declares the same (`SPOT_SHADOW_CASTERS` 4, `SPOT_VIEWPROJ_HEAD` 2), so no member a built shader reads has moved. `ShadowCache::kMaxPasses` is 64. Every lamp's map is read the same way, at level 0 with no anisotropic filtering.
+Affects:    a game whose budget states more than two spot lamps: it used to be clamped to two and now gets them. C++ that indexes `UniformBufferObject::spotViewProj` past 1.
+To do:      ship the blobs built from this source. A game's own surface shaders need no rebuild (they read a prefix of the block).
+Fallout:    none at the default budget: the eighteen pictures of the fixtures and reference scenes draw byte for byte as before (scratch blobs on lavapipe, `tools/fixtures.py diff`). With blobs built before this and this C++, a budget of three or four makes the maps and records their passes and the third and fourth spot lamps shine without a shadow.
+Migrator:   none.
+Switch:     the budget (default two).
+Verified:   `test_gpupass` (four spot lamps, each with its own slab and its own place in its own map, at budgets two, four, three and two again, and a renderer built at four; only the shadows past the second change; twenty depth passes): seen failing before the C++ and with the older blobs (the third and fourth shadows), and failing with the spot map left at two layers (and, while the samplers still had anisotropy, with the new lamps sampled with `texture()`). `test_materials` (the block's std140 offsets; every blob declares the whole block), `test_gameruntime`, `test_launchoptions`, with scratch blobs (not the pinned compiler's). Game suites not run.
+
+### HK7, step 4: the mist is drawn, by the stock shader and by a game's surface shaders    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (the picture of a scene whose `FogHeightFalloff` is above 0), Build (shader batch W6-1: `frag.spv` and `frag_compact.spv` change, and so do the bytes of `vert.spv`, `sky_vert.spv`, `sky_frag.spv`, `grid_vert.spv` and `world_shape_vert.spv`, whose modules declare the whole scene block)
+Changed:    A lit surface, and a surface shader's `SurfaceFog`, apply the fog through one include, `assets/shaders/fog.glsl`: with a falloff above 0 the fog is full at and below `FogBaseHeight` and thins as exp(-falloff x height) above it, along the whole ray from the camera (`renderer/FogHeight.hpp` is the CPU twin). With a falloff of 0 it is the distance fog, to the pixel. `scene_ubo.glsl` declares `fogHeight` and `surfaceClock`, so `SURFACE_TIME_WORLD` and `SURFACE_TIME_REAL` can be read by a game's shader. The sky, unlit surfaces and sprites take no fog of either kind, as before.
+Affects:    a scene that sets `FogHeightFalloff` above 0: it draws mist where it drew the distance fog. No other scene. A game with its own surface shader: `SurfaceFog` follows the scene's height layer, and the shader needs `fog.glsl` in its include path (`supersonic_add_surface_shader` already passes `assets/shaders`); a `.spv` built before this keeps drawing the distance fog. A game that copies `shader.frag`'s or `SurfaceFog`'s fog lines instead of calling them does not follow the layer.
+To do:      ship the seven blobs built from this source (the engine's own), and build a game's own surface shaders again.
+Fallout:    a picture golden of a scene with a height falloff moves. AllPasses, MainScene and every fixture the engine had before draw byte for byte as before (scratch blobs on lavapipe, `tools/shader-equivalence.sh --base-ref`), the five jobs whose own source did not change included.
+Migrator:   none.
+Switch:     `FogHeightFalloff` 0 (the default).
+Verified:   `test_gpupass` (the drawn mist against `FogVisibility` within 1/255 from inside the layer, from above it, across it and with every ray in the series; seen failing with the older blobs, and failing with each of four wrong laws put into `fog.glsl`), `test_materials` (every blob declares the whole block; the stock shader and `SurfaceFog` call the one function), the `fog_height` and `fog_height_inside` fixtures, all with scratch blobs (not the pinned compiler's); no validation or synchronization-validation message with the Khronos layer forced on. Game suites not run.
+
+### HK11, step 3: a ground's soil blend is sampled    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (the picture of a material whose `SoilBlend` block is on), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)
+Changed:    `shader.frag` draws a surface with the block on as the blend `core/SoilBlend.hpp` states: the weight map's red, green, blue and alpha as the shares of soils A to D, each soil at the mesh UV times `Scale`, the mix taking the albedo map's place before the vertex colour and the tint, on the compact scene set too, with the surface's own normal and its roughness, metallic and AO constants. The weight map is read at its base level, half a texel inside. `PushConstantData::kSoilBlendSampled` is true, the editor no longer says the block is not sampled, and `RenderSystem::SoilSampling` (the switch that let a suite run the sync before the shader) is removed.
+Affects:    a material with `SoilBlend.Enabled` and a `WeightMap`: it draws the soils and ignores its own albedo, normal, ORM, overlay, gloss and emissive maps, where it drew its own maps before. A material without the block, a sprite, an unlit or skinned draw, a surface-shader draw and a mesh with several surfaces are unaffected (on the last the block does nothing: its surfaces draw their file's maps, and its sampler and cut-out shadow are as without it). The C++ and the shader blobs go together: with the engine's C++ of this entry and blobs built before batch W6-1, a surface with the block draws the soil slots as ordinary maps (soil A as its normal map, soil B as its ORM) and looks wrong.
+To do:      ship `frag.spv` and `frag_compact.spv` built from this source. A game that code-sets `RenderSystem::SoilSampling` removes that line.
+Fallout:    a game's picture goldens of a scene with a soil blend move. The fifteen pictures the engine's fixtures and reference scenes had before draw byte for byte as before, on the full and the compact scene set (scratch blobs on lavapipe).
+Migrator:   none.
+Switch:     `"Enabled": false` in the block.
+Verified:   `test_gpupass` (the picture against the CPU twin, seen failing with the older blobs), `test_materials`, `test_device`, the `ground_soils` fixture, with scratch blobs (not the pinned compiler's); no validation or synchronization-validation messages. Game suites not run.
+
+### HK12, step 2: a lit material's emissive map is sampled    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (the picture of a lit material that names an `EmissiveTexture`), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)
+Changed:    `shader.frag` multiplies the emission (colour x strength) of a lit material that names a map by that map's texel, at the surface's UV (tiling and offset included). `PushConstantData::kEmissiveMapSampled` is true, and the editor's "Emissive Map" box now turns a black emission white at strength 1 on the first map chosen (a colour or strength already chosen is kept); it no longer says the map is not sampled.
+Affects:    a material with an `EmissiveTexture`: it glows where the map is bright and not at all where it is black, where it glowed all over before. A material without one, a sprite and a surface-shader draw are unaffected. A build that ships the older blobs keeps the constant glow.
+To do:      ship `frag.spv` and `frag_compact.spv` built from this source. A game that set an `EmissiveTexture` and wants the constant glow removes the key.
+Fallout:    a game's picture goldens of a scene with an emissive map move. The fourteen scenes the engine's fixtures and reference pictures had before draw byte for byte as before (scratch blobs on lavapipe, `tools/shader-equivalence.sh`).
+Migrator:   none.
+Switch:     remove the `EmissiveTexture` key.
+Verified:   `test_gpupass` (the picture against texel x colour x strength, seen failing with the older blobs), `test_materials`, the `emissive_map` fixture, with scratch blobs (not the pinned compiler's). Game suites not run.
+
 ### An interactive run loads an HDRI or a reflection probe in the background    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (the first seconds of an interactive editor or game run whose scene names an HDRI or a probe, and an edited one); source-compatible API additions
 Changed:    The convolution of an HDRI ran inside the frame that first asked for it, seconds of work with nothing on screen. A run a person watches (no `--frames`, `--fixed-step`, `--screenshot`, `--record`, `--replay` or `--hidden`) now does it in a job: the scene is lit as without the HDRI (the analytic hemisphere), or by the previous environment, until the result is swapped in, and a reflection probe lights nothing until its own file is in. What a job computed is kept as `cache/ibl/<16 hex>.ibl` (about 6.3 MB each, at most sixteen, and a half-written one that a killed process left is swept a day later by the next write) under the user data folder, the manifest's title for a game, "Supersonic Engine" for the editor, and a later start reads it. New: `VulkanRenderer::SetEnvironmentLoading`, `GetEnvironmentSlots`, `EnvironmentLoadPending`, `EnvironmentProbe::Adopt`, `core/EnvironmentBake.hpp`, `core/EnvironmentCache.hpp`, `LaunchOptions::loadsEnvironmentsInBackground`; `EnvironmentMap::Irradiance` and `Prefilter` take an optional `Rows` (with a `beforeRow` hook for a suite), `LoadRadiance` an optional cancel flag, `EnvironmentProbe::Load` an optional `EnvironmentBake::Sizes`, and `VulkanRenderer::SetEnvironmentBakeSizes` (for a suite) replaces the sizes a renderer bakes at; the default and the "Loaded ... into a 256 cube" log line are as before.
@@ -2637,9 +2704,9 @@ Migrator:   none.
 Switch:     do not ask.
 Verified:   `test_gpupass` on lavapipe (the pictures bit for bit the same with and without the prepass; the depth read back at analytic values, orthographic and perspective, after a resize, asked both ways), the same suite with the Khronos validation layer and synchronization validation forced on (no message); `test_speed`; no game suite run.
 
-### HK7, step 3: the scene uniform block ends in a `fogHeight` vec4; no committed shader reads it yet (additive)    HK7 step 3, 24 December 2026
+### HK7, step 3: the scene uniform block ends in a `fogHeight` vec4 (additive)    HK7 step 3, 24 December 2026
 Level:      Compile (`UniformBufferObject::fogHeight`, appended at the end; new header `renderer/FogHeight.hpp` with `FogVisibility`, `FogMeanDensity` and `FogHeightLanes`; new `VulkanRenderer::GetLastSceneUniforms`).
-Changed:    The block C++ writes is 672 bytes where it was 656: the mist layer's base and falloff in a new vec4 (zero when there is no layer), with the surface shaders' clock (HK9, below) after it, 688 bytes with both. Every member before it is where it was, so the committed shaders, which declare the shorter block, read it as they did. Nothing draws differently. The shader batch W6-1 declares `vec4 fogHeight` at the end of `scene_ubo.glsl` and reads it.
+Changed:    The block C++ writes is 672 bytes where it was 656: the mist layer's base and falloff in a new vec4 (zero when there is no layer), with the surface shaders' clock (HK9, below) after it, 688 bytes with both. Every member before it is where it was, so a blob that declares the shorter block reads it as before. Nothing draws differently at this step: step 4 (above, shader batch W6-1) declares `vec4 fogHeight` at the end of `scene_ubo.glsl` and reads it.
 Affects:    A game whose own shader declares the scene block keeps working (it reads a prefix). A game that fills a `UniformBufferObject` by position, or compares its size, sees one more member.
 To do:      Nothing.
 Fallout:    None.
@@ -2647,11 +2714,11 @@ Migrator:   none.
 Switch:     none needed: a falloff of 0 (the default) leaves the lanes zero.
 Verified:   `test_materials` (every committed blob's declared members at C++'s offsets), `test_gpupass` on lavapipe (the lanes written, and zeros when there is no layer), `test_cascades` (the closed form and the lanes); `tools/fixtures.py diff` against the tree before this wave.
 
-### HK7, step 2: a scene can name a layer of mist (`FogBaseHeight`, `FogHeightFalloff`); nothing draws it yet    HK7 step 2, 24 December 2026
+### HK7, step 2: a scene can name a layer of mist (`FogBaseHeight`, `FogHeightFalloff`)    HK7 step 2, 24 December 2026
 Level:      Data (two new keys in a scene's `Rendering` block, written only when the falloff is above 0) and Compile (two new `RenderSettings` members, `fogBaseHeight` and `fogHeightFalloff`, after `shadowSplitLambda`).
-Changed:    A scene, or a game's layer, may say that its fog lies in hollows: full at and below the base height, thinning as exp(-falloff x height) above it. The values are saved, undone and snapshotted like the fog beside them, and the inspector has the two fields. NOTHING DRAWS THEM YET: the scene shader reads them with the Wave 6 shader batch, and until then every picture is the same whatever they say.
+Changed:    A scene, or a game's layer, may say that its fog lies in hollows: full at and below the base height, thinning as exp(-falloff x height) above it. The values are saved, undone and snapshotted like the fog beside them, and the inspector has the two fields. This step draws nothing with them; step 4 (above) does.
 Affects:    Nothing at the default: a scene without the keys loads as before and a scene at the defaults saves the same bytes. A tool of a game's own that reads or writes scene files may meet the two keys, and a tool that drops keys it does not know would drop them.
-To do:      Nothing. When the shader batch lands, a scene that wants mist sets `FogHeightFalloff` above 0 beside its `FogDensity`.
+To do:      Nothing. A scene that wants mist sets `FogHeightFalloff` above 0 beside its `FogDensity`, with the blobs of step 4 (above).
 Fallout:    None.
 Migrator:   none.
 Switch:     leave the falloff at 0.
@@ -2891,7 +2958,7 @@ Verified:   `test_device` holds the records of every draw of AllPasses and MainS
 
 ### HK9, step 1: the contract a game's own surface shader is written against    the commit that carries this entry, 24 December 2026
 Level:      Additive (a GLSL include and a header; nothing includes them yet)
-Changed:    `src/renderer/surface/surface_interface.glsl` declares what a game's fragment shader is given (the vertex stage's varyings, the scene block, the draw's record and maps, `SURFACE_PARAM0` to `2`, `SURFACE_TIME_WORLD` and `SURFACE_TIME_REAL`, `SurfaceFog`); `renderer/SurfaceContract.hpp` holds its numbers. The two time macros read a member the scene block gets with a later shader batch: until then a shader that uses them does not compile.
+Changed:    `src/renderer/surface/surface_interface.glsl` declares what a game's fragment shader is given (the vertex stage's varyings, the scene block, the draw's record and maps, `SURFACE_PARAM0` to `2`, `SURFACE_TIME_WORLD` and `SURFACE_TIME_REAL`, `SurfaceFog`); `renderer/SurfaceContract.hpp` holds its numbers. The two time macros read a member `scene_ubo.glsl` declares since shader batch W6-1 (HK7, step 4, above); before that a shader that used them did not compile.
 Affects:    nothing until a game writes a shader.
 To do:      nothing.
 Fallout:    none: no shader job includes the file, so no `.spv` changes.

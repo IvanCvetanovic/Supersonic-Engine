@@ -20,10 +20,9 @@
 #include "core/AnimationSystem.hpp"
 #include "core/Components.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/ShadowSettings.hpp"
 #include "renderer/Frustum.hpp"
-#include "renderer/PointShadow.hpp"
 #include "renderer/ShadowCascades.hpp"
-#include "renderer/SpotLight.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -52,8 +51,9 @@ double median(std::vector<double> samples) {
     return samples[samples.size() / 2];
 }
 
-// Four cascades, six faces of each of the point lamps that may cast, and each spot.
-constexpr uint32_t kPasses = kShadowCascadeCount + 6 * PointShadow::kMaxShadowCasters + SpotLight::kMaxShadowCasters;
+// Four cascades, six faces of each point lamp and one for each spot lamp, at the budget a game has unless it states another: eighteen passes.
+constexpr uint32_t kPasses = kShadowCascadeCount + 6 * ShadowCasterBudget{}.point + ShadowCasterBudget{}.spot;
+static_assert(kPasses == 18);
 
 constexpr uint64_t kSeed = 1469598103934665603ull;
 

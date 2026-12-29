@@ -60,11 +60,13 @@
 #include "core/Profiler.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/ScreenOverlay.hpp"
+#include "core/SoilBlend.hpp"
 #include "core/LightSelection.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SurfaceClock.hpp"
 #include "renderer/CompositeMath.hpp"
 #include "renderer/DebugLabels.hpp"
+#include "renderer/FogHeight.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/PointShadowMap.hpp"
 #include "renderer/PostPlan.hpp"
@@ -699,7 +701,8 @@ void testDepthReadsBackTheAnalyticDepth(DeviceFixture& f) {
 
 // The shadow maps are read inside the light loop, where the control flow differs from pixel to pixel, so the derivatives a texture() read takes there are
 // undefined. A map has one mip level and the same filter both ways, so anisotropy is the only way a derivative could reach the value read: a depth sampler
-// therefore takes none (VulkanImage::makeSampler).
+// therefore takes none (VulkanImage::makeSampler). The scene shader reads the maps at level 0 besides (test_materials holds that); this case is about the
+// sampler, whoever reads through it.
 //
 // A 64 x 64 depth picture, 0.25 in columns 3 and 4 of every eight and 0.75 elsewhere, is drawn into 8 x 64 with the screen overlay's shaders (an implicit-LOD
 // texture() in uniform control flow): eight texels a pixel across, one down. A read with no anisotropy lands on columns 8i+3 and 8i+4 at every pixel centre,
@@ -3788,6 +3791,428 @@ void testABlendedParticleMeetsTheBackgroundAsItsModeSays(FrameHarness& h) {
     fs::remove(picture, ec);
 }
 
+// --- the emissive map (HK12) ----------------------------------------------------------------------------------------------------------
+
+// A scene nothing lights: one directional light of no intensity with a black sky and ground (a scene with no light at all would be handed the renderer's own
+// key light), no environment and no fog. A lit surface drawn in it has the emission it adds and nothing else, so the HDR scene image can be read as that emission.
+void unlitByAnything(entt::registry& registry) {
+    linearScene(registry);
+    const entt::entity sun = registry.create();
+    registry.emplace<TransformComponent>(sun);
+    LightComponent& light = registry.emplace<LightComponent>(sun);
+    light.intensity = 0.0f;
+    light.ambient = glm::vec3(0.0f);
+    light.ambientGround = glm::vec3(0.0f);
+    light.castsShadow = false;
+}
+
+// A byte of an sRGB texture as the number the sampler returns for it: what a colour texture reads in a LinearHdr scene.
+float linearOfSrgbByte(uint8_t byte) {
+    const float c = static_cast<float>(byte) / 255.0f;
+    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+// A lit surface's emissive map glows with texel x emissiveColor x emissiveStrength, and nothing else: the whole of a 64 x 64 quad over the 64 x 64 picture, one texel
+// to a pixel, in the HDR scene image against arithmetic (a value of 3.0 is one of them, which the float target keeps). The tolerance is 1/255 of a texel, so of a
+// channel's colour x strength and never less than 1/255: a sampler's sRGB decode is allowed that much error in the texel, and lavapipe uses a little of it. The map is
+// four blocks, one of them a mid tone, so that a map read without its sRGB decode, mirrored, or left out is a different picture. The controls are the same surface with the map taken
+// away, which glows with the colour and strength everywhere (the record's switch is off and the overlay slot holds black), and the same surface with a picture in the
+// overlay slot but no switch (a lit surface never read its overlay), which glows with the colour and strength too. Needs the scene shader of HK12 step 2 (shader batch W6-1).
+void testAnEmissiveMapGlowsWhereItsTextureSays(DeviceFixture& f, FrameHarness& h) {
+    // The compact scene set draws no lit surface at all.
+    if (f.device->UsesCompactSceneSet()) return;
+
+    // Red, green, a mid tone and white, a quarter of the picture each; row 0 the top.
+    const std::array<std::array<uint8_t, 3>, 4> blocks = {{{255, 0, 0}, {0, 255, 0}, {128, 188, 64}, {255, 255, 255}}};
+    const auto blockAt = [&](uint32_t x, uint32_t y) -> const std::array<uint8_t, 3>& { return blocks[(y / 32) * 2 + x / 32]; };
+    std::vector<uint8_t> texels(64 * 64 * 4, 255);
+    for (uint32_t y = 0; y < 64; ++y) {
+        for (uint32_t x = 0; x < 64; ++x) {
+            for (uint32_t c = 0; c < 3; ++c) texels[(y * 64 + x) * 4 + c] = blockAt(x, y)[c];
+        }
+    }
+    const fs::path map = writeTexels("glow64", 64, 64, texels);
+
+    const glm::vec3 colour(1.0f, 0.5f, 0.25f);
+    const float strength = 3.0f;
+    const glm::vec3 whole = colour * strength;   // (3, 1.5, 0.75): the emission of a white texel, and of the surface with no map
+
+    const auto render = [&](const std::function<void(MaterialComponent&)>& change) {
+        h.ResetScene();
+        unlitByAnything(h.Registry());
+        MaterialComponent material;
+        material.albedoColor = glm::vec4(0.5f, 0.2f, 0.9f, 1.0f);   // nothing lights it, so it shows only if the emission is scaled by it
+        material.emissiveColor = colour;
+        material.emissiveStrength = strength;
+        change(material);
+        addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(kOrthoHeight), material);
+        h.Render(sceneCamera());
+        return h.SceneHdr();
+    };
+
+    // The largest difference, over every pixel and channel, between the picture and `expected(x, y)`, in texels: a difference over that channel's colour x
+    // strength (and never over less than 1), so that 1/255 means a texel's 1/255 whatever the surface is scaled by.
+    const auto worstOf = [&](const ImageF& image, const std::function<glm::vec3(uint32_t, uint32_t)>& expected) {
+        float worst = 0.0f;
+        for (uint32_t y = 0; y < kSize; ++y) {
+            for (uint32_t x = 0; x < kSize; ++x) {
+                const glm::vec3 want = expected(x, y);
+                for (int c = 0; c < 3; ++c) {
+                    worst = std::max(worst, std::fabs(image.At(x, y, static_cast<uint32_t>(c)) - want[c]) / std::max(whole[c], 1.0f));
+                }
+            }
+        }
+        return worst;
+    };
+    const auto describeAt = [](const ImageF& image, uint32_t x, uint32_t y) {
+        return "(" + std::to_string(image.At(x, y, 0)) + ", " + std::to_string(image.At(x, y, 1)) + ", " + std::to_string(image.At(x, y, 2)) + ")";
+    };
+    const float tolerance = 1.0f / 255.0f;
+    const auto texelEmission = [&](uint32_t x, uint32_t y) {
+        const std::array<uint8_t, 3>& block = blockAt(x, y);
+        return glm::vec3(linearOfSrgbByte(block[0]), linearOfSrgbByte(block[1]), linearOfSrgbByte(block[2])) * whole;
+    };
+    const auto allOfIt = [&](uint32_t, uint32_t) { return whole; };
+
+    const ImageF mapped = render([&](MaterialComponent& material) { material.emissiveTexturePath = map.generic_string(); });
+    const float worst = worstOf(mapped, texelEmission);
+    std::printf("  emissive map: worst difference %.5f of a texel from texel x colour x strength (tolerance %.5f); the white block reads %s, the mid tone %s\n", worst,
+                tolerance, describeAt(mapped, 48, 48).c_str(), describeAt(mapped, 16, 48).c_str());
+    CHECK_MSG(worst <= tolerance, "a mapped surface is texel x colour x strength: worst difference " + std::to_string(worst) + "; red block " +
+                                      describeAt(mapped, 16, 16) + ", green " + describeAt(mapped, 48, 16) + ", mid tone " + describeAt(mapped, 16, 48) +
+                                      ", white " + describeAt(mapped, 48, 48));
+    CHECK_MSG(mapped.At(48, 48, 0) >= 2.9f, "and the white block keeps a value above 1.0: " + describeAt(mapped, 48, 48));
+    CHECK_MSG(mapped.At(48, 16, 0) <= tolerance, "a texel with no red emits no red: " + describeAt(mapped, 48, 16));
+
+    // The map is read through the surface's UV transform like every other: shifted half a picture to the right, the left half shows what the right showed.
+    const ImageF shifted = render([&](MaterialComponent& material) {
+        material.emissiveTexturePath = map.generic_string();
+        material.uvOffset = glm::vec2(0.5f, 0.0f);
+    });
+    const float shiftedWorst = worstOf(shifted, [&](uint32_t x, uint32_t y) { return texelEmission((x + 32) % 64, y); });
+    CHECK_MSG(shiftedWorst <= tolerance, "a shifted map is shifted: worst difference " + std::to_string(shiftedWorst) + "; left of the top row " +
+                                             describeAt(shifted, 16, 16));
+
+    // The control: no map, no switch, and the surface glows with the colour and strength everywhere, as it did before there was a map.
+    const ImageF constant = render([](MaterialComponent&) {});
+    const float constantWorst = worstOf(constant, allOfIt);
+    CHECK_MSG(constantWorst <= tolerance, "with no map the whole surface is colour x strength: worst difference " + std::to_string(constantWorst) + ", " +
+                                              describeAt(constant, 16, 16));
+    CHECK_MSG(worstOf(mapped, allOfIt) > 0.5f, "and the mapped picture is not that picture");
+
+    // The switch alone decides: a picture in the overlay slot, which a lit surface never read, glows nowhere without it.
+    const ImageF overlaid = render([&](MaterialComponent& material) { material.overlayTexturePath = map.generic_string(); });
+    const float overlaidWorst = worstOf(overlaid, allOfIt);
+    CHECK_MSG(overlaidWorst <= tolerance, "an overlay map is not an emissive map: worst difference " + std::to_string(overlaidWorst) + ", " +
+                                              describeAt(overlaid, 16, 16));
+
+    std::error_code ec;
+    fs::remove(map, ec);
+}
+
+// --- height fog (HK7) ------------------------------------------------------------------------------------------------------------------
+
+// The drawn mist against its CPU twin (renderer/FogHeight.hpp, which test_cascades holds to a numeric integration). A lit surface that nothing lights and that
+// emits (0, 2, 0) draws exactly that, so a red fog leaves a pixel at (1 - v, 2 v, 0) where v is what comes through: two readings of v a pixel, held to the
+// twin's at the point of the surface under that pixel's centre. The surface is a sheet that leans away from a level orthographic camera, so that a row of the
+// picture is one height and one depth and the rows run from the camera's distance outwards; the camera and the base are placed so that the rays of one view or
+// another are wholly in the layer, wholly above it, across it, and level enough for the series. The controls: a falloff of 0 is the distance fog, the same picture
+// whether or not a base was named, and a mist picture is far from the distance fog's. Needs the scene shader of HK7 step 4 (shader batch W6-1).
+void testTheDrawnMistIsTheTwins(DeviceFixture& f, FrameHarness& h) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface, so no fog
+
+    const glm::vec3 fogColour(1.0f, 0.0f, 0.0f);
+    const glm::vec3 emitted(0.0f, 2.0f, 0.0f);
+    const float lean = glm::radians(55.0f);   // the sheet's top leans away from the camera by this
+
+    struct View {
+        const char* name;
+        float eyeY;   // the camera's height, and the middle of the picture
+        float density;
+        float base;
+        float falloff;
+    };
+    const View views[] = {
+        {"the camera inside the layer", 0.0f, 0.12f, 0.3f, 1.5f},
+        {"the camera above the layer", 1.6f, 0.12f, 0.0f, 0.75f},
+        {"across the layer from close above", 0.0f, 0.14f, -0.9f, 2.0f},
+        // Every ray so nearly level for this falloff that the whole picture takes the series, far from x = 0 where any series agrees.
+        {"a thin falloff, every ray in the series", 0.0f, 0.12f, -10.0f, 0.02f},
+    };
+
+    const auto render = [&](const View& view, float base, float falloff) {
+        h.ResetScene();
+        entt::registry& registry = h.Registry();
+        unlitByAnything(registry);
+        RenderSettings settings = registry.ctx().get<RenderSettings>();
+        settings.fogDensity = view.density;
+        for (int c = 0; c < 3; ++c) settings.fogColor[c] = fogColour[c];
+        settings.fogBaseHeight = base;
+        settings.fogHeightFalloff = falloff;
+        registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
+        MaterialComponent material;
+        material.emissiveColor = emitted / 2.0f;
+        material.emissiveStrength = 2.0f;
+        const entt::entity sheet = addQuad(registry, glm::vec2(0.0f, view.eyeY), glm::vec2(kOrthoHeight + 1.0f, (kOrthoHeight + 1.0f) / std::cos(lean)), material);
+        registry.get<TransformComponent>(sheet).rotation.x = -lean;
+        CameraComponent camera = sceneCamera();
+        camera.position.y = view.eyeY;
+        h.Render(camera);
+        return h.SceneHdr();
+    };
+    // The point of the sheet under a pixel's centre, and the camera it is seen from.
+    const auto pointAt = [&](const View& view, uint32_t x, uint32_t y) {
+        const glm::vec2 flat = worldAt(x, y);
+        const float up = flat.y;   // from the camera's height
+        return glm::vec3(flat.x, view.eyeY + up, -up * std::tan(lean));
+    };
+    const auto eyeOf = [](const View& view) { return glm::vec3(0.0f, view.eyeY, 10.0f); };
+
+    // What the picture reads for v at a pixel, both ways, against `expected`: the largest difference over every pixel.
+    const auto worstOf = [&](const View& view, const ImageF& image, float base, float falloff, uint32_t& atX, uint32_t& atY) {
+        float worst = 0.0f;
+        for (uint32_t y = 0; y < kSize; ++y) {
+            for (uint32_t x = 0; x < kSize; ++x) {
+                const float v = FogVisibility(eyeOf(view), pointAt(view, x, y), view.density, base, falloff);
+                const float off = std::max({std::fabs(image.At(x, y, 0) - (1.0f - v)), std::fabs(image.At(x, y, 1) / emitted.g - v), std::fabs(image.At(x, y, 2))});
+                if (!(off <= worst)) {
+                    worst = off;
+                    atX = x;
+                    atY = y;
+                }
+            }
+        }
+        return worst;
+    };
+    const auto describeAt = [](const ImageF& image, uint32_t x, uint32_t y) {
+        return "(" + std::to_string(image.At(x, y, 0)) + ", " + std::to_string(image.At(x, y, 1)) + ", " + std::to_string(image.At(x, y, 2)) + ") at (" +
+               std::to_string(x) + ", " + std::to_string(y) + ")";
+    };
+
+    const float tolerance = 1.0f / 255.0f;
+    size_t wholly = 0, above = 0, across = 0, series = 0;
+    for (const View& view : views) {
+        // Which of the closed form's cases this view's pixels take, worked from the geometry and not from the picture.
+        for (uint32_t y = 0; y < kSize; ++y) {
+            const float h1 = view.eyeY, h2 = pointAt(view, 0, y).y;
+            const float low = std::min(h1, h2), high = std::max(h1, h2);
+            if (high <= view.base) ++wholly;
+            else if (low >= view.base) ++above;
+            else ++across;
+            const float rise = low >= view.base ? high - low : high - view.base;
+            if (high > view.base && view.falloff * rise < kFogSeriesBelow) ++series;
+        }
+
+        const ImageF mist = render(view, view.base, view.falloff);
+        uint32_t mistX = 0, mistY = 0;
+        const float worst = worstOf(view, mist, view.base, view.falloff, mistX, mistY);
+        const ImageF distance = render(view, view.base, 0.0f);
+        uint32_t distanceX = 0, distanceY = 0;
+        const float distanceWorst = worstOf(view, distance, view.base, 0.0f, distanceX, distanceY);
+        const ImageF named = render(view, 1234.0f, 0.0f);
+        std::printf("  height fog, %s: worst difference %.5f in the mist and %.5f with no falloff (tolerance %.5f)\n", view.name, worst, distanceWorst, tolerance);
+        CHECK_MSG(worst <= tolerance, std::string("height fog, ") + view.name + ": worst difference " + std::to_string(worst) + ", the picture reads " +
+                                          describeAt(mist, mistX, mistY) + ", the twin's visibility there is " +
+                                          std::to_string(FogVisibility(eyeOf(view), pointAt(view, mistX, mistY), view.density, view.base, view.falloff)));
+        CHECK_MSG(distanceWorst <= tolerance, std::string("height fog, ") + view.name + ", no falloff: the distance fog, worst difference " +
+                                                  std::to_string(distanceWorst) + ", " + describeAt(distance, distanceX, distanceY));
+        CHECK_MSG(DiffImages(distance, named, 0.0).differing == 0, std::string("height fog, ") + view.name + ": a base with no falloff changes nothing");
+        CHECK_MSG(DiffImages(mist, distance, 0.05).differing > kSize * kSize / 4, std::string("height fog, ") + view.name +
+                                                                                       ": the mist picture is far from the distance fog's (" +
+                                                                                       std::to_string(DiffImages(mist, distance, 0.05).differing) + " pixels)");
+    }
+    CHECK_MSG(wholly > 0 && above > 0 && across > 0 && series > 0, "the views hold rays wholly in the layer (" + std::to_string(wholly) +
+                                                                     " rows), above it (" + std::to_string(above) + "), across it (" +
+                                                                     std::to_string(across) + ") and level enough for the series (" + std::to_string(series) + ")");
+}
+
+// --- the soil blend (HK11) ------------------------------------------------------------------------------------------------------------
+
+// A picture of `width` x `height` RGBA texels, row 0 the top: what one of the test's maps holds, and how the sampler reads it, bilinear and repeating
+// (a colour texture is decoded to linear before the filter, a data texture is not).
+struct Texels {
+    uint32_t width{1};
+    uint32_t height{1};
+    std::vector<uint8_t> rgba;
+
+    glm::vec4 Sample(const glm::vec2& uv, bool colour) const {
+        const glm::vec2 at = uv * glm::vec2(static_cast<float>(width), static_cast<float>(height)) - glm::vec2(0.5f);
+        const glm::vec2 low = glm::floor(at);
+        const glm::vec2 frac = at - low;
+        const auto texel = [&](int x, int y) {
+            const int w = static_cast<int>(width);
+            const int hgt = static_cast<int>(height);
+            const size_t i = 4 * static_cast<size_t>(((y % hgt + hgt) % hgt) * w + ((x % w + w) % w));
+            glm::vec4 value;
+            for (int c = 0; c < 4; ++c) value[c] = static_cast<float>(rgba[i + static_cast<size_t>(c)]) / 255.0f;
+            if (colour) {
+                for (int c = 0; c < 3; ++c) value[c] = linearOfSrgbByte(rgba[i + static_cast<size_t>(c)]);
+            }
+            return value;
+        };
+        const int x = static_cast<int>(low.x);
+        const int y = static_cast<int>(low.y);
+        const glm::vec4 top = glm::mix(texel(x, y), texel(x + 1, y), frac.x);
+        const glm::vec4 bottom = glm::mix(texel(x, y + 1), texel(x + 1, y + 1), frac.x);
+        return glm::mix(top, bottom, frac.y);
+    }
+};
+
+Texels oneColour(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) { return Texels{1, 1, {r, g, b, a}}; }
+
+// A lit surface whose soil blend is on holds, at every pixel, the weight map's shares of the four soils (core/SoilBlend.hpp, the CPU twin) as its albedo,
+// times the material's tint, lit like any other surface: a 64 x 64 quad over the 64 x 64 picture, one mesh UV to a pixel, in the HDR scene image. The
+// lighting is measured rather than assumed: the same surface with no map and a black, then a white, tint gives what a pixel holds at an albedo of nothing
+// and of one (the lit sum is linear in the albedo: the diffuse terms scale with it and the specular ones do not read it at metallic 0), and the blend's
+// pixel must be that line at the twin's albedo, within 1/255 of a texel. Every filtered read of these maps falls on a whole 64th of a texel, which a sampler's
+// subtexel precision holds exactly, so what is left is its rounding. The light comes straight along the quad's normal and the sky and ground are one
+// colour, so that the tilt the neutral normal map gives the two references (128 is not quite zero) does not show; a soil read as a normal map, or as an
+// ORM map, moves a pixel far more than the tolerance. On the compact scene set, which draws a lit surface unlit, the references are black and one and the
+// same check holds the mix itself. Needs the scene shader of HK11 step 3 (shader batch W6-1).
+void testASoilBlendIsTheWeightsTimesTheSoils(FrameHarness& h) {
+    const auto lightTheScene = [&]() {
+        h.ResetScene();
+        linearScene(h.Registry());
+        const entt::entity sun = h.Registry().create();
+        h.Registry().emplace<TransformComponent>(sun);
+        LightComponent& light = h.Registry().emplace<LightComponent>(sun);
+        light.direction = glm::vec3(0.0f, 0.0f, 1.0f);
+        light.color = glm::vec3(1.0f);
+        light.intensity = 1.0f;
+        light.ambient = glm::vec3(0.25f);
+        light.ambientGround = glm::vec3(0.25f);
+        light.castsShadow = false;
+    };
+    const auto surface = [](const glm::vec3& tint) {
+        MaterialComponent material;
+        material.albedoColor = glm::vec4(tint, 1.0f);
+        material.roughness = 0.6f;
+        material.metallic = 0.0f;
+        return material;
+    };
+    const auto render = [&](const MaterialComponent& material) {
+        lightTheScene();
+        addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(kOrthoHeight), material);
+        h.Render(sceneCamera());
+        return h.SceneHdr();
+    };
+
+    const ImageF none = render(surface(glm::vec3(0.0f)));
+    const ImageF full = render(surface(glm::vec3(1.0f)));
+
+    const std::array<Texels, 4> flat = {oneColour(200, 40, 40), oneColour(40, 200, 40), oneColour(40, 40, 200), oneColour(190, 190, 60)};
+    // A quadrant each of the map: A top left, B top right, C bottom left, D bottom right, the corners of the picture pure and its middle an even mix.
+    const Texels quadrants{2, 2, {255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255}};
+    // Four texels wide and two high, A to D along the top and back along the bottom: the half texel is each axis's own.
+    const Texels wide{4, 2, {255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255,
+                             0, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0}};
+    // One texel each, so no filter is between the map and the sum: shares that add to more than one and to less, and nothing painted at all.
+    const Texels over = oneColour(255, 255, 255, 255);
+    const Texels under = oneColour(64, 0, 64, 0);
+    const Texels nothing = oneColour(0, 0, 0, 0);
+    const Texels faint = oneColour(10, 20, 30, 40);
+    // Soil A in two by two texels, two dark and two light, for the repeat.
+    std::array<Texels, 4> checkered = flat;
+    checkered[0] = Texels{2, 2, {40, 40, 40, 255, 220, 220, 220, 255, 220, 220, 220, 255, 40, 40, 40, 255}};
+    // Columns 1 and 2 of every four are soil A, 0 and 3 are soil B: a pixel of the picture is four columns wide and its centre falls between columns 1 and 2,
+    // so the base level reads soil A everywhere, where a minified read of a smaller level would read half of each.
+    Texels fine{256, 256, std::vector<uint8_t>(256 * 256 * 4, 0)};
+    for (size_t y = 0; y < 256; ++y) {
+        for (size_t x = 0; x < 256; ++x) {
+            const size_t i = 4 * (y * 256 + x);
+            fine.rgba[i + ((x % 4 == 1 || x % 4 == 2) ? 0 : 1)] = 255;
+        }
+    }
+
+    struct Case {
+        const char* name;
+        const Texels* weights;
+        const std::array<Texels, 4>* soils;
+        float scale;
+        glm::vec3 tint;
+    };
+    const Case cases[] = {
+        {"pure corners and an even mix", &quadrants, &flat, 1.0f, glm::vec3(1.0f)},
+        {"a tint multiplies the mix", &quadrants, &flat, 1.0f, glm::vec3(0.5f, 1.0f, 0.25f)},
+        {"the half texel is each axis's own", &wide, &flat, 1.0f, glm::vec3(1.0f)},
+        {"shares over one are divided by their sum", &over, &flat, 1.0f, glm::vec3(1.0f)},
+        {"shares under one are divided by their sum", &under, &flat, 1.0f, glm::vec3(1.0f)},
+        {"nothing painted is the first soil", &nothing, &flat, 1.0f, glm::vec3(1.0f)},
+        {"a faint texel is a full share", &faint, &flat, 1.0f, glm::vec3(1.0f)},
+        {"each soil repeats Scale times", &quadrants, &checkered, 4.0f, glm::vec3(1.0f)},
+        {"the weight map is read at its base level", &fine, &flat, 1.0f, glm::vec3(1.0f)},
+    };
+
+    for (const Case& test : cases) {
+        std::vector<fs::path> files = {writeTexels("soilweights", test.weights->width, test.weights->height, test.weights->rgba)};
+        for (const Texels& soil : *test.soils) files.push_back(writeTexels("soil", soil.width, soil.height, soil.rgba));
+
+        MaterialComponent material = surface(test.tint);
+        material.soilBlend.enabled = true;
+        material.soilBlend.weightMapPath = files[0].generic_string();
+        material.soilBlend.soilAPath = files[1].generic_string();
+        material.soilBlend.soilBPath = files[2].generic_string();
+        material.soilBlend.soilCPath = files[3].generic_string();
+        material.soilBlend.soilDPath = files[4].generic_string();
+        material.soilBlend.scale = test.scale;
+        const ImageF image = render(material);
+
+        const auto expectedAlbedo = [&](uint32_t x, uint32_t y) {
+            const glm::vec2 meshUv((static_cast<float>(x) + 0.5f) / static_cast<float>(kSize), (static_cast<float>(y) + 0.5f) / static_cast<float>(kSize));
+            const glm::ivec2 mapSize(static_cast<int>(test.weights->width), static_cast<int>(test.weights->height));
+            const glm::vec4 shares = SoilBlendMath::Weights(test.weights->Sample(SoilBlendMath::WeightUv(meshUv, mapSize), false));
+            const glm::vec2 soilUv = SoilBlendMath::SoilUv(meshUv, test.scale);
+            const std::array<Texels, 4>& soils = *test.soils;
+            return glm::vec3(SoilBlendMath::Mix(shares, soils[0].Sample(soilUv, true), soils[1].Sample(soilUv, true), soils[2].Sample(soilUv, true),
+                                                soils[3].Sample(soilUv, true))) *
+                   test.tint;
+        };
+
+        float worst = 0.0f;
+        uint32_t worstX = 0;
+        uint32_t worstY = 0;
+        for (uint32_t y = 0; y < kSize; ++y) {
+            for (uint32_t x = 0; x < kSize; ++x) {
+                const glm::vec3 albedo = expectedAlbedo(x, y);
+                for (int c = 0; c < 3; ++c) {
+                    const auto channel = static_cast<uint32_t>(c);
+                    // What an albedo of one adds to a pixel: the difference in albedo a pixel's difference is measured in.
+                    const float perAlbedo = full.At(x, y, channel) - none.At(x, y, channel);
+                    const float want = none.At(x, y, channel) + albedo[c] * perAlbedo;
+                    const float off = std::fabs(image.At(x, y, channel) - want) / std::max(perAlbedo, 0.05f);
+                    if (!(off <= worst)) {
+                        worst = off;
+                        worstX = x;
+                        worstY = y;
+                    }
+                }
+            }
+        }
+        const glm::vec3 at = expectedAlbedo(worstX, worstY);
+        const float tolerance = 1.0f / 255.0f;
+        std::printf("  soil blend, %s: worst difference %.5f of an albedo (tolerance %.5f)\n", test.name, worst, tolerance);
+        CHECK_MSG(worst <= tolerance, std::string("soil blend, ") + test.name + ": worst difference " + std::to_string(worst) + " at (" +
+                                          std::to_string(worstX) + ", " + std::to_string(worstY) + "), the picture reads (" +
+                                          std::to_string(image.At(worstX, worstY, 0)) + ", " + std::to_string(image.At(worstX, worstY, 1)) + ", " +
+                                          std::to_string(image.At(worstX, worstY, 2)) + ") where the twin's albedo (" + std::to_string(at.x) + ", " +
+                                          std::to_string(at.y) + ", " + std::to_string(at.z) + ") gives (" +
+                                          std::to_string(none.At(worstX, worstY, 0) + at.x * (full.At(worstX, worstY, 0) - none.At(worstX, worstY, 0))) + ", " +
+                                          std::to_string(none.At(worstX, worstY, 1) + at.y * (full.At(worstX, worstY, 1) - none.At(worstX, worstY, 1))) + ", " +
+                                          std::to_string(none.At(worstX, worstY, 2) + at.z * (full.At(worstX, worstY, 2) - none.At(worstX, worstY, 2))) + ")");
+
+        // The control: the same material with the block switched off is the surface of its own maps (none here: white, times the tint).
+        if (&test == &cases[0]) {
+            material.soilBlend.enabled = false;
+            const ImageF off = render(material);
+            CHECK_MSG(DiffImages(off, full, 1.0e-4).differing == 0, "with the block off the surface is its own maps, not the soils");
+            CHECK_MSG(DiffImages(image, full, 0.05).differing > kSize * kSize / 2, "and the blended picture is not that picture");
+        }
+
+        std::error_code ec;
+        for (const fs::path& file : files) fs::remove(file, ec);
+    }
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -4306,8 +4731,189 @@ void testTheLampBudgetDecidesWhoCasts(DeviceFixture& f) {
     }
 }
 
+// HK8 steps 2 and 3: four lamps of one kind over a floor, one toward each corner, each with a slab of its own between it and the floor and so its own shadow. A lamp's range ends short of
+// the other three shadows (the shader skips a lamp past it), so each shadow is its own lamp's alone: a lamp that does not cast leaves it as lit as with no slab.
+struct FourLamps {
+    CameraComponent camera;
+    std::array<entt::entity, 4> slabs{}, lamps{};
+    std::array<size_t, 4> slot{};   // where SelectLights' order, which gives the slots, puts lamp i
+    ImageF open;                    // the picture with no slab casting
+};
+
+// Lamp i's corner: (-1, -1), (1, -1), (-1, 1), (1, 1). Its shadow's middle is 2 x the corner and 0.6 either side of it; the pixel looked at is at 1.69 x the corner, clear of the slab's own.
+constexpr std::array<std::array<float, 2>, 4> kCorners{{{-1.0f, -1.0f}, {1.0f, -1.0f}, {-1.0f, 1.0f}, {1.0f, 1.0f}}};
+constexpr std::array<std::array<uint32_t, 2>, 4> kCornerPixels{{{18, 45}, {45, 45}, {18, 18}, {45, 18}}};
+// What a spot lamp aims off its shadow's middle: four different ways, so that each shadow is at its own place in its own map. A shadow read from another lamp's layer then finds no
+// occluder there; with all four aimed at their shadows the maps would be alike and a wrong layer would draw the right picture.
+constexpr std::array<std::array<float, 2>, 4> kAimOffsets{{{1.2f, 0.0f}, {0.0f, 1.2f}, {-1.2f, 0.0f}, {0.0f, -1.2f}}};
+
+FourLamps fourLamps(FrameHarness& h, LightType kind) {
+    FourLamps made;
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    made.camera = sceneCamera();
+    made.camera.orthoHeight = 8.0f;   // the picture is x and y from -4 to 4
+    MaterialComponent matte;
+    matte.albedoColor = glm::vec4(1.0f);
+    matte.roughness = 1.0f;
+    matte.metallic = 0.0f;
+    const entt::entity floorQuad = addQuad(registry, glm::vec2(0.0f), glm::vec2(12.0f, 12.0f), matte);
+    registry.get<RenderableComponent>(floorQuad).castsShadow = false;
+    for (size_t i = 0; i < 4; ++i) {
+        const glm::vec2 corner(kCorners[i][0], kCorners[i][1]);
+        // 0.6 wide at z = 2, halfway between the lamp at (3 x the corner, 4) and the floor: the shadow's middle is at 2 x the corner.
+        const entt::entity slab = addQuad(registry, 2.5f * corner, glm::vec2(0.6f, 0.6f), matte);
+        registry.get<MeshComponent>(slab).primitiveType = "Cube";
+        registry.get<TransformComponent>(slab).position.z = 2.0f;
+        registry.get<TransformComponent>(slab).scale.z = 0.01f;
+        made.slabs[i] = slab;
+        const glm::vec3 at(3.0f * corner, 4.0f);
+        const entt::entity lamp = registry.create();
+        registry.emplace<TransformComponent>(lamp).position = at;
+        LightComponent& light = registry.emplace<LightComponent>(lamp);
+        light.type = static_cast<int>(kind);
+        light.direction = glm::vec3(2.0f * corner + glm::vec2(kAimOffsets[i][0], kAimOffsets[i][1]), 0.0f) - at;   // a spot's aim; a point lamp has none
+        light.innerAngle = 0.7f;
+        light.outerAngle = 0.85f;
+        light.color = glm::vec3(1.0f);
+        light.intensity = 100.0f;
+        light.range = 5.5f;   // its own shadow is 4.4 to 4.6 away, the nearest of the others 6.3
+        light.castsShadow = true;
+        made.lamps[i] = lamp;
+        // A speck of a caster beside and above the lamp, as in twoLamps: a cube face no caster reaches is not recorded at all, and the pass counts are of faces that are. None below: the slab is
+        // on that face, and a speck there would throw a shadow of its own on the floor.
+        for (const glm::vec3 away : {glm::vec3(1, 0, 0), glm::vec3(-1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, -1, 0), glm::vec3(0, 0, 1)}) {
+            const entt::entity speck = addQuad(registry, glm::vec2(0.0f), glm::vec2(0.05f), matte);
+            registry.get<MeshComponent>(speck).primitiveType = "Cube";
+            registry.get<TransformComponent>(speck).position = at + 0.5f * away;
+            registry.get<TransformComponent>(speck).scale.z = 0.05f;
+        }
+    }
+    const std::vector<entt::entity> order = SelectLights(registry, made.camera.position, 256);
+    CHECK_EQ(order.size(), size_t{4});
+    for (size_t i = 0; i < 4; ++i) {
+        made.slot[i] = static_cast<size_t>(std::find(order.begin(), order.end(), made.lamps[i]) - order.begin());
+    }
+    for (const entt::entity slab : made.slabs) registry.get<RenderableComponent>(slab).castsShadow = false;
+    h.Render(made.camera);
+    made.open = h.SceneHdr();
+    for (const entt::entity slab : made.slabs) registry.get<RenderableComponent>(slab).castsShadow = true;
+    return made;
+}
+
+// Lamp i's shadow is there when its slot is below `casting`, and the floor there is as lit as with no slab when it is not. Returns the picture.
+ImageF fourShadowsAre(FrameHarness& h, const FourLamps& scene, const std::string& what, size_t casting) {
+    h.Render(scene.camera);
+    const ImageF now = h.SceneHdr();
+    for (size_t i = 0; i < 4; ++i) {
+        const uint32_t x = kCornerPixels[i][0], y = kCornerPixels[i][1];
+        const float open = scene.open.At(x, y, 1);
+        const float ratio = now.At(x, y, 1) / std::max(open, 1e-4f);
+        const bool wanted = scene.slot[i] < casting;
+        CHECK_MSG(open > 0.5f, what + ": lamp " + std::to_string(i) + " lights its corner, " + std::to_string(open));
+        CHECK_MSG(wanted ? ratio < 0.6f : ratio > 0.9f, what + ": lamp " + std::to_string(i) + " (slot " + std::to_string(scene.slot[i]) + ")" +
+                                                            (wanted ? " is shadowed" : " is lit") + ", ratio " + std::to_string(ratio));
+    }
+    return now;
+}
+
+// HK8 steps 2 and 3: a budget past two gives the third and fourth lamp of a kind a shadow of its own, and one of two gives them none, without touching the first two shadows. The pictures at
+// a budget of two and of four differ only around the shadows of the lamps beyond the second. The passes are those of four lamps, by the labels and by the statistics, and a renderer built
+// with the budget draws what one raised to it does.
+void testFourLampsCastTheirOwnShadows(DeviceFixture& f, LightType kind) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface
+    const bool point = kind == LightType::Point;
+    const std::string name = point ? "four point lamps" : "four spot lamps";
+    const ShadowMapSizes small{64, 64, 64};
+    const ShadowCasterBudget two{2, 2}, three = point ? ShadowCasterBudget{3, 2} : ShadowCasterBudget{2, 3}, four = point ? ShadowCasterBudget{4, 2} : ShadowCasterBudget{2, 4};
+    ImageF atFour;
+    {
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small);
+        VulkanRenderer& renderer = h.Renderer();
+        const FourLamps scene = fourLamps(h, kind);
+        const ImageF atTwo = fourShadowsAre(h, scene, name + " at the default two", 2);
+
+        CHECK(renderer.ApplyShadowCasterBudget(four));
+        CHECK(renderer.GetShadowCasterBudget() == four);
+        const VulkanRenderer::ShadowImageShape shape = renderer.GetShadowImageShape();
+        CHECK_MSG((point ? shape.cubes : shape.spotLayers) == 4u, name + ": four maps, " + std::to_string(point ? shape.cubes : shape.spotLayers));
+        atFour = fourShadowsAre(h, scene, name + " at four", 4);
+
+        // The first two shadows are where they were: every pixel that changed is by the shadow of a lamp past the second (the shadow, its soft edge and its slab), and each of those two changed.
+        std::array<size_t, 4> changed{};
+        size_t elsewhere = 0;
+        for (uint32_t py = 0; py < kSize; ++py) {
+            for (uint32_t px = 0; px < kSize; ++px) {
+                bool differs = false;
+                for (int c = 0; c < 3; ++c) differs = differs || atTwo.At(px, py, c) != atFour.At(px, py, c);
+                if (!differs) continue;
+                const glm::vec2 at((static_cast<float>(px) + 0.5f) / 8.0f - 4.0f, 4.0f - (static_cast<float>(py) + 0.5f) / 8.0f);
+                bool accounted = false;
+                for (size_t i = 0; i < 4; ++i) {
+                    const glm::vec2 centre = 2.0f * glm::vec2(kCorners[i][0], kCorners[i][1]);   // the shadow's middle; the soft edge of a 64-texel spot map reaches 1.1 from it
+                    if (scene.slot[i] >= 2 && std::fabs(at.x - centre.x) <= 1.1f && std::fabs(at.y - centre.y) <= 1.1f) {
+                        ++changed[i];
+                        accounted = true;
+                    }
+                }
+                if (!accounted) ++elsewhere;
+            }
+        }
+        CHECK_MSG(elsewhere == 0, name + ": only the shadows past the second changed, " + std::to_string(elsewhere) + " pixel(s) elsewhere");
+        for (size_t i = 0; i < 4; ++i) {
+            if (scene.slot[i] >= 2) CHECK_MSG(changed[i] >= 20, name + ": lamp " + std::to_string(i) + "'s shadow appeared, " + std::to_string(changed[i]) + " pixel(s)");
+        }
+
+        CHECK(renderer.ApplyShadowCasterBudget(three));
+        fourShadowsAre(h, scene, name + " lowered to three", 3);
+        CHECK(renderer.ApplyShadowCasterBudget(two));
+        const ImageF again = fourShadowsAre(h, scene, name + " back at two", 2);
+        size_t differ = 0;
+        for (uint32_t py = 0; py < kSize; ++py) {
+            for (uint32_t px = 0; px < kSize; ++px) {
+                for (int c = 0; c < 3; ++c) differ += again.At(px, py, c) != atTwo.At(px, py, c) ? 1 : 0;
+            }
+        }
+        CHECK_EQ(differ, size_t{0});
+
+        // The passes, when every lamp has moved: six for a cube and one for a spot, for each of the four.
+        CHECK(renderer.ApplyShadowCasterBudget(four));
+        entt::registry& registry = h.Registry();
+        const std::string mark = point ? "Shadow point slot " : "Shadow spot slot ";
+        DebugLabels::Functions counting;
+        counting.begin = &countingBegin;
+        counting.end = &countingEnd;
+        renderer.UseDebugLabelFunctions(counting);
+        const auto recorded = [&]() {
+            for (const entt::entity lamp : scene.lamps) registry.get<TransformComponent>(lamp).position.y += 0.001f;
+            g_labelLog = LabelLog{};
+            h.Render(scene.camera);
+            size_t passes = 0;
+            for (const std::string& label : g_labelLog.begun) passes += label.rfind(mark, 0) == 0 ? 1 : 0;
+            return passes;
+        };
+        recorded();   // the maps were kept at two, so the lamps past it are drawn again
+        CHECK_EQ(recorded(), size_t{4} * (point ? 6u : 1u));
+        CHECK_EQ(renderer.GetRenderStats().shadowPasses, ShadowSettings::PassCount(four));
+        h.Render(scene.camera);   // nothing moves: every pass of the budget is saved
+        CHECK_EQ(renderer.GetRenderStats().shadowPassesSkipped, ShadowSettings::PassCount(four));
+        renderer.SetDebugLabels(false);
+    }
+    // A renderer built for the budget draws what one raised to it did.
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small, &four);
+    const FourLamps scene = fourLamps(h, kind);
+    const ImageF built = fourShadowsAre(h, scene, name + " built at four", 4);
+    size_t differ = 0;
+    for (uint32_t py = 0; py < kSize; ++py) {
+        for (uint32_t px = 0; px < kSize; ++px) {
+            for (int c = 0; c < 3; ++c) differ += built.At(px, py, c) != atFour.At(px, py, c) ? 1 : 0;
+        }
+    }
+    CHECK_EQ(differ, size_t{0});
+}
+
 // HK7 step 3: the mist layer's two numbers reach the scene block beside the fog's colour and density, zero when the scene has no layer. A layer that covers
-// the whole ray is the distance fog, so the picture is that fog's whether or not a shader reads the numbers yet (none committed does).
+// the whole ray is the distance fog, so the picture is that fog's however the shader reads the numbers. The drawn layer itself is the next case's (step 5).
 void testTheMistLayerIsHandedToTheSceneBlock(DeviceFixture& f, FrameHarness& h) {
     if (f.device->UsesCompactSceneSet()) return;   // no lit surface, so no fog
     h.ResetScene();
@@ -5460,6 +6066,8 @@ int main() {
             guarded("nearest texels", [&] { testANearestTextureShowsItsTexelsWholeOnASurface(h); });
             guarded("particle atlas", [&] { testAParticleAtlasPlaysOverItsLife(h); });
             guarded("particle blend", [&] { testABlendedParticleMeetsTheBackgroundAsItsModeSays(h); });
+            guarded("emissive map", [&] { testAnEmissiveMapGlowsWhereItsTextureSays(f, h); });
+            guarded("soil blend", [&] { testASoilBlendIsTheWeightsTimesTheSoils(h); });
             guarded("surface shaders", [&] { testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(f, h); });
             // After the surface shaders, whose test counts the pipelines built for them: this one builds its own.
             guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(f, h); });
@@ -5467,6 +6075,7 @@ int main() {
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
             guarded("sun shadow reach", [&] { testTheSunsShadowReachesAsFarAsTheSceneSays(f, h); });
             guarded("mist layer uniforms", [&] { testTheMistLayerIsHandedToTheSceneBlock(f, h); });
+            guarded("height fog", [&] { testTheDrawnMistIsTheTwins(f, h); });
             guarded("png", [&] { testWritePngAndReadRgbaAgree(h, f); });
             guarded("gpu timers", [&] { testGpuTimersAreOffUntilAskedAndReadTwoFramesLate(h); });
             guarded("debug labels", [&] { testDebugLabelsChangeNoPixelAndNeedTheExtension(f, h); });
@@ -5492,6 +6101,8 @@ int main() {
         guarded("shadow resize", [&] { testTheShadowMapsAreReplacedAtRunTime(f); });
         guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });
         guarded("shadow lamp memory", [&] { testTheLampShadowMapsAreMadeForTheBudget(f); });
+        guarded("four spot shadows", [&] { testFourLampsCastTheirOwnShadows(f, LightType::Spot); });
+        guarded("four point shadows", [&] { testFourLampsCastTheirOwnShadows(f, LightType::Point); });
         guarded("depth prepass gather", [&] { testTheDepthPrepassGathersTheOpaqueSurfacesOnly(f); });
         guarded("depth prepass geometry", [&] { testTheDepthPrepassDrawsTheLevelAndTheBlendedGroundTheSceneDraws(f); });
         guarded("depth prepass", [&] { testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(f); });

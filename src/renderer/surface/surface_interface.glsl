@@ -14,7 +14,7 @@
 //   }
 //
 // Compile it with the CMake function supersonic_add_surface_shader, which passes
-// -I for this folder and for assets/shaders (where scene_ubo.glsl is).
+// -I for this folder and for assets/shaders (where scene_ubo.glsl and fog.glsl are).
 //
 // Must match renderer/SurfaceContract.hpp and assets/shaders/shader.frag;
 // test_materials holds it to both. A change here means every game's .spv has to
@@ -35,6 +35,7 @@ layout(location = 6) flat in int fragInstance;
 layout(location = 0) out vec4 outColor;
 
 #include "scene_ubo.glsl"
+#include "fog.glsl"
 
 // The draw's maps, as its material names them. Coordinates are the mesh's own:
 // a shader that wants the material's UV scroll or atlas cell computes it.
@@ -68,23 +69,13 @@ layout(std430, set = 0, binding = 11) readonly buffer InstanceBuffer {
 // Seconds, both wrapped at 4096 so that a shader whose period divides 4096
 // loops without a seam. WORLD stops when the game is paused or held and follows
 // the time scale; REAL follows the frame clock.
-//
-// The scene block gets the member these read with the Wave 6 shader batch;
-// until it does, a shader that uses either does not compile.
 #define SURFACE_TIME_WORLD (ubo.surfaceClock.x)
 #define SURFACE_TIME_REAL (ubo.surfaceClock.y)
 
-// The scene's fog, exactly as the stock shader applies it. A shader that skips
-// it stands out of the fog.
+// The scene's fog, exactly as the stock shader applies it (fog.glsl, which is
+// included above). A shader that skips it stands out of the fog.
 vec3 SurfaceFog(vec3 color, vec3 worldPos) {
-    float fogDensity = ubo.fogColorAndDensity.a;
-    if (fogDensity > 0.0) {
-        float viewDistance = length(ubo.cameraPosition.xyz - worldPos);
-        float f = viewDistance * fogDensity;
-        float visibility = clamp(exp2(-f * f), 0.0, 1.0);
-        color = mix(ubo.fogColorAndDensity.rgb, color, visibility);
-    }
-    return color;
+    return applyFog(color, worldPos);
 }
 
 #endif // SUPERSONIC_SURFACE_INTERFACE_GLSL

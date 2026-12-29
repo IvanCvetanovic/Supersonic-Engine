@@ -14,7 +14,17 @@ layout(location = 0) out vec4 outColor;
 // Must match Engine::UniformBufferObject in renderer/VulkanPipeline.hpp.
 #extension GL_GOOGLE_include_directive : require
 #include "scene_ubo.glsl"
+#include "fog.glsl"
 
+// EVERY SHADOW MAP IS READ AT LEVEL 0, with textureLod: the sun's cascades, the
+// spot lamps' layers and the point lamps' cubes. The reads are in the light loop,
+// behind early returns and across the cascade blend, where the pixels of a quad
+// need not take the same path, and there the derivatives a texture() read takes
+// from the pixels beside it are undefined (GLSL's rule). A map has one mip level
+// and one filter, so level 0 is all such a read could mean, and the maps' samplers
+// take no anisotropy (VulkanImage::makeSampler). test_materials holds this file
+// to it.
+//
 // One array image, sampled with a per-fragment layer. An array of separate
 // sampler2Ds would need a dynamically-uniform index, and the cascade choice
 // differs within a quad at every seam - which is undefined behaviour, not a
@@ -31,6 +41,8 @@ layout(set = 0, binding = 1) uniform sampler2DArray shadowMaps;
 // and the index stopped being uniform - which this device has no feature enabled
 // to permit. Must match PointShadow::kMaxShadowCasters.
 layout(set = 0, binding = 3) uniform samplerCube pointShadowMaps[POINT_SHADOW_CASTERS];
+// The first two lamps' cubes are read by pointShadowFactor, the rest by pointShadowFactorPast.
+#define POINT_SHADOW_HEAD 2
 
 // One layer per shadow-casting spot light. A 2D array rather than an array of
 // samplers, because a spot is one frustum and is sampled exactly like a
@@ -38,7 +50,8 @@ layout(set = 0, binding = 3) uniform samplerCube pointShadowMaps[POINT_SHADOW_CA
 layout(set = 0, binding = 4) uniform sampler2DArray spotShadowMaps;
 
 // Set 1: per-material. Rebound per draw, which is what gives each entity its
-// own texture instead of every object sampling one global checkerboard.
+// own texture instead of every object sampling one global checkerboard. A soil
+// blend (FLAG_SOIL_BLEND) takes all five: the weight map and soils A to D.
 layout(set = 1, binding = 0) uniform sampler2D albedoMap;
 // Tangent-space normal map. Materials without one sample a 1x1 flat
 // (0.5, 0.5, 1.0) texture, so no branch is needed here.
@@ -53,7 +66,8 @@ layout(set = 1, binding = 1) uniform sampler2D normalMap;
 layout(set = 1, binding = 2) uniform sampler2D ormMap;
 // An additive map, sampled at the surface's coordinates and added after the
 // multiply by the 2D sprite path only (shadeSprite2D). Materials without one
-// bind a 1x1 black texture, so the add needs no branch either.
+// bind a 1x1 black texture, so the add needs no branch either. A lit surface
+// with an emissive map holds that map here instead (FLAG_EMISSIVE_MAP).
 layout(set = 1, binding = 3) uniform sampler2D overlayMap;
 // How much of a 2D light's specular highlight each texel takes, per channel,
 // sampled by shadeSprite2D alone and only while the draw's specular strength is
@@ -115,6 +129,14 @@ const int FLAG_LIGHT_ALPHA_TEST_2D = 1 << 6;
 // Must match PushConstantData::kLightShadows2D. Read only by shadeSprite2D's
 // light loop, and only when set.
 const int FLAG_LIGHT_SHADOWS_2D = 1 << 7;
+// Must match PushConstantData::kEmissiveMap. Set on a lit surface whose overlay
+// slot holds its emissive map (MaterialComponent::emissiveTexturePath), and read
+// only by the lit path's emission.
+const int FLAG_EMISSIVE_MAP = 1 << 28;
+// Must match PushConstantData::kSoilBlend. Set on a lit surface whose five map
+// slots hold a soil blend (soilAlbedo below), in place of its own maps, with the
+// soil scale as a float's bits in skinJointCount (such a draw is not skinned).
+const int FLAG_SOIL_BLEND = 1 << 29;
 const int LIGHT_MASK_SHIFT   = 20;
 const uint LIGHT_MASK_BITS   = 0xFFu;
 
@@ -212,6 +234,26 @@ vec2 transformedUV(vec2 uv) {
     return mat2(t.axes.x, t.axes.y, t.axes.z, t.axes.w) * uv + t.offset.xy;
 }
 
+// The albedo of blended soils (MaterialComponent::soilBlend), core/SoilBlend.hpp
+// on the GPU: binding 0 is the weight map, read as data, whose red, green, blue
+// and alpha are the shares of the soils at bindings 1 to 4 (a negative share
+// counts as nothing, the rest are divided by their sum, and nothing painted is
+// the first soil), each soil read at the mesh's own UV times the scale.
+vec4 soilAlbedo() {
+    // The set has one sampler and it repeats for the soils' sake, so the weight
+    // map is read half a texel inside, or its far edge would bleed into the near
+    // one. It is read at level 0, because a smaller level's half texel is wider
+    // than that: a weight map with many more texels than the ground has pixels
+    // can shimmer seen from far.
+    vec2 halfTexel = 0.5 / vec2(textureSize(albedoMap, 0));
+    vec4 shares = max(textureLod(albedoMap, clamp(fragTexCoord, halfTexel, 1.0 - halfTexel), 0.0), vec4(0.0));
+    float sum = shares.r + shares.g + shares.b + shares.a;
+    shares = sum > 0.0 ? shares / sum : vec4(1.0, 0.0, 0.0, 0.0);
+    vec2 soilUv = fragTexCoord * intBitsToFloat(instances[fragInstance].skinJointCount);
+    return texture(normalMap, soilUv) * shares.r + texture(ormMap, soilUv) * shares.g
+         + texture(overlayMap, soilUv) * shares.b + texture(glossMap, soilUv) * shares.a;
+}
+
 const float PI = 3.14159265359;
 
 // Cook-Torrance GGX Normal Distribution (Trowbridge-Reitz)
@@ -282,7 +324,7 @@ float sampleCascade(int layer, vec3 worldPos, vec3 N, float NdotL) {
     vec2 texel = 1.0 / vec2(textureSize(shadowMaps, 0).xy);
     for (int x = -1; x <= 1; ++x) {
         for (int y = -1; y <= 1; ++y) {
-            float closest = texture(shadowMaps, vec3(uv + vec2(x, y) * texel, float(layer))).r;
+            float closest = textureLod(shadowMaps, vec3(uv + vec2(x, y) * texel, float(layer)), 0.0).r;
             lit += (proj.z - bias) > closest ? 0.0 : 1.0;
         }
     }
@@ -390,15 +432,60 @@ float pointShadowFactor(int slot, vec3 fragToLight, float range, float NdotL) {
     // feature, so the old form was undefined behaviour that validated cleanly
     // and rendered correctly on every desktop driver anyone would try it on.
     //
-    // Cheap at two casters: every cube is written whether or not a light claimed
-    // it, so the unused sample is a read of a valid image. Anybody raising
-    // PointShadow::kMaxShadowCasters past a handful has to revisit this rather
-    // than lengthen the chain.
+    // Cheap at two cubes: every cube is written whether or not a light claimed
+    // it, so the unused sample is a read of a valid image. The third and fourth
+    // lamps have a chain of their own (pointShadowFactorPast) rather than a longer
+    // one here. Anybody raising PointShadow::kMaxShadowCasters past four has to
+    // revisit this, and the sampler count with it (renderer/SceneLimits.hpp).
     float lit = 0.0;
     for (int tap = 0; tap < 5; ++tap) {
         vec3 dir = fragToLight + offsets[tap] * radius;
-        float closest = (slot == 0) ? texture(pointShadowMaps[0], dir).r
-                                    : texture(pointShadowMaps[1], dir).r;
+        float closest = (slot == 0) ? textureLod(pointShadowMaps[0], dir, 0.0).r
+                                    : textureLod(pointShadowMaps[1], dir, 0.0).r;
+        lit += (current - bias <= closest) ? 1.0 : 0.0;
+    }
+    return lit * 0.2;
+}
+
+// The same for a point lamp past the second (slot 2 and up, HK8 step 3), in a function of its own, so that where the driver keeps the branch
+// between the two a lamp's tap reads two cubes and not four. The indices are constants here too, and the slot chooses between the two results.
+float pointShadowFactorPast(int slot, vec3 fragToLight, float range, float NdotL) {
+    // The near plane must match PointShadow::kNearPlane.
+    const float nearPlane = 0.05;
+    float far = max(range, nearPlane * 2.0);
+
+    vec3 magnitude = abs(fragToLight);
+    float major = max(magnitude.x, max(magnitude.y, magnitude.z));
+    if (major <= nearPlane) return 1.0;
+
+    float a = far / (nearPlane - far);
+    float b = (nearPlane * far) / (nearPlane - far);
+    float current = (-a * major + b) / major;
+
+    // Slope-scaled, in the same units as the stored depth. A constant bias is
+    // either useless up close or peels the shadow off contact at a distance,
+    // because projected depth is not linear in world units.
+    float slope = clamp(1.0 - NdotL, 0.0, 1.0);
+    float bias = (0.0015 + 0.006 * slope) * (1.0 - current) * (1.0 - current) * 20.0;
+    bias = clamp(bias, 0.00005, 0.02);
+
+    // Four taps around the direction rather than a full PCF kernel: a cube
+    // lookup is not separable, and the softening this buys is enough at the
+    // resolution these maps run at.
+    const vec3 offsets[5] = vec3[5](
+        vec3( 0.0,  0.0,  0.0),
+        vec3( 1.0,  1.0,  1.0),
+        vec3(-1.0, -1.0,  1.0),
+        vec3( 1.0, -1.0, -1.0),
+        vec3(-1.0,  1.0, -1.0)
+    );
+    float radius = major * 0.006;
+
+    float lit = 0.0;
+    for (int tap = 0; tap < 5; ++tap) {
+        vec3 dir = fragToLight + offsets[tap] * radius;
+        float closest = (slot == POINT_SHADOW_HEAD) ? textureLod(pointShadowMaps[2], dir, 0.0).r
+                                                    : textureLod(pointShadowMaps[3], dir, 0.0).r;
         lit += (current - bias <= closest) ? 1.0 : 0.0;
     }
     return lit * 0.2;
@@ -449,8 +536,40 @@ float spotShadowFactor(int slot, float NdotL) {
     vec2 texel = 1.0 / vec2(textureSize(spotShadowMaps, 0).xy);
     for (int x = -1; x <= 1; ++x) {
         for (int y = -1; y <= 1; ++y) {
-            float closest = texture(spotShadowMaps,
-                                    vec3(uv + vec2(x, y) * texel, float(slot))).r;
+            float closest = textureLod(spotShadowMaps,
+                                       vec3(uv + vec2(x, y) * texel, float(slot)), 0.0).r;
+            lit += (projected.z - bias <= closest) ? 1.0 : 0.0;
+        }
+    }
+    return lit / 9.0;
+}
+
+// The same for a spot lamp past the second (slot 2 and up, HK8 step 2), in a function of its own: its view-projection is in the second array,
+// at the end of the scene block (scene_ubo.glsl).
+float spotShadowFactorPast(int slot, float NdotL) {
+    vec4 lightSpace = ubo.spotViewProjHi[slot - SPOT_VIEWPROJ_HEAD] * vec4(fragWorldPos, 1.0);
+    if (lightSpace.w <= 0.0) return 1.0;
+
+    vec3 projected = lightSpace.xyz / lightSpace.w;
+
+    // Outside the cone's frustum there is no depth to compare against, and
+    // treating "no data" as shadow would put a black border around every spot.
+    if (projected.z < 0.0 || projected.z > 1.0) return 1.0;
+
+    vec2 uv = projected.xy * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 1.0;
+
+    // Slope-scaled: a surface nearly edge-on to the light needs more bias, and
+    // a constant large enough for it would peel the shadow off contact points.
+    float bias = clamp(0.0015 * tan(acos(clamp(NdotL, 0.0, 1.0))), 0.0005, 0.01);
+
+    // 3x3, like the cascades, so the two kinds of shadow soften alike.
+    float lit = 0.0;
+    vec2 texel = 1.0 / vec2(textureSize(spotShadowMaps, 0).xy);
+    for (int x = -1; x <= 1; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+            float closest = textureLod(spotShadowMaps,
+                                       vec3(uv + vec2(x, y) * texel, float(slot)), 0.0).r;
             lit += (projected.z - bias <= closest) ? 1.0 : 0.0;
         }
     }
@@ -719,7 +838,10 @@ void main() {
     // transformedUV above for why it is computed once rather than three times.
     vec2 uv = transformedUV(fragTexCoord);
 
-    vec4 albedoTex = texture(albedoMap, uv);
+    // Blended soils take the albedo map's place, the weight map in its slot and
+    // all: the lit path and the compact set's unlit exit both draw the mix.
+    bool soil = (instances[fragInstance].flags & FLAG_SOIL_BLEND) != 0;
+    vec4 albedoTex = soil ? soilAlbedo() : texture(albedoMap, uv);
 
     // Alpha cutout, before anything is shaded.
     //
@@ -790,7 +912,9 @@ void main() {
     // The floor on roughness stays where it was and stays LAST, after the
     // multiply: a GGX lobe at zero roughness is a division by zero, and a map
     // is now a second way to arrive there.
-    vec3 orm = texture(ormMap, uv).rgb;
+    // Blended soils hold no ORM and no normal map (those slots are soils): the
+    // neutral texel, and the mesh's own normal below.
+    vec3 orm = soil ? vec3(1.0) : texture(ormMap, uv).rgb;
 
     float roughness = clamp(instances[fragInstance].material.x * orm.g, 0.02, 1.0);
     float metallic  = clamp(instances[fragInstance].material.y * orm.b, 0.0, 1.0);
@@ -812,13 +936,15 @@ void main() {
     // triangle does not preserve orthogonality, and a skewed basis tilts the
     // mapped normal.
     vec3 N = normalize(fragNormal);
-    vec3 T = normalize(fragTangent - N * dot(N, fragTangent));
-    vec3 B = normalize(fragBitangent);
-    mat3 TBN = mat3(T, B, N);
+    if (!soil) {
+        vec3 T = normalize(fragTangent - N * dot(N, fragTangent));
+        vec3 B = normalize(fragBitangent);
+        mat3 TBN = mat3(T, B, N);
 
-    // Unpack from [0,1] to [-1,1] and rotate into world space.
-    vec3 sampledNormal = texture(normalMap, uv).xyz * 2.0 - 1.0;
-    N = normalize(TBN * sampledNormal);
+        // Unpack from [0,1] to [-1,1] and rotate into world space.
+        vec3 sampledNormal = texture(normalMap, uv).xyz * 2.0 - 1.0;
+        N = normalize(TBN * sampledNormal);
+    }
 
     vec3 V = normalize(ubo.cameraPosition.xyz - fragWorldPos);
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
@@ -930,13 +1056,15 @@ void main() {
         } else if (light.positionOrDirection.w > 1.5) {
             int spotSlot = int(light.attenuation.w);
             if (spotSlot >= 0 && spotSlot < SPOT_SHADOW_CASTERS) {
-                shadow = spotShadowFactor(spotSlot, NdotL);
+                shadow = spotSlot < SPOT_VIEWPROJ_HEAD ? spotShadowFactor(spotSlot, NdotL)
+                                                       : spotShadowFactorPast(spotSlot, NdotL);
             }
         } else if (light.positionOrDirection.w >= 0.5) {
             int slot = int(light.attenuation.y);
             if (slot >= 0 && slot < POINT_SHADOW_CASTERS) {
-                shadow = pointShadowFactor(slot, fragWorldPos - light.positionOrDirection.xyz,
-                                           light.attenuation.x, NdotL);
+                vec3 fromLamp = fragWorldPos - light.positionOrDirection.xyz;
+                shadow = slot < POINT_SHADOW_HEAD ? pointShadowFactor(slot, fromLamp, light.attenuation.x, NdotL)
+                                                  : pointShadowFactorPast(slot, fromLamp, light.attenuation.x, NdotL);
             }
         }
 
@@ -1019,9 +1147,18 @@ void main() {
     // Not clamped. Above 1.0 is the point: the target is floating point and the
     // bright pass thresholds at 1.0, so an intensity above one is how a
     // material is authored to actually glow rather than merely to be pale.
-    color += instances[fragInstance].emissive.rgb;
+    //
+    // With an emissive map (FLAG_EMISSIVE_MAP) the surface glows where the map
+    // says: the texel times the record's emission, which is the colour times the
+    // strength. The overlay slot holds the map, read through the surface's UV
+    // like every other. The branch is uniform over a fragment quad (the flag is
+    // the instance's), so the sample keeps its derivatives. Without the flag the
+    // add is the one it always was.
+    vec3 emission = instances[fragInstance].emissive.rgb;
+    if ((instances[fragInstance].flags & FLAG_EMISSIVE_MAP) != 0) emission *= texture(overlayMap, uv).rgb;
+    color += emission;
 
-    // Distance fog, applied last and in LINEAR space.
+    // Fog, applied last and in LINEAR space.
     //
     // Last because fog is what the air between the camera and the surface does
     // to the light leaving it, so anything added afterwards - emission most
@@ -1032,16 +1169,10 @@ void main() {
     //
     // exp2(-(d * density)^2) rather than a linear ramp between two distances:
     // it needs one parameter instead of two, it never produces a visible edge
-    // where the ramp starts, and it is exactly 1.0 when density is 0 - so
-    // "no fog" is the same arithmetic rather than a branch that can disagree
-    // with it.
-    float fogDensity = ubo.fogColorAndDensity.a;
-    if (fogDensity > 0.0) {
-        float viewDistance = length(ubo.cameraPosition.xyz - fragWorldPos);
-        float f = viewDistance * fogDensity;
-        float visibility = clamp(exp2(-f * f), 0.0, 1.0);
-        color = mix(ubo.fogColorAndDensity.rgb, color, visibility);
-    }
+    // where the ramp starts, and it is exactly 1.0 when density is 0. A scene
+    // may also lay it in a layer that fills the hollows. The law is fog.glsl's,
+    // shared with a game's surface shaders.
+    color = applyFog(color, fragWorldPos);
 
     outColor = vec4(color, albedoTex.a * instances[fragInstance].albedoColor.a);
 

@@ -143,8 +143,8 @@ struct RenderSettings {
     //
     // Height fog (HK7), beside fogDensity and fogColor, which it thins: falloff 0, the default, is that distance fog and nothing else. Above 0
     // the density is full at and below fogBaseHeight and falls as exp(-falloff x height above it) (renderer/FogHeight.hpp is the arithmetic).
-    // Both are written to a scene only when the falloff is above 0. NOT DRAWN YET: the scene shader reads them with the Wave 6 shader batch,
-    // and until then a picture is the same whatever they say.
+    // Both are written to a scene only when the falloff is above 0. Lit surfaces and a game's surface shaders are drawn through it
+    // (assets/shaders/fog.glsl); the sky, unlit surfaces and sprites take no fog of either kind.
     float fogBaseHeight{0.0f};
     float fogHeightFalloff{0.0f};
 

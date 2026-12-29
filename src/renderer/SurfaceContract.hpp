@@ -32,14 +32,13 @@ inline constexpr const char* kParam1Member = "material";
 inline constexpr const char* kParam2Member = "emissive";
 
 // The clock's lanes in the scene block: the first two of the group appended at
-// its end. scene_ubo.glsl declares the member with the Wave 6 shader batch, and
-// until then a shader that reads SURFACE_TIME_* does not compile.
+// its end, which scene_ubo.glsl declares.
 inline constexpr const char* kWorldClockLane = "surfaceClock.x";
 inline constexpr const char* kRealClockLane = "surfaceClock.y";
 
 static_assert(sizeof(PushConstantData) == 128, "the record is 128 bytes; the include declares each member of it");
 static_assert(VulkanPipeline::kMaterialBindingCount == 5, "the include declares five material maps");
-static_assert(VulkanPipeline::kSamplersPerSceneSet + VulkanPipeline::kMaterialBindingCount == 13,
-              "thirteen of the sixteen samplers every device has; a custom shader has no more");
+static_assert(VulkanPipeline::kSamplersPerSceneSet + VulkanPipeline::kMaterialBindingCount == 15,
+              "fifteen of the sixteen samplers every device has; a custom shader has no more");
 
 } // namespace Supersonic::SurfaceContract

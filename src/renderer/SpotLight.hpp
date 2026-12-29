@@ -19,10 +19,17 @@ namespace Supersonic {
 // round, or one that goes black at the centre.
 namespace SpotLight {
 
-// How many spot lights can cast a shadow at once. Fixed and allocated up
-// front, for the same reason the point lights are: a light created during play
-// must not drag image allocation onto the frame path.
-inline constexpr uint32_t kMaxShadowCasters = 2;
+// How many spot lights can cast a shadow at once: the most a ShadowCasterBudget
+// may ask for. The maps are made for the budget (two by default), ahead of the
+// frames that draw into them, for the same reason the point lights' are: a light
+// created during play must not drag image allocation onto the frame path.
+inline constexpr uint32_t kMaxShadowCasters = 4;
+
+// How many of their view-projections sit in the middle of the scene block
+// (UniformBufferObject::spotViewProj), where two always were. The rest are
+// appended at its end (spotViewProjHi), so that no member a built shader reads
+// has moved.
+inline constexpr uint32_t kViewProjsInPlace = 2;
 
 // Near plane for a spot's shadow frustum.
 inline constexpr float kNearPlane = 0.05f;

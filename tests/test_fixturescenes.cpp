@@ -3,7 +3,7 @@
 //
 // WHY THIS EXISTS. AllPasses and MainScene have one casting sun, two casting point lights, no environment, no
 // spot, no probe, no cut-out and no 2D light, so a picture gate over them says nothing about the shader paths
-// the next edits touch. tests/fixtures/ holds ten small scenes that do, and tools/fixtures.py renders them and
+// the next edits touch. tests/fixtures/ holds sixteen small scenes that do, and tools/fixtures.py renders them and
 // compares md5s. A picture is only worth gating if it is a picture OF something: a fixture whose spot light was
 // edited to not cast, or whose environment file went missing (the loader then falls back to the analytic
 // hemisphere without a word), records a different md5 and still passes every later run. So the claim each
@@ -442,6 +442,113 @@ Verdict groundDecal(entt::registry& registry) {
     return yes();
 }
 
+// HK12: a lit surface drawn by the stock shader whose emissive map has both lit and dark texels beside an emission that would show, so that the picture says where it glows.
+Verdict emissiveMap(entt::registry& registry) {
+    Verdict result = no("no lit surface with an emissive map and an emission to multiply it by");
+    registry.view<MaterialComponent, RenderableComponent>().each([&](const MaterialComponent& material, const RenderableComponent&) {
+        if (result.ok || material.unlit || !material.surfaceShaderPath.empty() || material.emissiveTexturePath.empty()) return;
+        if (material.emissiveColor == glm::vec3(0.0f) || material.emissiveStrength <= 0.0f) return;
+        int width = 0;
+        int height = 0;
+        int channels = 0;
+        unsigned char* data = stbi_load(material.emissiveTexturePath.c_str(), &width, &height, &channels, 4);
+        if (data == nullptr) {
+            result = no(material.emissiveTexturePath + " does not decode");
+            return;
+        }
+        size_t lit = 0;
+        size_t dark = 0;
+        for (int i = 0; i < width * height; ++i) {
+            const int brightest = std::max({int(data[4 * i]), int(data[4 * i + 1]), int(data[4 * i + 2])});
+            (brightest > 128 ? lit : dark)++;
+        }
+        stbi_image_free(data);
+        result = (lit > 0 && dark > 0) ? yes() : no(material.emissiveTexturePath + " glows everywhere or nowhere");
+    });
+    return result;
+}
+
+void noEmissiveMap(entt::registry& registry) {
+    registry.view<MaterialComponent>().each([](MaterialComponent& material) { material.emissiveTexturePath.clear(); });
+}
+
+// HK11: a lit surface drawn by the stock shader whose soil blend names four soils that decode, repeated more than once, by a weight map that gives at least
+// two of them most of some texels, so that the picture holds different soils and the seams between them.
+Verdict soilBlend(entt::registry& registry) {
+    Verdict result = no("no lit surface with a soil blend switched on and a weight map");
+    registry.view<MaterialComponent, RenderableComponent>().each([&](const MaterialComponent& material, const RenderableComponent&) {
+        const MaterialComponent::SoilBlend& soil = material.soilBlend;
+        if (result.ok || material.unlit || !material.surfaceShaderPath.empty() || !soil.enabled || soil.weightMapPath.empty()) return;
+        for (const std::string* path : {&soil.soilAPath, &soil.soilBPath, &soil.soilCPath, &soil.soilDPath}) {
+            int w = 0;
+            int h = 0;
+            int c = 0;
+            if (path->empty() || stbi_info(path->c_str(), &w, &h, &c) == 0) {
+                result = no("the soil '" + *path + "' is not named or does not decode");
+                return;
+            }
+        }
+        if (soil.scale <= 1.0f) {
+            result = no("the soils are not repeated, so the scale shows nothing");
+            return;
+        }
+        int width = 0;
+        int height = 0;
+        int channels = 0;
+        unsigned char* data = stbi_load(soil.weightMapPath.c_str(), &width, &height, &channels, 4);
+        if (data == nullptr) {
+            result = no(soil.weightMapPath + " does not decode");
+            return;
+        }
+        std::set<int> mostly;
+        bool mixed = false;
+        for (int i = 0; i < width * height; ++i) {
+            const unsigned char* texel = data + 4 * i;
+            const int sum = texel[0] + texel[1] + texel[2] + texel[3];
+            for (int k = 0; k < 4; ++k) {
+                if (sum > 0 && texel[k] * 4 >= sum * 3) mostly.insert(k);
+            }
+            const int largest = std::max({int(texel[0]), int(texel[1]), int(texel[2]), int(texel[3])});
+            mixed = mixed || (sum > 0 && largest * 4 < sum * 3);
+        }
+        stbi_image_free(data);
+        result = (mostly.size() >= 2 && mixed) ? yes() : no(soil.weightMapPath + " does not paint two soils with a seam between them");
+    });
+    return result;
+}
+
+void noSoilBlend(entt::registry& registry) {
+    registry.view<MaterialComponent>().each([](MaterialComponent& material) { material.soilBlend.enabled = false; });
+}
+
+// HK7: a layer of mist (a fog density and a falloff above zero) with something drawn that the base height cuts through, so that the picture holds both sides
+// of it, seen from a primary camera above the base or inside the layer.
+Verdict mist(entt::registry& registry, bool cameraInside) {
+    const RenderSettings* settings = registry.ctx().find<RenderSettings>();
+    if (settings == nullptr || !(settings->fogDensity > 0.0f)) return no("the scene has no fog");
+    if (!(settings->fogHeightFalloff > 0.0f)) return no("the fog has no height falloff");
+    const float base = settings->fogBaseHeight;
+    const bool cut = anyOf<TransformComponent>(registry, [&](const TransformComponent& at) {
+        const float half = std::fabs(at.scale.y) * 0.5f;
+        return half > 0.0f && at.position.y - half < base && at.position.y + half > base;
+    });
+    if (!cut) return no("nothing stands through the base height, so no surface is on both sides of it");
+    Verdict result = no("no primary camera");
+    registry.view<CameraComponent>().each([&](const CameraComponent& camera) {
+        if (!camera.isPrimary) return;
+        const bool inside = camera.position.y <= base;
+        result = inside == cameraInside ? yes() : no(std::string("the primary camera is ") + (inside ? "inside" : "above") + " the layer");
+    });
+    return result;
+}
+
+Verdict mistFromAbove(entt::registry& registry) { return mist(registry, false); }
+Verdict mistFromInside(entt::registry& registry) { return mist(registry, true); }
+
+void noHeightFalloff(entt::registry& registry) {
+    if (RenderSettings* settings = registry.ctx().find<RenderSettings>()) settings->fogHeightFalloff = 0.0f;
+}
+
 const std::vector<TagDefinition>& tags() {
     static const std::vector<TagDefinition> table = {
         {"spot-shadow", spotShadow, unspot, true},
@@ -459,6 +566,10 @@ const std::vector<TagDefinition>& tags() {
         {"skin-crowd", skinCrowd, thinTheCrowd, true},
         {"lod", lodLevels, noLevels, true},
         {"decal-ground", groundDecal, noGroundBias, true},
+        {"emissive-map", emissiveMap, noEmissiveMap, true},
+        {"soil-blend", soilBlend, noSoilBlend, true},
+        {"mist-from-above", mistFromAbove, noHeightFalloff, true},
+        {"mist-from-inside", mistFromInside, noHeightFalloff, true},
     };
     return table;
 }
@@ -497,7 +608,7 @@ void testTheCatalogueIsWellFormed(const std::vector<Entry>& entries) {
         }
     }
     CHECK_EQ(references, size_t{2});
-    CHECK_MSG(fixtures == 12, "twelve fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels; HK10's decal)");
+    CHECK_MSG(fixtures == 16, "sixteen fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels; HK10's decal; HK12's emissive map; HK11's soil blend; HK7's two views of the mist)");
 }
 
 void testEveryEntryLoadsAndIsWhatItSays(const std::vector<Entry>& entries) {

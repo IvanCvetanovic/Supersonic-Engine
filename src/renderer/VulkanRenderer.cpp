@@ -54,6 +54,8 @@ namespace Supersonic {
 // The counts core/ShadowSettings.hpp states, so that its memory figure is this renderer's.
 static_assert(ShadowSettings::kSunLayers == kShadowCascadeCount && ShadowSettings::kPointCasters == PointShadow::kMaxShadowCasters &&
               ShadowSettings::kSpotCasters == SpotLight::kMaxShadowCasters);
+// The largest budget's passes fit the cache that remembers them: a pass past it would be asked for an index it does not hold.
+static_assert(kShadowCascadeCount + PointShadow::kMaxShadowCasters * PointShadow::kFaceCount + SpotLight::kMaxShadowCasters <= ShadowCache::kMaxPasses);
 
 VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window,
                                UiStyleCallback styleUi, uint32_t shadowResolution, std::string pipelineCachePath, uint32_t skinPaletteMatrices)
@@ -107,7 +109,7 @@ VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain,
     m_shadowBudget = ShadowSettings::ClampBudget(shadowBudget);
     if (!(m_shadowBudget == ShadowCasterBudget{})) {
         SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow casters: " << m_shadowBudget.point << " point lamp(s) and " << m_shadowBudget.spot
-                                              << " spot lamp(s), of " << ShadowSettings::kPointCasters << " each ("
+                                              << " spot lamp(s), of " << ShadowSettings::kPointCasters << " and " << ShadowSettings::kSpotCasters << " ("
                                               << ShadowSettings::MemoryBytes(shadowSizes, m_shadowBudget) / (1024 * 1024) << " MiB of shadow maps).";
     }
     // The sizes as they will be reported (a map stated as 0 is made at its class's own fallback), and the lamps' maps made for the budget: one of each kind of lamp that may
@@ -1793,7 +1795,7 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
                     SpotLight::BuildViewProj(position, aim, outer, light.range);
 
                 outSpots.push_back({ viewProj, slot });
-                ubo.spotViewProj[slot] = viewProj;
+                (slot < SpotLight::kViewProjsInPlace ? ubo.spotViewProj[slot] : ubo.spotViewProjHi[slot - SpotLight::kViewProjsInPlace]) = viewProj;
                 gpu.attenuation.w = static_cast<float>(slot);
             }
         } else if (light.type == static_cast<int>(LightType::Point)) {
@@ -2802,9 +2804,9 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // and DebugLabels::Scope never reads the name.
     char labelName[64] = "";
 
-    // Eighteen depth passes: four cascades, six faces for each point-light
-    // slot, and one for each spot slot. Every one of them walks the registry
-    // again, which is what this zone prices.
+    // Four cascades, six faces for each point-light slot and one for each spot
+    // slot: eighteen depth passes at the default budget of two and two. Every one
+    // of them walks the registry again, which is what this zone prices.
     Profiler::Scope shadowZone(ProfileZone::ShadowRecord);
 
     // ---------------------------------------------------------------------
