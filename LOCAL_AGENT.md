@@ -27,14 +27,15 @@ it and found the pins of `tools/check.sh` equal to the cloud's; it ticked no box
   navigation settings and an effect's fog owner.
 - The post stack (S21), group A: a CPU twin of the post shaders, the chain as a list of passes, and HDRIs and probes loaded
   in a job with a disk cache. No shader source changed. Its rows are W6.S21.01 to .06 in the testing queue.
-- Two shader batches: the GLSL, C++ and tests are written and are **not applied to the branch**, because they need blobs
-  that only the pinned compiler may make. W6-1's first run (28 December 2026) did not land, and both sets of patches were
-  cut again the same day ("The order of work", item 2).
-  - W6-1 (HK7, HK8, HK11, HK12): ten patches with the handoff `docs/handoffs/shaders/2026-12-25-wave-6-1.md`.
-  - W6-2, which applies only after W6-1 has landed: six patches with `docs/handoffs/shaders/wave-6-2/HANDOFF.md`. They hold
-    HK9's three sample surface shaders, S21 group B (the finishing composite with the tone-map operators, and FXAA), HK6's
-    colour grade (stage A) and HU10's colour-vision filter. Soft particles (HK14) and projected decals (HK10 stage B) are
-    **not** in it: they are not built.
+- Two shader batches, whose GLSL, C++ and tests were written as held patches, because they need blobs that only the pinned
+  compiler may make:
+  - W6-1 (HK7, HK8, HK11, HK12): **landed** on 29 December 2026 and is on the branch, blobs and lock with it (handoff:
+    `docs/handoffs/shaders/2026-12-25-wave-6-1.md`; its first run, on 28 December, did not land).
+  - W6-2: **not applied to the branch.** Six patches with `docs/handoffs/shaders/wave-6-2/HANDOFF.md`. They hold HK9's three
+    sample surface shaders, S21 group B (the finishing composite with the tone-map operators, and FXAA), HK6's colour grade
+    (stage A) and HU10's colour-vision filter. Its first run, on 29 December 2026, built the blobs and stopped at one check of
+    `test_gpupass` that was itself wrong; the patches were cut again with it corrected ("The order of work", item 2). Soft
+    particles (HK14) and projected decals (HK10 stage B) are **not** in it: they are not built.
 
 Some handoffs, cards and queue headings say a thing was built on a `cloud/...` branch. Those branches were never
 pushed: all of their commits are on this one.
@@ -105,12 +106,11 @@ held patches). What is not built is listed under "The order of work", item 3.
      compiler (step P6b's `glslangValidator` build) would rewrite the committed blobs. Some expected results have changed; the
      F3 handoff lists them at its foot. `local-verification-f3` on origin is the Linux PC's, so name the branch for a Windows
      report `local-verification-f3-windows`.
-   - Batch W6-1, by `docs/handoffs/shaders/2026-12-25-wave-6-1.md`, and after it has landed batch W6-2, by
-     `docs/handoffs/shaders/wave-6-2/HANDOFF.md`. Both can run on the Linux PC. The Windows PC and its MSVC build are still
-     needed for everything else listed here. Each handoff's step 1 makes its branch from the patches beside it. W6-1's
-     handoff says what stopped its first run, what changed, and what has to hold before it lands (HK8 stays in it). If
-     `git am -3` stops, run `git am --abort`, tell the owner which file it stopped on, and stop: a cloud session has to cut
-     the patches again.
+   - Batch W6-2, by `docs/handoffs/shaders/wave-6-2/HANDOFF.md` (batch W6-1 has landed). It can run on the Linux PC. The
+     Windows PC and its MSVC build are still needed for everything else listed here. The handoff's step 1 makes its branch,
+     `shaders/wave-6-2-r2`, from the patches beside it; `shaders/wave-6-2` on origin holds the first run and is left as it is.
+     The handoff says what stopped that run and what changed since. If `git am -3` stops, run `git am --abort`, tell the
+     owner which file it stopped on, and stop: a cloud session has to cut the patches again.
    - Whatever MSVC rejects (step 0 and Phase 5). A cloud session has no MSVC of its own. The one build with it that the cloud has
      of this work is CI's Debug run of 27 December 2026 at `bded123`: everything compiled, with one warning (since
      fixed). The Windows half of `src/core/net/UdpTransport.cpp`, the XAudio2 and XInput paths and round B's Windows
