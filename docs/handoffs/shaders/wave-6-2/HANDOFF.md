@@ -161,7 +161,7 @@ finding, never something to explain away. Record every output in the Outcome.
    **Expect** zero warnings and both `ctest` runs 0 failed. `test_inputmap` and `test_scriptabi` each compare a file byte for
    byte (`assets/input/default.inputmap`, `src/core/ScriptPluginApi.h`). `.gitattributes` keeps both in LF, but a checkout made
    before it did holds them as CRLF (`core.autocrlf=true`) until they are deleted and checked out again ("Before anything" in
-   [LOCAL_AGENT.md](../../../../LOCAL_AGENT.md)): if exactly those two fail, do that and run them again. A Skipped line names
+   [LOCAL_AGENT.md](../../../LOCAL_AGENT.md)): if exactly those two fail, do that and run them again. A Skipped line names
    what did not run. The `check` prints two `repeatable` lines and then `NOT CHECKED against a baseline` with `exit=77`, or, where this GPU
    already has a baseline file, `the baseline has no entry for it` for both with `exit=1` (the two are new). A validation
    message is a failure. Record the two md5s, look at the two pictures, and record the GPU and the driver. The `diff` draws
@@ -180,7 +180,7 @@ finding, never something to explain away. Record every output in the Outcome.
    ```bash
    git switch claude/beautiful-cray-qs85oy && git pull --ff-only
    git merge --squash shaders/wave-6-2
-   git commit
+   git commit -m "Shader batch W6-2: HK9, S21, HK6 stage A and HU10"
    ```
 
    One commit carrying source, blobs, lock, this file and the UPGRADING entries. If the branch moved since step 1 and only
