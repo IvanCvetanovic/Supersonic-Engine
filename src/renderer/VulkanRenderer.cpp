@@ -2464,7 +2464,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     if (rendering != nullptr) {
         ubo.fogColorAndDensity = glm::vec4(rendering->fogColor[0], rendering->fogColor[1],
                                            rendering->fogColor[2], rendering->fogDensity);
-        // The mist layer's base and falloff (HK7), zero when there is none. No committed shader reads them yet.
+        // The mist layer's base and falloff (HK7), zero when there is none. assets/shaders/fog.glsl reads them.
         ubo.fogHeight = FogHeightLanes(rendering->fogBaseHeight, rendering->fogHeightFalloff);
     } else {
         ubo.fogColorAndDensity = glm::vec4(0.0f);
