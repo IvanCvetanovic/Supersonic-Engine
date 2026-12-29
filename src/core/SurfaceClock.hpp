@@ -10,9 +10,10 @@ namespace Supersonic {
 // renderer/surface/surface_interface.glsl, written into the scene block by the renderer.
 //
 // WORLD advances by the seconds the world was fed (TimeControl::worldDelta), so it stops when the game is paused,
-// held or hit-stopped and follows the time scale. REAL advances by the frame's own seconds. Both wrap at 4096 s, so
-// that a float keeps a resolution finer than a millisecond and a shader whose period divides 4096 loops without a
-// seam. Under --fixed-step both are frame counts times the step, so a capture reproduces.
+// held or hit-stopped and follows the time scale. REAL advances by the frame's own seconds, so it goes on under a
+// game's own pause (TimeControl); neither advances while the simulation is stopped (the editor's Edit and Pause).
+// Both wrap at 4096 s, so that a float keeps a resolution finer than a millisecond and a shader whose period divides
+// 4096 loops without a seam. Under --fixed-step both are frame counts times the step, so a capture reproduces.
 //
 // A FRAME clock, and so never state: nothing a tick runs may read it, or a run would depend on its frame rate. It is in
 // no StateHash, recording or script call (test_timecontrol reads the sources to hold that).
