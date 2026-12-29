@@ -922,7 +922,12 @@ void testADepthSamplerTakesNoAnisotropy(DeviceFixture& f) {
         // reads is the D32 one, because a sampler is not bound to a format.
         for (const vk::Format format : {vk::Format::eD16Unorm, vk::Format::eD32Sfloat, vk::Format::eX8D24UnormPack32, vk::Format::eD16UnormS8Uint,
                                         vk::Format::eD24UnormS8Uint, vk::Format::eD32SfloatS8Uint}) {
-            if (!has(format, kSampled)) continue;   // optional formats: nothing can be made, and nothing read, in one a device does not sample
+            if (!has(format, kSampled)) {   // optional formats: nothing can be made, and nothing read, in one a device does not sample
+                // Said, so that a log tells which formats were held. Not notChecked(): there is no sampler here that could be wrong.
+                std::printf("  VulkanImage's samplers for %s: this device does not sample the format, so there are none to read\n",
+                            vk::to_string(format).c_str());
+                continue;
+            }
             for (const vk::Filter filter : {vk::Filter::eLinear, vk::Filter::eNearest}) {
                 if (!(filter == vk::Filter::eLinear ? seesLinear : seesNearest)) continue;
                 VulkanImage image(*f.device, 4, 4, format, vk::ImageUsageFlagBits::eSampled, vk::ImageAspectFlagBits::eDepth);

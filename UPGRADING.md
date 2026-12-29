@@ -120,7 +120,8 @@ Fallout:    eight of the fourteen lavapipe fixtures move; the other six are unch
 Migrator:   none
 Switch:     none
 Verified:   Cloud, lavapipe (Mesa 25.2.8): a new case of `test_gpupass` draws a striped depth picture through the samplers of `ShadowMap`, `PointShadowMap` and
-            `VulkanImage` (six depth formats, both filters) with no anisotropy expected: without the change 12 of them read the average (154 where the texel at the
+            `VulkanImage` (both filters; five of the six depth formats it asks for, since lavapipe does not sample D16UnormS8Uint) with no anisotropy expected:
+            without the change 12 of them read the average (154 where the texel at the
             pixel is 64), with it all read 64, and a linear colour sampler still reads the average. Not run: any real GPU, MSVC, the games' suites. Whether it
             cures the differences the first run of shader batch W6-1 found on a Radeon is not measured: there is no Radeon here.
 
