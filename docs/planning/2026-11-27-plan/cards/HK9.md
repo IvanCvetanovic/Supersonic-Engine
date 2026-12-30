@@ -2,7 +2,7 @@
 
 Part of the [detailed plan](../../2026-11-27-detailed-plan.md); [the Wave 6 items](../items-wave-6.md); [tracker](../../2026-11-27-plan-tracker.md).
 
-Built in the cloud on 24 December 2026 on branch `cloud/w6-gather`, commits `HK9, step 1` to `HK9, step 6`. Status: in review. Step 5 (the sample shaders) is built as held patches of shader wave 6-2, whose blobs the owner's PC makes; step 7 (the lit hook) is not built.
+Built in the cloud on 24 December 2026 on branch `cloud/w6-gather`, commits `HK9, step 1` to `HK9, step 6`. Status: in review. Step 5 (the sample shaders) landed on 29 December 2026 with shader batch W6-2, blobs by the pinned compiler; step 7 (the lit hook) is not built.
 
 ## As built
 
@@ -32,7 +32,7 @@ Built in the cloud on 24 December 2026 on branch `cloud/w6-gather`, commits `HK9
 - `assets/shaders/surface_lava.frag` (opaque, self-lit veins that flow with the world clock), `surface_hologram.frag` (alpha blended, scanlines and a fresnel rim) and `surface_shield.frag` (additive, pulsing bands and a rim; `SurfaceFog(c) - SurfaceFog(0)`, so the fog dims what it adds and adds nothing of its own). Three rows of `cmake/ShaderJobs.cmake`; each reads at most `SURFACE_PARAM0` and `SURFACE_PARAM1`, written out in its header comment.
 - CPU twins in `renderer/SurfaceSamples.hpp`, each its shader line for line without the fog.
 - `test_gpupass`: each on a quad turned about y, nine pixels of the HDR scene image against the twin within 0.01 linear at two world times, with controls that must fail (the parameter lanes shifted, the two vectors swapped, the first time held to the second picture, the stock shader). A missing `.spv` is NOT CHECKED; on a compact scene set it asserts the stock draw and the fallback count.
-- The fixture `tests/fixtures/surface_lava.scene` (all three samples, a flip each) and its lavapipe md5, which came from scratch blobs and is provisional until the pinned compiler's blobs render it.
+- The fixture `tests/fixtures/surface_lava.scene` (all three samples, a flip each) and its lavapipe md5, which came from scratch blobs; the pinned compiler's blobs render the same picture (the cloud's check of the landed commit, 30 December 2026).
 
 ## Limits
 

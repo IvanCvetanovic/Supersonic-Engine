@@ -4,7 +4,7 @@ You run on the owner's machines. The cloud sessions that built this work ran on 
 no MSVC, no real GPU, no pinned shader compiler, no sound card, gamepad or phone, and neither game's sources. Your job
 is that part.
 
-Last updated by the cloud session: 28 December 2026.
+Last updated by the cloud session: 30 December 2026.
 
 ## What is on the branch, and what is not built
 
@@ -31,18 +31,16 @@ it and found the pins of `tools/check.sh` equal to the cloud's; it ticked no box
   compiler may make:
   - W6-1 (HK7, HK8, HK11, HK12): **landed** on 29 December 2026 and is on the branch, blobs and lock with it (handoff:
     `docs/handoffs/shaders/2026-12-25-wave-6-1.md`; its first run, on 28 December, did not land).
-  - W6-2: **not applied to the branch.** Six patches with `docs/handoffs/shaders/wave-6-2/HANDOFF.md` (its step 1 moves that
-    file to `docs/handoffs/shaders/2026-12-26-wave-6-2.md`). They hold HK9's three
-    sample surface shaders, S21 group B (the finishing composite with the tone-map operators, and FXAA), HK6's colour grade
-    (stage A) and HU10's colour-vision filter. Its first run, on 29 December 2026, built the blobs and stopped at one check of
-    `test_gpupass` that was itself wrong; the patches were cut again with it corrected ("The order of work", item 2). Soft
-    particles (HK14) and projected decals (HK10 stage B) are **not** in it: they are not built.
+  - W6-2 (HK9's three sample surface shaders, S21 group B: the finishing composite with the tone-map operators, and FXAA,
+    HK6's colour grade, stage A, and HU10's colour-vision filter): **landed** on 29 December 2026 and is on the branch, blobs
+    and lock with it (handoff: `docs/handoffs/shaders/2026-12-26-wave-6-2.md`; its first run, earlier that day, did not
+    land). Soft particles (HK14) and projected decals (HK10 stage B) were **not** in it: they are not built.
 
 Some handoffs, cards and queue headings say a thing was built on a `cloud/...` branch. Those branches were never
 pushed: all of their commits are on this one.
 
-A row that reads "in review" in `docs/planning/2026-11-27-plan-tracker.md` is on the branch (or, for a shader part, in the
-held patches). What is not built is listed under "The order of work", item 3.
+A row that reads "in review" in `docs/planning/2026-11-27-plan-tracker.md` is on the branch. What is not built is listed
+under "The order of work", item 3.
 
 ## Before anything
 
@@ -100,19 +98,19 @@ held patches). What is not built is listed under "The order of work", item 3.
    CR LF. Read the line it quotes before reporting it, and try the script of the commit you fetched on the same program.
 2. **Implement what only these machines can**, as the queue reaches it:
    - Shader blobs: never compile a committed `.spv` with another `glslc`.
-   - The shader lock is written and is on this branch (28 December 2026, from the Linux PC: 18 of 18 identical), so
-     `bash tools/shaders.sh status` says `18 clean, 0 stale`. Do not write it again: skip the queue's rows 3.24 to 3.28, 3.45
-     and 3.56 to 3.58. The other checks of Phases 3 and 4 are still to run on Windows. Run them on a checkout of this branch,
+   - The shader lock is written and is on this branch (first on 28 December 2026, from the Linux PC: 18 of 18 identical; the
+     two shader batches have rewritten rows since, and the second added five), so `bash tools/shaders.sh status` says `23 clean, 0 stale`. Do not
+     write it again: skip the queue's rows 3.24 to 3.28, 3.45 and 3.56 to 3.58. The other checks of Phases 3 and 4 are still to run on Windows. Run them on a checkout of this branch,
      not on the queue's `f3` tree: that tree's lock has no rows, so the shader guard is off there and a build with another
      compiler (step P6b's `glslangValidator` build) would rewrite the committed blobs. Some expected results have changed; the
      F3 handoff lists them at its foot. `local-verification-f3` on origin is the Linux PC's, so name the branch for a Windows
      report `local-verification-f3-windows`.
-   - Batch W6-2, by `docs/handoffs/shaders/wave-6-2/HANDOFF.md`, which its step 1 moves to
-     `docs/handoffs/shaders/2026-12-26-wave-6-2.md` (batch W6-1 has landed). It can run on the Linux PC. The
-     Windows PC and its MSVC build are still needed for everything else listed here. The handoff's step 1 makes its branch,
-     `shaders/wave-6-2-r2`, from the patches beside it; `shaders/wave-6-2` on origin holds the first run and is left as it is.
-     The handoff says what stopped that run and what changed since. If `git am -3` stops, run `git am --abort`, tell the
-     owner which file it stopped on, and stop: a cloud session has to cut the patches again.
+   - There is no shader batch left to build: W6-1 and W6-2 have both landed. What their handoffs leave to the second laptop
+     (RTX 3060) is under "Afterwards" in the W6-2 handoff and at the foot of "What the owner's PC runs" in the W6-1 one:
+     byte reproduction of the landed blobs where its SDK can be installed, and each batch's picture step on its GPU. The
+     W6-2 handoff also asks both laptops for per-GPU baselines and eyes, and for Magic Portals' picture gates and a packaged
+     start of both games before a game's pin moves. The Windows PC and its MSVC build are still needed for everything else
+     listed here.
    - Whatever MSVC rejects (step 0 and Phase 5). A cloud session has no MSVC of its own. The one build with it that the cloud has
      of this work is CI's Debug run of 27 December 2026 at `bded123`: everything compiled, with one warning (since
      fixed). The Windows half of `src/core/net/UdpTransport.cpp`, the XAudio2 and XInput paths and round B's Windows

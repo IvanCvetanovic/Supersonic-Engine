@@ -183,5 +183,5 @@ The one recent Visual Studio run was in CI (27 December, Debug only, an older co
 
 ## Not needed before shipping
 
-The two waiting shader batches (the Linux PC can do them). Android, iOS and macOS. Speed benchmarks. The look and feel
-of the editor. The rest of the testing queue is still worth doing later.
+Android, iOS and macOS. Speed benchmarks. The look and feel of the editor. The rest of the testing queue is still worth
+doing later.
