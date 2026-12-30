@@ -398,9 +398,12 @@ bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
     if (ec) {
         m_status = "could not copy the plugin to load it (" + ec.message() + "); will retry";
         fs::remove(staged, ec);
-        // Where a file can still be made, the plugin could not be read yet (a linker holds it) or the write died part-way, and a later try can work. Where none can,
-        // none will: WatchPlugin then loads the plugin from where it is.
-        m_noCopyCanBeMade = !canMakeFile(staged);
+        // Where a new file can still be made, the plugin could not be read yet (a linker holds it) or this copy could not be finished, and a later try can work. Where
+        // none can, none will: WatchPlugin then loads the plugin from where it is. Asked with a name of its own: the staged one may still be there and held by another
+        // process (a virus scanner reading what was just written), which is not the folder refusing.
+        fs::path probe = shadowPathFor(++g_shadowSerial);
+        probe += ".staged";
+        m_noCopyCanBeMade = !canMakeFile(probe);
         return false;
     }
 

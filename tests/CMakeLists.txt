@@ -297,7 +297,7 @@ add_engine_test(test_emitterui)
 # assets/scenes/RandomWalk.scene, so it runs from the repository root (below).
 add_engine_test(test_random)
 add_engine_test(test_hotreload)
-# SKIP_RETURN_CODE 77: the read-only plugin folder's contrast cannot be made by a privileged process (root writes into it), and says NOT CHECKED (tests/TestHarness.hpp
+# SKIP_RETURN_CODE 77: a read-only plugin folder cannot be tried against the watching path by a privileged process (root writes into it), and says NOT CHECKED (tests/TestHarness.hpp
 # notChecked); a run that passed everything else ends 77, which ctest lists as Skipped and never as a pass.
 set_tests_properties(test_hotreload PROPERTIES SKIP_RETURN_CODE 77)
 # The library test_hotreload loads as "a plugin that cannot work": built here so it

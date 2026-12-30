@@ -1122,7 +1122,10 @@ static void testAPluginThatCannotBeCopiedYetIsStillWatched() {
     HotReloadEngine engine;
     engine.WatchPlugin(plugin);
     CHECK_MSG(!engine.IsLoaded() && engine.GetLoadAttempts() == 1, "no load from where it is: the folder takes files, so a later copy can work");
-    CHECK_MSG(mentions(engine.GetStatus(), "could not copy") && !mentions(engine.GetStatus(), "another process"), "the status says what failed: " + engine.GetStatus());
+    std::error_code reason;
+    fs::copy_file(plugin, folder / "asked", fs::copy_options::overwrite_existing, reason);
+    CHECK_MSG(reason && mentions(engine.GetStatus(), "could not copy") && mentions(engine.GetStatus(), reason.message().c_str()),
+              "the status says what failed, in the system's words: " + engine.GetStatus());
     fs::remove(plugin, ec);
     fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, plugin, fs::copy_options::overwrite_existing, ec);
     CHECK_MSG(!ec, "the plugin arrives");
@@ -1150,11 +1153,67 @@ static void testWatchingAgainAfterALoadFromWhereItIsWatchesAgain() {
     blockEveryCopy(blocked);
     HotReloadEngine engine;
     engine.WatchPlugin(first);
+    CHECK_MSG(engine.GetLoadAttempts() == 2 && mentions(engine.GetStatus(), "not reloaded"), "the first one is loaded from where it is: " + engine.GetStatus());
     engine.WatchPlugin(second);
     CHECK_MSG(engine.IsLoaded() && engine.GetReloadCount() == 2, "the second plugin replaces the first: " + engine.GetStatus());
     fs::last_write_time(second, fs::file_time_type::clock::now() + std::chrono::seconds(30), ec);
     for (int frame = 0; frame < 5; ++frame) engine.Poll();
     CHECK_MSG(engine.GetReloadCount() == 3, "and is watched: " + engine.GetStatus());
+}
+
+// B1 of the review: one copy that cannot be written is not the folder refusing. The real case is a virus scanner holding the file that was just written; a folder
+// with something in it, at the one name the next copy is staged under, stands in for it.
+static void testOneCopyThatCannotBeWrittenIsTriedAgainAndNotTakenForTheFolder() {
+    const fs::path before = freshFolder("serial_now");
+    const fs::path folder = freshFolder("one_copy_blocked");
+    std::error_code ec;
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, before / "GameScripts.so", fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test plugin was built and can be copied");
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, folder / "GameScripts.so", fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "twice");
+    if (ec) return;
+    // The number this process has got to, read off the copy it has just made: the one after it is the next copy's.
+    const std::string prefix = "GameScripts.loaded" + std::to_string(thisProcess()) + "-";
+    unsigned long long serial = 0;
+    {
+        HotReloadEngine engine;
+        engine.WatchPlugin(before / "GameScripts.so");
+        for (const std::string& name : namesIn(before)) {
+            if (name.rfind(prefix, 0) == 0) serial = std::stoull(name.substr(prefix.size()));
+        }
+    }
+    CHECK_MSG(serial != 0, "the copy's number was read");
+    const fs::path staged = folder / (prefix + std::to_string(serial + 1) + ".so.staged");
+    fs::create_directory(staged, ec);
+    std::ofstream(staged / "x").put('x');
+    HotReloadEngine engine;
+    engine.WatchPlugin(folder / "GameScripts.so");
+    CHECK_MSG(!engine.IsLoaded() && engine.GetLoadAttempts() == 1 && mentions(engine.GetStatus(), "could not copy"),
+              "that copy fails and nothing is loaded from where it is: " + engine.GetStatus());
+    for (int frame = 0; frame < 5; ++frame) engine.Poll();
+    CHECK_MSG(engine.IsLoaded() && !mentions(engine.GetStatus(), "not reloaded"), "the next try makes its copy, and the plugin stays watched: " + engine.GetStatus());
+}
+
+// TC3 of the review: what one watch found out about its folder is not carried into the next one.
+static void testAWrongPluginWatchedAfterALoadFromWhereItIsIsOnlyRefused() {
+    const fs::path blocked = freshFolder("refused_after_blocked");
+    const fs::path open = freshFolder("refused_after_open");
+    std::error_code ec;
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, blocked / "GameScripts.so", fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test plugin was built and can be copied");
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_OLD, open / "GameScripts.so", fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "and the old one");
+    if (ec) return;
+    blockEveryCopy(blocked);
+    HotReloadEngine engine;
+    engine.WatchPlugin(blocked / "GameScripts.so");
+    Log::Clear();
+    engine.WatchPlugin(open / "GameScripts.so");
+    CHECK_MSG(engine.GetLoadAttempts() == 3 && hotReloadLines(Log::Level::Info, {"no file can be made in"}) == 0,
+              "a refused plugin in a folder that takes files is tried once, from a copy: " + engine.GetStatus());
+    fs::last_write_time(open / "GameScripts.so", fs::file_time_type::clock::now() + std::chrono::seconds(30), ec);
+    for (int frame = 0; frame < 5; ++frame) engine.Poll();
+    CHECK_MSG(engine.GetLoadAttempts() == 4, "and watched: a rebuilt one is tried (attempts: " + std::to_string(engine.GetLoadAttempts()) + ")");
 }
 
 static void runTests() {
@@ -1185,8 +1244,10 @@ static void runTests() {
     testAWrongPluginWhoseCopyCannotBeMadeIsRefusedOnce();
     testAPluginThatCannotBeCopiedYetIsStillWatched();
     testWatchingAgainAfterALoadFromWhereItIsWatchesAgain();
+    testOneCopyThatCannotBeWrittenIsTriedAgainAndNotTakenForTheFolder();
+    testAWrongPluginWatchedAfterALoadFromWhereItIsIsOnlyRefused();
 }
 
-// The floor is the count (228, the same whether the read-only-folder case could make its contrast or said NOT CHECKED; Windows makes a few more): it was 8, and the six
+// The floor is the count (228, the same whether the read-only-folder case could be tried or said NOT CHECKED; Windows makes a few more): it was 8, and the six
 // LoadInPlace cases could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
 TEST_MAIN("test_hotreload", 228)
