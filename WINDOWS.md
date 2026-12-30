@@ -193,28 +193,32 @@ The last full Visual Studio run is the laptop's of 30 December, at the bottom of
 Android, iOS and macOS. Speed benchmarks. The look and feel of the editor. The rest of the testing queue is still worth
 doing later.
 
-## Changed since the first report: run these again
+## Changed since the second report: run these again
 
-Changed in the cloud on 30 December, after the laptop's run at `790f9abb`. None of it has been built by MSVC.
+Changed in the cloud on 30 December, after the laptop's second run (`34b102b`). None of it has been built by MSVC.
 
-- **Checks 1 and 13.** `test_lookup` should compile now. `tools/ShaderTool.cmake` follows symlinks and junctions itself, so
-  `ctest --test-dir build -C Release -R test_shaderlock -V` should report 0 failures; with Developer Mode on, no `NOT RUN` line.
+Before you pull, keep the engine you have: `Copy-Item -Recurse build\Release ..\engine-34b102b`. The second bullet compares with it.
+
 - **Check 13, a folder the player may not write.** An exported game installed there ran none of its scripts; the engine now
   loads the plugin from where it is. Do the new part of check 13, and `ctest --test-dir build -C Release -R test_hotreload -V`
   (0 failures; its cases for a copy that cannot be made run on Windows).
-- **Temporary folders.** The suites now remove what they make under `%TEMP%`. Delete the old `%TEMP%\supersonic*`,
-  `%TEMP%\ss_*`, `%TEMP%\hp11_*` and `%APPDATA%\Supersonic Override Test`, run `ctest`, and list what is left.
-- **Check 3, Magic Portals.** The engine now has `core/FrameRateControl.hpp`, `LaunchOptions::AllowsFrameCap` and
-  `DynamicResolution::SetFrameCap` (`UPGRADING.md`). Build the game's current `main` again with the engine at this branch's tip, the
-  way you did before, and report **every** compile error, not only the first: build with
-  `cmake --build <build folder> --config Release -- /p:StopOnFirstFailure=false` or, with Ninja, `-- -k 0`. Then run `test_mp`.
-- **Check 3, HUSK.** Clone the current `main` of `Test-Game` (not the stale copy at `D:\Test Game`) and run check 3 on it too.
-  Commit nothing.
-- **The four `test_mp_timebase` failures on the older checkout** are not Windows: Linux gives the same numbers. They measure
-  two physics defects fixed since (a box at rest that walked, and a bounce that happened across a gap). The game's current
-  `main` expects the new behaviour.
-- **Checks 8, 9 and 15.** The commands above are corrected. Check 9's new line tells the limiter apart from the display path.
-  The frame limiter now makes up a frame that ran late by less than one interval, so run check 9 again.
+- **Two frames on the graphics card at once.** With three swapchain images, which this laptop gets, every frame waited for
+  the one before it. It no longer does (`UPGRADING.md`, "The renderer keeps two frames in flight"), so work that was never on the
+  card together now can be. The cloud could not make that happen; it only read the code. Please look for anything wrong:
+  - Check 4 again, all of it, including the run with `VK_LAYER_VALIDATE_SYNC`. Then the same engine run with
+    `--present uncapped --frames 600` on `assets/scenes/MainScene.scene`. Pass: no `SYNC-HAZARD` and no validation error.
+  - `python tools/fixtures.py diff --base ..\engine-34b102b\SupersonicEngine.exe --new build\Release\SupersonicEngine.exe`.
+    Pass: every picture identical. A difference is a finding: keep both pictures (`--png-dir` outside the checkout).
+  - With each of the two engines, `--hidden --frames 3000 --window 1920x1080 --present uncapped --gpu-timers` on
+    `assets/scenes/AllPasses.scene`. Report the frame time, the `[Gpu]` total and the frame wait of both. There is no pass mark:
+    the question is whether the frame time dropped where the card is the slower side.
+- **Check 9's 8.3 ms in the default mode.** The cloud found no wait of the engine's that gives it; images coming back once a
+  refresh, two of them to each refresh of the 60 Hz panel, would. That is a guess until measured. **Only if the owner agrees**
+  to set the panel to 144 Hz and back to 60: three runs of `--frames 3000 --window 640x360 --max-fps 1000`, one with
+  `--present uncapped`, one with `--present vsync`, one with neither. In the default run, about 3.5 ms means the guess holds and
+  the engine is fine; about 8.3 ms means something else holds it at 120; report any other number as it is.
+- **Files left in the checkout.** `git status --short --ignored` before and after `ctest`: the three files the second report
+  named should not appear.
 
 ## Results: Windows 11, RTX 3060 laptop, 30 December 2026
 
