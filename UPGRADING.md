@@ -116,9 +116,11 @@ To do:      Nothing.
 Fallout:    not looked for: no game's source is in the cloud.
 Migrator:   none
 Switch:     none
-Verified:   Cloud (GCC 13.3, lavapipe): the controller's tests from `97e86ac` with four more for the tiers and the scene memory and one
-            for the pacer in `test_gameruntime`, and a throwaway program on the real app under Xvfb that capped and uncapped a running
-            game. Not run: Magic Portals, MSVC, a real GPU.
+Verified:   Cloud (lavapipe): `tools/check.sh` docs, shaders, build, options, replay, corpus, headless, frames, mingw, device and
+            validation (GCC 13.3), and the build with warnings as errors and `ctest` under Clang 18.1.3. They include the controller's
+            tests from `97e86ac` with four more for the tiers and the scene memory and one for the pacer in `test_gameruntime`, and a
+            throwaway program on the real app under Xvfb that capped and uncapped a running game. Not run: Magic Portals, MSVC, a real
+            GPU.
 
 ### What the first Windows run changed in the tools and the test harness    the commit that carries this entry, 30 December 2026
 Level:      Tooling and tests
