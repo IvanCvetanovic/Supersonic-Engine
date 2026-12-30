@@ -188,7 +188,7 @@ doing later.
 
 ## Results: Windows 11, RTX 3060 laptop, 30 December 2026
 
-Report branch `local-verification-windows`. Nothing here was pushed; nothing in any game was committed. No test, value,
+Report branch `local-verification-windows`. I pushed nothing; nothing in any game was committed. No test, value,
 picture or baseline was changed, and no `.spv` was written: `git status -- assets/shaders` was empty each time I looked after a build
 (I did not save every one) and is empty now.
 
@@ -203,7 +203,7 @@ was clean each time I looked after a build or test run (not every `git status` w
 | OS | Windows 11 Pro 10.0.26300. Developer Mode on. Smart App Control off (it was off when I started; I did not touch it). `LongPathsEnabled=1` |
 | GPUs, in Vulkan order | **0:** Intel Iris Xe, driver 31.0.101.3729 (2022-03-10), Vulkan 1.3.227. It drives the panel (1920x1080, 60 Hz; the display reports a 144 Hz maximum). **1:** NVIDIA GeForce RTX 3060 Laptop, driver 621.01 (WDDM 32.0.16.2101, 2026-10-19), Vulkan 1.4.357, 6 GB |
 | Engine log | `Selected Physical GPU: NVIDIA GeForce RTX 3060 Laptop GPU (Type: Discrete GPU)`, with the Intel GPU offered first and the 3060 second. The Intel driver is more than four years old, so "current drivers" is not true of it; I did not update it. |
-| Compiler | Visual Studio 2022 Community **17.14.38010.16 (17.14.47) for every build**; the Build Tools 2022 are installed too, at the same version, and CMake picked Community. MSVC 19.44.35230.0 (`cl.exe` of toolset 14.44.35207, dated 10 November 2026), Windows SDK 10.0.26100.0. **Note:** I first wrote down 17.14.37930.15 (17.14.46). The installer records (`state.json`, `previousCatalogInfo` and `updateDate`) show both instances were updated from that to 38010.16 at 10:39 (Community) and 10:41 (Build Tools) local time on the morning of the run, about a minute before my first configure (10:42). I started no installer and do not know what started this one; the compiler's version did not change. |
+| Compiler | Visual Studio 2022 Community **17.14.38010.16 (17.14.47) for every build**; the Build Tools 2022 are installed too, at the same version, and CMake picked Community. MSVC 19.44.35230.0 (`cl.exe` of toolset 14.44.35207, dated 10 November 2026), Windows SDK 10.0.26100.0. **Note:** I first wrote down 17.14.37930.15 (17.14.46). The installer records (`state.json`, `previousCatalogInfo` and `updateDate`) show both instances were updated from that to 38010.16 at 10:39 (Community) and 10:41 (Build Tools) local time on the morning of the run, 16 seconds before my first configure (10:42:05). **I started no installer:** none of the 238 tool calls of my session (checked in its transcript) runs one, my first call of the session was at 10:35, and the two updates (10:39 and 10:41) fell while my calls were reading files, asking for tool versions and cloning the local checkout. Other installers also ran on this PC before my first call (the Visual C++ 2022 14.50.35719 runtimes at 10:29, Office Click-to-Run at 10:30 to 10:31). I do not know what started them; the compiler (`cl.exe` 19.44.35230.0) did not change. |
 | Other tools | CMake 3.31.6, Ninja 1.13.1, Git 2.51.0.windows.1 (`core.autocrlf=true`), Python 3.11.9, Vulkan SDK 1.4.357.0 |
 | glslc | `shaderc v2026.3`, `spirv-tools v2026.3`, `glslang 11.1.0-1493-g168d452a`, `Target: SPIR-V 1.0` (the pinned compiler) |
 | Other | 18 Vulkan instance layers. Implicit ones from OBS, GOG Galaxy, Epic, Steam and Fossilize are installed; GOG Galaxy's loader notes (`Layer name GalaxyOverlayVkLayer... does not conform to naming standard`) appear under `[Validation]` in every engine log of a run with the validation layer on (Debug and the validation builds); the Release engine logs have none. They are not errors. Windows Defender's real-time protection is off. Malwarebytes is registered (I did not check whether its real-time scanning runs). `bash` on PATH is the WSL stub with no distribution, so Git Bash was called by its full path; there is no `python3`, only `python`. |
@@ -248,8 +248,8 @@ a check says `C:\temp`. I installed nothing. Exit codes were read from the conso
   and `test_assetio` passed (not skipped), as Developer Mode is on. `test_hotreload`, `test_orderindependence` and
   `test_userdata` ended Skipped, not failed. `test_userdata` ran at least five times (the Debug and the Release ctest, a
   verbose Release re-run of the eight Skipped suites, and the Release ctests of the two shader handoffs) and was Skipped every
-  time: its 3 POSIX-only cases do not run on Windows. No `Permission denied` appears in any saved log, so I have no failing
-  write to count.
+  time: its 3 POSIX-only cases do not run on Windows. No `Permission denied` appears in any saved log. As WINDOWS.md asks, I then ran it ten more times in Release, one at a time
+  (`check1-test_userdata-x10.log`): **0 failures in 10 runs**, each `462 checks, 0 failures` and Skipped, no `Permission denied`.
 - Engine, 30 frames in Debug from the repository root: exit 0, `Clean exit with validation active`, and the 3060 line above.
 
 **Check 2, recorded runs: PASS.** All 11 commands exit 0: the 8 headless scenes with `-Headless -ExpectCheckpoints`, the
@@ -307,7 +307,7 @@ another machine; the decision about `StableContactOrder`, `SortedContactExits` a
 with the 3060 selected. Not done: exporting each game loose and packed; the "You" steps (a zipped copy on a PC that never
 had Visual Studio, SmartScreen, the C++ runtime, and whether a console window opens).
 
-**Check 7, saves and settings survive: PASS (all rows as the queue expects).** I ran `ctest -R "test_userdata|test_savegame"`
+**Check 7, saves and settings survive: THE HAND ROWS ALL GIVE WHAT THE QUEUE EXPECTS; the two suites end Skipped, so they are partly NOT CHECKED.** I ran `ctest -R "test_userdata|test_savegame"`
 (its output was not saved); the verbose Release re-run of all eight Skipped suites (`check1-release-skips-verbose.log`) shows both
 Skipped, for the reasons above, having passed every check they made (`test_userdata` 462 checks, `test_savegame` 2119, 0 failures);
 the Debug run shows only `Skipped`. Hand rows with `settings_host.exe` and the
@@ -378,11 +378,11 @@ scaling, fullscreen, mouse look) were not run.
 **Check 11, online play: THE AGENT'S PART PASSES; two machines NOT CHECKED.** `test_netsock.exe`: 566,797 checks, 0 failures,
 and exit **77**, with `NOT CHECKED here: a send the system fails: this system accepts a send to port 0`.
 `tools/verify-net-udp.sh --exe build/tests/Release/net_peer_host.exe`: exit 0, every line `ok`, every process pair agreed on
-every tick. Whether a firewall prompt appeared is not recorded (both ran in the background). The two-machine run (BK.HS16.03) is not done.
+every tick. I was not watching the screen, so whether a firewall prompt appeared is unknown. The two-machine run (BK.HS16.03) is not done.
 
 **Check 12 (controllers) and check 14 (other languages): NOT CHECKED** (You).
 
-**Check 13, script plugin: THE AGENT'S PART PASSES (Program Files NOT CHECKED).** The exported package (check 6) holds
+**Check 13, script plugin: THE AGENT'S PART PASSES, except that `test_hotreload` is Skipped and the Program Files case is NOT CHECKED.** The exported package (check 6) holds
 `GameScripts.dll` and its `game.manifest` has `"ScriptPlugin": true`. Run from another folder with `--frames 120`: exit 0,
 `[HotReload] loaded GameScripts.dll with 27 script(s) (reload #1)`, 27 `Registered plugin script` lines. In a copy with the
 key removed: exit 0, no scripts, and one warning that names the key (`... GameScripts.dll is there and this game does not
@@ -406,6 +406,11 @@ The copy was never put under Program Files (it needs administrator rights to wri
   - W4.210 `.flac`: `fixture.flac` (20,498 bytes, mono, 1 s), a test file of another project on this PC, which I only read; frames
     479 and 481.
   I did not check by ear that the clip plays in the new level.
+- **Control, so the pass means something.** The same command with a plain-text file named `not-really.ogg`
+  (`check15-level-clip-CORRUPT-ogg-900.log`) also exits 0 and also prints **no** `[AudioClip]` line, so that absence alone would not
+  have caught a failed decode. What moves is the decode cache line: `31 requested, 24 taken (0 waited for), 9 misses, 3 shared
+  requests, 1 failed decodes held`, against `25 taken, 8 misses, 0 failed decodes held` with a real clip. So the pass above rests on
+  `0 failed decodes held` and the counts, as the queue's row says.
 
 ### Things for the owner to decide or fix
 
