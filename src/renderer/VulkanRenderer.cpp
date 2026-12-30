@@ -7,6 +7,7 @@
 #include "core/UIFonts.hpp"
 #include "core/Profiler.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/ShaderNumbers.hpp"
 #include "core/SurfaceClock.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/Log.hpp"
@@ -1317,6 +1318,8 @@ bool VulkanRenderer::EnvironmentLoadPending() const {
 
 void VulkanRenderer::askEnvironmentSlot(size_t slot, const std::string& path, float intensity) {
     using Answer = decltype(m_environmentSlots)::Answer;
+    // Before it is compared as well as before it is baked: a NaN equals nothing, itself included, and the slot would be loaded again every frame.
+    intensity = ShaderNumbers::Colour(intensity);
     const auto asked = m_environmentSlots.Ask(slot, path, intensity);
     if (asked.answer != Answer::Start) return;
     if (!path.empty() && m_environmentLoading == EnvironmentLoading::Background) {
@@ -1717,8 +1720,8 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
     // cannot skip past it.
     if (const auto ambientLight = FindAmbientLight(registry); ambientLight != entt::null) {
         const auto& source = registry.get<LightComponent>(ambientLight);
-        ubo.ambientColor = glm::vec4(source.ambient, 1.0f);
-        ubo.ambientGround = glm::vec4(source.ambientGround, 1.0f);
+        ubo.ambientColor = glm::vec4(ShaderNumbers::Colour(source.ambient), 1.0f);
+        ubo.ambientGround = glm::vec4(ShaderNumbers::Colour(source.ambientGround), 1.0f);
     }
 
     // Where a light actually is.
@@ -1776,12 +1779,8 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
             // read spotDirection as well and apply the cone.
             gpu.positionOrDirection = glm::vec4(position, 2.0f);
 
-            const glm::vec3 aim = glm::length(light.direction) > 1e-4f
-                                ? glm::normalize(light.direction)
-                                : glm::vec3(0.0f, -1.0f, 0.0f);
-
-            const float inner = std::min(light.innerAngle, light.outerAngle);
-            const float outer = std::max(light.innerAngle, light.outerAngle);
+            const glm::vec3 aim = ShaderNumbers::Aim(light.direction, glm::vec3(0.0f, -1.0f, 0.0f));
+            const auto [inner, outer] = ShaderNumbers::SpotHalfAngles(light.innerAngle, light.outerAngle, LightComponent{}.innerAngle, LightComponent{}.outerAngle);
 
             // Cosines rather than angles: the shader compares a dot product,
             // and doing the trigonometry here costs nothing per frame instead
@@ -1811,9 +1810,7 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
                 gpu.attenuation.y = static_cast<float>(slot);
             }
         } else {
-            const glm::vec3 dir = glm::length(light.direction) > 1e-4f
-                                ? glm::normalize(light.direction)
-                                : glm::vec3(0.0f, 1.0f, 0.0f);
+            const glm::vec3 dir = ShaderNumbers::Aim(light.direction, glm::vec3(0.0f, 1.0f, 0.0f));
             gpu.positionOrDirection = glm::vec4(dir, 0.0f);
 
             if (!haveShadowCaster && light.castsShadow) {
@@ -1824,7 +1821,7 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
                 if (count != 0) {
                     outLights.push_back(outLights[0]);
                     outLights[0] = gpu;
-                    outLights[0].colorAndIntensity = glm::vec4(light.color, light.intensity);
+                    outLights[0].colorAndIntensity = ShaderNumbers::Light(light.color, light.intensity);
                     outLights[0].attenuation = glm::vec4(light.range, -1.0f, 0.0f, 0.0f);
                     ++count;
                     continue;
@@ -1832,7 +1829,7 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
             }
         }
 
-        gpu.colorAndIntensity = glm::vec4(light.color, light.intensity);
+        gpu.colorAndIntensity = ShaderNumbers::Light(light.color, light.intensity);
         // Only x is rewritten. y, z and w carry the cube slot, the spot's
         // inner cone and the spot's shadow slot, all assigned above - and
         // overwriting the lot is exactly the bug that once made every point
@@ -1868,12 +1865,13 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
             GpuLight gpu{};   // its cube slot and spot slot stay -1
             gpu.positionOrDirection = glm::vec4(position, spot ? 2.0f : 1.0f);
             if (spot) {
-                const glm::vec3 aim = glm::length(light.direction) > 1e-4f ? glm::normalize(light.direction) : glm::vec3(0.0f, -1.0f, 0.0f);
-                gpu.spotDirection = glm::vec4(aim, std::cos(std::max(light.innerAngle, light.outerAngle)));
-                gpu.attenuation.z = std::cos(std::min(light.innerAngle, light.outerAngle));
+                const glm::vec3 aim = ShaderNumbers::Aim(light.direction, glm::vec3(0.0f, -1.0f, 0.0f));
+                const auto [inner, outer] = ShaderNumbers::SpotHalfAngles(light.innerAngle, light.outerAngle, LightComponent{}.innerAngle, LightComponent{}.outerAngle);
+                gpu.spotDirection = glm::vec4(aim, std::cos(outer));
+                gpu.attenuation.z = std::cos(inner);
             }
             gpu.attenuation.x = light.range;
-            gpu.colorAndIntensity = glm::vec4(light.color, light.intensity);
+            gpu.colorAndIntensity = ShaderNumbers::Light(light.color, light.intensity);
             outLights.push_back(gpu);
             ++count;
         }
@@ -2463,8 +2461,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // which the shader treats as no fog at all.
     const auto* rendering = registry.ctx().find<RenderSettings>();
     if (rendering != nullptr) {
-        ubo.fogColorAndDensity = glm::vec4(rendering->fogColor[0], rendering->fogColor[1],
-                                           rendering->fogColor[2], rendering->fogDensity);
+        ubo.fogColorAndDensity = ShaderNumbers::Fog(rendering->fogColor, rendering->fogDensity);
         // The mist layer's base and falloff (HK7), zero when there is none. assets/shaders/fog.glsl reads them.
         ubo.fogHeight = FogHeightLanes(rendering->fogBaseHeight, rendering->fogHeightFalloff);
     } else {

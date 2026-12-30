@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 
+#include "core/ShaderNumbers.hpp"
+
 namespace Supersonic {
 
 // Scene-level rendering, in the registry's context beside PhysicsSettings.
@@ -22,6 +24,11 @@ namespace Supersonic {
 // it in the context means all four get it for free and none of them had to
 // learn about bloom.
 struct RenderSettings {
+    // These are what a scene says. A number that is not finite, or is far outside anything a person would set, is bounded or replaced where it is
+    // handed to the renderer: renderer/BloomPass for the bloom, the exposure, the grade and the finishing; core/ShaderNumbers.hpp for the fog's
+    // colour and density and the clear colour; renderer/FogHeight.hpp and core/ShadowSettings.hpp for theirs. That is not a promise that every
+    // pixel is a number: a bloom threshold below zero, for one, lifts what it keeps and can take a very bright pixel past a half float.
+
     // Where a highlight starts to bloom. The scene is HDR at this point, so
     // 1.0 means "brighter than white" rather than "white".
     float bloomThreshold{1.0f};
@@ -174,6 +181,8 @@ struct RenderSettings {
     // ApplyGrade is the arithmetic): per channel c = pow(max(gain * (c + lift * (1 - c)), 0), 1 / gamma), then mix(luma, c, saturation) with Rec. 709
     // luma, held to [0, 1]. Lift raises black and keeps white, gain scales white and keeps black, gamma 1 changes nothing, saturation 0 is grey. The
     // defaults change nothing and leave the composite that would have run. Written to a scene as a "Grade" object, only when it is not the identity; a number that is not finite is drawn and written as the identity's.
+    // Two more bounds are on the picture only, far outside what the inspector offers: each number is drawn as at most 65536 either way, and where
+    // gain and lift can take a channel past 1, a gamma so small that the power would not fit a float is drawn raised (BloomPass::GradeGamma).
     struct Grade {
         std::array<float, 3> lift{0.0f, 0.0f, 0.0f};
         std::array<float, 3> gamma{1.0f, 1.0f, 1.0f};
@@ -216,7 +225,8 @@ struct RenderSettings {
             (settings->drawsSky() && settings->encoding != SceneEncoding::DisplayEncoded)) {
             return {0.00023f, 0.00023f, 0.00023f};
         }
-        return {settings->backgroundColor[0], settings->backgroundColor[1], settings->backgroundColor[2]};
+        return {ShaderNumbers::Colour(settings->backgroundColor[0]), ShaderNumbers::Colour(settings->backgroundColor[1]),
+                ShaderNumbers::Colour(settings->backgroundColor[2])};
     }
 };
 

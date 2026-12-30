@@ -7,6 +7,7 @@
 
 #include "core/Components.hpp"
 #include "core/LightSelection.hpp"
+#include "core/ShaderNumbers.hpp"
 #include "core/VisionPresentation.hpp"
 
 namespace Supersonic {
@@ -35,7 +36,8 @@ uint32_t GatherLights2D(const entt::registry& registry,
 
         // Folded before the zero test, so an intensity of zero is the same
         // light as a black one: neither can add anything.
-        const glm::vec3 color = light.color * light.intensity;
+        const glm::vec4 held = ShaderNumbers::Light(light.color, light.intensity);
+        const glm::vec3 color = ShaderNumbers::Change(glm::vec3(held) * held.w);
         if (color == glm::vec3(0.0f)) continue;
 
         if (static_cast<uint32_t>(out.size()) >= capacity) {

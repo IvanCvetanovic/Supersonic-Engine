@@ -93,6 +93,53 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Numbers that are not finite, or are far out, are bounded on their way to the shaders    the commit that carries this entry, 30 December 2026
+Level:      Behaviour (picture, only where a number was not finite or far outside what a person sets)
+Changed:    C++ only; no shader and no blob. The numbers named here are bounded or replaced where they are uploaded; the registry and the scene file keep
+            what was written. It is not every number a scene holds ("Not bounded" below). "Endless" is at or past half the largest float, which is what a
+            save writes for an infinity, so an infinity draws the same before and after a save.
+            Post chain (`BloomPass`): an exposure that is NaN is 1, else held to [-65536, 65536]; a bloom intensity that is NaN is 0.55, else held to
+            [0, 65536] (below zero it took light away, and the plain composite could raise what went negative to 1/2.2, which is undefined; it now adds
+            nothing); a threshold that is
+            NaN is 1, else held to [-1024, 131072]; a soft knee that is NaN, +infinity or what a save writes for it is 0.5, else held to [0, 4096], so a
+            knee of -infinity, like any below zero, is 0.
+            Grade: lift, gain and saturation are held to 65536 either way and gamma to at most 65536; where gain times (colour + lift x (1 - colour)) can
+            pass 1, a gamma below log2(of the most that can be) / 96 is raised to it (0.0104 for a gain of 2), so the power stays a float.
+            The scene's numbers (`core/ShaderNumbers.hpp`): a light's colour and the ambient's two are held to [0, 65408] a channel and its intensity to
+            65408 either way; an emission (colour x strength) and the 2D lights' colour as those; a highlight's glow to 65408 either way; an environment's
+            intensity to [0, 65408] (a NaN one was also asked for again every frame); the fog colour and the clear colour to [0, 65408], the fog density to
+            [0, 1e18]. A light, emission, glow, colour or intensity number that is not finite, or is endless, is 0 there; an endless fog density is the
+            thickest, a NaN one is no fog. 65408 and not the half float's 65504: the bloom blurs what its bright pass keeps twice (across, then down),
+            each pass multiplying a flat colour by about 1.0005, and 65504 is infinity after one of them.
+            A light's direction that is too short, or has no finite length, aims as a direction of zero did (a spot down, a sun from above). A spot's
+            two half angles are held to half a turn either way, and one that is not finite or is endless is the component's default (0.35 and 0.52).
+            A material's, a surface's and a decal's occlusion and occlusion strength that are not finite or are endless are 1; in a UV transform such a
+            scale is 1, and such a rotation or offset 0.
+            A scene save that writes a finishing or grade number as its default, because it was not finite, says so
+            (`[SceneSerializer] Rendering.Grain was infinite; saved as its default, 0, which is what it draws`), and a NaN exposure, bloom intensity,
+            threshold or knee is now saved as its default too, with the same line (before: as 0, and an exposure of 0 is black). A field is said once
+            until it has been written finite again; a `SubstitutionWatch` is told on every write.
+Affects:    A scene or a script with such a number. A finite number past a bound draws as the bound: a light intensity above 65408, say. A light colour or
+            an emission below zero is now none (a negative light intensity still takes light away). On a grade channel where a gamma is raised, values
+            under 1 come out brighter than the arithmetic gave. A NaN in a light's direction or angles, an occlusion or a UV number is still saved as 0,
+            as before, so such a scene can draw differently after a save.
+            Ordinary numbers are uploaded to the bit (`test_screenoverlay`).
+To do:      Nothing, unless a game takes light away with a colour or an emissive strength below zero (a light's intensity still may be negative), or
+            relies on a number past a bound.
+Fallout:    not looked for: no game's suite was run.
+Migrator:   none
+Switch:     none
+Verified:   Cloud (GCC 13.3 and lavapipe): `test_screenoverlay`'s cases, the new ones (apart from the controls for ordinary numbers) seen failing first; every target built with
+            `SUPERSONIC_WERROR=ON`; ctest 155 of 155, four of them Skipped; `clang++-18 -fsyntax-only` over the changed files; `tools/fixtures.py
+            diff` between an engine at `a3fedb3` and one with this change, 20 of 20 identical. Not run: any real GPU, MSVC, the validation layers
+            over the changed code, the games' suites.
+            Not bounded, so pixels that are not numbers are still possible: finite lights whose sum passes what the half-float scene target holds
+            (65504), one very bright light among them; a bloom threshold below zero, which lifts what the bright pass keeps and can take a very bright
+            pixel past a half float; a surface's albedo, roughness, metallic and alpha cutoff; a highlight's tint; a sprite's ambient, height, overlay,
+            specular strength and power, vertical base line and baked eye height; particle colours and sizes; a decal's colour, roughness and metallic; a surface shader's parameters; the screen overlay's quad
+            colours; a light's range and position and a 2D light's position, height and range; transforms, joint poses and camera numbers; the texels of
+            an environment or of any texture. This change bounds none of these.
+
 ### Every shadow map is read at level 0    the commit that carries this entry, 28 December 2026
 Level:      Build (shader batch W6-1: `frag.spv` changes), Behaviour (picture, only on a GPU whose implicit read gave something else)
 Changed:    `shader.frag` reads the sun's cascades, the spot lamps' layers and the point lamps' cubes with `textureLod(..., 0.0)` (before: `texture()`, in the light
@@ -841,7 +888,7 @@ To do:      Copy the new `.spv` with the others. To use it, set `GameManifest::s
 Fallout:    None for a scene without the key.
 Migrator:   None.
 Switch:     Leave `fxaa` off, the default.
-Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (the plan and the shader's text), `test_serialize`, `test_undo`, `test_gpupass` (an edge smoothed with every flat pixel kept to the byte, a radius two blur as the control, an edge under the contrast thresholds left alone, the key ignored at four samples, the screen overlay untouched, on/off in one command buffer, a resize, only 5/6/5 readings under `Rgb565`), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set. The fixture pictures are unchanged. What it costs and how soft it looks are the local testing queue's (W6.S21.11); the pinned compiler's blob has not been made. No game suite run.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (the plan and the shader's text), `test_serialize`, `test_undo`, `test_gpupass` (an edge smoothed with every flat pixel kept to the byte, a radius two blur as the control, an edge under the contrast thresholds left alone, the key ignored at four samples, the screen overlay untouched, on/off in one command buffer, a resize, only 5/6/5 readings under `Rgb565`), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set. The fixture pictures are unchanged. What it costs and how soft it looks are the local testing queue's (W6.S21.11); the pinned compiler's blob was made on the owner's Linux PC when the batch landed (29 December 2026). No game suite run.
 
 ### The colour-vision setting daltonises the 3D picture (HU10)    the commit that carries this entry, 26 December 2026
 
@@ -853,7 +900,7 @@ To do:      A game that does not want the engine's filter (it does its own, or i
 Fallout:    None for a game that sets no mode.
 Migrator:   None.
 Switch:     `colourVision = ColourVision::None`, the default.
-Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (the shader's constants against the C++ matrices, which settings take it), `test_gpupass` (a colour ramp in each mode within 2/255 of the CPU twin in `LinearHdr` and `DisplayEncoded`, the matrix transposed as the control, no mode draws the plain composite, the filter before the vignette and the grain, a render texture's picture filtered on an overlay quad and once on a surface), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set. Whether it helps a viewer is eyes (the local testing queue); the pinned compiler's blobs have not been made. No game suite run.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (the shader's constants against the C++ matrices, which settings take it), `test_gpupass` (a colour ramp in each mode within 2/255 of the CPU twin in `LinearHdr` and `DisplayEncoded`, the matrix transposed as the control, no mode draws the plain composite, the filter before the vignette and the grain, a render texture's picture filtered on an overlay quad and once on a surface), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set. Whether it helps a viewer is eyes (the local testing queue); the pinned compiler's blobs were made on the owner's Linux PC when the batch landed (29 December 2026). No game suite run.
 
 ### A parametric colour grade: lift, gamma, gain, saturation (HK6 stage A)    the commit that carries this entry, 26 December 2026
 
@@ -865,7 +912,7 @@ To do:      Nothing.
 Fallout:    None.
 Migrator:   None.
 Switch:     The identity grade.
-Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (what is pushed, numbers that are not finite read as the identity, the twin's order, the shader's constants), `test_serialize`, `test_undo`, `test_gpupass` (a ramp with all ten numbers away from the identity within 1/255 of the CPU twin in `LinearHdr` and `DisplayEncoded`, gamma and gain swapped as the control; a render texture keeps the grade), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set; the fixture pictures unchanged against the lavapipe baseline. The pinned compiler's blobs have not been made. No game suite run.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (what is pushed, numbers that are not finite read as the identity, the twin's order, the shader's constants), `test_serialize`, `test_undo`, `test_gpupass` (a ramp with all ten numbers away from the identity within 1/255 of the CPU twin in `LinearHdr` and `DisplayEncoded`, gamma and gain swapped as the control; a render texture keeps the grade), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set; the fixture pictures unchanged against the lavapipe baseline. The pinned compiler's blobs were made on the owner's Linux PC when the batch landed (29 December 2026). No game suite run.
 
 ### A finishing composite: tone-map operators, exact sRGB, vignette, grain, aberration, dithering (S21)    the commit that carries this entry, 26 December 2026
 
@@ -877,19 +924,19 @@ To do:      Copy `bloom_composite_fx.spv` with the other blobs; a game whose pac
 Fallout:    None.
 Migrator:   None.
 Switch:     The scene keys above.
-Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (which settings take it; the operators against values worked from their sources; `NeedsFinishing` stubbed to always and to never say yes both fail), `test_serialize`, `test_undo`, `test_gpupass` (each operator and effect within 2/255 of the CPU twin, dithering, the plain composite reproduced by the finishing one, a render texture), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set; the fixture `finishing` and its flips; every older fixture and reference picture unchanged against the lavapipe baseline. The pinned compiler's blobs have not been made. No game suite run.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_screenoverlay` (which settings take it; the operators against values worked from their sources; `NeedsFinishing` stubbed to always and to never say yes both fail), `test_serialize`, `test_undo`, `test_gpupass` (each operator and effect within 2/255 of the CPU twin, dithering, the plain composite reproduced by the finishing one, a render texture), plain, under synchronization validation, on a Vulkan 1.0 instance and on the compact scene set; the fixture `finishing` and its flips; every older fixture and reference picture unchanged against the lavapipe baseline. The pinned compiler's blobs were made on the owner's Linux PC when the batch landed (29 December 2026). No game suite run.
 
 ### Three sample surface shaders (HK9)    the commit that carries this entry, 26 December 2026
 
 Level: Additive.
 
-Changed:    `assets/shaders/surface_lava.frag`, `surface_hologram.frag` and `surface_shield.frag`, three jobs of the engine's shader build (`cmake/ShaderJobs.cmake`, 21 rows), with their CPU twins in `renderer/SurfaceSamples.hpp`. A material names `assets/shaders/surface_lava.spv` (opaque), `surface_hologram.spv` (Transparent) or `surface_shield.spv` (Transparent, blend Additive) and sets `surfaceParams[0]` and `[1]`, whose meaning each shader's header comment gives. The `.spv` are compiled by the pinned compiler, as every engine blob; until they are, a material naming one is drawn with the stock shader and counted.
+Changed:    `assets/shaders/surface_lava.frag`, `surface_hologram.frag` and `surface_shield.frag`, three jobs of the engine's shader build (`cmake/ShaderJobs.cmake`, 21 rows), with their CPU twins in `renderer/SurfaceSamples.hpp`. A material names `assets/shaders/surface_lava.spv` (opaque), `surface_hologram.spv` (Transparent) or `surface_shield.spv` (Transparent, blend Additive) and sets `surfaceParams[0]` and `[1]`, whose meaning each shader's header comment gives. The `.spv` are compiled by the pinned compiler, as every engine blob, and are committed (29 December 2026); a material naming one that is not there is drawn with the stock shader and counted.
 Affects:    Nothing that does not name one. No existing job's source or include changed, so no existing blob is stale.
 To do:      Nothing.
 Fallout:    None.
 Migrator:   None.
 Switch:     The material's `surfaceShaderPath`.
-Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_gpupass` against the twins at two world times with controls that fail; the fixture `surface_lava` and its flips; `test_shaderlock` (an edit to `surface_interface.glsl` makes exactly these three jobs stale). The pinned compiler's blobs have not been made. No game suite run.
+Verified:   In the cloud with blobs of the scratch compiler, on lavapipe: `test_gpupass` against the twins at two world times with controls that fail; the fixture `surface_lava` and its flips; `test_shaderlock` (an edit to `surface_interface.glsl` makes exactly these three jobs stale). The pinned compiler's blobs were made on the owner's Linux PC when the batch landed (29 December 2026). No game suite run.
 
 ### The surface shader include moved to `assets/shaders` (HK9)    the commit that carries this entry, 26 December 2026
 Level:      Build

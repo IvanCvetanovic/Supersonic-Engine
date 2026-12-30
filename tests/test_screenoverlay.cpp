@@ -16,19 +16,30 @@
 
 #include "TestHarness.hpp"
 #include "core/Accessibility.hpp"
+#include "core/Components.hpp"
+#include "core/Decals.hpp"
 #include "core/FiniteNumbers.hpp"
+#include "core/Light2D.hpp"
+#include "core/Log.hpp"
+#include "core/MaterialSystem.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/RenderSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/ScreenOverlay.hpp"
+#include "core/ShaderNumbers.hpp"
 #include "renderer/BloomPass.hpp"
 #include "renderer/CompositeMath.hpp"
+#include "renderer/FogHeight.hpp"
 #include "renderer/PostPlan.hpp"
+#include "renderer/SpotLight.hpp"
 #include "renderer/VulkanPipeline.hpp"
+
+#include <glm/gtc/constants.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdio>
+#include <cstdint>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -902,6 +913,52 @@ void testAFinishingNumberThatIsNotFiniteCannotReachTheShader() {
               "and saved and read back it still asks for none");
 }
 
+// The writer says which number it did not write: one warning for each, naming it, and none for a finite one.
+void testAFinishingNumberSavedAsAnotherIsWarnedAbout() {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const auto warnings = []() {
+        std::vector<std::string> lines;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.level == Log::Level::Warning) lines.push_back("[" + entry.category + "] " + entry.message);
+        }
+        return lines;
+    };
+    const auto naming = [](const std::vector<std::string>& lines, const std::string& field) {
+        return std::count_if(lines.begin(), lines.end(), [&](const std::string& line) {
+            return line.rfind("[SceneSerializer] ", 0) == 0 && line.find(field + " was ") != std::string::npos;
+        });
+    };
+
+    entt::registry registry;
+    RenderSettings& rendering = registry.ctx().emplace<RenderSettings>();
+    rendering.vignette = 0.5f;
+    rendering.grade.lift = {0.1f, 0.0f, 0.0f};
+    rendering.grade.saturation = 1e30f;
+    Log::Clear();
+    SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(warnings().empty(), "finite numbers, however large, are written without a word");
+
+    rendering.vignette = inf;
+    rendering.vignetteSoftness = nan;
+    rendering.grain = -inf;
+    rendering.chromaticAberration = inf;
+    rendering.grade.lift = {nan, 0.0f, 0.0f};
+    rendering.grade.gamma = {1.0f, inf, 1.0f};
+    rendering.grade.gain = {1.0f, 1.0f, -inf};
+    rendering.grade.saturation = nan;
+    const SubstitutionWatch substitutions;
+    Log::Clear();
+    SceneSerializer::SerializeToString(registry);
+    const std::vector<std::string> said = warnings();
+    for (const char* field : {"Rendering.Vignette", "Rendering.VignetteSoftness", "Rendering.Grain", "Rendering.ChromaticAberration",
+                              "Rendering.Grade.Lift[0]", "Rendering.Grade.Gamma[1]", "Rendering.Grade.Gain[2]", "Rendering.Grade.Saturation"}) {
+        CHECK_MSG(naming(said, field) == 1, std::string("one warning names ") + field);
+    }
+    CHECK_MSG(said.size() == 8, "and there is no other: " + std::to_string(said.size()));
+    CHECK_MSG(substitutions.Count() == 8 && substitutions.Named() == "Rendering.Vignette", "a watcher is told of each, and the first by name");
+}
+
 // FXAA (S21 B2): a pass of its own after the composite, only on a single-sampled target, and no reason for the finishing composite.
 void testFxaaFollowsTheCompositeOnlyOnASingleSample() {
     BloomPass::Settings plain{};
@@ -1059,7 +1116,9 @@ void testTheColourVisionFilterIsTheAccessibilityMatrix() {
     std::vector<glm::vec3> rows;
     for (std::size_t at = table.find("vec3(", table.find('(') + 1); at != std::string::npos; at = table.find("vec3(", at + 1)) {
         float x = 0.0f, y = 0.0f, z = 0.0f;
-        if (std::sscanf(table.c_str() + at, "vec3(%f, %f, %f)", &x, &y, &z) == 3) rows.emplace_back(x, y, z);
+        std::istringstream in(table.substr(at + 5));   // past "vec3("
+        char first = 0, second = 0;
+        if (in >> x >> first >> y >> second >> z && first == ',' && second == ',') rows.emplace_back(x, y, z);
     }
     CHECK_EQ(rows.size(), std::size_t{9});
     if (rows.size() != 9) return;
@@ -1418,6 +1477,684 @@ void testTheWindowPipelineBlendsAsImGuiDoes() {
               "and nothing else differs between the two");
 }
 
+// ---- Numbers of the scene that are not finite, or are far out, on their way to the shaders ----------------------------------------------
+//
+// The shaders' arithmetic is taken step by step in 32-bit floats here rather than through CompositeMath alone: the twin ends in clamps, which hide an
+// infinity, and glm::max and glm::clamp may hide a NaN.
+
+bool finiteAll(const glm::vec2& v) { return std::isfinite(v.x) && std::isfinite(v.y); }
+bool finiteAll(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+bool finiteAll(const glm::vec4& v) { return finiteAll(glm::vec2(v.x, v.y)) && finiteAll(glm::vec2(v.z, v.w)); }
+
+// Zero, ordinary numbers, the edges of a half float and of the bounds, far past them, both signs, and the three that are not numbers.
+std::vector<float> extremeNumbers() {
+    const float largest = std::numeric_limits<float>::max();
+    const float inf = std::numeric_limits<float>::infinity();
+    std::vector<float> numbers{0.0f, -0.0f, std::numeric_limits<float>::quiet_NaN()};
+    for (const float n : {1e-45f, 1e-30f, 1e-3f, 0.01f, 0.5f, 0.99f, 1.0f, 2.0f, 10.0f, 1000.0f, 65504.0f, 65536.0f, 1e5f, 1e9f, 1e19f, 1e38f, largest, inf}) {
+        numbers.push_back(n);
+        numbers.push_back(-n);
+    }
+    return numbers;
+}
+
+// What the grade can be handed: the encoded picture, [0, 1] and a hair over it, grey and not.
+const std::vector<glm::vec3>& gradeInputs() {
+    static const std::vector<glm::vec3> inputs{glm::vec3(0.0f),  glm::vec3(1e-6f),          glm::vec3(0.5f),           glm::vec3(0.99f),
+                                               glm::vec3(1.0f),  glm::vec3(1.0f + 1.0f / 131072.0f),
+                                               {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},      {0.0f, 0.0f, 1.0f},        {0.2f, 0.7f, 1.0f}};
+    return inputs;
+}
+
+// bloom_composite_fx.frag's graded() on every input, with the pushed numbers. mix() in both of the ways a compiler may lower it.
+bool gradeStaysFinite(const BloomPass::GradeValues& g) {
+    if (!finiteAll(g.lift) || !finiteAll(g.gamma) || !finiteAll(g.gain)) return false;
+    for (const glm::vec3& color : gradeInputs()) {
+        const glm::vec3 lifted = glm::vec3(g.gain) * (color + glm::vec3(g.lift) * (glm::vec3(1.0f) - color));
+        if (!finiteAll(lifted)) return false;
+        const glm::vec3 c = glm::pow(glm::max(lifted, glm::vec3(0.0f)), glm::vec3(1.0f) / glm::max(glm::vec3(g.gamma), glm::vec3(1e-3f)));
+        const float luma = glm::dot(c, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+        const glm::vec3 oneWay = glm::vec3(luma) * (1.0f - g.lift.w) + c * g.lift.w;
+        const glm::vec3 otherWay = glm::vec3(luma) + (c - glm::vec3(luma)) * g.lift.w;
+        if (!finiteAll(c) || !std::isfinite(luma) || !finiteAll(oneWay) || !finiteAll(otherWay)) return false;
+    }
+    return true;
+}
+
+BloomPass::Settings gradedWith(const std::array<float, 3>& lift, const std::array<float, 3>& gamma, const std::array<float, 3>& gain,
+                               float saturation) {
+    BloomPass::Settings settings{};
+    settings.grade.lift = lift;
+    settings.grade.gamma = gamma;
+    settings.grade.gain = gain;
+    settings.grade.saturation = saturation;
+    return settings;
+}
+
+void testNoGradeMakesAPixelThatIsNotANumber() {
+    const float largest = std::numeric_limits<float>::max();
+
+    // The ones found by hand, each a number a scene file can hold.
+    struct Case {
+        const char* name;
+        BloomPass::Settings settings;
+    };
+    const Case cases[] = {
+        {"gamma 0 with a gain above 1", gradedWith({0, 0, 0}, {0, 1, 1}, {2, 1, 1}, 1.0f)},
+        {"a gain of 1e20 with gamma a half", gradedWith({0, 0, 0}, {0.5f, 0.5f, 0.5f}, {1e20f, 1e20f, 1e20f}, 1.0f)},
+        {"a lift of 3e38 with a gain of 2", gradedWith({3e38f, 0, 0}, {1, 1, 1}, {2, 1, 1}, 1.0f)},
+        {"a lift and a gain of -3e38", gradedWith({-3e38f, -3e38f, -3e38f}, {1, 1, 1}, {-3e38f, -3e38f, -3e38f}, 1.0f)},
+        {"the largest saturation", gradedWith({0, 0, 0}, {1, 1, 1}, {1, 1, 1}, largest)},
+        {"the least saturation", gradedWith({0, 0, 0}, {1, 1, 1}, {1, 1, 1}, -largest)},
+        {"everything large at once", gradedWith({largest, largest, largest}, {0, 0, 0}, {largest, largest, largest}, largest)},
+    };
+    for (const Case& c : cases) {
+        CHECK_MSG(gradeStaysFinite(BloomPass::GradeValue(c.settings)), std::string("the grade stays a number: ") + c.name);
+    }
+
+    // Every lift with every gamma, gain and saturation, the three channels alike: the worst the luma mix can be handed.
+    const std::vector<float> numbers = extremeNumbers();
+    long long swept = 0;
+    long long broken = 0;
+    for (const float lift : numbers) {
+        for (const float gamma : numbers) {
+            for (const float gain : numbers) {
+                for (const float saturation : numbers) {
+                    ++swept;
+                    const BloomPass::Settings s = gradedWith({lift, lift, lift}, {gamma, gamma, gamma}, {gain, gain, gain}, saturation);
+                    if (!gradeStaysFinite(BloomPass::GradeValue(s))) ++broken;
+                }
+            }
+        }
+    }
+    CHECK_MSG(broken == 0, std::to_string(broken) + " of " + std::to_string(swept) + " grades make something that is not a number");
+    CHECK_MSG(swept > 2000000, "control: the sweep ran");
+
+    // And channels that differ, drawn from the same numbers, a draw a statement.
+    std::uint32_t state = 0x9E3779B9u;
+    const auto draw = [&]() {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return numbers[state % numbers.size()];
+    };
+    long long mixed = 0;
+    for (int i = 0; i < 200000; ++i) {
+        std::array<float, 3> lift{};
+        std::array<float, 3> gamma{};
+        std::array<float, 3> gain{};
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            lift[channel] = draw();
+            gamma[channel] = draw();
+            gain[channel] = draw();
+        }
+        const float saturation = draw();
+        if (!gradeStaysFinite(BloomPass::GradeValue(gradedWith(lift, gamma, gain, saturation)))) ++mixed;
+    }
+    CHECK_MSG(mixed == 0, std::to_string(mixed) + " grades with channels that differ make something that is not a number");
+
+    // The scene the Outcome of W6-2 names, through the loader and into the push block.
+    entt::registry registry;
+    CHECK(SceneSerializer::DeserializeFromString(registry, R"({"Rendering": {"Grade": {"Gamma": [0, 1, 1], "Gain": [2, 1, 1]}}, "Entities": []})").ok);
+    CHECK_MSG(gradeStaysFinite(BloomPass::GradeValue(PostSettingsFor(registry.ctx().find<RenderSettings>(), 0.0, ColourVision::None))),
+              "a loaded scene with that grade draws a number");
+}
+
+// Nothing a person would set is moved: the pushed numbers are the scene's own, to the bit.
+void testAnOrdinaryGradeAndPostNumberArePushedAsWritten() {
+    std::uint32_t state = 0x2545F491u;
+    const auto between = [&](float lowest, float highest) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return lowest + (highest - lowest) * (static_cast<float>(state >> 8) / 16777216.0f);
+    };
+    int gradesMoved = 0;
+    int numbersMoved = 0;
+    for (int i = 0; i < 100000; ++i) {
+        BloomPass::Settings s{};
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            s.grade.lift[channel] = between(-1.0f, 1.0f);
+            s.grade.gamma[channel] = between(0.1f, 5.0f);
+            s.grade.gain[channel] = between(0.0f, 8.0f);
+        }
+        s.grade.saturation = between(0.0f, 4.0f);
+        const BloomPass::GradeValues g = BloomPass::GradeValue(s);
+        const bool same = g.lift == glm::vec4(s.grade.lift[0], s.grade.lift[1], s.grade.lift[2], s.grade.saturation) &&
+                          g.gamma == glm::vec4(s.grade.gamma[0], s.grade.gamma[1], s.grade.gamma[2], 0.0f) &&
+                          g.gain == glm::vec4(s.grade.gain[0], s.grade.gain[1], s.grade.gain[2], 0.0f);
+        if (!same) ++gradesMoved;
+
+        s.threshold = between(0.0f, 10.0f);
+        s.softKnee = between(0.0f, 1.0f);
+        s.intensity = between(0.0f, 4.0f);
+        s.exposure = between(0.01f, 8.0f);
+        if (BloomPass::BrightValue(s) != glm::vec2(s.threshold, s.softKnee) ||
+            BloomPass::CompositeValue(s) != glm::vec4(s.intensity, s.exposure, 0.0f, 0.0f)) {
+            ++numbersMoved;
+        }
+    }
+    CHECK_MSG(gradesMoved == 0, std::to_string(gradesMoved) + " ordinary grades are pushed as something else");
+    CHECK_MSG(numbersMoved == 0, std::to_string(numbersMoved) + " ordinary sets of post numbers are pushed as something else");
+
+    // A very steep gamma on a channel that never passes 1 cannot overflow, and is left alone.
+    const BloomPass::Settings steep = gradedWith({0, 0, 0}, {0, 0, 0}, {1, 0.5f, 1}, 1.0f);
+    CHECK(glm::vec3(BloomPass::GradeValue(steep).gamma) == glm::vec3(0.0f));
+}
+
+void testNoExposureOrBloomNumberMakesAPixelThatIsNotANumber() {
+    using Encoding = RenderSettings::SceneEncoding;
+    using ToneMap = RenderSettings::ToneMap;
+    const std::vector<float> numbers = extremeNumbers();
+
+    // The bright pass, on a scene up to 51000 a channel: finite, and inside a half float, which is what its target is.
+    const glm::vec3 lit[] = {glm::vec3(0.0f), glm::vec3(1e-3f), glm::vec3(1.0f), glm::vec3(51000.0f), {51000.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 51000.0f}};
+    long long brightBroken = 0;
+    for (const float threshold : numbers) {
+        for (const float softKnee : numbers) {
+            BloomPass::Settings s{};
+            s.threshold = threshold;
+            s.softKnee = softKnee;
+            const glm::vec2 value = BloomPass::BrightValue(s);
+            if (!finiteAll(value)) {
+                ++brightBroken;
+                continue;
+            }
+            const float knee = std::max(value.y, 0.0001f);
+            for (const glm::vec3& color : lit) {
+                const float brightness = glm::dot(color, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+                const float soft = (brightness - value.x + knee) / (2.0f * knee);
+                const glm::vec3 kept = CompositeMath::BrightPass(color, value.x, value.y);
+                if (!std::isfinite(soft) || !finiteAll(kept) || glm::any(glm::greaterThan(kept, glm::vec3(65504.0f)))) ++brightBroken;
+            }
+        }
+    }
+    CHECK_MSG(brightBroken == 0, std::to_string(brightBroken) + " bright passes make something a half float cannot hold");
+
+    // The composite, on the largest scene and bloom a half float holds, through every encoding and operator.
+    long long compositeBroken = 0;
+    for (const float exposure : numbers) {
+        for (const float intensity : numbers) {
+            for (const Encoding encoding : {Encoding::LinearHdr, Encoding::LinearNoToneMap, Encoding::DisplayEncoded}) {
+                BloomPass::Settings s{};
+                s.encoding = encoding;
+                s.exposure = exposure;
+                s.intensity = intensity;
+                const glm::vec4 value = BloomPass::CompositeValue(s);
+                if (!finiteAll(value)) {
+                    ++compositeBroken;
+                    continue;
+                }
+                for (const float light : {0.0f, 0.5f, 65504.0f}) {
+                    const glm::vec3 scene(light, 0.0f, light);
+                    const glm::vec3 bloom(light);
+                    const glm::vec3 exposed = (scene + bloom * value.x) * std::max(value.y, 0.0001f);
+                    // ACES squares what it is handed, so that must stay a float too.
+                    if (!finiteAll(exposed) || !finiteAll(exposed * (2.51f * exposed + glm::vec3(0.03f)))) ++compositeBroken;
+                    if (!finiteAll(CompositeMath::Composite(scene, bloom, value))) ++compositeBroken;
+                    for (const ToneMap toneMap : {ToneMap::Aces, ToneMap::KhronosNeutral, ToneMap::AgX}) {
+                        BloomPass::Settings mapped = s;
+                        mapped.toneMap = toneMap;
+                        const BloomPass::GradeValues g = BloomPass::GradeValue(mapped);
+                        const glm::vec3 out = CompositeMath::CompositeFx(scene, bloom, value, BloomPass::EffectsValue(mapped),
+                                                                         BloomPass::FinishValue(mapped), glm::vec2(0.5f), 0u, 0u, g.lift, g.gamma,
+                                                                         g.gain);
+                        if (!finiteAll(out)) ++compositeBroken;
+                    }
+                }
+            }
+        }
+    }
+    CHECK_MSG(compositeBroken == 0, std::to_string(compositeBroken) + " composites make something that is not a number");
+
+    // What each number that is not finite, or is far out, is drawn as.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const float largest = std::numeric_limits<float>::max();
+    BloomPass::Settings bad{};
+    bad.exposure = nan;
+    bad.intensity = nan;
+    bad.threshold = nan;
+    bad.softKnee = nan;
+    CHECK_MSG(BloomPass::CompositeValue(bad) == BloomPass::CompositeValue(BloomPass::Settings{}) &&
+                  BloomPass::BrightValue(bad) == BloomPass::BrightValue(BloomPass::Settings{}),
+              "a number that is not one is drawn as the default");
+    bad.intensity = -1.5f;
+    CHECK_MSG(BloomPass::CompositeValue(bad).x == 0.0f, "a bloom that would take light away adds none");
+    bad.softKnee = inf;
+    CHECK_MSG(BloomPass::BrightValue(bad).y == 0.5f, "an endless knee is the default");
+    bad.softKnee = largest;
+    CHECK_MSG(BloomPass::BrightValue(bad).y == 0.5f, "and so is what a save writes for one");
+
+    // A save writes an infinity as the largest float, and the loaded scene must draw as the unsaved one did.
+    entt::registry registry;
+    CHECK(SceneSerializer::DeserializeFromString(registry, R"({"Rendering": {"Exposure": 1e999, "BloomIntensity": 1e999, "BloomThreshold": -1e999,
+                                                 "BloomSoftKnee": 1e999}, "Entities": []})")
+              .ok);
+    const BloomPass::Settings loaded = PostSettingsFor(registry.ctx().find<RenderSettings>(), 0.0, ColourVision::None);
+    CHECK_MSG(std::isinf(loaded.exposure) && std::isinf(loaded.intensity) && std::isinf(loaded.threshold) && std::isinf(loaded.softKnee),
+              "control: the file's numbers load as infinities");
+    CHECK_MSG(finiteAll(BloomPass::CompositeValue(loaded)) && finiteAll(BloomPass::BrightValue(loaded)), "what is pushed is finite");
+    entt::registry again;
+    CHECK(SceneSerializer::DeserializeFromString(again, SceneSerializer::SerializeToString(registry)).ok);
+    const BloomPass::Settings reloaded = PostSettingsFor(again.ctx().find<RenderSettings>(), 0.0, ColourVision::None);
+    CHECK_MSG(BloomPass::CompositeValue(reloaded) == BloomPass::CompositeValue(loaded) &&
+                  BloomPass::BrightValue(reloaded) == BloomPass::BrightValue(loaded),
+              "and the saved scene draws as the loaded one");
+}
+
+// The scene's own numbers, where the CPU hands them to a shader: an emissive strength, a light's intensity or a fog colour that is not finite
+// (1e999 in a file, or a script's arithmetic) left pixels that are not numbers, which are drawn black.
+void testTheScenesNumbersAreBoundedOnTheirWayToTheShaders() {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const float largest = std::numeric_limits<float>::max();
+    const auto colour = [](const glm::vec3& c) {
+        return finiteAll(c) && !glm::any(glm::lessThan(c, glm::vec3(0.0f))) && !glm::any(glm::greaterThan(c, glm::vec3(ShaderNumbers::kMaxColour)));
+    };
+
+    // The push block of a draw: the material's emission, a surface's, and a highlight's glow.
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& material = registry.emplace<MaterialComponent>(entity);
+    for (const float bad : {nan, inf, -inf, largest, -largest, 3.40282e38f, 1e30f, -5.0f}) {
+        const std::string which = std::to_string(bad);
+        material.emissiveColor = glm::vec3(1.0f, 0.5f, 0.0f);
+        material.emissiveStrength = bad;
+        CHECK_MSG(colour(glm::vec3(RenderSystem::BuildRecord(registry, entity, glm::mat4(1.0f)).emissive)), "an emissive strength of " + which);
+        material.emissiveColor = glm::vec3(bad, 0.5f, 0.0f);
+        material.emissiveStrength = 2.0f;
+        CHECK_MSG(colour(glm::vec3(RenderSystem::BuildRecord(registry, entity, glm::mat4(1.0f)).emissive)), "an emissive colour of " + which);
+        MeshMaterial section{};
+        section.present = true;
+        section.emissiveColor = glm::vec3(1.0f);
+        section.emissiveStrength = bad;
+        CHECK_MSG(colour(glm::vec3(RenderSystem::BuildRecord(registry, entity, glm::mat4(1.0f), &section).emissive)),
+                  "a surface's emissive strength of " + which);
+        HighlightComponent highlight;
+        highlight.glow = glm::vec3(bad);
+        PushConstantData lit{};
+        RenderSystem::ApplyHighlight(highlight, lit);
+        CHECK_MSG(finiteAll(lit.emissive) && finiteAll(lit.albedoColor), "a glow of " + which);
+    }
+    material.emissiveColor = glm::vec3(0.3f, 0.7f, 1.0f);
+    material.emissiveStrength = 4.0f;
+    CHECK_MSG(glm::vec3(RenderSystem::BuildRecord(registry, entity, glm::mat4(1.0f)).emissive) == material.emissiveColor * material.emissiveStrength,
+              "an ordinary emission is pushed to the bit");
+
+    // The 2D lights: colour and intensity are folded on the CPU.
+    auto& lamp = registry.emplace<Light2DComponent>(entity);
+    lamp.range = 4.0f;
+    for (const float bad : {nan, inf, -inf, largest, 3.40282e38f, 1e30f}) {
+        for (const bool inColour : {false, true}) {
+            lamp.color = inColour ? glm::vec3(bad, 1.0f, 1.0f) : glm::vec3(1.0f, 0.5f, 0.0f);
+            lamp.intensity = inColour ? 2.0f : bad;
+            std::vector<GpuLight2D> out;
+            Light2D::GatherLights2D(registry, out, kMaxLights2D);
+            CHECK_MSG(std::all_of(out.begin(), out.end(), [](const GpuLight2D& packed) { return finiteAll(packed.color); }),
+                      "a 2D light of " + std::to_string(bad) + (inColour ? " in its colour" : " for its intensity"));
+        }
+    }
+    lamp.color = glm::vec3(1.0f);
+    lamp.intensity = 1e30f;
+    std::vector<GpuLight2D> bright;
+    Light2D::GatherLights2D(registry, bright, kMaxLights2D);
+    CHECK_MSG(bright.size() == 1 && bright[0].color == glm::vec3(ShaderNumbers::kMaxColour), "a vast finite one is held, not dropped");
+    lamp.color = glm::vec3(1e30f);
+    bright.clear();
+    Light2D::GatherLights2D(registry, bright, kMaxLights2D);
+    CHECK_MSG(bright.size() == 1 && bright[0].color == glm::vec3(ShaderNumbers::kMaxColour), "and so is the product of a vast colour and a vast intensity");
+    lamp.color = glm::vec3(1.0f, 0.5f, 0.1f);
+    lamp.intensity = 3.0f;
+    std::vector<GpuLight2D> ordinary;
+    Light2D::GatherLights2D(registry, ordinary, kMaxLights2D);
+    CHECK_MSG(ordinary.size() == 1 && ordinary[0].color == lamp.color * lamp.intensity, "an ordinary 2D light is packed to the bit");
+
+    // The colour the view is cleared to.
+    RenderSettings look;
+    look.encoding = RenderSettings::SceneEncoding::DisplayEncoded;   // the authored colour, verbatim
+    look.backgroundColor[0] = -0.5f;
+    look.backgroundColor[1] = inf;
+    look.backgroundColor[2] = 1e30f;
+    CHECK_MSG((RenderSettings::SceneClearColor(&look) == std::array<float, 3>{0.0f, 0.0f, ShaderNumbers::kMaxColour}), "a clear colour is one a picture can hold");
+    look.backgroundColor[0] = nan;
+    CHECK(RenderSettings::SceneClearColor(&look)[0] == 0.0f);
+
+    // What the renderer uploads for a light and for the fog.
+    const float fogColour[3] = {0.55f, 0.6f, 0.68f};
+    const float badColour[3] = {inf, -1.0f, nan};
+    CHECK_MSG(ShaderNumbers::Light(glm::vec3(1.0f, 0.95f, 0.85f), 1.2f) == glm::vec4(1.0f, 0.95f, 0.85f, 1.2f), "an ordinary light is uploaded to the bit");
+    CHECK_MSG(ShaderNumbers::Light(glm::vec3(1.0f), -2.0f).w == -2.0f, "a light that takes light away still does");
+    CHECK_MSG(ShaderNumbers::Light(glm::vec3(1.0f), 1e30f).w == ShaderNumbers::kMaxColour && ShaderNumbers::Light(glm::vec3(1.0f), -1e30f).w == -ShaderNumbers::kMaxColour,
+              "a vast intensity is held either way");
+    CHECK_MSG(ShaderNumbers::Colour(glm::vec3(-1.0f, 0.0f, 0.0f), -2.0f) == glm::vec3(0.0f), "a colour below none is none before its factor, or the two signs would make light");
+    CHECK_MSG(ShaderNumbers::Colour(glm::vec3(ShaderNumbers::kMaxColour), 1e35f) == glm::vec3(ShaderNumbers::kMaxColour), "and a factor too large to multiply by is not used");
+    CHECK_MSG(ShaderNumbers::Light(glm::vec3(inf, nan, -1.0f), inf) == glm::vec4(0.0f), "nothing that is not a number, and no colour below none");
+    CHECK_MSG(ShaderNumbers::Light(glm::vec3(1e30f), largest) == glm::vec4(glm::vec3(ShaderNumbers::kMaxColour), 0.0f),
+              "a vast colour is held, and the largest float is the infinity it was saved from");
+    CHECK_MSG(ShaderNumbers::Fog(fogColour, 0.02f) == glm::vec4(0.55f, 0.6f, 0.68f, 0.02f), "ordinary fog is uploaded to the bit");
+    CHECK_MSG(ShaderNumbers::Fog(badColour, nan) == glm::vec4(0.0f), "fog that is not a number is none");
+    CHECK(ShaderNumbers::Fog(fogColour, -inf).w == 0.0f);
+    for (const float thick : {inf, largest, 3.40282e38f}) {
+        const float density = ShaderNumbers::Fog(fogColour, thick).w;
+        CHECK_MSG(density == ShaderNumbers::kMaxFogDensity, "endless fog is the thickest");
+        // Far above a mist layer, where its mean density is too small for a float: nothing times an endless density is not a number.
+        CHECK_MSG(std::isfinite(FogVisibility(glm::vec3(0.0f, 1000.0f, 0.0f), glm::vec3(0.0f, 1000.0f, 50.0f), density, 0.0f, 1.0f)),
+                  "and the shader's arithmetic stays a number with it");
+    }
+
+    // The fog, the lights and the environments are uploaded by the renderer, which builds nothing without a device: read as text that it takes them
+    // through core/ShaderNumbers.hpp and no other way.
+    const std::string renderer = textOf("src/renderer/VulkanRenderer.cpp");
+    const auto times = [&](const std::string& text) {
+        int count = 0;
+        for (std::size_t at = renderer.find(text); at != std::string::npos; at = renderer.find(text, at + 1)) ++count;
+        return count;
+    };
+    CHECK_MSG(times("ShaderNumbers::Fog(rendering->fogColor, rendering->fogDensity)") == 1, "the fog");
+    CHECK_MSG(times("ShaderNumbers::Light(light.color, light.intensity)") == 3, "the scene's lights and the effects'");
+    CHECK_MSG(times("glm::vec4(light.color, light.intensity)") == 0, "and none past it");
+    CHECK_MSG(times("ShaderNumbers::Colour(source.ambient)") == 1 && times("ShaderNumbers::Colour(source.ambientGround)") == 1, "the ambient");
+    CHECK_MSG(times("intensity = ShaderNumbers::Colour(intensity);") == 1, "an environment's intensity, before it is asked for");
+    // The bright pass's push and the environment a level change bakes ahead are read the same way: the first takes BrightValue, and the second
+    // holds the intensity as the renderer does when it looks the bake up, or a bake past a bound would be made and never taken.
+    CHECK_MSG(textOf("src/renderer/BloomPass.cpp").find("params.value = glm::vec4(BrightValue(m_settings), 0.0f, 0.0f);") != std::string::npos, "the bright pass");
+    CHECK_MSG(textOf("src/core/SceneManager.cpp").find("const float held = ShaderNumbers::Colour(intensity);") != std::string::npos, "the environment baked ahead");
+}
+
+// A spot's half angles and a light's aim: a cosine or a normalize of one that is not finite is not a number, and both go to the shader.
+void testALightsAimAndAnglesAreNumbers() {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const float largest = std::numeric_limits<float>::max();
+    const float pi = glm::pi<float>();
+    const glm::vec3 down(0.0f, -1.0f, 0.0f);
+
+    // Nothing with no usable length is normalized: not finite, or finite with a length that is not.
+    for (const glm::vec3& bad : {glm::vec3(inf, 0.0f, 0.0f), glm::vec3(0.0f, -inf, 0.0f), glm::vec3(nan, 1.0f, 0.0f), glm::vec3(3e38f, 3e38f, 3e38f),
+                                 glm::vec3(2e19f, 0.0f, 0.0f), glm::vec3(0.0f, largest, 0.0f), glm::vec3(0.0f)}) {
+        CHECK_MSG(ShaderNumbers::Aim(bad, down) == down,
+                  "the fallback aim for (" + std::to_string(bad.x) + ", " + std::to_string(bad.y) + ", " + std::to_string(bad.z) + ")");
+    }
+    CHECK(ShaderNumbers::Aim(glm::vec3(1e18f, 0.0f, 0.0f), down) == glm::vec3(1.0f, 0.0f, 0.0f));
+
+    // A half angle that is not finite, or is what a save writes for an infinity, is the component's default; a finite one is held to half a turn either way.
+    const float inner = LightComponent{}.innerAngle;
+    const float outer = LightComponent{}.outerAngle;
+    for (const float bad : {nan, inf, -inf, largest, -largest}) {
+        const ShaderNumbers::HalfAngles narrow = ShaderNumbers::SpotHalfAngles(bad, 1.0f, inner, outer);
+        CHECK_MSG(narrow.inner == inner && narrow.outer == 1.0f, "an inner angle of " + std::to_string(bad));
+        const ShaderNumbers::HalfAngles wide = ShaderNumbers::SpotHalfAngles(0.1f, bad, inner, outer);
+        CHECK_MSG(wide.inner == 0.1f && wide.outer == outer, "an outer angle of " + std::to_string(bad));
+    }
+    const ShaderNumbers::HalfAngles far = ShaderNumbers::SpotHalfAngles(-1e30f, 10.0f, inner, outer);
+    CHECK(far.inner == -pi && far.outer == pi);
+
+    // Ordinary ones reach the shader as they did, to the bit, and in either order.
+    std::uint32_t state = 0x6C078965u;
+    const auto between = [&](float lowest, float highest) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return lowest + (highest - lowest) * (static_cast<float>(state >> 8) / 16777216.0f);
+    };
+    int moved = 0;
+    for (int i = 0; i < 100000; ++i) {
+        const float a = between(-pi, pi);
+        const float b = between(-pi, pi);
+        const ShaderNumbers::HalfAngles held = ShaderNumbers::SpotHalfAngles(a, b, inner, outer);
+        if (held.inner != std::min(a, b) || held.outer != std::max(a, b)) ++moved;
+        const float x = between(-3.0f, 3.0f);
+        const float y = between(-3.0f, 3.0f);
+        const float z = between(-3.0f, 3.0f);
+        const glm::vec3 direction(x, y, z);
+        if (glm::length(direction) > 1e-4f && ShaderNumbers::Aim(direction, down) != glm::normalize(direction)) ++moved;
+    }
+    CHECK_MSG(moved == 0, std::to_string(moved) + " ordinary aims or angles are uploaded as something else");
+
+    // Every pair of angles and every aim built of the extreme numbers: the cosines and the shadow's view-projection stay numbers.
+    const std::vector<float> numbers = extremeNumbers();
+    long long broken = 0;
+    for (const float a : numbers) {
+        for (const float b : numbers) {
+            const ShaderNumbers::HalfAngles held = ShaderNumbers::SpotHalfAngles(a, b, inner, outer);
+            const glm::vec3 aim = ShaderNumbers::Aim(glm::vec3(a, b, 0.5f), down);
+            const glm::mat4 viewProj = SpotLight::BuildViewProj(glm::vec3(1.0f, 2.0f, 3.0f), aim, held.outer, 25.0f);
+            bool finite = std::isfinite(std::cos(held.inner)) && std::isfinite(std::cos(held.outer)) && finiteAll(aim);
+            for (int column = 0; column < 4; ++column) finite = finite && finiteAll(viewProj[column]);
+            if (!finite) ++broken;
+        }
+    }
+    CHECK_MSG(broken == 0, std::to_string(broken) + " spots are uploaded as something that is not a number");
+
+    // The renderer takes every one of them through these and no other way (it builds nothing without a device, so its text is read).
+    const std::string renderer = textOf("src/renderer/VulkanRenderer.cpp");
+    const auto times = [&](const std::string& text) {
+        int count = 0;
+        for (std::size_t at = renderer.find(text); at != std::string::npos; at = renderer.find(text, at + 1)) ++count;
+        return count;
+    };
+    CHECK_MSG(times("ShaderNumbers::Aim(light.direction") == 3 && times("light.direction") == 3, "the three aims: spot, directional and effect");
+    CHECK_MSG(times("ShaderNumbers::SpotHalfAngles(light.innerAngle, light.outerAngle,") == 2 && times("light.innerAngle") == 2 &&
+                  times("light.outerAngle") == 2,
+              "the spot's angles and the effect spot's");
+}
+
+// A material's occlusion numbers and UV transform, where they go into a push block or the transform table.
+void testAMaterialsOcclusionAndUvTransformAreNumbers() {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const float largest = std::numeric_limits<float>::max();
+
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& material = registry.emplace<MaterialComponent>(entity);
+    MeshMaterial section{};
+    section.present = true;
+    DecalDraw decal{};
+    DecalLook look{};
+    const auto lit = [&](float ao, float strength) {
+        material.ao = ao;
+        material.occlusionStrength = strength;
+        return RenderSystem::BuildRecord(registry, entity, glm::mat4(1.0f));
+    };
+    for (const float bad : {nan, inf, -inf, largest, -largest}) {
+        const std::string which = std::to_string(bad);
+        CHECK_MSG(lit(bad, 0.5f).material.z == 1.0f, "an ao of " + which);
+        CHECK_MSG(lit(0.5f, bad).emissive.w == 1.0f, "an occlusion strength of " + which);
+        section.occlusionStrength = bad;
+        CHECK_MSG(RenderSystem::BuildRecord(registry, entity, glm::mat4(1.0f), &section).emissive.w == 1.0f, "a surface's occlusion strength of " + which);
+        look.asset.ao = bad;
+        look.asset.occlusionStrength = bad;
+        const PushConstantData record = RenderSystem::DecalRecord(decal, look, 0);
+        CHECK_MSG(record.material.z == 1.0f && record.emissive.w == 1.0f, "a decal's ao and occlusion strength of " + which);
+    }
+    for (const float ordinary : {0.0f, 0.3f, 1.0f, 2.5f, -1.0f, 1e30f}) {
+        const std::string which = std::to_string(ordinary);
+        const PushConstantData pushed = lit(ordinary, ordinary);
+        CHECK_MSG(pushed.material.z == ordinary && pushed.emissive.w == ordinary, "a finite ao and strength of " + which + " are pushed as they are");
+        section.occlusionStrength = ordinary;
+        CHECK_MSG(RenderSystem::BuildRecord(registry, entity, glm::mat4(1.0f), &section).emissive.w == ordinary, "and a surface's " + which);
+        look.asset.ao = ordinary;
+        look.asset.occlusionStrength = ordinary;
+        const PushConstantData record = RenderSystem::DecalRecord(decal, look, 0);
+        CHECK_MSG(record.material.z == ordinary && record.emissive.w == ordinary, "and a decal's " + which);
+    }
+
+    // The UV transform: a number that is not finite is the default's (scale 1, rotation 0, offset 0), one number at a time.
+    const UvTransform identity{};
+    for (const float bad : {nan, inf, -inf, largest}) {
+        const std::string which = std::to_string(bad);
+        const UvTransform all = MakeUvTransform(glm::vec2(bad), bad, glm::vec2(bad));
+        CHECK_MSG(all.axes == identity.axes && all.offset == identity.offset, "a transform of nothing but " + which);
+        const UvTransform some = MakeUvTransform(glm::vec2(bad, 0.5f), bad, glm::vec2(0.25f, bad));
+        CHECK_MSG(some.axes == glm::vec4(1.0f, 0.0f, 0.0f, 0.5f) && some.offset == glm::vec4(0.25f, 0.0f, 0.0f, 0.0f),
+                  "the other numbers beside " + which + " are kept");
+    }
+    std::uint32_t state = 0x41C64E6Du;
+    const auto between = [&](float lowest, float highest) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return lowest + (highest - lowest) * (static_cast<float>(state >> 8) / 16777216.0f);
+    };
+    int moved = 0;
+    for (int i = 0; i < 100000; ++i) {
+        const float sx = between(-8.0f, 8.0f);
+        const float sy = between(-8.0f, 8.0f);
+        const float turn = between(-1000.0f, 1000.0f);
+        const float ox = between(-1000.0f, 1000.0f);
+        const float oy = between(-1000.0f, 1000.0f);
+        const float c = std::cos(turn);
+        const float n = std::sin(turn);
+        const UvTransform made = MakeUvTransform(glm::vec2(sx, sy), turn, glm::vec2(ox, oy));
+        if (made.axes != glm::vec4(c * sx, n * sx, -n * sy, c * sy) || made.offset != glm::vec4(ox, oy, 0.0f, 0.0f)) ++moved;
+    }
+    CHECK_MSG(moved == 0, std::to_string(moved) + " ordinary UV transforms are made as something else");
+
+    // And the frame's table, which the scene pass reads.
+    material.uvScale = glm::vec2(nan, inf);
+    material.uvRotation = -inf;
+    material.uvOffset = glm::vec2(nan);
+    std::vector<UvTransform> table;
+    MaterialSystem::GatherUvTransforms(registry, table, 16);
+    bool allIdentity = !table.empty();
+    for (const UvTransform& entry : table) allIdentity = allIdentity && entry.axes == identity.axes && entry.offset == identity.offset;
+    CHECK_MSG(allIdentity && table.size() == 2, "a material that asks for nonsense draws untransformed from its own slot");
+}
+
+// The number the writer replaces is said once, not on every undo snapshot (every eighth idle frame), until it has been written finite again.
+void testASubstitutedNumberIsSaidOnceUntilItIsFiniteAgain() {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const auto warnings = [](const std::string& field) {
+        int count = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.level == Log::Level::Warning && entry.category == "SceneSerializer" && entry.message.find(field + " was ") != std::string::npos) ++count;
+        }
+        return count;
+    };
+    entt::registry registry;
+    RenderSettings& rendering = registry.ctx().emplace<RenderSettings>();
+    rendering.grain = inf;
+    const SubstitutionWatch substitutions;
+    Log::Clear();
+    for (int write = 0; write < 3; ++write) SceneSerializer::SerializeSnapshot(registry);
+    CHECK_MSG(warnings("Rendering.Grain") == 1, "one warning over three writes: " + std::to_string(warnings("Rendering.Grain")));
+    CHECK_MSG(substitutions.Count() == 3, "and every write still counts it: " + std::to_string(substitutions.Count()));
+
+    rendering.vignette = nan;
+    SceneSerializer::SerializeSnapshot(registry);
+    CHECK_MSG(warnings("Rendering.Vignette") == 1 && warnings("Rendering.Grain") == 1, "another field has its own");
+
+    rendering.grain = 0.2f;
+    SceneSerializer::SerializeSnapshot(registry);
+    rendering.grain = -inf;
+    SceneSerializer::SerializeSnapshot(registry);
+    SceneSerializer::SerializeSnapshot(registry);
+    CHECK_MSG(warnings("Rendering.Grain") == 2, "a new warning once it has been finite in between: " + std::to_string(warnings("Rendering.Grain")));
+    CHECK_MSG(warnings("Rendering.Vignette") == 1, "and the one still not finite is not said again");
+}
+
+// The bloom's and the exposure's NaN draws the default (BloomPass), so it is saved as the default: written as 0 it drew differently once loaded (an exposure
+// of 0 is black). An infinity is still written as the largest float, which draws the same bound.
+void testANaNPostNumberIsSavedAsTheDefaultItDraws() {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    entt::registry registry;
+    RenderSettings& rendering = registry.ctx().emplace<RenderSettings>();
+    rendering.exposure = nan;
+    rendering.bloomIntensity = nan;
+    rendering.bloomThreshold = nan;
+    rendering.bloomSoftKnee = nan;
+    const auto drawn = [](const entt::registry& world) {
+        const BloomPass::Settings s = PostSettingsFor(world.ctx().find<RenderSettings>(), 0.0, ColourVision::None);
+        return std::make_pair(BloomPass::CompositeValue(s), BloomPass::BrightValue(s));
+    };
+    const auto before = drawn(registry);
+
+    const SubstitutionWatch substitutions;
+    Log::Clear();
+    const std::string saved = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(substitutions.Count() == 4, "a checkpoint is still told of each: " + std::to_string(substitutions.Count()));
+    int said = 0;
+    for (const char* field : {"Rendering.Exposure", "Rendering.BloomIntensity", "Rendering.BloomThreshold", "Rendering.BloomSoftKnee"}) {
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.category == "SceneSerializer" && entry.message.find(std::string(field) + " was ") != std::string::npos) ++said;
+        }
+    }
+    CHECK_MSG(said == 4, "and the log names them: " + std::to_string(said));
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, saved).ok);
+    const RenderSettings* after = loaded.ctx().find<RenderSettings>();
+    CHECK(after != nullptr);
+    if (after == nullptr) return;
+    const RenderSettings defaults;
+    CHECK_MSG(after->exposure == defaults.exposure && after->bloomIntensity == defaults.bloomIntensity &&
+                  after->bloomThreshold == defaults.bloomThreshold && after->bloomSoftKnee == defaults.bloomSoftKnee,
+              "the four are saved as their defaults: " + std::to_string(after->exposure) + " " + std::to_string(after->bloomIntensity) + " " +
+                  std::to_string(after->bloomThreshold) + " " + std::to_string(after->bloomSoftKnee));
+    CHECK_MSG(drawn(loaded) == before, "and the saved scene draws as the unsaved one");
+
+    // An infinity stays the largest float, either sign, and draws as before.
+    rendering.exposure = inf;
+    rendering.bloomIntensity = inf;
+    rendering.bloomThreshold = -inf;
+    rendering.bloomSoftKnee = -inf;
+    CHECK_MSG(BloomPass::BrightValue(PostSettingsFor(&rendering, 0.0, ColourVision::None)).y == 0.0f, "a knee of minus infinity is 0, not the default");
+    const auto endless = drawn(registry);
+    entt::registry again;
+    CHECK(SceneSerializer::DeserializeFromString(again, SceneSerializer::SerializeToString(registry)).ok);
+    const RenderSettings* kept = again.ctx().find<RenderSettings>();
+    CHECK_MSG(kept != nullptr && kept->exposure >= ShaderNumbers::kEndless && kept->bloomIntensity >= ShaderNumbers::kEndless &&
+                  kept->bloomThreshold <= -ShaderNumbers::kEndless && kept->bloomSoftKnee <= -ShaderNumbers::kEndless,
+              "an infinity is written as the largest float, to six digits, not as the default");
+    CHECK(drawn(again) == endless);
+}
+
+// The largest colour uploaded has to survive the blur: each pass multiplies a flat colour by its weights' sum, a hair over 1, and a half float rounds
+// what passes its largest to infinity.
+void testAColourAtTheLimitStaysAHalfFloatThroughTheBlur() {
+    const float halfMax = 65504.0f;
+    int passes = 0;
+    for (const PostStage step : PlanFor(BloomPass::Settings{})) {
+        if (step == PostStage::BlurAcross || step == PostStage::BlurDown) ++passes;
+    }
+    CHECK_EQ(passes, 2);
+    float most = ShaderNumbers::kMaxColour;
+    for (int pass = 0; pass < passes; ++pass) most *= CompositeMath::BlurWeightSum();
+    CHECK_MSG(most <= halfMax, "the largest colour, through the blur: " + std::to_string(most));
+    CHECK_MSG(halfMax * CompositeMath::BlurWeightSum() >= 65520.0f, "control: the half float's largest would round to infinity after one pass");
+
+    // And through the bright pass first, at thresholds from 0 up (below 0 the pass lifts a pixel, which no headroom here covers).
+    const float c = ShaderNumbers::kMaxColour;
+    for (const glm::vec3& color : {glm::vec3(c), glm::vec3(c, 0.0f, 0.0f), glm::vec3(0.0f, c, 0.0f), glm::vec3(0.0f, 0.0f, c)}) {
+        for (const float threshold : {0.0f, 1.0f, 10.0f, 1000.0f}) {
+            for (const float knee : {0.0f, 0.5f, BloomPass::kMaxBloomKnee}) {
+                glm::vec3 kept = CompositeMath::BrightPass(color, threshold, knee);
+                for (int pass = 0; pass < passes; ++pass) kept *= CompositeMath::BlurWeightSum();
+                CHECK(!glm::any(glm::greaterThan(kept, glm::vec3(halfMax))));
+            }
+        }
+    }
+
+    // A gamma as large as a scene can write is pushed as at most 65536.
+    const BloomPass::GradeValues steep = BloomPass::GradeValue(gradedWith({0, 0, 0}, {3e38f, 3e38f, 3e38f}, {1, 1, 1}, 1.0f));
+    CHECK(glm::vec3(steep.gamma) == glm::vec3(BloomPass::kMaxGradeStrength));
+
+    // The environment's intensity is bounded before the slot is asked for, in the source: a NaN equals nothing and would be loaded again every frame.
+    const std::string renderer = textOf("src/renderer/VulkanRenderer.cpp");
+    const std::size_t function = renderer.find("void VulkanRenderer::askEnvironmentSlot(");
+    const std::size_t end = renderer.find("\nvoid VulkanRenderer::", function + 1);
+    const std::size_t bound = renderer.find("intensity = ShaderNumbers::Colour(intensity);", function);
+    const std::size_t ask = renderer.find(".Ask(", function);
+    CHECK_MSG(function != std::string::npos && end != std::string::npos && bound < end && ask < end && bound < ask,
+              "askEnvironmentSlot bounds the intensity before .Ask(");
+}
+
 } // namespace
 
 static void runTests() {
@@ -1448,8 +2185,18 @@ static void runTests() {
     testOnlyWhatIsAskedForTakesTheFinishingComposite();
     testTheFinishingCompositeIsPushedItsSettings();
     testAFinishingNumberThatIsNotFiniteCannotReachTheShader();
+    testAFinishingNumberSavedAsAnotherIsWarnedAbout();
     testFxaaFollowsTheCompositeOnlyOnASingleSample();
     testTheGradeIsPushedInThreeVectors();
+    testNoGradeMakesAPixelThatIsNotANumber();
+    testAnOrdinaryGradeAndPostNumberArePushedAsWritten();
+    testNoExposureOrBloomNumberMakesAPixelThatIsNotANumber();
+    testTheScenesNumbersAreBoundedOnTheirWayToTheShaders();
+    testALightsAimAndAnglesAreNumbers();
+    testAMaterialsOcclusionAndUvTransformAreNumbers();
+    testASubstitutedNumberIsSaidOnceUntilItIsFiniteAgain();
+    testANaNPostNumberIsSavedAsTheDefaultItDraws();
+    testAColourAtTheLimitStaysAHalfFloatThroughTheBlur();
     testTheColourVisionFilterIsTheAccessibilityMatrix();
     testTheFinishingTwinGradesAfterTheEncoding();
     testThePostSettingsCarryEverySceneSetting();

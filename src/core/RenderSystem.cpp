@@ -24,6 +24,7 @@
 #include "core/VisionPresentation.hpp"
 #include "core/MaterialSystem.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/ShaderNumbers.hpp"
 #include "core/TilemapSystem.hpp"
 #include "renderer/VulkanHandle.hpp"
 
@@ -252,10 +253,10 @@ PushConstantData RenderSystem::BuildRecord(const entt::registry& registry, entt:
         push.albedoColor = material->albedoColor;
         // w is the alpha cutoff. Zero is no cutout, which is also what every
         // caller that builds a push constant by hand leaves it at.
-        push.material = glm::vec4(material->roughness, material->metallic, material->ao,
+        push.material = glm::vec4(material->roughness, material->metallic, ShaderNumbers::Finite(material->ao, 1.0f),
                                   material->alphaCutoff);
-        push.emissive = glm::vec4(material->emissiveColor * material->emissiveStrength,
-                                  material->occlusionStrength);
+        push.emissive = glm::vec4(ShaderNumbers::Colour(material->emissiveColor, material->emissiveStrength),
+                                  ShaderNumbers::Finite(material->occlusionStrength, 1.0f));
 
         // Which texture coordinate transform this draw samples through.
         // Resolved once per frame by MaterialSystem::GatherUvTransforms, and
@@ -291,8 +292,8 @@ PushConstantData RenderSystem::BuildRecord(const entt::registry& registry, entt:
         push.albedoColor *= resolved.baseColor;
         push.material.x = resolved.roughness;
         push.material.y = resolved.metallic;
-        push.emissive = glm::vec4(resolved.emissiveColor * resolved.emissiveStrength,
-                                  resolved.occlusionStrength);
+        push.emissive = glm::vec4(ShaderNumbers::Colour(resolved.emissiveColor, resolved.emissiveStrength),
+                                  ShaderNumbers::Finite(resolved.occlusionStrength, 1.0f));
 
         // The cutoff, WHEN THIS SURFACE NAMES ONE. It used to be the entity's
         // always, and the entity's is copied from the FIRST surface on import -
@@ -374,15 +375,16 @@ bool RenderSystem::UsesSoilBlend(const MaterialComponent& material, uint32_t sur
 void RenderSystem::ApplyHighlight(const HighlightComponent& highlight, PushConstantData& push) {
     const glm::vec3 colour = glm::vec3(push.albedoColor) * highlight.tint;
     const float alpha = push.albedoColor.a;
+    const glm::vec3 glow = ShaderNumbers::Change(highlight.glow);
     if ((push.flags & PushConstantData::kSprite2D) != 0) {
         // The base is albedoColor and the lights' tint is emissive.rgb (ApplySprite2D); emissive.w is the lighting height.
-        push.albedoColor = glm::vec4(colour + highlight.glow, alpha);
+        push.albedoColor = glm::vec4(colour + glow, alpha);
         push.emissive = glm::vec4(glm::vec3(push.emissive) * highlight.tint, push.emissive.w);
     } else if ((push.flags & PushConstantData::kUnlit) != 0) {
-        push.albedoColor = glm::vec4(colour + highlight.glow, alpha);   // the unlit exit of shader.frag reads no emission
+        push.albedoColor = glm::vec4(colour + glow, alpha);   // the unlit exit of shader.frag reads no emission
     } else {
         push.albedoColor = glm::vec4(colour, alpha);
-        push.emissive += glm::vec4(highlight.glow, 0.0f);               // w is the occlusion strength
+        push.emissive += glm::vec4(glow, 0.0f);                         // w is the occlusion strength
     }
 }
 
@@ -1886,8 +1888,8 @@ PushConstantData RenderSystem::DecalRecord(const DecalDraw& draw, const DecalLoo
     PushConstantData push{};
     push.model = draw.model;
     push.albedoColor = draw.color;
-    push.material = glm::vec4(look.asset.roughness, look.asset.metallic, look.asset.ao, 0.0f);
-    push.emissive = glm::vec4(0.0f, 0.0f, 0.0f, look.asset.occlusionStrength);
+    push.material = glm::vec4(look.asset.roughness, look.asset.metallic, ShaderNumbers::Finite(look.asset.ao, 1.0f), 0.0f);
+    push.emissive = glm::vec4(0.0f, 0.0f, 0.0f, ShaderNumbers::Finite(look.asset.occlusionStrength, 1.0f));
     push.probeIndex = probeIndex;
     if (draw.unlit) push.flags |= PushConstantData::kUnlit;
     if (draw.blend == MaterialComponent::BlendMode::Premultiplied) push.flags |= PushConstantData::kPremultiplied;

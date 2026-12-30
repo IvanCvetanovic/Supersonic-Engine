@@ -517,7 +517,7 @@ BloomPass::Params BloomPass::paramsFor(PostStage step) const {
     Params params{};
     switch (step) {
     case PostStage::Bright:
-        params.value = glm::vec4(m_settings.threshold, m_settings.softKnee, 0.0f, 0.0f);
+        params.value = glm::vec4(BrightValue(m_settings), 0.0f, 0.0f);
         break;
     case PostStage::BlurAcross:
         // One texel of the half-resolution images, across.

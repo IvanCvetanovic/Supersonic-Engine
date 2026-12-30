@@ -46,13 +46,40 @@ namespace Supersonic {
 
 namespace {
 
-// A finishing or grade number that is not finite asks for nothing (renderer/BloomPass), and is written as what it asks for. FiniteNumbers would write it as the
-// largest float, which is finite: read back, it would draw at full strength. Reported to a watcher like any value written as another one, so a
-// checkpoint is still refused over it.
-float finishingNumber(float value, float none) {
-    if (std::isfinite(value)) return value;
-    NoteSubstitution("a finishing number");
+// The numbers of the Rendering block that the log has said were written as their defaults, in the registry's context: the editor writes an undo snapshot every
+// eighth idle frame, and a line for every write is noise. A field written finite again is forgotten, so the next bad one is said. Not state (it is a log's
+// memory): nothing hashes it, nothing saves it, and a Stop does not put it back.
+struct SaidReplaced {
+    std::unordered_set<std::string> fields;
+};
+
+// Writes `none` in place of `value` when `replace` says so: said in the log once for the field, and reported to a watcher on every write like any value
+// written as another one, so a checkpoint is still refused over it.
+float replacedNumber(entt::registry& registry, float value, float none, bool replace, const char* field) {
+    SaidReplaced* said = registry.ctx().find<SaidReplaced>();
+    if (!replace) {
+        if (said != nullptr && std::isfinite(value)) said->fields.erase(field);
+        return value;
+    }
+    if (said == nullptr) said = &registry.ctx().emplace<SaidReplaced>();
+    if (said->fields.insert(field).second) {
+        SUPERSONIC_LOG_WARN("SceneSerializer") << field << " was " << (std::isnan(value) ? "nan" : "infinite") << "; saved as its default, " << none
+                                               << ", which is what it draws";
+    }
+    NoteSubstitution(field);
     return none;
+}
+
+// A finishing or grade number that is not finite asks for nothing (renderer/BloomPass), and is written as what it asks for. FiniteNumbers would write it as the
+// largest float, which is finite: read back, it would draw at full strength.
+float finishingNumber(entt::registry& registry, float value, float none, const char* field) {
+    return replacedNumber(registry, value, none, !std::isfinite(value), field);
+}
+
+// The exposure or a bloom number that is a NaN draws the default (renderer/BloomPass), and is written as it: FiniteNumbers would write 0, and an exposure
+// of 0 is black. An infinity is left to FiniteNumbers, whose largest float draws the same bound.
+float postNumber(entt::registry& registry, float value, float none, const char* field) {
+    return replacedNumber(registry, value, none, std::isnan(value), field);
 }
 
 // The solver's tuning numbers (PhysicsSettings::solver) as keys of the scene's Physics object, written ONLY for a value of the sanitised block that is
@@ -251,11 +278,16 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
         static const RenderSettings kRenderDefaults;
         const RenderSettings* storedRender = registry.ctx().find<RenderSettings>();
         const RenderSettings& rendering = storedRender ? *storedRender : kRenderDefaults;
+        // One statement each, so that the warnings come in the order the file lists the fields (arguments of one << chain have no order).
+        const float threshold = postNumber(registry, rendering.bloomThreshold, kRenderDefaults.bloomThreshold, "Rendering.BloomThreshold");
+        const float knee = postNumber(registry, rendering.bloomSoftKnee, kRenderDefaults.bloomSoftKnee, "Rendering.BloomSoftKnee");
+        const float intensity = postNumber(registry, rendering.bloomIntensity, kRenderDefaults.bloomIntensity, "Rendering.BloomIntensity");
+        const float exposure = postNumber(registry, rendering.exposure, kRenderDefaults.exposure, "Rendering.Exposure");
         file << "  \"Rendering\": { \"BloomThreshold\": "
-             << rendering.bloomThreshold
-             << ", \"BloomSoftKnee\": " << rendering.bloomSoftKnee
-             << ", \"BloomIntensity\": " << rendering.bloomIntensity
-             << ", \"Exposure\": " << rendering.exposure
+             << threshold
+             << ", \"BloomSoftKnee\": " << knee
+             << ", \"BloomIntensity\": " << intensity
+             << ", \"Exposure\": " << exposure
              << ", \"FogDensity\": " << rendering.fogDensity
              << ", \"FogColor\": [" << rendering.fogColor[0] << ", "
              << rendering.fogColor[1] << ", " << rendering.fogColor[2]
@@ -305,19 +337,19 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
         if (rendering.transfer == RenderSettings::OutputTransfer::Srgb) {
             file << ", \"Transfer\": \"Srgb\"";
         }
-        const float vignette = finishingNumber(rendering.vignette, kRenderDefaults.vignette);
+        const float vignette = finishingNumber(registry, rendering.vignette, kRenderDefaults.vignette, "Rendering.Vignette");
         if (vignette != kRenderDefaults.vignette) {
             file << ", \"Vignette\": " << vignette;
         }
-        const float softness = finishingNumber(rendering.vignetteSoftness, kRenderDefaults.vignetteSoftness);
+        const float softness = finishingNumber(registry, rendering.vignetteSoftness, kRenderDefaults.vignetteSoftness, "Rendering.VignetteSoftness");
         if (softness != kRenderDefaults.vignetteSoftness) {
             file << ", \"VignetteSoftness\": " << softness;
         }
-        const float grain = finishingNumber(rendering.grain, kRenderDefaults.grain);
+        const float grain = finishingNumber(registry, rendering.grain, kRenderDefaults.grain, "Rendering.Grain");
         if (grain != kRenderDefaults.grain) {
             file << ", \"Grain\": " << grain;
         }
-        const float aberration = finishingNumber(rendering.chromaticAberration, kRenderDefaults.chromaticAberration);
+        const float aberration = finishingNumber(registry, rendering.chromaticAberration, kRenderDefaults.chromaticAberration, "Rendering.ChromaticAberration");
         if (aberration != kRenderDefaults.chromaticAberration) {
             file << ", \"ChromaticAberration\": " << aberration;
         }
@@ -330,12 +362,15 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
         // The grade (HK6 stage A), all ten numbers or none: an identity grade is not written. A number that is not finite is the identity's, as it is
         // drawn (BloomPass::GradeValue).
         RenderSettings::Grade grade = rendering.grade;
+        static constexpr const char* kLift[3]{"Rendering.Grade.Lift[0]", "Rendering.Grade.Lift[1]", "Rendering.Grade.Lift[2]"};
+        static constexpr const char* kGamma[3]{"Rendering.Grade.Gamma[0]", "Rendering.Grade.Gamma[1]", "Rendering.Grade.Gamma[2]"};
+        static constexpr const char* kGain[3]{"Rendering.Grade.Gain[0]", "Rendering.Grade.Gain[1]", "Rendering.Grade.Gain[2]"};
         for (std::size_t i = 0; i < 3; ++i) {
-            grade.lift[i] = finishingNumber(grade.lift[i], 0.0f);
-            grade.gamma[i] = finishingNumber(grade.gamma[i], 1.0f);
-            grade.gain[i] = finishingNumber(grade.gain[i], 1.0f);
+            grade.lift[i] = finishingNumber(registry, grade.lift[i], 0.0f, kLift[i]);
+            grade.gamma[i] = finishingNumber(registry, grade.gamma[i], 1.0f, kGamma[i]);
+            grade.gain[i] = finishingNumber(registry, grade.gain[i], 1.0f, kGain[i]);
         }
-        grade.saturation = finishingNumber(grade.saturation, 1.0f);
+        grade.saturation = finishingNumber(registry, grade.saturation, 1.0f, "Rendering.Grade.Saturation");
         if (!(grade == kRenderDefaults.grade)) {
             const auto three = [&file](const char* key, const std::array<float, 3>& value) {
                 file << "\"" << key << "\": [" << value[0] << ", " << value[1] << ", " << value[2] << "], ";

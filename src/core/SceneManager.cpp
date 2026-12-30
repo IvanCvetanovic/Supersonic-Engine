@@ -11,6 +11,7 @@
 #include "core/Log.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/RuntimeState.hpp"
+#include "core/ShaderNumbers.hpp"
 #include "core/TickScope.hpp"
 
 #include <algorithm>
@@ -164,8 +165,9 @@ SerializationResult SceneManager::Prepare(const std::string& path) {
     // The environments, after everything else: a bake is seconds of work and the pictures and models are what a swap stalls on. The scene's sky, and the probes
     // the renderer will give a slot, chosen as VulkanRenderer::claimProbeSlots chooses them (the first that are on and name a file).
     const auto bake = [&](const std::string& file, float intensity) {
-        note(PrefetchKind::Environment, AssetPrefetch::EnvironmentKey(file, intensity, EnvironmentBake::kProbeSizes),
-             cache.RequestEnvironment(file, intensity, EnvironmentBake::kProbeSizes));
+        const float held = ShaderNumbers::Colour(intensity);   // as VulkanRenderer::askEnvironmentSlot holds it, or the bake is never taken
+        note(PrefetchKind::Environment, AssetPrefetch::EnvironmentKey(file, held, EnvironmentBake::kProbeSizes),
+             cache.RequestEnvironment(file, held, EnvironmentBake::kProbeSizes));
     };
     if (const EnvironmentSettings* environment = staging.ctx().find<EnvironmentSettings>(); environment != nullptr && !environment->hdriPath.empty()) {
         bake(environment->hdriPath, environment->intensity);

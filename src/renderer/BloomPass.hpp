@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -159,16 +160,52 @@ public:
     // Whether the pass made the image the composite writes for FXAA to read: it does when it was built for one sample.
     bool HasFxaaImage() const { return m_preFxaaImage != nullptr; }
 
+    // ---- What is pushed -----------------------------------------------------
+    //
+    // A scene file, a script or the inspector can put any float in these settings, and one that is not finite or is very large makes pixels that are
+    // not numbers, so the numbers the functions below hand the shaders are held to bounds. This is at draw time only: the scene keeps what was
+    // written. Inside the bounds a number is pushed as it is, and nothing a person would set is near one. The bounds are on what is pushed, not on
+    // what the shaders make of it: a threshold below zero still lifts what the bright pass keeps, a very bright pixel past a half float included.
+    //
+    // An infinity is held to the bound rather than given the default where a save writes it as the largest float (core/FiniteNumbers), so that the
+    // saved scene draws as the unsaved one. A NaN exposure or bloom number, and a finishing or grade number that is not finite, get their defaults
+    // here and are saved as them (core/SceneSerializer).
+
+    // The largest exposure and bloom intensity pushed. A half float's scene and bloom under both stay far inside a float, ACES's square included.
+    static constexpr float kMaxExposure = 65536.0f;
+    static constexpr float kMaxBloomIntensity = 65536.0f;
+    // The bloom threshold's and knee's. No half float passes the highest threshold. Far below zero the bright pass's weight,
+    // (brightness - threshold) / brightness, would lift a pixel past what its half-float target holds, as a knee far above the highest would.
+    static constexpr float kMinBloomThreshold = -1024.0f;
+    static constexpr float kMaxBloomThreshold = 131072.0f;
+    static constexpr float kMaxBloomKnee = 4096.0f;
+    // A knee this large or larger is an infinity as a save may write it: about the largest float, to six digits.
+    static constexpr float kEndlessBloomKnee = std::numeric_limits<float>::max() / 2.0f;
+
+    // `value` inside [lowest, highest], and `otherwise` for one that is not a number.
+    static float Bounded(float value, float lowest, float highest, float otherwise) {
+        return std::isnan(value) ? otherwise : std::clamp(value, lowest, highest);
+    }
+
     // The composite's four numbers, as bloom_composite.frag reads them:
     // x intensity (0 when the chain is not recorded), y exposure, z the
     // encoding's enum value, w 1 to quantise. With the defaults this is
     // (intensity, exposure, 0, 0), the push constant the composite has always
     // been given. Static and device-free so a suite can hold it to the shader.
+    //
+    // The intensity is never below zero: a negative one would take light away until the scene's was negative, which has no 1/2.2 power.
     static glm::vec4 CompositeValue(const Settings& settings) {
-        return glm::vec4(RunsBloomChain(settings) ? settings.intensity : 0.0f,
-                         settings.exposure,
+        return glm::vec4(RunsBloomChain(settings) ? Bounded(settings.intensity, 0.0f, kMaxBloomIntensity, Settings{}.intensity) : 0.0f,
+                         Bounded(settings.exposure, -kMaxExposure, kMaxExposure, Settings{}.exposure),
                          static_cast<float>(settings.encoding),
                          settings.quantize == RenderSettings::OutputQuantize::Rgb565 ? 1.0f : 0.0f);
+    }
+
+    // bloom_bright.frag's numbers: x the threshold, y the soft knee. A knee that is not a number, or is endless (kEndlessBloomKnee), is the
+    // default: at the bound it would be a glow over the whole screen.
+    static glm::vec2 BrightValue(const Settings& settings) {
+        const float knee = settings.softKnee < kEndlessBloomKnee ? std::clamp(settings.softKnee, 0.0f, kMaxBloomKnee) : Settings{}.softKnee;
+        return glm::vec2(Bounded(settings.threshold, kMinBloomThreshold, kMaxBloomThreshold, Settings{}.threshold), knee);
     }
 
     // The longest chromatic aberration pushed, in pixels at a corner: longer than any picture is wide.
@@ -193,9 +230,24 @@ public:
                          static_cast<float>(settings.grainSeed & 0xFFFFFFu));
     }
 
+    // The largest lift, gain, saturation (either sign) and gamma pushed.
+    static constexpr float kMaxGradeStrength = 65536.0f;
+
+    // The gamma pushed for a channel of this lift and gain (both already bounded). The shader raises gain * (c + lift * (1 - c)) to 1/max(gamma,
+    // 0.001), for a c in [0, 1] and a hair over. Where that can pass 1, a small gamma overflows the power to infinity, and the saturation's mix
+    // of infinities is not a number. There the gamma is raised until the power is at most 2^96, which leaves the mix room. A channel that cannot
+    // pass 1 keeps its gamma.
+    static float GradeGamma(float gamma, float lift, float gain) {
+        const double mostOfC = 1.0 + 1.0 / 65536.0;
+        const double top = std::max(static_cast<double>(gain) * lift, gain * (mostOfC + lift * (1.0 - mostOfC)));
+        if (top <= 1.0) return gamma;
+        const float least = std::nextafter(static_cast<float>(std::log2(top) / 96.0), std::numeric_limits<float>::infinity());
+        return std::max(gamma, 1e-3f) < least ? least : gamma;
+    }
+
     // bloom_composite_fx.frag's fourth to sixth numbers: the grade's ten floats, lift.xyz and, in lift.w, the saturation; gamma.xyz; gain.xyz. In gamma.w
     // the colour-vision filter's mode (0 none, 1 to 3 as ColourVision counts them); gain.w is spare. A component that is not a finite number is taken as
-    // the identity's, so a hand-edited scene cannot poison a pixel.
+    // the identity's, a finite one is held to kMaxGradeStrength, and a gamma may be raised (GradeGamma), so that no grade poisons a pixel.
     struct GradeValues {
         glm::vec4 lift{0.0f, 0.0f, 0.0f, 1.0f};
         glm::vec4 gamma{1.0f, 1.0f, 1.0f, 0.0f};
@@ -203,15 +255,18 @@ public:
     };
     static GradeValues GradeValue(const Settings& settings) {
         const RenderSettings::Grade& grade = settings.grade;
-        const auto finite = [](float value, float identity) { return std::isfinite(value) ? value : identity; };
+        const auto held = [](float value, float identity) {
+            return std::isfinite(value) ? std::clamp(value, -kMaxGradeStrength, kMaxGradeStrength) : identity;
+        };
         GradeValues values;
         for (int i = 0; i < 3; ++i) {
             const auto channel = static_cast<std::size_t>(i);
-            values.lift[i] = finite(grade.lift[channel], 0.0f);
-            values.gamma[i] = finite(grade.gamma[channel], 1.0f);
-            values.gain[i] = finite(grade.gain[channel], 1.0f);
+            values.lift[i] = held(grade.lift[channel], 0.0f);
+            values.gain[i] = held(grade.gain[channel], 1.0f);
+            const float gamma = std::isfinite(grade.gamma[channel]) ? std::min(grade.gamma[channel], kMaxGradeStrength) : 1.0f;
+            values.gamma[i] = GradeGamma(gamma, values.lift[i], values.gain[i]);
         }
-        values.lift.w = finite(grade.saturation, 1.0f);
+        values.lift.w = held(grade.saturation, 1.0f);
         const auto mode = static_cast<unsigned>(settings.colourVision);
         values.gamma.w = mode <= static_cast<unsigned>(ColourVision::Tritanopia) ? static_cast<float>(mode) : 0.0f;
         return values;

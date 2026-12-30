@@ -19,6 +19,7 @@
 // different getProjectionMatrix() bodies across translation units.
 #include <glm/glm.hpp>
 
+#include "core/ShaderNumbers.hpp"
 #include "core/SurfaceId.hpp"
 #include "core/TextArg.hpp"
 #include "core/UICanvas.hpp"
@@ -551,15 +552,21 @@ static_assert(sizeof(UvTransform) == 32, "UvTransform must match its std430 stri
 // The columns are written out rather than built with glm::rotate and a matrix
 // multiply because the whole thing is four multiplies, and because a reader
 // checking this against the spec should be able to see the four numbers.
+//
+// The result goes to the GPU, so a number that is not finite is taken as the
+// identity's (core/ShaderNumbers.hpp): the cosine of an infinite rotation is not
+// a number, and nor is where the texture would then be read.
 inline UvTransform MakeUvTransform(const glm::vec2& scale, float rotation,
                                    const glm::vec2& offset) {
-    const float c = std::cos(rotation);
-    const float s = std::sin(rotation);
+    const float angle = ShaderNumbers::Finite(rotation, 0.0f);
+    const float c = std::cos(angle);
+    const float s = std::sin(angle);
+    const glm::vec2 by(ShaderNumbers::Finite(scale.x, 1.0f), ShaderNumbers::Finite(scale.y, 1.0f));
 
     UvTransform out;
     // Column 0 is where U points, column 1 where V points.
-    out.axes = glm::vec4(c * scale.x, s * scale.x, -s * scale.y, c * scale.y);
-    out.offset = glm::vec4(offset.x, offset.y, 0.0f, 0.0f);
+    out.axes = glm::vec4(c * by.x, s * by.x, -s * by.y, c * by.y);
+    out.offset = glm::vec4(ShaderNumbers::Finite(offset.x, 0.0f), ShaderNumbers::Finite(offset.y, 0.0f), 0.0f, 0.0f);
     return out;
 }
 
