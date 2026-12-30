@@ -1363,7 +1363,10 @@ static void testAKeptPrefabInstanceKeepsItsWholeTreeAndAnInstanceOfAnUntaggedPre
     const entt::entity rootTwo = PrefabSerializer::InstantiatePrefab(registry, companionFile, nullptr, EntityIds::kNone, &secondCompanion);
     const entt::entity rootCrate = PrefabSerializer::InstantiatePrefab(registry, crateFile, nullptr, EntityIds::kNone, &aCrate);
     CHECK_MSG(rootOne != entt::null && rootTwo != entt::null && rootCrate != entt::null && firstCompanion.size() == 3 && secondCompanion.size() == 3 && aCrate.size() == 2, "two companions (three entities each) and a crate (two) are placed");
-    if (firstCompanion.size() != 3 || secondCompanion.size() != 3 || aCrate.size() != 2) return;
+    if (firstCompanion.size() != 3 || secondCompanion.size() != 3 || aCrate.size() != 2) {
+        for (const std::string& made : {companionFile, crateFile, level}) std::remove(made.c_str());
+        return;
+    }
     CHECK_MSG(registry.all_of<PersistOnLoadComponent>(rootOne) && registry.all_of<PersistOnLoadComponent>(rootTwo) && !registry.all_of<PersistOnLoadComponent>(rootCrate),
               "an instance of a prefab saved from a tagged root is tagged, and one of an untagged prefab is not");
     std::vector<EntityIds::Id> ids;
@@ -1501,6 +1504,7 @@ static void testAHitStopAskedInTheLastTickOfASceneDoesNotCarryIntoTheNextOne() {
                   "no request of the scene that was left reaches the one that opened: no hit-stop, hold, pause or slow motion" + which);
         CHECK_MSG(after.unscaledSeconds == 41.5, "and the process's own clock of the dial is kept" + which);
     }
+    std::remove(level.c_str());
 }
 
 static void testASocketOnAKeptEntityWhoseBoneOwnerWasDestroyedIsLeftWhereItIs() {

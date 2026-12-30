@@ -53,6 +53,8 @@
 
 #include "GpuHarness.hpp"
 
+#include "imgui.h"
+
 #include "core/Components.hpp"
 #include "core/Decals.hpp"
 #include "core/EnvironmentSettings.hpp"
@@ -109,6 +111,8 @@ public:
                                                                 VulkanRenderer::UiStyleCallback{}, shadowResolution, m_cacheFile.Path(),
                                                                 skinPaletteMatrices);
         }
+        // The renderer's ImGui context would otherwise read and rewrite the imgui.ini of wherever the suite is run from: a developer's editor layout.
+        ImGui::GetIO().IniFilename = nullptr;
 
         // The target is built the way the app builds it (SupersonicApp.cpp): the cache first,
         // so its bloom chain compiles from it; readable before the first resize, because the

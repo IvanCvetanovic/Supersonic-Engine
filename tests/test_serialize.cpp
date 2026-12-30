@@ -1699,6 +1699,7 @@ static void testAPrefabWithANonFiniteNumberIsStillReadable() {
     Json::Value root;
     std::string error;
     CHECK_MSG(Json::Parse(text.str(), root, error), "the prefab parses: " + error);
+    file.close();                 // Windows removes no file that is still open
     std::remove(path.c_str());
 }
 
@@ -5734,6 +5735,7 @@ static void testThePersistOnLoadTagIsWrittenOnlyWhenSetAndReadBackByEverythingTh
     CHECK_MSG(spawned != entt::null && registry.all_of<PersistOnLoadComponent>(spawned), "an instance spawned from a prefab of a kept entity is kept too");
     PrefabSerializer::ClearCache();
     std::remove(path.c_str());
+    plainFile.close();            // Windows removes no file that is still open
     std::remove((path + ".plain").c_str());
 
     const std::vector<entt::entity> copies = EntityListCodec::CloneSubtree(registry, keeper);
