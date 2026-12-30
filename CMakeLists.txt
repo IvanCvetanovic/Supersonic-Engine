@@ -835,7 +835,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/SupersonicTesting.cmake)
 # ---------------------------------------------------------------------------
 # None live here. Each game is its own repository and builds this one as a
 # subproject, from a submodule pinned to a commit - Wolf Brigade in
-# The-Wolf-Brigade/supersonic, HUSK in Test-Game/supersonic and Magic Portals
+# The-Wolf-Brigade/supersonic, HUSK in Husk/supersonic and Magic Portals
 # in Magic-Portals-Remake. README.md, "Building a game against the engine",
 # is what they build against.
 

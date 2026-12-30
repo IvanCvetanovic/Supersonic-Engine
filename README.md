@@ -530,7 +530,7 @@ and its planning records:
 | Game | Repository | The port |
 |---|---|---|
 | Wolf Brigade | [The-Wolf-Brigade](https://github.com/IvanCvetanovic/The-Wolf-Brigade) | `supersonic/`, beside the Godot original |
-| HUSK | [Test-Game](https://github.com/IvanCvetanovic/Test-Game) | `supersonic/`, beside the Rust original |
+| HUSK | [Husk](https://github.com/IvanCvetanovic/Husk) | `supersonic/`, beside the Rust original |
 | Magic Portals | [Magic-Portals-Remake](https://github.com/IvanCvetanovic/Magic-Portals-Remake) | the repository itself: `game/`, `tests/`, `docs/planning/` |
 
 How they build against the engine: [Building a game against the
