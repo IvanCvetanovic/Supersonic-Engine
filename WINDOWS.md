@@ -185,3 +185,212 @@ The one recent Visual Studio run was in CI (27 December, Debug only, an older co
 
 Android, iOS and macOS. Speed benchmarks. The look and feel of the editor. The rest of the testing queue is still worth
 doing later.
+
+## Results: Windows 11, RTX 3060 laptop, 30 December 2026
+
+Report branch `local-verification-windows`. Nothing here was pushed; nothing in any game was committed. No test, value,
+picture or baseline was changed, and no `.spv` was written: `git status -- assets/shaders` was empty after every build.
+
+**Commit tested:** `790f9abb98f9c4c82f8e751d3936b1886a5ce261` (`claude/beautiful-cray-qs85oy`), in a fresh clone; the tree
+was clean after every build and test run.
+
+### The machine
+
+| | |
+|---|---|
+| Computer | MSI Katana GF76 12UE, Intel Core i7-12700H (14 cores, 20 threads), 16 GB RAM |
+| OS | Windows 11 Pro 10.0.26300. Developer Mode on. Smart App Control off (it was off when I started; I did not touch it). `LongPathsEnabled=1` |
+| GPUs, in Vulkan order | **0:** Intel Iris Xe, driver 31.0.101.3729 (2022-03-10), Vulkan 1.3.227. It drives the panel (1920x1080, 60 Hz; the display reports a 144 Hz maximum). **1:** NVIDIA GeForce RTX 3060 Laptop, driver 621.01 (WDDM 32.0.16.2101, 2026-10-19), Vulkan 1.4.357, 6 GB |
+| Engine log | `Selected Physical GPU: NVIDIA GeForce RTX 3060 Laptop GPU (Type: Discrete GPU)`, with the Intel GPU offered first and the 3060 second. The Intel driver is more than four years old, so "current drivers" is not true of it; I did not update it. |
+| Compiler | Visual Studio 2022 Community 17.14.37930.15 (the Build Tools 2022 are also installed; CMake picked Community), MSVC 19.44.35230.0, Windows SDK 10.0.26100.0 |
+| Other tools | CMake 3.31.6, Ninja 1.13.1, Git 2.51.0.windows.1 (`core.autocrlf=true`), Python 3.11.9, Vulkan SDK 1.4.357.0 |
+| glslc | `shaderc v2026.3`, `spirv-tools v2026.3`, `glslang 11.1.0-1493-g168d452a`, `Target: SPIR-V 1.0` (the pinned compiler) |
+| Other | 18 Vulkan instance layers. Implicit ones from OBS, GOG Galaxy, Epic, Steam and Fossilize are installed; GOG Galaxy's loader notes appear under `[Validation]` in every engine log and are not errors. Windows Defender's real-time protection is off. Malwarebytes is registered (I did not check whether its real-time scanning runs). `bash` on PATH is the WSL stub with no distribution, so Git Bash was called by its full path; there is no `python3`, only `python`. |
+
+**Where it differs from "Set up":** Visual Studio 2022, not 2026 (generator `"Visual Studio 17 2022" -A x64`); the Vulkan
+SDK is on `D:\VulkanSDK`, not `C:\VulkanSDK`; builds used `--parallel 6`; I worked under `D:\sv`, and used `D:\sv\tmp` where
+a check says `C:\temp`. Nothing was installed.
+
+### Result by check
+
+**Check 1, build and run every test: FAIL** (known failures plus two new ones).
+- `cmake -B build -G "Visual Studio 17 2022" -A x64 -DSUPERSONIC_WERROR=ON -DGLSL_COMPILER=OFF`, then Debug and Release builds
+  and `ctest` for each. **0 warnings**, and 1 error, the same in Debug, Release and a validation build (below).
+  Debug build 10 min 4 s, Release 14 min 11 s. Debug ctest 28 min 43 s, Release 4 min 28 s: 155 entries each, **4 failed and
+  8 skipped in both**.
+- **Failed:**
+  1. **`test_lookup` does not compile** (new). `tests/test_lookup.cpp(407,5)`: `C3688 invalid literal suffix 'hi'`,
+     `C2017 illegal escape sequence`, `C2660 'test::report': function does not take 4 arguments`. Line 407 is
+     `CHECK(SceneSerializer::DeserializeFromString(quoted, scene(R"("Groups": ["say \"hi\"", "tab\there", "café"])")).ok);`.
+     MSVC's traditional preprocessor mis-reads a raw string that contains `\"` inside a macro argument. `/utf-8` is already
+     on, so it is not a code-page problem. To confirm, with no source change: `$env:CL = "/Zc:preprocessor"`, then building
+     only `test_lookup` in Release built and passed (0.29 s). I deleted that build output and did not apply it. Two ways
+     to fix it: add `/Zc:preprocessor` to the target, or write the literal without a raw string. The suite is **Not Run**.
+  2. **`test_shaderlock`: 6 of 297 checks fail** in Debug and Release (new). Three "scratch --out ... symlink" cases are not
+     refused (expected exit 3, got 0), the SCRATCH banner is written, and a blob digest changes. All of it happens inside
+     the test's own folder (`build/tests/test_shaderlock/fk`); the repository stayed clean. Cause, shown by a 5-line CMake
+     script: on CMake 3.31.6 for Windows, `get_filename_component(<v> <path> REALPATH)` and `file(REAL_PATH)` do **not** follow
+     a native symlink (`IS_SYMLINK` and `READ_SYMLINK` do). `st_real_path` in `tools/ShaderTool.cmake` uses REALPATH, so
+     the guard cannot see through a symlink on Windows.
+  3. `test_audio`: **55 of 3101 checks** fail. Known (the MP3 difference); the same count as CI.
+  4. `test_packedassets`: **1 of 138** fails. Known; the same count as CI.
+- **Skipped (8), with the reason each printed:** `test_netsock` (this system accepts a send to port 0); `test_userdata`
+  (3 POSIX-only cases); `test_savegame` (5 cases; one says creating a symbolic link "needs a privilege or developer mode",
+  although Developer Mode is on and `cmake -E create_symlink` works here, which I did not diagnose); `test_audiospatial` and
+  `test_audiotransport` (a real audio device opened); `test_hotreload` (Windows ignores the read-only folder attribute);
+  `test_textshaping` (no dlopen or libfribidi); `test_orderindependence` (the pinned digest is libstdc++'s `unordered_set`
+  order).
+- **Compared with "Known failures":** `test_ai` (267 s in Debug, 4.6 s in Release), `test_camerarig3d` and
+  `test_tilecollision` **passed** (so `test_ai` has now finished under Visual Studio). `test_packaging`, `test_exportpreset`
+  and `test_assetio` passed (not skipped), as Developer Mode is on. `test_hotreload`, `test_orderindependence` and
+  `test_userdata` ended Skipped, not failed. `test_userdata` was Skipped (not failed) in both runs, so its "Permission
+  denied" write did not show; I did not repeat the suite to count it.
+- Engine, 30 frames in Debug from the repository root: exit 0, `Clean exit with validation active`, and the 3060 line above.
+
+**Check 2, recorded runs: PASS.** All 11 commands exit 0: the 8 headless scenes with `-Headless -ExpectCheckpoints`, the
+windowed MainScene run, `additive_replay_host`, and `verify-terrain-scenes`. Every pinned checkpoint matched,
+`reproduced N of N` printed, and the planted-corruption controls diverged. The script's `-Headless` and
+`-ExpectCheckpoints` options work on Windows. One line is **NOT CHECKED** by the script itself: the TimeStutter
+first-divergence-kept guard.
+
+**Check 3, each game builds and passes: PARTLY CHECKED, one failure and one build break.** Scratch copies of Penumbra
+and Magic Portals under `D:\sv\games` (copies of the two checkouts on this PC, which are behind their `main`: Penumbra by
+61 commits, Magic Portals by 125). **HUSK is not on this PC: NOT CHECKED.**
+- **Penumbra** (`tools\build.bat`, `build\tests\test_pn_all.exe`): with its own engine (`889f0205`) the build exits 0 (the only
+  warning is the game's own `D9025 overriding '/W4' with '/W0'`), and the tests give 17 suites, **16 passed, 1 failed**. With the engine at `790f9abb`:
+  the same, and the 17 per-suite check counts are identical. The failure is `test_pn_render_hud` (14986 checks, 18 failures,
+  `tests/test_pn_render_hud.cpp:2596`, for example `2400x1080 es "Jogador versus Jogador": a glyph ... past the box`).
+  WINDOWS.md says it was already failing.
+- **Magic Portals**: `tools\parity\port_build.bat` cannot run on this PC. It hard-codes
+  `...\Visual Studio\18\BuildTools\...\vcvars64.bat` and `-DGLSL_COMPILER=C:/VulkanSDK/1.4.357.0/Bin/glslc.exe`. I used
+  `D:\sv\games\mp_build.bat`, which does the same with this PC's VS 2022 and `GLSL_COMPILER=OFF`.
+  - The checkout's engine as it stood (`710bffc7`) **does not build**: `game/sim/ContactOrder.cpp(84): error C2039:
+    'integrateAfterSolve': is not a member of 'Supersonic::RigidBodyComponent'`. The game's own `HEAD` records `4261485d`;
+    the copy's engine was not at that commit.
+  - With the engine at the commit the game records (`4261485d`): build exits 0, `test_mp`: 78 suites, **43 passed, 35
+    skipped, 0 failed**. The skips need the converted levels and Enhanced's data (`SUPERSONIC_MAGICPORTALS_LEVELS` and
+    `_DATA`), which are not on this PC, so "0 failures" holds only for what ran.
+  - With the engine at `790f9abb`: build exits 0, `test_mp`: 78 suites, 42 passed, 35 skipped, **1 failed: `test_mp_timebase`,
+    301 checks, 4 failures** (the same 301 as at the pin, where it has 0). The failing lines are
+    `tests/test_mp_timebase.cpp:648` (`the engine's bounce is a speculative one: the gap at the first turn is -1.311110`,
+    wanted more than 0.5) and `:998`, `:999`, `:1001` (the engine's friction solve walks a crate, a heavy crate and a barrel
+    along a flat floor at `0.000000` units a second; wanted more than 3.0, 3.0 and 5.0, and not asleep). At the pin the same
+    lines print 5.745 units a second (crate) and 8.779 (barrel). So the new engine changes what this game's test
+    measures; **I have not compared with Linux, so I do not know that it is Windows-only.** The two commits are 2075 apart.
+- Both builds also print only that `D9025` line (12 to 15 times), never a warning from the engine or the game's code.
+- No file of either game was changed (`git status` in each shows only the moved `engine` pin of my scratch copy).
+  **NOT CHECKED:** I did not search either game's saved scenes, prefabs or materials for accented or non-Latin file names
+  (the `UPGRADING.md` note), so I cannot say which files.
+
+**Check 4, graphics on the real drivers: PASS.** `ctest -L device` in Debug with `SUPERSONIC_REQUIRE_DEVICE=1` and
+`SUPERSONIC_REQUIRE_VALIDATION=1`, four runs (plain, then with `VK_LAYER_VALIDATE_SYNC`, `SUPERSONIC_TEST_VULKAN_1_0` and
+`SUPERSONIC_TEST_COMPACT_SCENE`): none skipped, the 3060 selected, `validation: active, 0 error(s) reported` in all.
+`test_device` 542 checks (532 compact), `test_gpupass` 1604 (1174 compact). The engine on `AllPasses.scene` with
+`VK_LAYER_VALIDATE_SYNC=1 --fixed-step --frames 120 --present vsync,uncapped`: exit 0, `Clean exit with validation active`
+(FIFO switched to Immediate at frame 40). Only the GOG Galaxy loader notes appeared.
+
+**Check 5, two machines compute the same game: THIS LAPTOP'S HALF PASSES; the cross-machine half is NOT CHECKED.**
+`SupersonicHeadless.exe --scene assets/scenes/MainScene.scene --frames 600 --record` then `--replay`: 600 of 600 ticks
+reproduced, final `hash=1c079c7532ff3e39`. The copy with `"CanonicalOrder": true` and `"CanonicalScriptOrder": true`:
+600 of 600, **`hash=a02d1025a7b6b40f`**, the value WINDOWS.md expects. The recordings are `D:\sv\main.replay` (606 bytes)
+and `D:\sv\main_canonical.replay` (615 bytes), ready to copy to the other laptop and the Linux PC. Not run: replaying on
+another machine; the decision about `StableContactOrder`, `SortedContactExits` and `CanonicalOrder` is yours.
+
+**Check 6, an exported game starts elsewhere: THE AGENT'S FIRST STEP PASSES; the rest is NOT CHECKED.**
+`SupersonicEngine.exe --package "D:\sv\tmp\pkg é test" --package-scene assets/scenes/MainScene.scene` returned
+`{"ok":true,"files":144,"bytes":9746626,"skipped":["assets/fonts"]}`. The packaged program run from another folder with
+`--frames 300` exited 0, and its `supersonic.log` says `Running as a packaged game: pkg é test (assets/scenes/MainScene.scene)`
+with the 3060 selected. Not done: exporting each game loose and packed; the "You" steps (a zipped copy on a PC that never
+had Visual Studio, SmartScreen, the C++ runtime, and whether a console window opens).
+
+**Check 7, saves and settings survive: PASS (all rows as the queue expects).** `ctest -R "test_userdata|test_savegame"`:
+both end Skipped, for the reasons above, and passed every check they made. Hand rows with `settings_host.exe` and the
+slot host, by their row ids:
+- W4.150: Developer Mode on, `LongPathsEnabled=1`, Defender real-time protection off. `fsutil fsinfo volumeinfo C:` needs
+  administrator and was denied, so case sensitivity is not recorded.
+- W4.151, W4.152 (Release and Debug): generations 1 and 2 written, `check` read generation 2 from the primary file; the
+  folder held `settings.json` and one `.bak` of 307,330 bytes each.
+- W4.153 (150 ms hold): generation 3 written, exit 0. W4.154 (long hold): `write failed: could not replace ...: Access is
+  denied.`, exit 1; `check` read generation 3 whole; no `.tmp-` file was left.
+- W4.155 (process killed after `HALF`): `check` read generation 3; a 153,665-byte temp file stayed; the next write
+  (generation 6) succeeded.
+- W4.156 (`APPDATA=C:\scratch\Žarko Ćirić`): written to `...\SettingsHost\settings.json`, exit 0, no ASCII-named twin.
+- **W4.157 (297 characters), written down as the row asks: the write FAILS cleanly.** `write failed: could not make the
+  folder for C:\scratch\ddd...\settings.json: The system cannot find the path specified.`, exit 1, no file and no `.tmp-`
+  file. It left two empty parent folders (levels 1 and 2 of the 3-level path). `LongPathsEnabled=1` is set, so the host
+  evidently is not long-path aware (the row says the manifest question is open).
+- W4.176 to W4.178: the short hold succeeds; a whole-write hold fails with `Access is denied.`, exit 1, leaving exactly
+  `host.sav`, `.bak` and `.bak2` and no `.bak3`; with `.bak` held there is a warning and exit 0.
+- W4.179: all seven `TerminateProcess` steps match the record (leftover temp before `committed`, generation 5 from
+  `committed` on, 3 files after `pruned`), and every next write succeeded.
+- W4.180: the non-ANSI slot folder (`Zoë Ünal 日`) worked, 3 writes.
+- The scanner-hold rows were simulated by the rows' own file holds only: Defender real-time protection is off here.
+
+**Check 8, sound: THE AGENT'S PART PASSES, with one expectation NOT CHECKED; the "You" items are NOT CHECKED.**
+- `test_audio.exe --play assets\audio\ambient.wav 600 0 loop`: 600.00 s on the real device, `XAudio2 output device ready (48000
+  Hz, 2 channel(s), 3 x 480 frames)`, 1 voice, 0 stolen, 0 refused, exit 0. **`Select-String -Pattern "ran dry"` matches 1
+  line, but it is the closing sentence ("Any 'ran dry' line above is an underrun"), not an underrun.** There is no
+  underrun line, so the pass condition holds; the command as written reads as a failure.
+- `SupersonicEngine.exe --frames 600 --scene assets/scenes/MainScene.scene --audio-stats`: `backend xaudio2, 48000 Hz, 2
+  channel(s)`, `stream 698 callbacks, underruns 0, glitches 0, latency 45.2 ms`, exit 0.
+- `test_audio --mp3-dir` on Penumbra's `soundfx` folder: 16 decoded, 0 failed; 12 of the 16 carry a length FINDING, worst
+  **2291 frames = 51.95 ms, under the 100 ms limit** (long files differ by about 11.97 ms, short ones by 35 to 52 ms).
+- **Magic Portals' own MP3s: NOT CHECKED.** Its repository holds no audio and its `data` folder is empty on this PC. As a
+  stand-in I ran the folder of 12 MP3s in the Ethanon sample project: all 12 decode, and they differ by 57 to 79 ms
+  (worst 3486 frames = 79.05 ms), not the "about 12 ms" expected. These are not the game's files, so this says nothing
+  about that expectation.
+- Not run: `audio_listen_host.exe stream`, and the listening items (clicks, Pause and Stop, left and right, unplugging
+  the headphones, the 3 dB question, one decoder or two).
+
+**Check 9, window, mouse and screen: FAIL at 144 as written; the third command and the "You" items are NOT CHECKED.**
+Release, `--frames 601 --window 640x360`, the machine idle (1.7 percent CPU), power plan Balanced, present mode Mailbox:
+
+| Command | `Frame limit` line, mean frame | Pass band |
+|---|---|---|
+| `--max-fps 60` | 601 frames in 10.000 s, **16.667 ms** (a repeat gave the same) | 16.66 to 17.17: **pass** |
+| `--max-fps 144` | 601 frames in 4.988 s, **8.313 ms** (repeats: 8.369 and 8.325) | 6.94 to 7.29: **fail** |
+
+To see whether the limiter or the present path sets the pace, I ran more limits: 100 gives 10.000 ms (exact), 120 gives
+8.336, **200 gives 8.352 and 240 gives 8.346**, so any limit above 120 lands at about 8.33 ms (120 frames a second) in
+Mailbox. `--max-fps 144 --present uncapped` (Immediate) gives **6.944 ms, exactly 144**, and `--present vsync` (FIFO) gives
+16.634 ms. So the limiter works at 144; in the default Mailbox mode something in the present path holds the engine to 120
+a second on this machine. The Intel GPU drives the panel and the display runs at 60 Hz here; I did not establish the
+cause. The third command and the "You" items (125 and 150 percent scaling, fullscreen, mouse look) were not run.
+
+**Check 10, play each game: NOT CHECKED** (You).
+
+**Check 11, online play: THE AGENT'S PART PASSES; two machines NOT CHECKED.** `test_netsock.exe`: 566,797 checks, 0 failures,
+and exit **77**, with `NOT CHECKED here: a send the system fails: this system accepts a send to port 0`.
+`tools/verify-net-udp.sh --exe build/tests/Release/net_peer_host.exe`: exit 0, every line `ok`, every process pair agreed on
+every tick. Whether a firewall prompt appeared is not recorded (both ran in the background). The two-machine run (BK.HS16.03) is not done.
+
+**Check 12 (controllers) and check 14 (other languages): NOT CHECKED** (You).
+
+**Check 13, script plugin: THE AGENT'S PART PASSES (Program Files NOT CHECKED).** The exported package (check 6) holds
+`GameScripts.dll` and its `game.manifest` has `"ScriptPlugin": true`. Run from another folder with `--frames 120`: exit 0,
+`[HotReload] loaded GameScripts.dll with 27 script(s) (reload #1)`, 27 `Registered plugin script` lines. In a copy with the
+key removed: exit 0, no scripts, and one warning that names the key (`... GameScripts.dll is there and this game does not
+load it: a game loads the script plugin only when game.manifest has "ScriptPlugin": true.`), as row B2.10 expects. The
+package was made with `--package`, not from the editor. B2.05's six suites: `test_simdriver`, `test_gameruntime`,
+`test_packaging`, `test_scriptabi` and `test_platform` passed in Debug and Release; `test_hotreload` was Skipped in both.
+The copy was never put under Program Files (it needs administrator rights to write there).
+
+**Check 15, loading the next level ahead of time: PASS** for the `.mp3`. `level_change_host.exe --scene
+assets/scenes/MainScene.scene --frames 420 --window 1280x720` with `SUPERSONIC_LEVEL_HOST_PREPARE=1` and
+`SUPERSONIC_LEVEL_HOST_CLIP` set to one of Penumbra's `.mp3` files (`fase.mp3`, 2,405,271 bytes): exit 0, no `[AudioClip]`
+line, and `[LevelHost] decode cache: 31 requested, 25 taken (0 waited for), 8 misses, 3 shared requests, 0 failed decodes
+held`. W4.209 (`.ogg`) and W4.210 (`.flac`): **NOT CHECKED**, no file of those formats on this PC.
+
+### Things for the owner to decide or fix
+
+1. `tests/test_lookup.cpp:407` does not compile with MSVC (above); the whole suite does not run.
+2. The shader-lock scratch guard cannot see a symlink on Windows (`tools/ShaderTool.cmake`, `st_real_path`); `test_shaderlock`
+   fails 6 of 297 there.
+3. Magic Portals' `tools\parity\port_build.bat` is tied to Visual Studio 18 BuildTools and `C:\VulkanSDK`. Its
+   `test_mp_timebase` fails 4 checks with the engine at `790f9abb` (and passes at the game's own pin).
+4. `--max-fps` above 120 does not reach its target in Mailbox mode on this machine (check 9). Is this one laptop's
+   present path, or the engine?
+5. The Intel graphics driver here dates from March 2022. Should I update it? (Nothing is installed without your word.)
+6. `C:\scratch` is left empty on this PC (the folders under it are deleted; the tool refused to delete `C:\scratch`
+   itself). Everything else I made is under `D:\sv`: the clone, three worktrees, the build folders, the logs
+   (`D:\sv\logs`) and the replay files.
