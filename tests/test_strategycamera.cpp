@@ -1093,6 +1093,7 @@ void testTheDriverFollowsTheGround() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("strategycamera");
     testHandWorkedHits();
     testAPickComingInAtTheFarEdge();
     testAgainstBruteForceAndTheQueries();

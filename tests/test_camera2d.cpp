@@ -1980,6 +1980,7 @@ static void testNestedLayersAddAndComeBackInTheRightOrder() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("camera2d");
     testInstantIsTheGoal();
     testLagHalvesTheRemainderEveryHalfLife();
     testDampedMatchesTheClosedForm();

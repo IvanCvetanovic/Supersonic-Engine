@@ -404,7 +404,9 @@ static void testAHandEditedSceneWithUnsortedOrRepeatedGroupsLoadsNormalised() {
 
     // A name that needs escaping survives.
     entt::registry quoted;
-    CHECK(SceneSerializer::DeserializeFromString(quoted, scene(R"("Groups": ["say \"hi\"", "tab\there", "café"])")).ok);
+    // Named outside the CHECK: MSVC's traditional preprocessor mis-reads a raw string that holds a backslash-quote inside a macro argument.
+    const std::string escapedNames = R"("Groups": ["say \"hi\"", "tab\there", "café"])";
+    CHECK(SceneSerializer::DeserializeFromString(quoted, scene(escapedNames)).ok);
     const std::vector<std::string> before = groupsOf(quoted, byName(quoted, "E"));
     CHECK_EQ(before.size(), size_t{3});
     entt::registry again;

@@ -5456,6 +5456,7 @@ static void testAScriptNamesTheKeyOfAToggleAndATouchButton() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("scriptabi");
     testEverySlotOfEveryBlockTheEngineBuildsIsWired();
     testAScriptNamesAKeyAndItsArgumentsAndSetTextTakesTheKeyBack();
     testAScriptNamesTheKeyOfAToggleAndATouchButton();

@@ -1067,6 +1067,7 @@ static void testSwitchingLanguageInTheMiddleOfAReplayKeepsTheStateHash() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("localisation");
     testTheLanguageSubtagIsWhatStandsBeforeTheFirstSeparator();
     testAPosixNameMakesATag();
     testThePosixEnvironmentIsReadInItsOrder();

@@ -4589,6 +4589,7 @@ static void testALiveProviderHandsNothingAndTheDevicesStand() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("replay");
     testARunWithNoPadWritesNoPadsSegmentAndStaysVersionTwo();
     testThePadMaskIsALevelAndComesBackExactly();
     testACorruptPadsSegmentIsRefusedWithItsLine();

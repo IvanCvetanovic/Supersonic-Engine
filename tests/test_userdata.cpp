@@ -1312,6 +1312,8 @@ void testTheOverrideReplacesThePlatformRootAndTheGamesFolderStillFollows() {
     ::setenv("SUPERSONIC_USER_DATA", "", 1);
     CHECK_MSG(UserDataDirectory("Supersonic Override Test") == platformDirectory, "an empty variable is not set");
 #endif
+    // Asking for the platform's folder made it, under the player's own root. The name is this case's alone, and fs::remove takes an empty folder only.
+    std::filesystem::remove(platformDirectory, ec);
     std::filesystem::remove_all(root, ec);
 }
 

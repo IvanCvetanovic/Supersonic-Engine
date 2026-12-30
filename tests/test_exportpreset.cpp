@@ -990,6 +990,7 @@ static void testTheDialogsButtonsDoWhatTheySay() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("exportpreset");
     testAMinimalPresetTakesItsDefaults();
     testEveryKeyRoundTripsAndASecondWriteIsTheSameBytes();
     testAnUnknownKeyIsRefusedByName();

@@ -1284,6 +1284,7 @@ static void testADamageSumByScriptReplays() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("projectiles");
     testAScriptFiresAProjectileAndReadsItsHit();
     testAScriptReadsABounceAndATrigger();
     testTheOwnerMayBeSpawnedInTheSameTick();

@@ -2287,6 +2287,7 @@ void testTheSmokeSceneRestsOnItsLevel() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("meshcollider");
     testBuildWeldsAndRefuses();
     testEdgesKnowRidgesFromSeams();
     testTheVertexLists();

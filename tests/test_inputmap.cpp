@@ -2991,6 +2991,7 @@ static void testThePanelDrawsAndSurvivesAFrameOfEverything() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("inputmap");
     testTheNamesAreABijectionWithTheCodes();
     testAValidMapParses();
     testABadMapIsRefusedWithThePathOfTheFirstBadElement();

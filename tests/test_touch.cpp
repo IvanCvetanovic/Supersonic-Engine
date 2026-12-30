@@ -1932,6 +1932,7 @@ void testTheDriverEndsTheTickItBegan() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("touch");
     testSwipes();
     testPinchAndTurn();
     testHoldsCountTicks();

@@ -29,14 +29,23 @@ set(TOOL "${ENGINE_DIR}/tools/ShaderTool.cmake")
 set(REAL_SHADERS "${ENGINE_DIR}/assets/shaders")
 set(THIS_SCRIPT "${CMAKE_CURRENT_LIST_FILE}")
 # WORK is emptied below, so it may not be the checkout or a folder the checkout is in (a -DWORK typed by hand on the owner's
-# PC could be either). The java suite avoids the question by removing only a folder it names itself.
-get_filename_component(_engineReal "${ENGINE_DIR}" REALPATH)
-get_filename_component(_workReal "${WORK}" REALPATH)
-get_filename_component(_scriptReal "${THIS_SCRIPT}" REALPATH)
-foreach (_protected IN ITEMS "${_engineReal}" "${_scriptReal}")
-    string(FIND "${_protected}/" "${_workReal}/" _at)
-    if (_at EQUAL 0)
-        message(FATAL_ERROR "run_shaderlock_test.cmake: -DWORK=${WORK} is, or holds, ${_protected}, and this test would remove "
+# PC could be either). The java suite avoids the question by removing only a folder it names itself. Compared as places and
+# not as text, with the tool's own walk (st_real_path: links, junctions, and `..` as the system takes it), because
+# file(REMOVE_RECURSE) goes where the system goes: <a link into the checkout>/.. is the checkout on POSIX, and a CMake
+# realpath on Windows follows no link at all. The tool is the one beside this script, whatever -DENGINE_DIR says.
+set(SHADER_AS_LIBRARY ON)
+include("${CMAKE_CURRENT_LIST_DIR}/../../tools/ShaderTool.cmake")
+unset(SHADER_AS_LIBRARY)
+st_real_path("${WORK}" _workReal _workErr)
+foreach (_protected IN ITEMS "${ENGINE_DIR}" "${THIS_SCRIPT}")
+    st_real_path("${_protected}" _protectedReal _protectedErr)
+    if (NOT "${_workErr}${_protectedErr}" STREQUAL "")
+        message(FATAL_ERROR "run_shaderlock_test.cmake: cannot tell where -DWORK=${WORK} or ${_protected} leads, and this test "
+                            "removes everything under WORK first, so it removes nothing: ${_workErr}${_protectedErr}")
+    endif()
+    st_is_or_holds("${_workReal}" "${_protectedReal}" _holds)
+    if (_holds)
+        message(FATAL_ERROR "run_shaderlock_test.cmake: -DWORK=${WORK} is, or holds, ${_protectedReal}, and this test would remove "
                             "everything under WORK first. Give it a folder of its own, such as <build>/tests/test_shaderlock.")
     endif()
 endforeach()
@@ -112,6 +121,42 @@ function(not_run what)
     message("NOT RUN: ${what}")
 endfunction()
 
+# A symlink <link> holding <target>. <okVar> is FALSE where this machine cannot make one (Windows without Developer Mode).
+function(make_link target link okVar)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E create_symlink "${target}" "${link}" RESULT_VARIABLE _rc
+        OUTPUT_QUIET ERROR_QUIET)
+    if (_rc EQUAL 0 AND IS_SYMLINK "${link}")
+        set(${okVar} TRUE PARENT_SCOPE)
+    else()
+        set(${okVar} FALSE PARENT_SCOPE)
+    endif()
+endfunction()
+
+# CMake 3.31.6 on Windows answers get_filename_component(REALPATH) from the text of the path (GetFullPathNameW): no link is
+# followed. While SIMULATE_LEXICAL_REALPATH is ON, run_tool and guard_case run their script through this wrapper, which makes
+# any host answer the same way, so a guard that leans on REALPATH fails here and not first on the owner's PC.
+set(LEXICAL_WRAPPER "${WORK}/lexical-realpath.cmake")
+file(WRITE "${LEXICAL_WRAPPER}" [==[
+function(get_filename_component var path mode)
+    set(_mode "${mode}")
+    if ("${_mode}" STREQUAL "REALPATH")
+        set(_mode ABSOLUTE)
+    endif()
+    _get_filename_component(_answer "${path}" ${_mode} ${ARGN})
+    set(${var} "${_answer}" PARENT_SCOPE)
+endfunction()
+include("${SIM_SCRIPT}")
+]==])
+
+# The cmake arguments that run <script>.
+function(script_args script outVar)
+    if (SIMULATE_LEXICAL_REALPATH)
+        set(${outVar} "-DSIM_SCRIPT=${script}" -P "${LEXICAL_WRAPPER}" PARENT_SCOPE)
+    else()
+        set(${outVar} -P "${script}" PARENT_SCOPE)
+    endif()
+endfunction()
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Running the tool, and reading what it said
 # ---------------------------------------------------------------------------------------------------------------------
@@ -119,8 +164,9 @@ endfunction()
 # run_tool(<prefix> <tree> <command> [extra cmake -D arguments...]) sets <prefix>_OUT (stdout and stderr together),
 # <prefix>_STDOUT, <prefix>_EXIT (the number on the shadertool-exit line, or "none") and <prefix>_WORD.
 function(run_tool prefix tree command)
+    script_args("${TOOL}" _script)
     execute_process(
-        COMMAND "${CMAKE_COMMAND}" "-DSHADER_CMD=${command}" "-DSHADER_ENGINE_DIR=${tree}" ${ARGN} -P "${TOOL}"
+        COMMAND "${CMAKE_COMMAND}" "-DSHADER_CMD=${command}" "-DSHADER_ENGINE_DIR=${tree}" ${ARGN} ${_script}
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     set(_all "${_out}\n${_err}")
     set(_exit "none")
@@ -238,13 +284,19 @@ math(EXPR UBO_UNCOVERED_COUNT "${SCENE_UBO_COUNT} - 2")
 
 # A -DWORK typed by hand (the owner's PC runs this once on its own, tests/handoff P3) that is the checkout, or a folder the
 # checkout is in, would be emptied by the first line of this file. Each run below is this same script pointed at a stand-in
-# "engine" that holds one sentinel file; the script must stop with an error and leave the sentinel where it was.
+# "engine" that holds one sentinel file; the script must stop with an error and leave the sentinel where it was. A fourth
+# argument is what the error must say, when it is not the usual refusal.
 function(guard_case name engine workDir)
+    set(_why "would remove")
+    if (ARGC GREATER 3)
+        set(_why "${ARGV3}")
+    endif()
+    script_args("${THIS_SCRIPT}" _script)
     file(WRITE "${engine}/sentinel.txt" "still here\n")
     # The inner run must not start guard cases of its own: were the guard missing it would go on into this section and
     # call itself again without end.
     set(ENV{SHADERLOCK_GUARD_CASE} "1")
-    execute_process(COMMAND "${CMAKE_COMMAND}" "-DENGINE_DIR=${engine}" "-DWORK=${workDir}" -P "${THIS_SCRIPT}"
+    execute_process(COMMAND "${CMAKE_COMMAND}" "-DENGINE_DIR=${engine}" "-DWORK=${workDir}" ${_script}
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err TIMEOUT 60)
     unset(ENV{SHADERLOCK_GUARD_CASE})
     if (_rc EQUAL 0)
@@ -256,7 +308,7 @@ function(guard_case name engine workDir)
     # CMake wraps a FATAL_ERROR's text, and where it breaks depends on how long the paths in it are: at some lengths the two
     # words were on two lines and the case failed for where the scratch folder happened to be. Line breaks are folded first.
     string(REGEX REPLACE "[ \t\r\n]+" " " _said "${_out}${_err}")
-    has("${name}: ... and the error says why" "${_said}" "would remove")
+    has("${name}: ... and the error says why" "${_said}" "${_why}")
 endfunction()
 if (NOT "$ENV{SHADERLOCK_GUARD_CASE}" STREQUAL "1")
     set(_guardOuter "${WORK}/guard/outer")
@@ -265,6 +317,134 @@ if (NOT "$ENV{SHADERLOCK_GUARD_CASE}" STREQUAL "1")
     guard_case("-DWORK a folder -DENGINE_DIR is inside" "${_guardOuter}/inner" "${_guardOuter}")
     guard_case("-DWORK spelled with a .. that comes back to -DENGINE_DIR" "${_guardOuter}/inner"
                "${_guardOuter}/inner/../inner")
+    # Through links, with a realpath that follows none (see LEXICAL_WRAPPER). Every link here leads into WORK/guard, so a
+    # guard that let one through removes a stand-in and nothing else.
+    set(SIMULATE_LEXICAL_REALPATH ON)
+    set(_links "${WORK}/guard/links")
+    file(MAKE_DIRECTORY "${_links}" "${_guardOuter}/inner/sub")
+    # One link for each case: a guard that let a -DWORK link through would replace that link by a folder, and a later case
+    # sharing it would no longer be going through a link.
+    make_link("${_guardOuter}/inner" "${_links}/as-work" _asWork)
+    make_link("${_guardOuter}" "${_links}/to-outer" _toOuter)
+    make_link("${_guardOuter}/inner" "${_links}/as-engine" _asEngine)
+    make_link("${_guardOuter}/inner/sub" "${_links}/to-sub" _toSub)
+    make_link("${_links}/loop-b" "${_links}/loop-a" _loopA)
+    make_link("${_links}/loop-a" "${_links}/loop-b" _loopB)
+    if (_asWork AND _toOuter AND _asEngine AND _toSub AND _loopA AND _loopB)
+        guard_case("-DWORK a link to -DENGINE_DIR" "${_guardOuter}/inner" "${_links}/as-work")
+        guard_case("-DWORK reached through a link to the folder above -DENGINE_DIR" "${_guardOuter}/inner"
+                   "${_links}/to-outer/inner")
+        guard_case("-DENGINE_DIR reached through a link into -DWORK" "${_links}/as-engine" "${_guardOuter}/inner")
+        # POSIX only: there `..` after a link is the parent of what the link leads to, and that is what would be emptied.
+        # Windows takes `..` off the text first, so the same spelling names the folder the link is in.
+        if (NOT CMAKE_HOST_WIN32)
+            file(MAKE_DIRECTORY "${_guardOuter}/inner/sub")
+            guard_case("-DWORK <a link into -DENGINE_DIR>/.." "${_guardOuter}/inner" "${_links}/to-sub/..")
+        endif()
+        guard_case("-DWORK in a loop of links" "${_guardOuter}/inner" "${_links}/loop-a/work" "cannot tell where")
+    else()
+        not_run("the guard on -DWORK through links: this machine cannot make a symlink")
+    endif()
+    set(SIMULATE_LEXICAL_REALPATH OFF)
+endif()
+
+# ---------------------------------------------------------------------------------------------------------------------
+# I. Where a path leads (the walk the guard above and `scratch` both stand on)
+# ---------------------------------------------------------------------------------------------------------------------
+
+message("== I. where a path leads")
+
+# What Windows' READ_SYMLINK and a person there can hand over, under Windows' rules, on any host. "" expected: refused.
+function(plain_case raw expected)
+    st_plain_path("${raw}" TRUE _p _ok)
+    if ("${expected}" STREQUAL "")
+        eq("Windows spelling '${raw}' has no drive or share form" "${_ok}" FALSE)
+    else()
+        eq("Windows spelling '${raw}' is accepted" "${_ok}" TRUE)
+        eq("Windows spelling '${raw}'" "${_p}" "${expected}")
+    endif()
+endfunction()
+plain_case("\\??\\C:\\dir\\sub" "C:/dir/sub")                 # a junction, and an absolute symlink
+plain_case("\\\\?\\C:\\dir" "C:/dir")
+plain_case("\\\\.\\C:\\dir" "C:/dir")
+plain_case("\\??\\UNC\\server\\share\\x" "//server/share/x")
+plain_case("\\\\?\\UNC\\server\\share" "//server/share")
+plain_case("\\\\server\\share\\x" "//server/share/x")
+plain_case("..\\up\\dir" "../up/dir")                         # a relative symlink
+plain_case("D:/plain" "D:/plain")
+plain_case("\\??\\Volume{0f2a}\\" "")
+plain_case("\\??\\GLOBALROOT\\Device\\x" "")
+plain_case("C:beside" "")
+plain_case("" "")
+st_plain_path("a\\b" FALSE _p _ok)
+eq("elsewhere a backslash is part of a name" "${_p}" "a\\b")
+
+function(holds_case outer inner expected)
+    st_is_or_holds("${outer}" "${inner}" _is)
+    eq("'${outer}' is or holds '${inner}'" "${_is}" ${expected})
+endfunction()
+holds_case("/a" "/a" TRUE)
+holds_case("/a" "/a/b" TRUE)
+holds_case("/a" "/ab" FALSE)
+holds_case("/a/b" "/a" FALSE)
+holds_case("/" "/home/x" TRUE)
+holds_case("c:/" "c:/x" TRUE)
+
+# The guard's own question for -DWORK=<the root of the disk>, asked without running it: what it would get wrong, it would
+# get wrong by removing everything.
+if (CMAKE_HOST_WIN32)
+    string(SUBSTRING "${ENGINE_DIR}" 0 3 _diskRoot)
+else()
+    set(_diskRoot "/")
+endif()
+st_real_path("${_diskRoot}" _rootReal _rootErr)
+st_real_path("${ENGINE_DIR}" _engineReal _engineErr)
+eq("the root of the disk can be placed" "${_rootErr}${_engineErr}" "")
+holds_case("${_rootReal}" "${_engineReal}" TRUE)
+
+# The walk over real links. A `;` and a `[` in a name must not split or join it.
+set(_rv "${WORK}/resolve")
+file(MAKE_DIRECTORY "${_rv}/real/dir" "${_rv}/sub" "${_rv}/odd;[name")
+st_real_path("${_rv}" _base _e)      # WORK may itself be reached through a link
+function(leads_to what path expected)
+    st_real_path("${path}" _got _err)
+    eq("${what}: no error" "${_err}" "")
+    eq("${what}" "${_got}" "${expected}")
+endfunction()
+make_link("${_rv}/real" "${_rv}/one" _one)
+make_link("${_rv}/one" "${_rv}/two" _two)
+make_link("${_rv}/real/not-yet" "${_rv}/dangling" _dangling)
+make_link("${_rv}/odd;[name" "${_rv}/to-odd" _odd)
+make_link("${_rv}/loop-b" "${_rv}/loop-a" _loopA)
+make_link("${_rv}/loop-a" "${_rv}/loop-b" _loopB)
+if (_one AND _two AND _dangling AND _odd AND _loopA AND _loopB)
+    leads_to("a link to a link, and a tail that does not exist" "${_rv}/two/dir/new/file" "${_base}/real/dir/new/file")
+    leads_to("a link to something that does not exist yet is followed" "${_rv}/dangling" "${_base}/real/not-yet")
+    leads_to("a name with a ; and a [ in it stays one name" "${_rv}/to-odd/x" "${_base}/odd;[name/x")
+    st_real_path("${_rv}/loop-a/x" _got _err)
+    eq("a loop of links has no answer" "${_got}" "")
+    has("... and says why" "${_err}" "loop")
+    if (NOT CMAKE_HOST_WIN32)    # CMake makes every link's target absolute on Windows
+        make_link("real/dir" "${_rv}/relative" _r1)
+        make_link("../relative" "${_rv}/sub/up" _r2)
+        make_link("sub/up/../dir" "${_rv}/through" _r3)
+        ok("the relative links were made" "_r1 AND _r2 AND _r3")
+        leads_to("a relative link to a relative link, seen from where each one is" "${_rv}/sub/up/x" "${_base}/real/dir/x")
+        leads_to(".. after a link is the parent of what it leads to" "${_rv}/relative/.." "${_base}/real")
+        leads_to(".. inside a link's target likewise" "${_rv}/through" "${_base}/real/dir")
+    endif()
+else()
+    not_run("the walk over links: this machine cannot make a symlink")
+endif()
+
+# A check on the check: under the wrapper a realpath really does follow no link, or the cases that rely on it show nothing.
+if (_one)
+    file(WRITE "${WORK}/ask-realpath.cmake"
+        "get_filename_component(_r \"\${ASK}\" REALPATH)\nmessage(\"answer=\${_r}\")\n")
+    execute_process(COMMAND "${CMAKE_COMMAND}" "-DASK=${_rv}/one" "-DSIM_SCRIPT=${WORK}/ask-realpath.cmake" -P "${LEXICAL_WRAPPER}"
+        ERROR_VARIABLE _asked)
+    get_filename_component(_oneAsText "${_rv}/one" ABSOLUTE)
+    has("under the wrapper, REALPATH leaves a link as it was" "${_asked}" "answer=${_oneAsText}")
 endif()
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -278,6 +458,11 @@ exists("tools/shaders.sh exists" "${ENGINE_DIR}/tools/shaders.sh")
 exists("assets/shaders/compiler.pin exists" "${REAL_SHADERS}/compiler.pin")
 exists("assets/shaders/shaders.lock exists" "${REAL_SHADERS}/shaders.lock")
 exists("docs/handoffs/shaders/TEMPLATE.md exists" "${ENGINE_DIR}/docs/handoffs/shaders/TEMPLATE.md")
+# The tool does not ask CMake where a path leads: on Windows its realpath follows no link (ShaderTool.cmake says why).
+if (EXISTS "${TOOL}")
+    file(STRINGS "${TOOL}" _asks REGEX "^[^#]*(get_filename_component.*REALPATH|file\\(REAL_PATH)")
+    eq("tools/ShaderTool.cmake calls no CMake realpath" "${_asks}" "")
+endif()
 
 set(TABLE_OUTS "")
 set(TABLE_SRCS "")
@@ -1146,8 +1331,13 @@ else()
         set(${outVar} "${_combined}" PARENT_SCOPE)
     endfunction()
     function(scratch_refused name outArg)
+        set(_tree "${FK}")
+        if (ARGC GREATER 2)
+            set(_tree "${ARGV2}")
+        endif()
         blob_digest_of("${FK}" _before)
-        run_tool(SCR_X "${FK}" scratch "${PINNED}" "-DSHADER_OUT=${outArg}")
+        run_tool(SCR_X "${_tree}" scratch "${PINNED}" "-DSHADER_OUT=${outArg}")
+        set(SCR_X_OUT "${SCR_X_OUT}" PARENT_SCOPE)
         eq("scratch --out ${name} is refused (exit)" "${SCR_X_EXIT}" 3)
         blob_digest_of("${FK}" _after)
         eq("... and no blob of the tree changed" "${_after}" "${_before}")
@@ -1165,7 +1355,9 @@ else()
     scratch_refused("the tree's own root" "${FK}")
     scratch_refused("the tree's own root, spelled with a .." "${FK}/assets/..")
     # Aliases that only a resolved path sees through (a symlink needs no privilege on Linux and macOS; on Windows it may not
-    # be possible, and the cases then say they were not run).
+    # be possible, and the cases then say they were not run). Every one of them with a realpath that follows no link, as
+    # CMake's does on Windows (LEXICAL_WRAPPER): the guard must not be leaning on it.
+    set(SIMULATE_LEXICAL_REALPATH ON)
     set(_aliasRoot "${WORK}/alias-of-tree")
     file(REMOVE_RECURSE "${_aliasRoot}")
     execute_process(COMMAND "${CMAKE_COMMAND}" -E create_symlink "${FK}" "${_aliasRoot}" RESULT_VARIABLE _linkRc
@@ -1194,11 +1386,69 @@ else()
     else()
         not_run("scratch --out inside a symlink to the tree's shaders: this machine cannot make a symlink")
     endif()
+    # The other shapes a link can take on the way: a chain, a link in the middle of a path whose last folders do not exist,
+    # a link to a folder that does not exist yet, the tree itself reached through a link, and a loop.
+    set(_shapes "${WORK}/alias-shapes")
+    file(REMOVE_RECURSE "${_shapes}")
+    file(MAKE_DIRECTORY "${_shapes}")
+    make_link("${FK}" "${_shapes}/first" _first)
+    make_link("${_shapes}/first" "${_shapes}/second" _second)
+    make_link("${FK}/assets" "${_shapes}/mid" _mid)
+    make_link("${FK}/assets/shaders/not-made-yet" "${_shapes}/dangling" _dangling)
+    make_link("${_shapes}/loop-b" "${_shapes}/loop-a" _loopA)
+    make_link("${_shapes}/loop-a" "${_shapes}/loop-b" _loopB)
+    if (_first AND _second AND _mid AND _dangling AND _loopA AND _loopB)
+        scratch_refused("a link to a link to the tree's root" "${_shapes}/second")
+        scratch_refused("a path with a link in the middle and folders that do not exist yet" "${_shapes}/mid/shaders/new/run")
+        scratch_refused("a link to a folder of the tree's shaders that does not exist yet" "${_shapes}/dangling")
+        scratch_refused("the tree's own root, when the tree is reached through a link" "${FK}" "${_shapes}/first")
+        scratch_refused("a path through a loop of links" "${_shapes}/loop-a/run")
+        has("... and it says it cannot tell where that leads" "${SCR_X_OUT}" "cannot tell where")
+    else()
+        not_run("scratch --out through chained, dangling and looping links: this machine cannot make a symlink")
+    endif()
+    # Relative targets (POSIX only: CMake makes every link's target absolute on Windows). The second goes through another
+    # link and then `..`, which is the parent of where that link leads and not of where it is.
+    if (NOT CMAKE_HOST_WIN32)
+        make_link("fk" "${WORK}/alias-relative" _rel)
+        make_link("../fk/assets/scenes" "${_shapes}/hop" _hop)
+        make_link("hop/../shaders" "${_shapes}/through-hop" _through)
+        ok("the relative links were made" "_rel AND _hop AND _through")
+        scratch_refused("a relative link to the tree's root" "${WORK}/alias-relative")
+        scratch_refused("a relative link that goes through another link and then .." "${_shapes}/through-hop")
+    endif()
+    # A junction (mklink /J) needs no privilege on Windows, so this runs there with or without Developer Mode. `rmdir`
+    # removes the junction and never what it leads to.
+    if (CMAKE_HOST_WIN32)
+        file(TO_NATIVE_PATH "${_shapes}/junction" _junction)
+        file(TO_NATIVE_PATH "${FK}" _junctionTarget)
+        execute_process(COMMAND cmd /c mklink /J "${_junction}" "${_junctionTarget}" RESULT_VARIABLE _junctionRc
+            OUTPUT_QUIET ERROR_QUIET)
+        if (_junctionRc EQUAL 0)
+            scratch_refused("a junction to the tree's root" "${_shapes}/junction")
+            execute_process(COMMAND cmd /c rmdir "${_junction}" OUTPUT_QUIET ERROR_QUIET)
+        else()
+            not_run("scratch --out through a junction: mklink /J failed")
+        endif()
+        string(TOUPPER "${FK}" _capitals)
+        scratch_refused("the tree's root in capitals" "${_capitals}")
+        scratch_refused("the tree's root with a period after it" "${FK}.")
+    endif()
+    set(SIMULATE_LEXICAL_REALPATH OFF)
     # Neighbours that are NOT the tree's shaders folder stay allowed: the tree's root inside a build folder, and the tree's
     # assets/ itself would put the run folder at assets/assets/shaders, which is no blob (and only dirties the tree).
     run_tool(SC2b "${FK}" scratch "${PINNED}" "-DSHADER_OUT=${FK}/build-scratch")
     eq("scratch --out a folder under the tree's root (not under assets/shaders) is allowed" "${SC2b_EXIT}" 0)
     file(REMOVE_RECURSE "${FK}/build-scratch")
+    file(MAKE_DIRECTORY "${WORK}/elsewhere")
+    make_link("${WORK}/elsewhere" "${WORK}/alias-elsewhere" _elsewhere)
+    if (_elsewhere)
+        run_tool(SC2c "${FK}" scratch "${PINNED}" "-DSHADER_OUT=${WORK}/alias-elsewhere/run")
+        eq("scratch --out through a link that leads nowhere near the tree is allowed" "${SC2c_EXIT}" 0)
+        exists("... and writes where the link leads" "${WORK}/elsewhere/run/assets/shaders/SCRATCH-never-commit.txt")
+    else()
+        not_run("scratch --out through a link outside the tree: this machine cannot make a symlink")
+    endif()
     execute_process(COMMAND "${CMAKE_COMMAND}" -E copy "${WORK}/vert.spv.saved" "${FK}/assets/shaders/vert.spv")
     # One job only: the other blobs are the tree's committed ones, copied.
     file(REMOVE_RECURSE "${SCR}")

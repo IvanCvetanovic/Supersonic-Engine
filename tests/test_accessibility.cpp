@@ -1226,6 +1226,7 @@ void testTheColourMatrices() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("accessibility");
     testTheSettingsDefaultToTodayAndAreHeld();
     testTextScaleGrowsWhatTheHudDraws();
     testAStackMakesRoomForScaledText();

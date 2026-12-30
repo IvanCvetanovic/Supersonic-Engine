@@ -1558,6 +1558,7 @@ void testAScriptsDecalDistanceAndStopPutsItBack() {
 } // namespace
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("decals");
     testADecalLiesOnItsSurface();
     testWhichWayUpAndTheRoll();
     testAPlaceThatCannotBeUsedGivesNothing();

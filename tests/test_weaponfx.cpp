@@ -1549,6 +1549,7 @@ void testTheCasingSettingsAreSavedAndLoaded() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("weaponfx");
     testTheBeamQuadRunsFromTailToHead();
     testTheBeamQuadIsAcrossTheEyeAtAnyAngle();
     testADegenerateBeamIsSkippedOrFinite();

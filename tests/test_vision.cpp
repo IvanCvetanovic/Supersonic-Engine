@@ -2111,6 +2111,7 @@ static void testTheOverlayMesh() {
 namespace {
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("vision");
     testTheGridRefusesWhatItCannotHold();
     testTheDisc();
     testFlatGroundWithWallsAgreesWithTheNavigationGrid();

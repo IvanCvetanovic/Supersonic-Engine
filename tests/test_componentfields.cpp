@@ -497,6 +497,7 @@ static void testAnAssetLinkFieldIsSavedByIdentityAndOfferedToTheInspector() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("componentfields");
     testASnapshotKeepsEveryBitOfADescribedFloat();
     testRegisteringAgainAfterTheCodecWasClearedWorks();
     testFieldNamesAreHeldToWhatTheyAre();

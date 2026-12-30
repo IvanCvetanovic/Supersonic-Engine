@@ -21,8 +21,9 @@
 #   lock         verify, and then write assets/shaders/shaders.lock. The pinned compiler only.
 #   scratch      any compiler, writes OUTSIDE the tree: a run folder (-DSHADER_OUT=<dir>) with the tree's assets and blobs
 #                made by whatever compiler is on PATH, for iterating on a machine that has no pinned one. Never committed.
-#                Refused (exit 3) when <dir>/assets/shaders, as a real path (symlinks, `..` and case on Windows resolved), is the
-#                tree's own assets/shaders or inside it or holds it: `--out <the tree's root>` would be a compiler that is not the
+#                Refused (exit 3) when <dir>/assets/shaders, as a real path (symlinks, junctions, `..`, and case on Windows and
+#                macOS resolved: st_resolve_path below), is the tree's own assets/shaders or inside it or holds it, or when <dir>
+#                cannot be followed to its end (a loop of links): `--out <the tree's root>` would be a compiler that is not the
 #                pin writing over the committed blobs.
 #   consistency  compiler-free checks that tools/check.sh docs runs: the pin names the SDK .github/workflows/ci.yml
 #                installs, and a populated lock has one row per job.
@@ -860,28 +861,176 @@ function(st_run_folder dir)
     endforeach()
 endfunction()
 
-# The real path of <path> as far as it exists: symlinks are resolved in the longest part that is there and the rest (a folder the
-# run is about to make) is appended as written. get_filename_component(REALPATH) alone leaves a path whose last folders do not
-# exist yet as it was, links and all, and so would not see that <link to the tree's shaders>/out is inside them.
-function(st_real_path path outVar)
-    get_filename_component(_p "${path}" ABSOLUTE)
-    set(_tail "")
-    while (NOT EXISTS "${_p}")
-        get_filename_component(_name "${_p}" NAME)
-        get_filename_component(_parent "${_p}" DIRECTORY)
-        if ("${_parent}" STREQUAL "${_p}" OR "${_name}" STREQUAL "")
+# Where a path really leads, for the guard that keeps `scratch` out of the tree's own blobs (and the test's guard on the
+# folder it empties). CMake's own realpath is not used: on Windows, in CMake 3.31.6, get_filename_component(REALPATH) and
+# file(REAL_PATH) are GetFullPathNameW, which follows neither a symlink nor a junction, so a link into the tree was not seen
+# (Source/kwsys/SystemTools.cxx, Realpath). IS_SYMLINK and READ_SYMLINK see both (FileIsSymlink and ReadSymlink there: the
+# SYMLINK and MOUNT_POINT reparse tags), so the walk below is made of those two.
+# NOT SEEN, because no link is involved: a `subst` drive, and a share that leads back to a local folder.
+set(ST_MAX_LINKS 40)
+
+# A path, or what a link holds, in one spelling. <windows> says whose rules apply: there a backslash is a separator, and
+# READ_SYMLINK hands back the link's substitute name as it is stored, `\??\C:\dir` for an absolute symlink or a junction,
+# `\??\UNC\server\share` for a share, `..\dir` for a relative link; `\\?\` and `\\.\` are the Win32 spellings of the same.
+# Elsewhere the text is kept as it is (a backslash is part of a name). <okVar> is FALSE for an empty text and for a name with
+# no drive or share form (a volume GUID, a device, `C:dir`).
+function(st_plain_path raw windows outVar okVar)
+    set(_p "${raw}")
+    set(_ok TRUE)
+    if (windows)
+        string(REPLACE "\\" "/" _p "${_p}")
+        if ("${_p}" MATCHES "^(/[?][?]|//[?]|//[.])/(.*)$")
+            set(_rest "${CMAKE_MATCH_2}")
+            if ("${_rest}" MATCHES "^[Uu][Nn][Cc]/(.*)$")
+                set(_p "//${CMAKE_MATCH_1}")
+            elseif ("${_rest}" MATCHES "^[A-Za-z]:(/|$)")
+                set(_p "${_rest}")
+            else()
+                set(_ok FALSE)
+            endif()
+        elseif ("${_p}" MATCHES "^[A-Za-z]:[^/]")
+            set(_ok FALSE)
+        endif()
+    endif()
+    if ("${_p}" STREQUAL "")
+        set(_ok FALSE)
+    endif()
+    set(${outVar} "${_p}" PARENT_SCOPE)
+    set(${okVar} ${_ok} PARENT_SCOPE)
+endfunction()
+
+# The place a read or a write of <path> goes: the components are looked at one by one, and a link (on Windows a junction too)
+# is replaced by what it holds, which is walked in turn. A tail that does not exist yet is kept as written, and a link to
+# something that does not exist yet is followed all the same. `..` is taken as the system takes it: POSIX applies it to where
+# the walk really is (after a link, the parent of what the link leads to); Windows takes it off the text before it looks at
+# any link, in the path and in a link's target alike. <errVar> is empty, or says why there is no answer (<outVar> is then
+# empty), and a caller that has no answer refuses.
+function(st_resolve_path path outVar errVar)
+    set(${outVar} "" PARENT_SCOPE)
+    set(${errVar} "" PARENT_SCOPE)
+    set(_win FALSE)
+    if (CMAKE_HOST_WIN32)
+        set(_win TRUE)
+    endif()
+    st_plain_path("${path}" ${_win} _full _ok)
+    if (NOT _ok)
+        set(${errVar} "'${path}' is empty or has no drive or share form" PARENT_SCOPE)
+        return()
+    endif()
+    if (NOT "${_full}" MATCHES "^/" AND NOT (_win AND "${_full}" MATCHES "^[A-Za-z]:"))
+        set(_full "${CMAKE_CURRENT_SOURCE_DIR}/${_full}")
+    endif()
+    set(_hops 0)
+    set(_root "")           # "" (POSIX), "C:" or "//server/share"
+    set(_done "")           # what has been walked: it holds no link
+    set(_todo "")           # what is left to walk
+    set(_restart TRUE)      # _full is a path to be walked from its root
+    while (TRUE)
+        if (_restart)
+            set(_restart FALSE)
+            if (_win)
+                # A rooted path with no drive is on the drive the walk is on (the current folder's, to begin with).
+                if ("${_full}" MATCHES "^/([^/]|$)")
+                    set(_drive "${_root}")
+                    if ("${_drive}" STREQUAL "")
+                        string(SUBSTRING "${CMAKE_CURRENT_SOURCE_DIR}" 0 2 _drive)
+                    endif()
+                    set(_full "${_drive}${_full}")
+                endif()
+                get_filename_component(_full "${_full}" ABSOLUTE)
+                if (NOT "${_full}" MATCHES "^([A-Za-z]:|//[^/]+/[^/]+)(.*)$")
+                    set(${errVar} "'${path}' leads to '${_full}', which is on no drive or share" PARENT_SCOPE)
+                    return()
+                endif()
+                set(_root "${CMAKE_MATCH_1}")
+                set(_todo "${CMAKE_MATCH_2}")
+            else()
+                set(_todo "${_full}")
+            endif()
+            set(_done "${_root}")
+        endif()
+        if ("${_todo}" STREQUAL "")
             break()
         endif()
-        set(_tail "/${_name}${_tail}")
-        set(_p "${_parent}")
+        # By hand and not as a CMake list: a `;` or a `[` in a folder's name would split or join components.
+        if ("${_todo}" MATCHES "^([^/]*)/(.*)$")
+            set(_part "${CMAKE_MATCH_1}")
+            set(_todo "${CMAKE_MATCH_2}")
+        else()
+            set(_part "${_todo}")
+            set(_todo "")
+        endif()
+        if ("${_part}" STREQUAL "" OR "${_part}" STREQUAL ".")
+            continue()
+        endif()
+        if ("${_part}" STREQUAL "..")
+            string(REGEX REPLACE "/[^/]*$" "" _done "${_done}")     # _done holds no link: its text parent is its parent
+            continue()
+        endif()
+        # Windows drops a period or a space at the end of a name, and reads `name:stream` as `name`: such a component is not
+        # the folder its text says, so there is no answer.
+        if (_win AND "${_part}" MATCHES "[. ]$|:")
+            set(${errVar} "'${path}' holds '${_part}', which Windows does not take as it is written" PARENT_SCOPE)
+            return()
+        endif()
+        set(_step "${_done}/${_part}")
+        if (NOT IS_SYMLINK "${_step}")
+            set(_done "${_step}")
+            continue()
+        endif()
+        math(EXPR _hops "${_hops}+1")
+        if (_hops GREATER ST_MAX_LINKS)
+            set(${errVar} "'${path}' goes through more than ${ST_MAX_LINKS} links (a loop of links?)" PARENT_SCOPE)
+            return()
+        endif()
+        file(READ_SYMLINK "${_step}" _stored)       # a link it cannot read is a fatal error, which writes nothing
+        st_plain_path("${_stored}" ${_win} _target _ok)
+        if (NOT _ok)
+            set(${errVar} "'${_step}' links to '${_stored}', which is empty or has no drive or share form" PARENT_SCOPE)
+            return()
+        endif()
+        if (_win)
+            if ("${_target}" MATCHES "^([A-Za-z]:|/)")
+                set(_full "${_target}/${_todo}")
+            else()
+                set(_full "${_done}/${_target}/${_todo}")
+            endif()
+            set(_restart TRUE)
+        elseif ("${_target}" MATCHES "^/")
+            set(_full "${_target}/${_todo}")
+            set(_restart TRUE)
+        else()
+            set(_todo "${_target}/${_todo}")
+        endif()
     endwhile()
-    get_filename_component(_real "${_p}" REALPATH)
-    if (CMAKE_HOST_WIN32)
-        string(TOLOWER "${_real}${_tail}" _result)
-    else()
-        set(_result "${_real}${_tail}")
+    if ("${_done}" STREQUAL "${_root}")
+        set(_done "${_root}/")
     endif()
-    set(${outVar} "${_result}" PARENT_SCOPE)
+    set(${outVar} "${_done}" PARENT_SCOPE)
+endfunction()
+
+# st_resolve_path, in one case on Windows and macOS, where (as they are usually set up) two spellings that differ in case
+# are one folder. On a volume that tells them apart this only refuses more.
+function(st_real_path path outVar errVar)
+    st_resolve_path("${path}" _real _err)
+    if (CMAKE_HOST_WIN32 OR CMAKE_HOST_APPLE)
+        string(TOLOWER "${_real}" _real)
+    endif()
+    set(${outVar} "${_real}" PARENT_SCOPE)
+    set(${errVar} "${_err}" PARENT_SCOPE)
+endfunction()
+
+# TRUE in <outVar> when <inner> is <outer> or lies under it, both as st_real_path gives them. One slash ends each, so that
+# the root of a file system or of a drive ("/", "c:/") holds everything on it and `/a` does not hold `/ab`.
+function(st_is_or_holds outer inner outVar)
+    string(REGEX REPLACE "/+$" "" _outer "${outer}")
+    string(REGEX REPLACE "/+$" "" _inner "${inner}")
+    string(FIND "${_inner}/" "${_outer}/" _at)
+    set(_is FALSE)
+    if (_at EQUAL 0)
+        set(_is TRUE)
+    endif()
+    set(${outVar} ${_is} PARENT_SCOPE)
 endfunction()
 
 function(st_cmd_scratch)
@@ -891,20 +1040,26 @@ function(st_cmd_scratch)
     get_filename_component(_out "${SHADER_OUT}" ABSOLUTE)
     # What is written is <out>/assets/shaders (the blobs and the banner), so that is the folder that must not be the tree's
     # own assets/shaders, or inside it, or hold it: `--out <the tree's root>` makes the two the same folder, and a compiler
-    # that is not the pin would then write its bytes over the committed blobs. Compared as real paths (a symlink, a `..`, a
-    # link to the tree's assets or to its shaders folder are all the same folder), and without regard to case on Windows.
-    st_real_path("${ST_SHADERS}" _shadersReal)
-    st_real_path("${_out}/assets/shaders" _runShadersReal)
-    st_real_path("${_out}" _outReal)
+    # that is not the pin would then write its bytes over the committed blobs. Compared as real paths (a symlink, a junction,
+    # a `..`, a link to the tree's assets or to its shaders folder are all the same folder), and without regard to case on
+    # Windows. A path that cannot be followed to its end is refused.
+    st_real_path("${ST_SHADERS}" _shadersReal _shadersErr)
+    st_real_path("${_out}/assets/shaders" _runShadersReal _runShadersErr)
+    st_real_path("${_out}" _outReal _outErr)
+    foreach (_err IN ITEMS "${_shadersErr}" "${_runShadersErr}" "${_outErr}")
+        if (NOT "${_err}" STREQUAL "")
+            st_usage("scratch cannot tell where a folder leads, so it writes nothing: ${_err}")
+        endif()
+    endforeach()
     foreach (_probe IN ITEMS "${_runShadersReal}" "${_outReal}")
-        string(FIND "${_probe}/" "${_shadersReal}/" _inside)
-        if (_inside EQUAL 0)
+        st_is_or_holds("${_shadersReal}" "${_probe}" _inside)
+        if (_inside)
             st_usage("scratch writes outside the tree: ${_out} leads to ${_shadersReal}, the tree's own assets/shaders, or into it. "
                      "Give a folder of its own (it gets its own assets/shaders).")
         endif()
     endforeach()
-    string(FIND "${_shadersReal}/" "${_runShadersReal}/" _holds)
-    if (_holds EQUAL 0)
+    st_is_or_holds("${_runShadersReal}" "${_shadersReal}" _holds)
+    if (_holds)
         st_usage("scratch writes outside the tree: ${_out}/assets/shaders is, or holds, the tree's own assets/shaders ${_shadersReal}")
     endif()
     st_collect()
@@ -1175,6 +1330,11 @@ endfunction()
 # ---------------------------------------------------------------------------------------------------------------------
 # Dispatch
 # ---------------------------------------------------------------------------------------------------------------------
+
+# tests/shaderlock/run_shaderlock_test.cmake includes this file for the functions above, and runs no command.
+if (SHADER_AS_LIBRARY)
+    return()
+endif()
 
 if (NOT SHADER_CMD)
     message("usage: cmake -DSHADER_CMD=<jobs|digests|status|plan|verify|build|lock|scratch|consistency> [options] -P tools/ShaderTool.cmake")

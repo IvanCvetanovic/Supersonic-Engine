@@ -5026,6 +5026,7 @@ void testWhatTheLedgerAndTheLengthServiceBoundAndDropIsSaidOnce() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("audiotransport");
     // Pause and resume
     testPauseFreezesTheCursorAndResumeContinues();
     testNoStepIsLargerThanTheRampAllowsAtEitherEdgeOfAPause();

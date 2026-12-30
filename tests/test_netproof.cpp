@@ -1020,6 +1020,7 @@ void testANetworkedRunRecordedOnOnePeerReplaysWithNoNetwork() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("netproof");
     testRealHostsOverEveryPresetRunTheSameWorldTickForTick();
     testThreePlayersOnABadLinkRunTheSameWorldAndSoDoMachinesAtOtherRatesWithClocksApart();
     testARunThatBeginsAfterPlainTicksAgreesOnItsStartAndAWorldAtAnotherTickIsRefused();

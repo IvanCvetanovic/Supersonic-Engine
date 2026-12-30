@@ -634,6 +634,7 @@ void testAReportIsMadeWhenAskedAndLooksLikeThis() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("resourceledger");
     testThePlanTakesTheLeastRecentlyUsedUntilThePoolIsWithinBudget();
     testThePlanNeverTakesWhatIsNamedOrCannotBeReadAgain();
     testTheTwoPoolsHaveTheirOwnBudgets();

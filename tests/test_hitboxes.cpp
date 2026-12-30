@@ -1508,6 +1508,7 @@ void testAScriptReadsTheZoneAProjectileMet() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("hitboxes");
     testAScriptAsksForTheZones();
     testAScriptReadsTheZoneAProjectileMet();
     testTheZonesRoundTripThroughAScene();

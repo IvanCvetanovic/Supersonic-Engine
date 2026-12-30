@@ -8,12 +8,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #if defined(_MSC_VER)
@@ -158,6 +160,83 @@ private:
     std::string m_name;
     std::string m_value;
     bool m_had{false};
+};
+
+// The temp directory, moved for the life of the object into a new folder that is removed with everything in it. A suite that writes under std::filesystem::temp_directory_path() declares one as the first
+// line of runTests(), and need not remember each file. TMPDIR (TMP and TEMP on Windows: what temp_directory_path() and a child process read) names the folder, and is put back after.
+// Only the folder this object made is removed: create_directory says it was not there before. KEPT, and its path printed, when a check or an ensure has failed, so that what the failure left can be
+// looked at; a crash, an abort or a std::exit keeps it too. A forked child must leave by _exit, as the ones here do, or it removes its parent's folder.
+class OwnTempFolder {
+public:
+    explicit OwnTempFolder(const std::string& suite) {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const fs::path base = fs::temp_directory_path(ec);
+        if (ec) return;
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count() % 1000000;
+        for (int n = 0; n < 100 && m_path.empty(); ++n) {
+            const fs::path candidate = base / ("ss_" + suite + "_" + std::to_string(stamp) + "_" + std::to_string(n));
+            if (fs::create_directory(candidate, ec)) m_path = candidate;
+        }
+        if (m_path.empty()) return;   // nothing was made, so nothing is moved and nothing will be removed
+        for (const Char* name : kNames) {
+            m_before.push_back(read(name));
+            write(name, m_path.native());
+        }
+    }
+    ~OwnTempFolder() {
+        if (m_path.empty()) return;
+        for (std::size_t i = 0; i < m_before.size(); ++i) write(kNames[i], m_before[i]);
+        if (g_failures != 0 || g_ensureFailures.load() != 0) {
+            std::printf("  kept for a look, because a check failed: %s\n", m_path.string().c_str());
+            return;
+        }
+        std::error_code ec;
+        makeRemovable(m_path);
+        std::filesystem::remove_all(m_path, ec);
+        if (ec) std::printf("  NOTE: could not remove %s: %s\n", m_path.string().c_str(), ec.message().c_str());
+    }
+    OwnTempFolder(const OwnTempFolder&) = delete;
+    OwnTempFolder& operator=(const OwnTempFolder&) = delete;
+
+private:
+    // Wide on Windows: a profile folder outside the ANSI code page must survive the round trip.
+    using Char = std::filesystem::path::value_type;
+    using Text = std::filesystem::path::string_type;
+#if defined(_WIN32)
+    static constexpr const Char* kNames[] = {L"TMP", L"TEMP"};
+    static std::optional<Text> read(const Char* name) {
+        wchar_t* text = nullptr;
+        size_t length = 0;
+        std::optional<Text> out;
+        if (_wdupenv_s(&text, &length, name) == 0 && text != nullptr) out = text;
+        std::free(text);
+        return out;
+    }
+    static void write(const Char* name, const std::optional<Text>& value) { _wputenv_s(name, value ? value->c_str() : L""); }
+#else
+    static constexpr const Char* kNames[] = {"TMPDIR"};
+    static std::optional<Text> read(const Char* name) { return environmentValue(name); }
+    static void write(const Char* name, const std::optional<Text>& value) {
+        if (value) ::setenv(name, value->c_str(), 1);
+        else ::unsetenv(name);
+    }
+#endif
+
+    // A case may leave a folder or a file read-only, which stops the removal. A symlink is left alone: what it points at is not ours.
+    static void makeRemovable(const std::filesystem::path& at) {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const fs::file_status status = fs::symlink_status(at, ec);
+        if (ec || fs::is_symlink(status)) return;
+        const bool folder = fs::is_directory(status);
+        fs::permissions(at, folder ? fs::perms::owner_all : fs::perms::owner_write, fs::perm_options::add, ec);
+        if (!folder) return;
+        for (fs::directory_iterator it(at, ec), end; !ec && it != end; it.increment(ec)) makeRemovable(it->path());
+    }
+
+    std::filesystem::path m_path;
+    std::vector<std::optional<Text>> m_before;
 };
 
 // The bytes a text-mode stream writes for `text`: on Windows every '\n' becomes "\r\n". For a suite that compares, byte for byte, a file the engine

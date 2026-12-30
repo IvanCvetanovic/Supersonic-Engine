@@ -9828,6 +9828,7 @@ void testTheSourceTextCasesWereRun(int checks) {
 } // namespace
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("simdriver");
     testTheParentedFixtureContainsWhatItClaims();
     testTheHullFixtureContainsWhatItClaims();
     testLegacyFrameDeltaIsTheOldArithmetic();

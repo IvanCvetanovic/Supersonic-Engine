@@ -969,6 +969,7 @@ void testAReplayIsHeldToTheDataItsRecordingComputedWith() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("dataasset");
     testRegistrationRefusesWhatCannotBeRead();
     testDefaultsComeFromTheStruct();
     testEveryKindComesBackFromTheFileToTheBit();

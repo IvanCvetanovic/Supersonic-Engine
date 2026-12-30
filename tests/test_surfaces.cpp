@@ -1451,6 +1451,7 @@ static void testAScriptReadsTheSurfaceOfTheTriangleAndTheContact() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("surfaces");
     testAScriptReadsWhatThingsAreMadeOf();
     testAScriptReadsTheSurfaceOfTheTriangleAndTheContact();
     testAMeshColliderSaysTheSurfaceOfTheTriangleHit();

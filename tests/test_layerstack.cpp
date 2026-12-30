@@ -520,6 +520,7 @@ static void testALayerToldOfAReplacementCanTellALoadFromARestore() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("layerstack");
     testALayerIsToldWhenTheSceneIsReplaced();
     testALayerToldOfAReplacementCanTellALoadFromARestore();
     testEveryRouteThatReplacesTheSceneIsToldAndEveryRefusedOneIsNot();

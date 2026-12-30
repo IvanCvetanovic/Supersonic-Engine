@@ -1721,6 +1721,7 @@ static void testTheSharedCountsAndTheSizeAreReadUnderTheLockWhileOthersCountAndS
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("assetdatabase");
     testWhatCountsAsAnAsset();
     testPathsHaveOneSpelling();
     testMintingIsDeterministicAndDependsOnBoth();

@@ -1051,6 +1051,7 @@ static void testWatchingSweepsTheCopiesADeadProcessLeftAndNothingElse() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("hotreload");
     testAPluginRefusedAtLaunchIsReportedInTheLogOnce();
     testAPluginBuiltAgainstTheOldMajorIsRefusedNamingBothVersions();
     testAPluginWithoutAMinorOrWithANewerOneIsRefused();

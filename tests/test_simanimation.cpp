@@ -1029,6 +1029,7 @@ void testTheSmokeSceneTicksOneOfItsTwoBenders() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("simanimation");
     testLinearRotationIsANormalisedLerp();
     testNlerpTakesTheShortWayRound();
     testTheOtherChannelsMatchTheFramePathToTheBit();

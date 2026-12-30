@@ -927,6 +927,7 @@ void testNothingMovesTheState() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("minimap");
     testTheAreaOfAGrid();
     testTheCornersAndWhichWayIsUp();
     testALetterboxAndOffTheMap();

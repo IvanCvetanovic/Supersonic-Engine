@@ -1605,6 +1605,7 @@ void testTheAnimatorOnTheTickIsNamed() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("statebreakdown");
     testComputeIsWhatItWasBeforeTheBreakdown();
     testTheBreakdownAddsUpToCompute();
     testRandomWorldsAddUp();

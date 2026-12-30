@@ -2571,6 +2571,7 @@ static void testACallbackMayWatchMorePaths() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("assetwatcher");
     testTheOptionsAreTheDocumentedDefaults();
     testThePureArithmeticOfTheCostModelHoldsItsBits();
     testAThousandPathsCostAboutASixteenthOfThemAFrame();

@@ -620,6 +620,7 @@ void testALongTextOfMalformedBytesIsRead() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("bitmapfont");
     TheDescriptorReads();
     MeasureTakesTheWidestLine();
     TextBecomesQuads();

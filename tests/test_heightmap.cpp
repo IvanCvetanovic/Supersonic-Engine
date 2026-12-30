@@ -2276,6 +2276,7 @@ void testTheBakedTangentsFollowTheTextureCoordinates() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("heightmap");
     testTheExtensionDecidesTheFormat();
     testTheCommittedFixturesDecodeToTheirFormulas();
     testItFacesTheWayTheGridDoes();

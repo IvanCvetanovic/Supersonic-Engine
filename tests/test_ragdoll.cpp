@@ -3259,6 +3259,7 @@ void testAScriptRagdollCanBePartialAndRefusesBadInput() {
 } // namespace
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("ragdoll");
     testSwingAndTwistOfKnownRotations();
     testTheOvershoots();
     testAHungArmStopsAtTheConeEdge();

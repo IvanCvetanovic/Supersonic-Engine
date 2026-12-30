@@ -1351,6 +1351,7 @@ static void testAScriptAimsAsTheCppDoes() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("playeraim");
     testAScriptAimsAsTheCppDoes();
     testTheForwardTableIsReproducedBitForBit();
     testForwardIsTheCamerasConvention();

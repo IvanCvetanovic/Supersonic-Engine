@@ -1778,6 +1778,7 @@ void testTheSmokeSceneGoesRoundItsGraph() {
 }
 
 void runTests() {
+    const ::test::OwnTempFolder ownTemp("animgraph");
     testAFullGraphReads();
     testEveryFaultNamesItsLine();
     testTheShapeFaultsAreRefused();

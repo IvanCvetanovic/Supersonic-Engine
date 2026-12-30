@@ -1652,6 +1652,7 @@ void testThePrimaryCameraTieIsTheLowestId() {
 } // namespace
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("orderindependence");
     testTheScenariosDoWhatTheyAreFor();
     testNoSwitchIsTheEngineAsItWas();
     testAHistoryIsSeenWithoutTheSwitches();

@@ -324,6 +324,7 @@ static void testAFailedBuildsOutputReachesAFilteredLog() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("platform");
     testADesktopWindowHasNoSafeAreaInsets();
     testInsetsCompareByValue();
     testAProgramsLinesArriveAndItsExitCodeIsSaid();

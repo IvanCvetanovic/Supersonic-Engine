@@ -2466,6 +2466,7 @@ void testSelectedOnlyFiltersJointsAndContacts() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("debugdraw");
     testTheTwoShapePipelinesDifferInTheDepthTestAlone();
     testEveryOtherPipelineKeepsTheDepthTestItHad();
     testTheRendererBuildsBothShapePipelinesFromThatFunctionAndNothingElse();

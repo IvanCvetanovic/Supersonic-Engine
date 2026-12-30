@@ -1551,6 +1551,7 @@ static void testVisionComesBack() {
 }
 
 static void runTests() {
+    const ::test::OwnTempFolder ownTemp("checkpoint");
     // The widest oracle the engine has: what a tick writes and a later tick reads is in the hash too.
     StateHash::RegisterExtendedCoverage();
     testTheGameplayEnvelopeIsWhatItWasBeforeTheModeExisted();
