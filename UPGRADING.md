@@ -93,6 +93,25 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### What the first Windows run changed in the tools and the test harness    the commit that carries this entry, 30 December 2026
+Level:      Tooling and tests
+Changed:    `tools/shaders.sh scratch --out` follows symlinks and junctions itself. On Windows with CMake 3.31.6 the old guard
+            followed neither, so an `--out` that led into `assets/shaders` through a link wrote over the committed blobs. It also
+            refuses (exit 3) a path it cannot follow: a loop of links, a Windows volume mount point, a Windows name ending in a
+            period or a space or holding `:`. On Windows and macOS the comparison ignores case. A hand-run `cmake -P
+            tools/ShaderTool.cmake` with `SHADER_WORK` at the tree's `assets/shaders` is refused too (it wrote over the blobs and
+            `verify` then called them identical).
+            `tests/TestHarness.hpp` has `test::OwnTempFolder`, which a suite declares to get a temp directory of its own that is
+            removed at the end. A game's existing suites behave as before.
+            `level_change_host` needs `--fixed-step` (or far more frames) to reach its level change on a fast machine, and says so.
+Affects:    Nothing a game builds. A game whose script runs `scratch` with an `--out` that leads into the tree now gets exit 3.
+To do:      Nothing.
+Fallout:    none expected.
+Migrator:   none
+Switch:     none
+Verified:   Cloud (GCC 13.3): `test_shaderlock` 390 checks on CMake 3.20.5, 3.28.3, 3.31.6 and 4.3.1; the new cases fail against
+            the old tool. Not run on Windows or macOS.
+
 ### The friction line's last commit joins: a game may cap the frame rate through `FrameRateControl`    97e86ac, the commit that carries this entry, 30 December 2026
 Level:      API (additive on this line; a game coming from `friction-fixed-tangent` at `97e86ac` reads it as a change under it)
 Changed:    `97e86ac` ("Frame rate: a game may cap it") landed on that line on 28 November, after the two lines had been joined, so this line did not have

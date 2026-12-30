@@ -1292,6 +1292,27 @@ else()
     run_tool(D3 "${FK}" status)
     eq("... and status is clean again" "${D3_EXIT}" 0)
 
+    # A work folder that is the tree's own assets/shaders is refused, by the direct name and by a longer way round: the compiler
+    # would write over the committed blobs there, and verify would compare each with itself.
+    set(_swBefore "")
+    foreach (_o IN LISTS TABLE_OUTS)
+        file(SHA256 "${FK}/assets/shaders/${_o}" _h)
+        list(APPEND _swBefore "${_h}")
+    endforeach()
+    set(ENV{FAKE_GLSLC_VERSION} "shaderc v2023.8 v2023.8")
+    foreach (_way "${FK}/assets/shaders" "${FK}/cmake/../assets/shaders" "${FK}/assets/shaders/not-yet-there")
+        run_tool(SW "${FK}" verify "${PINNED}" "-DSHADER_ANY_COMPILER=ON" "-DSHADER_WORK=${_way}")
+        eq("verify with SHADER_WORK=${_way} is a usage error" "${SW_EXIT}" 3)
+        has("... and says why" "${SW_OUT}" "assets/shaders")
+    endforeach()
+    unset(ENV{FAKE_GLSLC_VERSION})
+    set(_swAfter "")
+    foreach (_o IN LISTS TABLE_OUTS)
+        file(SHA256 "${FK}/assets/shaders/${_o}" _h)
+        list(APPEND _swAfter "${_h}")
+    endforeach()
+    eq("... and no committed blob was written over" "${_swAfter}" "${_swBefore}")
+
     # scratch: any compiler, outside the tree.
     set(ENV{FAKE_GLSLC_VERSION} "shaderc v2023.8 v2023.8")
     set(SCR "${WORK}/scratch-run")

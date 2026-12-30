@@ -3487,7 +3487,7 @@ static void runMp3Tests() {
 // loopback capture of one run is what is compared with another: the old per-voice XAudio2 backend (build this file
 // against the commit before step 5's, whose engine API it uses unchanged) against the output device that pulls from the
 // mixer, for the RMS of an unpanned mono and stereo clip, the start latency and, with `loop` and 600 seconds, a ten
-// minute run in which the log must hold no "ran dry" line. Exit 0: a voice started and played; 1: the engine refused it;
+// minute run in which the log must hold no "output ran dry N time(s)" line. Exit 0: a voice started and played; 1: the engine refused it;
 // 2: the command line; 77: there is no output device here (NOT CHECKED, never a pass).
 static int runPlay(const char* file, const char* secondsText, const char* panText, bool loop) {
     char* end = nullptr;
@@ -3537,7 +3537,7 @@ static int runPlay(const char* file, const char* secondsText, const char* panTex
     if (endedByItself) std::this_thread::sleep_for(std::chrono::milliseconds(250));
 
     const AudioStats stats = engine.GetStats();
-    std::printf("%s after %.2f s: %u voice(s), peak %u, %llu stolen, %llu refused. Any 'ran dry' line above is an underrun.\n",
+    std::printf("%s after %.2f s: %u voice(s), peak %u, %llu stolen, %llu refused. A line 'The XAudio2 output ran dry N time(s)' anywhere in this log is an underrun.\n",
                 endedByItself ? "ended by itself" : "stopped", played, stats.voices, stats.peakVoices,
                 static_cast<unsigned long long>(stats.stolen), static_cast<unsigned long long>(stats.refused));
     return 0;

@@ -150,11 +150,11 @@ pan law and a new entry in UPGRADING.md (its Switch line for step 5 says `git re
 
 ```bash
 build-msvc/tests/Release/test_audio.exe --play assets/audio/ambient.wav 600 0 loop 2>&1 | tee ../s10-10min.log
-grep -n "ran dry" ../s10-10min.log
+grep -nE "output ran dry [0-9]+ time" ../s10-10min.log
 ```
 ```powershell
 build-msvc\tests\Release\test_audio.exe --play assets\audio\ambient.wav 600 0 loop 2>&1 | Tee-Object ..\s10-10min.log
-Select-String -Path ..\s10-10min.log -Pattern "ran dry"
+Select-String -Path ..\s10-10min.log -Pattern "output ran dry \d+ time"
 ```
 Then once more while every core is busy (a compile of the engine in another terminal, `cmake --build build-msvc --config Release --parallel`, is enough).
 **Expect:** the log has `XAudio2 output device ready (48000 Hz, N channel(s), 3 x 480 frames).` and **no `The XAudio2 output ran dry N time(s)` line**, and the run ends `played ...` with exit 0; by ear no dropouts. Under load a

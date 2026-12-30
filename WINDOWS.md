@@ -69,8 +69,9 @@ build\tests\test_pn_all.exe
 tools\parity\port_build.bat       # Magic Portals
 build\tests\test_mp.exe
 ```
-Pass: the same results and check counts both times; for HUSK too, with its own tests. Magic Portals has 0 failures and
-needs the converted levels on the PC. Penumbra's `test_pn_render_hud` was already failing there.
+Bring each game checkout up to its `origin/main` first: a checkout that is behind records an older engine, and its pins then
+fail for things changed since. Pass: the same results and check counts both times; for HUSK too, with its own tests. Magic
+Portals has 0 failures and needs the converted levels on the PC.
 If an older Windows build saved a scene, prefab or material that names a file with accented or non-Latin letters, save it
 again as UTF-8, or the file will not be found (`UPGRADING.md`). Say which files.
 
@@ -124,13 +125,13 @@ program is killed, or the user name has accented letters.
 - [ ] **8. Sound.** Agent runs, You listen and decide. Rows W2.46 to W2.50, W2.58 to W2.60, B3.02.
 ```powershell
 build\tests\Release\test_audio.exe --play assets\audio\ambient.wav 600 0 loop 2>&1 | Tee-Object ..\sound.log
-Select-String -Path ..\sound.log -Pattern "ran dry"
+Select-String -Path ..\sound.log -Pattern "output ran dry \d+ time"
 build\Release\SupersonicEngine.exe --frames 600 --scene assets/scenes/MainScene.scene --audio-stats
 build\tests\Release\audio_listen_host.exe stream "<a long .mp3 from a game>"
 build\tests\Release\test_audio.exe --mp3-dir "<Penumbra's sound folder>" > ..\mp3-penumbra.txt
 build\tests\Release\test_audio.exe --mp3-dir "<Magic Portals' sound folder>" > ..\mp3-mp.txt
 ```
-Pass: no `ran dry` line, `backend xaudio2`, `underruns 0`.
+Pass: no `output ran dry N time(s)` line, `backend xaudio2`, `underruns 0`.
 You: no clicks or stuck sounds; Pause and Stop work; left and right are right. Unplug the headphones while it plays (never
 tried). Centred sounds may be 3 dB quieter than with the old output: is that fine?
 MP3: a loose file and a packed or streamed one use different decoders on Windows. Expect about 12 ms difference per Magic
@@ -140,9 +141,12 @@ Portals file. Over 100 ms in Penumbra would break its audio test. You: keep this
 ```powershell
 build\Release\SupersonicEngine.exe --frames 601 --window 640x360 --max-fps 60
 build\Release\SupersonicEngine.exe --frames 601 --window 640x360 --max-fps 144
+build\Release\SupersonicEngine.exe --frames 601 --window 640x360 --max-fps 144 --present uncapped
 build\Release\SupersonicEngine.exe --scene assets/scenes/MainScene.scene --cursor-mode confined
 ```
-Pass: the `Frame limit` line shows a mean frame of 16.66 to 17.17 ms at 60, and 6.94 to 7.29 ms at 144. In the third run,
+Pass: the `Frame limit` line shows a mean frame of 16.66 to 17.17 ms at 60, and 6.94 to 7.29 ms at 144 with
+`--present uncapped` (that run is the limiter's test). Record the default-mode 144 mean as well, with its `Swapchain created`
+line and the `Frame Wait` and `Scene Record` rows of the profiler: on one laptop it was 8.3 ms. In the last run,
 click the Viewport panel first (until then, and after Escape, the editor keeps the pointer). The pointer then stays in the
 window; Alt-Tab frees it.
 You: at 125% and 150% screen scaling, clicks land under the pointer. Fullscreen applies and the desktop comes back. Mouse
@@ -166,25 +170,41 @@ machines on one network (row BK.HS16.03): same hash every tick. Note any firewal
   exported game must run its scripts. From the code, they would not load if it is installed under Program Files.
 - [ ] **14. Other languages.** You. Row BK.HU4.02. Set Windows to that language; the game shows it.
 - [ ] **15. Loading the next level ahead of time.** Agent. Row W4.208: run its command with one of the game's `.mp3`
-  files. Pass: exit 0 and no `[AudioClip]` error line.
+  files. Pass: exit 0, the line `the new level appeared in frame`, `0 failed decodes held`, and
+  `[AudioEngine] Loaded <that file>`.
 
 ## Known failures
 
-The one recent Visual Studio run was in CI (27 December, Debug only, an older commit). 8 test programs failed.
+The last full Visual Studio run is the laptop's of 30 December, at the bottom of this file.
 
-- `test_audio` and `test_packedassets` still fail on the MP3 difference (55 and 1 checks in CI). Another count is new.
-- The other six (`test_ai`, `test_camerarig3d`, `test_hotreload`, `test_orderindependence`, `test_tilecollision`,
-  `test_userdata`) were changed since and not re-run with Visual Studio. A failure there is worth reporting.
+- `test_audio` and `test_packedassets` still fail on the MP3 difference (55 and 1 checks). Another count is new.
 - `test_savegame`, `test_userdata`, `test_hotreload`, `test_orderindependence` and `test_textshaping` end Skipped, and
   `test_netsock` did in CI. Without Developer Mode, so do `test_packaging`, `test_exportpreset` and `test_assetio`. Others
   may, and say why.
 - `test_userdata` may now and then fail one write with "Permission denied". Run it a few times and report the count.
-- `test_ai` is slow in Debug and has never finished under Visual Studio. A wrong recorded value in it is a real finding.
+- `test_ai` is slow in Debug (267 s on the laptop). A wrong recorded value in it is a real finding.
 
 ## Not needed before shipping
 
 Android, iOS and macOS. Speed benchmarks. The look and feel of the editor. The rest of the testing queue is still worth
 doing later.
+
+## Changed since the first report: run these again
+
+Changed in the cloud on 30 December, after the laptop's run at `790f9abb`. None of it has been built by MSVC.
+
+- **Checks 1 and 13.** `test_lookup` should compile now. `tools/ShaderTool.cmake` follows symlinks and junctions itself, so
+  `ctest --test-dir build -C Release -R test_shaderlock -V` should report 0 failures; with Developer Mode on, no `NOT RUN` line.
+- **Temporary folders.** The suites now remove what they make under `%TEMP%`. Delete the old `%TEMP%\supersonic*`,
+  `%TEMP%\ss_*`, `%TEMP%\hp11_*` and `%APPDATA%\Supersonic Override Test`, run `ctest`, and list what is left.
+- **Check 3, Magic Portals.** The engine now has `core/FrameRateControl.hpp` and `LaunchOptions::AllowsFrameCap`
+  (`UPGRADING.md`). Build the game again with the engine at this branch's tip and report **every** compile error, not only the
+  first: build with `cmake --build build --config Release -- /p:StopOnFirstFailure=false` or, with Ninja, `-- -k 0`. Then run
+  `test_mp`.
+- **The four `test_mp_timebase` failures on the older checkout** are not Windows: Linux gives the same numbers. They measure
+  two physics defects fixed since (a box at rest that walked, and a bounce that happened across a gap). The game's current
+  `main` expects the new behaviour.
+- **Checks 8, 9 and 15.** The commands above are corrected. Check 9's new line tells the limiter apart from the display path.
 
 ## Results: Windows 11, RTX 3060 laptop, 30 December 2026
 

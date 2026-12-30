@@ -5,7 +5,7 @@
 // decode, and that the upload budget is counted. None of them can say whether the change HITCHES on a real window: a software device's upload is a copy, and a suite has no eyes.
 // This runs MainScene, writes a second level (MainScene's world and a field of cubes, each with a picture of noise of its own) and asks for it at a chosen tick.
 //
-//   level_change_host --scene assets/scenes/MainScene.scene --frames 420 [--window 1280x720] [--fixed-step]
+//   level_change_host --scene assets/scenes/MainScene.scene --frames 420 --fixed-step [--window 1280x720]
 //   SUPERSONIC_LEVEL_HOST_PREPARE=1      1 (default): Prepare the next level PREPARE_AT ticks in, load it at LOAD_AT; 0: load it cold at LOAD_AT, as a game does today
 //   SUPERSONIC_LEVEL_HOST_PICTURES=24    how many cubes, each with a picture of its own (default 24)
 //   SUPERSONIC_LEVEL_HOST_SIZE=1024      a picture's side in pixels, a multiple of four (default 1024; an uncompressed 24-bit BMP, so the file is read and converted for real)
@@ -247,7 +247,7 @@ public:
         const double median = sorted[sorted.size() / 2];
         std::cout << "[LevelHost] " << (m_prepare ? "PREPARED" : "COLD") << " level change: " << m_times.size() << " frames timed, median " << median << " ms, worst " << sorted.back() << " ms" << std::endl;
         if (m_changedAtFrame == 0) {
-            std::cout << "[LevelHost] the new level never appeared (run longer: --frames 420 at the defaults)" << std::endl;
+            std::cout << "[LevelHost] the new level never appeared (the load is asked for at tick 240: run with --fixed-step, or with more frames)" << std::endl;
         } else {
             std::cout << "[LevelHost] the new level appeared in frame " << m_changedAtFrame << "; the frames from there:";
             for (size_t i = m_changedAtFrame >= 1 ? m_changedAtFrame - 1 : 0; i < std::min(m_times.size(), m_changedAtFrame + 5); ++i) std::cout << " " << m_times[i];
