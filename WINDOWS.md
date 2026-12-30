@@ -224,7 +224,7 @@ was clean each time I looked after a build or test run (not every `git status` w
 |---|---|
 | Computer | MSI Katana GF76 12UE, Intel Core i7-12700H (14 cores, 20 threads), 16 GB RAM |
 | OS | Windows 11 Pro 10.0.26300. Developer Mode on. Smart App Control off (it was off when I started; I did not touch it). `LongPathsEnabled=1` |
-| GPUs, in Vulkan order | **0:** Intel Iris Xe, driver 31.0.101.3729 (2022-03-10), Vulkan 1.3.227. It drives the panel (1920x1080, 60 Hz; the display reports a 144 Hz maximum). **1:** NVIDIA GeForce RTX 3060 Laptop, driver 621.01 (WDDM 32.0.16.2101, 2026-10-19), Vulkan 1.4.357, 6 GB |
+| GPUs, in Vulkan order | **0:** Intel Iris Xe, driver 31.0.101.3729 (2022-10-03; first written as 2022-03-10, see the second run below), Vulkan 1.3.227. It drives the panel (1920x1080, 60 Hz; the display reports a 144 Hz maximum). **1:** NVIDIA GeForce RTX 3060 Laptop, driver 621.01 (WDDM 32.0.16.2101, 2026-10-19), Vulkan 1.4.357, 6 GB |
 | Engine log | `Selected Physical GPU: NVIDIA GeForce RTX 3060 Laptop GPU (Type: Discrete GPU)`, with the Intel GPU offered first and the 3060 second. The Intel driver is more than four years old, so "current drivers" is not true of it; I did not update it. |
 | Compiler | Visual Studio 2022 Community **17.14.38010.16 (17.14.47) for every build**; the Build Tools 2022 are installed too, at the same version, and CMake picked Community. MSVC 19.44.35230.0 (`cl.exe` of toolset 14.44.35207, dated 10 November 2026), Windows SDK 10.0.26100.0. **Note:** I first wrote down 17.14.37930.15 (17.14.46). The installer records (`state.json`, `previousCatalogInfo` and `updateDate`) show both instances were updated from that to 38010.16 at 10:39 (Community) and 10:41 (Build Tools) local time on the morning of the run, 16 seconds before my first configure (10:42:05). **I started no installer:** none of the 238 tool calls of my session (checked in its transcript) runs one, my first call of the session was at 10:35, and the two updates (10:39 and 10:41) fell while my calls were reading files, asking for tool versions and cloning the local checkout. Other installers also ran on this PC before my first call (the Visual C++ 2022 14.50.35719 runtimes at 10:29, Office Click-to-Run at 10:30 to 10:31). I do not know what started them; the compiler (`cl.exe` 19.44.35230.0) did not change. |
 | Other tools | CMake 3.31.6, Ninja 1.13.1, Git 2.51.0.windows.1 (`core.autocrlf=true`), Python 3.11.9, Vulkan SDK 1.4.357.0 |
@@ -283,7 +283,7 @@ first-divergence-kept guard.
 
 **Check 3, each game builds and passes: PARTLY CHECKED: two suites fail (Penumbra's known one, and a new one in Magic Portals with the new engine) and one build breaks.** Scratch copies of Penumbra
 and Magic Portals under `D:\sv\games` (copies of the two checkouts on this PC, which are behind their `origin/main` as of each
-one's last fetch on 11 December: Penumbra by 61 commits, Magic Portals by 125). **HUSK (the repository `Test-Game`): NOT CHECKED.** Only a stale clone is on this PC, `D:\Test Game` (HEAD of 10 July, the Rust original; the Supersonic port of HUSK is only in its older fetched refs, and the remote's `main` is newer), so I did not build or test it.
+one's last fetch on 11 December: Penumbra by 61 commits, Magic Portals by 125). **HUSK (the repository `Test-Game`): NOT CHECKED in this first run (it was checked later: see the second run at the foot).** Only a stale clone is on this PC, `D:\Test Game` (HEAD of 10 July, the Rust original; the Supersonic port of HUSK is only in its older fetched refs, and the remote's `main` is newer), so I did not build or test it.
 - **Penumbra** (`tools\build.bat`, `build\tests\test_pn_all.exe`): with its own engine (`889f0205`) the build exits 0 (the only
   compiler warning is `D9025 overriding '/W4' with '/W0'`, which the engine's own CMake raises on its vendored sources, `engine/CMakeLists.txt:452`; it is not from the game), and the tests give 17 suites, **16 passed, 1 failed**. With the engine at `790f9abb`:
   the same, and the 17 per-suite check counts are identical. The failure is `test_pn_render_hud` (14986 checks, 18 failures,
@@ -354,8 +354,8 @@ notice (the scripts look for glslc at `C:\VulkanSDK`; it is on `D:\VulkanSDK`).
   cannot see a scene or save an older Windows build wrote outside the repository. In Penumbra, 37 text files are not valid UTF-8:
   `extracted/app/data.enml`, `scenes/level1.esc` and `level3.esc`, 25 original scripts (`extracted/app/*.as`), 8 original shaders
   (`extracted/app/data/*.cg`) and `game/third_party/tinyxml/tinystr.cpp`. They are Latin-1 text (Portuguese messages, names in
-  comments); none names a file with a non-ASCII letter. Magic Portals has none. **HUSK: NOT CHECKED**, see the note under the first
-  run.
+  comments); none names a file with a non-ASCII letter. Magic Portals has none. **HUSK: scanned in the second run at the foot** (the scan above is Penumbra's and Magic
+  Portals' only).
 
 **Check 4, graphics on the real drivers: PASS.** `ctest -L device` in Debug with `SUPERSONIC_REQUIRE_DEVICE=1` and
 `SUPERSONIC_REQUIRE_VALIDATION=1`, four runs (plain, then with `VK_LAYER_VALIDATE_SYNC`, `SUPERSONIC_TEST_VULKAN_1_0` and
@@ -497,9 +497,248 @@ The copy was never put under Program Files (it needs administrator rights to wri
    one laptop's present path, or the engine?
 5. Check 15's command as written (`--frames 420`) does not reach the level change here: the row's pass condition holds, but the
    level never appeared. Longer runs (`--frames 900`) did.
-6. The Intel graphics driver here dates from March 2022. Should I update it? (Nothing is installed without your word.)
+6. The Intel graphics driver here dates from October 2022 (first written as March; corrected in the second run below). Should I update it? (Nothing is installed without your word.)
 7. `C:\scratch` is left empty on this PC (the folders under it are deleted; the tool refused to delete `C:\scratch`
    itself). What I made by hand is under `D:\sv`: the clone, three worktrees, the build folders, the logs (`D:\sv\logs`) and
    the replay files. The test programs themselves also leave folders on `C:` as they run: about 67 folders named
    `supersonic*` or `ss_*` under `%TEMP%`, and `%APPDATA%\Supersonic Override Test`; I did not clean those. Check 7's slot rows
    wrote under `%TEMP%\s20r2`, which no longer exists.
+
+## Results, second run: "Changed since the first report", engine `34b102b`, Windows 11, RTX 3060 laptop, 30 December 2026
+
+The same laptop and toolchain as in "The machine" above (re-read before this run: Windows 11 Pro 10.0.26300, NVIDIA 621.01, Visual
+Studio 2022 17.14.47 / 17.14.38010.16, MSVC 19.44, CMake 3.31.6). `claude/beautiful-cray-qs85oy` had moved from `790f9abb` to
+`34b102b77b9c5ed6b2b66ce5cf10c2ca2be07b01`; I fast-forwarded `local-verification-windows` onto it (it already held my last report
+commit) and tested that commit. A fresh `build` folder (the old ones are kept as `build-790f9abb` and `build-validate-790f9abb`):
+`cmake -B build -G "Visual Studio 17 2022" -A x64 -DSUPERSONIC_WERROR=ON -DGLSL_COMPILER=OFF`, then Release (15 min 49 s) and
+Debug (9 min 17 s), both **exit 0 with 0 compiler warnings and 0 errors**. `git status -- assets/shaders` and `git status` of the
+whole tree were empty after each build, after each of the two full `ctest` runs and after checks 9, 15 and 8 (they were not saved
+after the later package runs and the `-V` run of the skipped tests; the tree was clean when I finished, apart from this file).
+Nothing was installed. Raw logs: `tip-*` (and `check3tip-*` for the games) in `D:\sv\logs`. The runs that measure time (checks 9, 15
+and 8) ran one after another on an idle machine (CPU load 0 percent, power plan Balanced), with no build or test running beside them.
+
+**Correction to the machine table.** The Intel graphics driver is dated **3 October 2022**, not 10 March 2022 as written above. I
+took the first date from `Win32_PnPSignedDriver`, which gives `2022-03-10`. Two other sources, `Win32_VideoController` and the
+registry's `DriverDate` (`10-3-2022`, month first, as the NVIDIA entry `10-19-2026` shows), say 3 October; I take it that the first has day
+and month swapped. Item 6 of the first list is corrected in the same way.
+
+### Result by bullet of the section
+
+**Checks 1 and 13, `test_lookup` and `test_shaderlock`: PASS** (both were failing before).
+- `ctest --test-dir build -C Release`: 155 tests, **145 passed, 2 failed, 8 skipped**, in 3 min 55 s. `-C Debug`: the same, in 27 min
+  56 s. (ctest's own summary line says "99% tests passed, 2 tests failed out of 155", which counts the 8 Skipped as passed; they are NOT
+  CHECKED, below.) Before (`790f9abb`) it was 143 passed, 4 failed, 8 skipped. The two that still fail are the known MP3 pair, with the
+  same counts as before: `test_audio` **55 of 3101** checks and `test_packedassets` **1 of 138**. Nothing else failed; no test timed out.
+- `test_lookup` now compiles with MSVC (Release and Debug, `-DSUPERSONIC_WERROR=ON`, and without `/Zc:preprocessor`, which the build does not
+  pass) and passes: 151 checks, 0 failures. The cloud changed the source, not the build: `tests/test_lookup.cpp` now names the raw string in a
+  `const std::string` before the `CHECK` instead of writing it inside the macro argument (a 3-line diff; the string and the assertion are the same).
+  So the first run's finding stands for any other raw string with a backslash-quote inside a macro argument. The first list's item 1 is fixed.
+- `ctest --test-dir build -C Release -R "test_shaderlock|test_lookup" -V`: `test_shaderlock: 385 checks, 0 failures` (it was 6 of 297
+  failing). Developer Mode is on here, and the output has **no `NOT RUN` line and no `SKIPPED:` line**. `test_shaderlock` also passed in the
+  Debug run (that run had no `-V`, so no count). The first list's item 2 is fixed. **On the count:** the commit message of `10a8a8e38` says 390
+  checks on CMake 3.20.5, 3.31.6 and 4.3.1, but the tested commit is `34b102b`, and `720e9c6a1` changed the script in between (3 checks
+  that run everywhere and 3 that run only off Windows and macOS). A count made by reading `tests/shaderlock/run_shaderlock_test.cmake`
+  (an independent reviewer's; I re-read only the Windows-only groups, and nobody ran the script to count) gives 17 checks in the groups that
+  run only off Windows and 9 in the Windows-only ones (junction, capitals, trailing period; 3 each), and
+  390 - 17 + 9 + 3 = 385, which is what I got. So I have no reason to think a check is missing here; a Linux run of the tip should
+  give a different number from 390.
+- The same 8 tests are Skipped in both runs, as before, and their reasons are the same case for case (read with `-V`, Release):
+  `test_netsock` 1 case, `test_userdata` 3 (read-only folder, full disk, a writer killed half way), `test_savegame` 5,
+  `test_audiospatial` 2 and `test_audiotransport` 2 (the machine has a real audio device), `test_hotreload` 1 (a read-only
+  folder), `test_textshaping` 3 (no `dlopen`), `test_orderindependence` 2 (the pinned digest is libstdc++'s). Those cases are
+  NOT CHECKED. `B2.05`'s other suites (`test_simdriver`, `test_gameruntime`, `test_packaging`, `test_scriptabi`, `test_platform`)
+  passed in both configurations.
+- Check 13, agent part, again with the tip build (exit codes read at the console; the saved logs have none, but all end with a normal
+  shutdown): `SupersonicEngine.exe --package "D:\sv\tmp\tip\pkg é test" --package-scene assets/scenes/MainScene.scene` printed
+  `"ok":true` with 144 files (9,752,258 bytes), exit 0, and the package holds `GameScripts.dll` with `"ScriptPlugin": true` in its
+  manifest. From another folder, `--frames 300` exit 0 and `supersonic.log` says `Running as a packaged game`; a copy run with
+  `--frames 120`: exit 0, `[HotReload] loaded GameScripts.dll with 27 script(s) (reload #1)`, 27 `Registered plugin script` lines. A copy
+  with the key removed: exit 0, no scripts, and the one warning that names the key. The Program Files case is still NOT CHECKED, and
+  `test_hotreload` is still Skipped.
+
+**Temporary folders: the engine's suites leave nothing in `%TEMP%` or `%APPDATA%` now; Magic Portals' suite still does, and three
+engine tests leave files in their working folders.**
+- Before the run I deleted the old entries the section names: **289 entries in `%TEMP%`** (`supersonic*`, `ss_*`, `hp11_*`; 142
+  folders and 147 files, 47.8 MB, all made on 30 December between 10:53 and 14:51, so by my own first run; these figures are from my notes,
+  no list of them was kept) and `%APPDATA%\Supersonic Override Test`. I did not separate how many of the 289 came from the engine's
+  suites and how many from Magic Portals' `test_mp`, whose folders (`supersonic-test-mp-*`) also match `supersonic*` and which ran three
+  times in the first session. I then took a list of the names in `%TEMP%` (25 entries) and a recursive snapshot (path, size, time) of
+  `%APPDATA%\Supersonic`, `Supersonic Engine`, `Magic Portals` and `Penumbra`.
+- After the **Release** `ctest`: `%TEMP%` held exactly the same 25 entries (0 new ones, so none named `supersonic*`, `ss_*` or
+  `hp11_*`), `%APPDATA%\Supersonic Override Test` was not made again, and the snapshot of the four folders had 0 differences. After the
+  **Debug** `ctest` I saved only the list of names in `%TEMP%` (the same 25) and in `%APPDATA%` (unchanged), not a recursive snapshot;
+  the four folders' contents at the end of the day equal the first snapshot. A comparison of names cannot show that a suite re-used one
+  of the 25 names, and two of them are caches that the suites do write to and that existed before: `shader_validation_cache.bin` (the
+  Vulkan validation layer; rewritten during the Debug run) and `hsperfdata_<user>` (the JVM, touched by the Java suite). The other
+  23 are Adobe, Windows, MSBuild, Firefox, WinGet and Defender files and my own scratch files.
+- **Files that the Debug `ctest` left in the checkout, not in `%TEMP%`,** and that `git status` does not show because
+  `.gitignore` has `/test_*_tmp*`: `test_finite_prefab_tmp.prefab` and `test_persist_on_load_tmp.prefab.plain` in the checkout root
+  (made while `test_serialize` ran) and `build\tests\test_sm_switch_dial_tmp.scene` (made while `test_scenemanager` ran). I did not
+  look into why they stay; I left them where they are (the checkout also holds the ignored `cache/`, `heightmap_out/` and `imgui.ini`, which I take to be from test runs of the first session).
+- **Magic Portals' own suite, `test_mp.exe`, leaves folders in `%TEMP%`:** after the five game runs (HUSK twice, Magic Portals twice,
+  Penumbra once), the package runs and the `-V` run, `%TEMP%` held 126 entries that were not in the baseline: 120 named
+  `supersonic-test-mp-*` (by name 96 folders and 24 `.json` files) and 6 files of mine. By my notes at the time, 47 of the 120 date from the first
+  `test_mp` run and 73 from the second, and together they were about 41 MB (the list I kept has names only). HUSK's suites do not
+  use `%TEMP%` at all; Penumbra's do, and left no entry. I deleted these entries (they were mine, from today). This is a finding in
+  the game, not a failure, and nothing in the section asked about it.
+
+**Check 3, Magic Portals: BUILDS with the engine at `34b102b` and passes everything that ran; 46 of its 103 suites are NOT CHECKED
+(they need files this PC does not have).** The scratch clone is the one the first "Check 3 again" made at 14:40 (`main` `8db9282d`, not
+fetched again; `git ls-remote origin main` now still says `8db9282d`; it records engine `97e86acc`). Each build started from an empty
+`build` folder, one after the other, with `D:\sv\games2\mp_build2.bat`, a new wrapper with the same steps as the earlier `mp_build.bat`
+(VS 2022, `GLSL_COMPILER=OFF`, because `tools\parity\port_build.bat` still names VS 18 BuildTools and `C:/VulkanSDK`) that takes its build
+arguments from an environment variable. The second build used `-- -k 0`, so that every error would be listed.
+
+| Engine | Build | `test_mp` |
+|---|---|---|
+| `97e86acc`, the game's own | exit 0, 9 min 46 s | 103 suites, **57 passed, 46 skipped, 0 failed**; `test_mp_timebase` 319 checks, 0 failures |
+| `34b102b`, the tip | **exit 0, 11 min 16 s, 0 compile errors** (the last step, `[570/571]`, links `test_mp.exe`) | **the same**: 57 passed, 46 skipped, 0 failed; `test_mp_timebase` 319 checks, 0 failures |
+
+- The two errors of the last time (`core/FrameRateControl.hpp` missing, `LaunchOptions::AllowsFrameCap` missing) are gone, because the engine commit the game records, `97e86acc`, is now an ancestor of `34b102b` (checked with `git merge-base --is-ancestor`; the merge `0ead8eb75` brought in its frame-rate control). So the two engines compared here are not unrelated: the tip holds everything in `790f9abb` and the game's own pin (`97e86acc` is
+  one of the 12 commits since `790f9abb`), plus the other 11, which include the merge and the test fixes. The two test files that would have failed
+  on the same header (`tests/test_mp_framerate.cpp`, step 557, and `tests/test_mp_langlayer.cpp`, step 565) build too:
+  `test_mp_framerate` ran, 206 checks, 0 failures (with both engines); `test_mp_langlayer` is one of the 46 skipped. The only warning
+  is the engine's `D9025` (14 own, 15 tip). Every build also prints `'vswhere.exe' is not recognized` and CMake's `No GLSL
+  compiler found`.
+- The complete `test_mp` output of the two runs is the same line for line (checked with `diff`, after leaving out timings), except
+  that one log line, `LevelBuilder: wall was built again while its first body still stood`, comes at a different place.
+- **What is NOT CHECKED:** both runs skip the same 46 suites for the reasons given in "Check 3 again" above (43 need the converted
+  levels `out\levels`, 11 also `chapters.json`, 5 the original's `reference\extracted`), and 16 of the 57 suites that passed ran only in
+  part. "0 failed" holds for the other 41 in full and for the parts of those 16 that ran.
+- **The `test_mp_timebase` question:** `main`'s test passes with the engine at `34b102b` (319 checks, 0 failures), and with its own
+  engine. But 7 of its cases were skipped here (`level0a`, `level0b`, `level7a`, `level11b`, `level23a`, `EveryMaterialIsItsEntsOwn`
+  and `NoLooseBodyOfAnyLevelCreepsAtRest`, which need the converted levels or the original's entities), so what passed is the synthetic crate, barrel and stone
+  cases (a stone turning round 1.31 units into the floor, a crate at 0.000 units a second); the census of real levels for "a box at rest
+  that walked" did not run. The first run's four failures were on the older game checkout with `790f9abb` (that pairing built then). `main` with
+  `790f9abb` did not build in the second run, and I did not try it again, so I cannot say whether `main`'s test would have passed
+  there. The section's explanation (two physics defects fixed since, and a test that now expects the new behaviour) fits what the test
+  file says (it calls the old test a tripwire that fired when the friction was fixed, and it now pins the bounce gap to `-8.0 .. 0.5`); I cannot
+  check that Linux gives the same numbers.
+
+**Check 3, HUSK: PASSES with its own engine and with `34b102b`; one compiler warning in the game; one case of one suite needs an audio
+device and did not run.** The earlier "NOT CHECKED" for HUSK is replaced by this. A new clone (the only new one of the second run) of
+`https://github.com/IvanCvetanovic/Test-Game.git`, `main` = `812d4ece` ("Fix six problems in the escape mission", 30 December; `git
+ls-remote` still says `812d4ece` at the end), not the stale copy at `D:\Test Game` (untouched). The port is in `supersonic/`, and the
+game records engine `1a051282` (the engine's `main`, as Penumbra does) in the submodule `supersonic/engine`. `supersonic\build.bat` names
+VS 18 BuildTools and `C:/VulkanSDK/1.4.357.0/Bin/glslc.exe`, so I used `D:\sv\games2\husk_build.bat`, outside the clone, with the same
+steps (Ninja, Release, validation on, `cl`, VS 2022, `GLSL_COMPILER=OFF`).
+
+| Engine | Build | `ctest --test-dir supersonic\build` |
+|---|---|---|
+| `1a051282`, the game's own | exit 0, 2 min 17 s (220 steps) | **11 of 11 passed, 0 failed, 0 skipped** (53 s) |
+| `34b102b`, the tip | exit 0, 5 min 43 s (442 steps) | **11 of 11 passed** (74 s) |
+
+- The eleven are `test_husk_foundation`, `scenarios`, `rules`, `crowd`, `layer`, `shell`, `fx`, `escape`, `husk_autoplay_first_light`,
+  `husk_autoplay_heartwood` and `husk_layout_escape`. The check counts of the eight suites that print them are **the same with both
+  engines**: crowd 32, escape 875, foundation 84, fx 1018, layer 10754, rules 395, scenarios 154, shell 1922, all with 0 failures.
+  The autoplay lines match too (`first_light` won in 4.3 minutes and `heartwood` in 5.0, on `normal`; the escape layout has 0
+  problems; the scripted escape's timeline, `outcome@2082` (1.8 minutes), is the same). **One measured value differs:** `test_husk_shell`
+  prints for its 30-second battle mix `peak 0.82, RMS -18.1 dB` with `1a051282` and `RMS -18.0 dB` with `34b102b`, no check changed and I did
+  not look into why; so "the same" means the same results and counts, not byte-identical output.
+- ctest reports no skipped test, but `test_husk_shell` holds one silent opt-in case, `testTheEnginePlaysIt`, which returns at once unless
+  the variable `HUSK_AUDIO_DEVICE` is set (it plays through the engine's audio device); it was not set, so that case is **NOT CHECKED** here.
+- **A compiler warning in HUSK's own code, in both builds:** `supersonic\game\HuskScreens.cpp(490): warning C4127: conditional
+  expression is constant` (MSVC suggests `if constexpr`; the line is `if (kCampaignMissions > 1)`, and `kCampaignMissions` is 1). HUSK's README
+  says the build "must finish with no warnings" except the engine's `D9025`. I saw this with MSVC 19.44 from VS 2022; I could not
+  try the Build Tools 18 that the README names. I did not change it. D9025 shows 14 times (own) and 15 (tip).
+- **The file-name scan (the `UPGRADING.md` note), which I had not done for HUSK:** none of its 1,584 tracked files has a non-ASCII
+  name; it has no scene, prefab or material files (its data is 160 `.ron` files and one `.json`); 96 of those 161 data files hold non-ASCII
+  characters, but no quoted string in any of them has one (the first I looked at is a comment line), so none names a file. The files that are not
+  valid UTF-8 are binaries (`.png`, `.wav`, `.glb`, `.jpg`, `.ttf`, one `.pyc`); no text file is.
+- `git status` of the copy: nothing for the first pass; ` M supersonic/engine` (the moved pin) for the second.
+
+**Check 3, Penumbra, extra (the section did not ask for it): PASSES with the engine at `34b102b`.** The first run's scratch clone
+(`main` `d4725eaf`, 14:40, not fetched again; `git ls-remote` still says `d4725eaf`) with the engine at the tip: build exit 0 (4 min 44 s),
+`test_pn_all` 17 suites, **17 passed, 0 failed, 0 skipped** (35.4 s). The per-suite check counts are the same as in the first run's
+logs for its own engine and for `790f9abb` (`test_pn_render_hud` 15443 checks, 0 failures); I did not repeat the own-engine pass in this
+run. D9025 15 times, no other warning.
+
+In all five game runs nothing was committed or changed in a game: each scratch copy under `D:\sv\games2` shows at most the moved
+`engine` pin.
+
+**Check 8, sound, agent part: PASSES with the corrected pattern; the "You" items are NOT CHECKED.**
+- `test_audio.exe --play assets\audio\ambient.wav 600 0 loop`: stopped after 600.01 s, `XAudio2 output device ready (48000 Hz, 2
+  channel(s), 3 x 480 frames)`, 1 voice, peak 1, 0 stolen, 0 refused, exit 0. `Select-String -Pattern "output ran dry \d+ time"`
+  gives **0 matches** (the old pattern, `ran dry`, still matches the closing sentence once). To show that the new pattern can fail,
+  a made-up line `The XAudio2 output ran dry 3 time(s) in total.` in a temporary scratch file (since deleted) does match it.
+- `SupersonicEngine.exe --frames 600 --scene assets/scenes/MainScene.scene --audio-stats`: `backend xaudio2, 48000 Hz, 2
+  channel(s)`, `stream 684 callbacks, underruns 0, glitches 0, latency 45.0 ms`, exit 0.
+- `test_audio --mp3-dir` on Penumbra's `soundfx` folder: 16 decoded, 0 failed, 12 with a length finding, worst 2291 frames =
+  51.95 ms, under the 100 ms limit (the same numbers as the first run).
+- NOT CHECKED: Magic Portals' own MP3s (its repository holds no audio), and everything that needs ears. `audio_listen_host.exe
+  stream` was not run: the section did not ask for it again and its default is a ten-minute loop, but it prints underrun counts and an
+  exit code that could be read without ears, and Penumbra's 120-second `fase.mp3` was at hand.
+
+**Check 9, window, mouse and screen: THE LIMITER PASSES; the default mode is unchanged at 8.3 ms; the "You" items and
+`--cursor-mode confined` are NOT CHECKED.** Release, `--frames 601 --window 640x360`, the commands of the corrected section:
+
+| Command | `Frame limit` line, mean frame | Against the pass band |
+|---|---|---|
+| `--max-fps 60` | 601 frames in 10.000 s, **16.667 ms** | 16.66 to 17.17: **pass** |
+| `--max-fps 144 --present uncapped` | 601 frames in 4.167 s, **6.944 ms** (a second run: 6.944) | 6.94 to 7.29: **pass** (the limiter's test) |
+| `--max-fps 144`, default (Mailbox) | **8.316, 8.323, 8.305 ms** (4.989, 4.994 and 4.983 s) | no band now; recorded. The first run gave 8.313, 8.369 and 8.325 |
+| `--max-fps 200` and `240`, default | 8.296 and 8.344 ms | recorded |
+
+- The default-mode lines the section asks for: `Present modes offered: Fifo, FifoRelaxed, Mailbox, Immediate (and 1 the engine does not
+  use). Asked auto, using Mailbox.`, `Present Mode: Mailbox (Triple Buffering)`, `Swapchain created successfully with 3 images
+  (640x360, B8G8R8A8Unorm)`. The profiler's rows over the 601 frames of the three default 144 runs: `Frame Wait` median **0.0113, 0.0075 and
+  0.0119 ms**, worst **15.14 ms** (frame 474), **18.12 ms** (frame 13) and **14.89 ms** (frame 244); `Scene Record` median **0.0933 ms**
+  (worst 1.62 ms, frame 1) in the first. For comparison the `--max-fps 60` run has a `Frame Wait` worst of 0.29 ms, and the uncapped run a
+  median of 0.0054 ms and a worst of 9.72 ms. The `Frame limit` line also reports `calibration 0.85 ms, spinning no`.
+- What this shows and what it does not. The limiter makes the frame time 6.944 ms (144 a second) as soon as the present mode is
+  Immediate, and in the default Mailbox mode the frame stays at about 8.3 ms (120 a second) for limits of 144, 200 and 240 alike, so the
+  8.3 ms does not come from the limiter. The profiler prints only a median and a worst frame for each zone, while 8.3 ms is a mean, so
+  these rows cannot show where the time goes: the medians of all zones add up to about 0.56 ms, but a sum of medians is not a budget for a
+  mean. `Frame Wait` covers the fences and the image acquire (which can block on presentation), `Scene Record` runs to the end of the
+  frame and includes the submit and the present (`Profiler.hpp`, `VulkanRenderer.cpp`). The worst `Frame Wait` values of 15 to 18 ms are
+  about one 60 Hz refresh; 8.33 ms is half of that, and the panel is the Intel GPU's at 60 Hz. That fits an acquire that waits for a whole
+  refresh on about every second frame (two frames per refresh), with the NVIDIA GPU's frames reaching the screen through the Intel GPU,
+  but it is a reading and **I did not establish it**: a per-frame log of `Frame Wait` would show it.
+- The default-mode number did not move between `790f9abb` and `34b102b` (8.316, 8.323, 8.305 ms against 8.313, 8.369, 8.325; the
+  spread between runs is larger than the difference). That is expected, because that frame is longer than the 6.944 ms interval and the
+  late-frame make-up can only shorten a wait, so these runs say nothing about the make-up.
+- Not run: `--scene assets/scenes/MainScene.scene --cursor-mode confined` (it needs a person), 125 and 150 percent scaling,
+  fullscreen, mouse look.
+
+**Check 15, loading the next level ahead of time: PASS as the section now writes it** (`level_change_host.exe --scene
+assets/scenes/MainScene.scene --frames 420 --fixed-step --window 1280x720`, `SUPERSONIC_LEVEL_HOST_PREPARE=1`, `SUPERSONIC_LEVEL_HOST_CLIP` set).
+- `.mp3`, Penumbra's `fase.mp3` (120.047 s): exit 0, `the new level appeared in frame 240`, `decode cache: 31 requested, 25 taken (0
+  waited for), 8 misses, 3 shared requests, 0 failed decodes held`, and `[AudioEngine] Loaded D:\sv\games\penumbra\extracted\app\soundfx\fase.mp3
+  (2ch, 44100 Hz, 16-bit, 120.047s)`. **With `--fixed-step` the 420 frames now reach the level change** (the first run, without it, ended
+  near tick 210); the first list's item 5 is answered by the corrected command, not by a change in the engine.
+- `.ogg`, `fire.ogg` (20.062 s): the same, new level in frame 240, 0 failed decodes held, `[AudioEngine] Loaded ...fire.ogg`. The `.flac`
+  of row W4.210 was not run again (the row of the section is W4.208).
+- **Control:** a plain-text file named `not-really.ogg` gives exit 0 and the new level in frame 240 as well, but **no `Loaded` line**,
+  `[AudioEngine] D:\sv\tmp\not-really.ogg is not an Ogg file` and `1 failed decodes held` (24 taken, 9 misses). So the new pass condition
+  (the `Loaded <that file>` line and `0 failed decodes held`) can fail, which the old one (`[AudioClip]`) could not. I did not hear
+  that the clip plays in the new level.
+
+### Things for the owner, after this run
+
+Fixed since the first list: item 1 (`test_lookup` compiles), item 2 (`test_shaderlock`: 385 checks, 0 failures), item 5 (check 15's
+command, corrected with `--fixed-step`, now reaches the level change), the build break of Magic Portals with the engine (item 3, first
+half), and the engine suites' leftovers in `%TEMP%` and `%APPDATA%` (item 7, first half; two full `ctest` runs add 0 entries). Still open:
+
+1. **HUSK:** `supersonic/game/HuskScreens.cpp:490`, MSVC warning C4127 (`if (kCampaignMissions > 1)`); the README promises a build
+   without warnings.
+2. **Magic Portals' `test_mp.exe` leaves about 120 `supersonic-test-mp-*` entries in `%TEMP%`** (about 41 MB after two runs), and three engine
+   tests leave git-ignored files in the checkout (`test_finite_prefab_tmp.prefab`, `test_persist_on_load_tmp.prefab.plain`,
+   `build\tests\test_sm_switch_dial_tmp.scene`).
+3. **Check 9, default mode:** with `--present uncapped` the limiter gives 6.944 ms at 144 (pass). In the default Mailbox mode 144, 200 and
+   240 all give about 8.3 ms. Is that 8.3 ms expected for this laptop's present path, or something to look into? The cause is not
+   established (see above).
+4. `test_mp_timebase` on the older checkout with `790f9abb` is still unanswered for `main`'s version of the test (that pairing does not
+   build); with the tip it passes, but its level and census cases are skipped here.
+5. `tools\parity\port_build.bat` (Magic Portals) and `supersonic\build.bat` (HUSK) still name VS 18 BuildTools and `C:/VulkanSDK`;
+   Penumbra's `tools\build.bat` finds this PC's VS 2022 and needs no change. All three print `'vswhere.exe' is not recognized`.
+6. `test_audio` (55 of 3101) and `test_packedassets` (1 of 138) still fail on the MP3 difference, with the same counts as before.
+7. The Intel graphics driver is from October 2022 (corrected above). Should I update it? (Nothing is installed without your word.)
+8. Still empty on this PC: `C:\scratch` (the tool refused to delete it). The folders `D:\sv` (worktrees, builds, logs) and
+   `D:\sv\games2` (the scratch clones of Penumbra, Magic Portals and HUSK) are mine to delete when you say so.
+
+NOT CHECKED in this run: Magic Portals' 46 skipped suites and the skipped cases inside 16 others (no converted levels,
+`chapters.json` or `reference\extracted` on this PC), including `test_mp_timebase`'s level and census cases; HUSK's
+`testTheEnginePlaysIt` (no `HUSK_AUDIO_DEVICE`); the cases of the 8 Skipped engine suites; Magic Portals' own MP3s; `audio_listen_host`;
+the `.flac` clip of check 15 and whether any clip is audible in the new level; `--cursor-mode confined` and the other "You" items of
+checks 8, 9, 10, 12 and 14; the two-machine halves of checks 5 and 11; the Program Files case of check 13; and `main`'s
+`test_mp_timebase` with the engine at `790f9abb`.
