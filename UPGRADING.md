@@ -93,6 +93,24 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A script plugin in a folder that cannot be written is loaded from where it is    the commit that carries this entry, 30 December 2026
+Level:      Behaviour (where loading failed), API
+Changed:    `HotReloadEngine::WatchPlugin` loads a copy of the plugin, made beside it. Where no file can be made there (a game installed where
+            its player may not write, as under Program Files) it now loads the plugin from its own path, as `LoadInPlace` does, logs
+            `no file can be made in <folder>, so the plugin is loaded from where it is and will not be reloaded.` and ends the status with
+            `from where it is; not reloaded`. Before, the game ran with none of the plugin's scripts and logged `plugin is still locked by
+            another process; will retry`. That line is gone: a copy that fails for another reason now logs `could not copy the plugin to load
+            it (<the system's reason>); will retry`. `WatchPlugin` watches again after an earlier `LoadInPlace` on the same engine.
+Affects:    A game that ships `GameScripts` and is installed in such a folder: its scripts now run, and a replay or a player's save made
+            there without them was made of a different game. A game whose folder takes files: nothing.
+To do:      Nothing.
+Fallout:    not looked for: no game's source is in the cloud.
+Migrator:   none
+Switch:     none
+Verified:   Cloud (GCC 13.3, Linux x64): `test_hotreload` as root and as `nobody`, and this project packaged by `--package` and run from
+            a folder `nobody` cannot write, before (no script loaded) and after (27 scripts, the folder unchanged). Not run: Windows,
+            MSVC, macOS.
+
 ### A frame cap is told to the dynamic resolution, and a late frame is made up    the commit that carries this entry, 30 December 2026
 Level:      Behaviour (under a frame limit; the perf overlay's Auto preset always), API
 Changed:    The dynamic resolution is told the frame limit in force, from any source (`DynamicResolution::SetFrameCap`, `FrameCap`,

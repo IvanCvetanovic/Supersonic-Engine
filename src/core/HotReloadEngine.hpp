@@ -28,11 +28,16 @@ public:
 
     // Sets the plugin to watch. Attempts an immediate load; a missing plugin is
     // not an error, the engine simply runs with built-in scripts only.
+    //
+    // A load is made from a copy beside the plugin. Where no file can be made
+    // there (a game installed where its player may not write, as under Program
+    // Files), the plugin is loaded from its own path, as LoadInPlace does, and
+    // is not watched.
     void WatchPlugin(const std::filesystem::path& pluginPath);
 
     // Loads the plugin FROM ITS OWN PATH, for a run that has no window and no one rebuilding the plugin (HU17, C6: the headless host). WatchPlugin
     // copies it to `<stem>.loaded<pid>-<serial><ext>` beside it (staged as `<shadow>.staged`), deletes the copy at unload, and first sweeps the copies
-    // that processes which are gone left there: a run that uses it writes into the plugin's folder, and a read-only one cannot load at all. The copy
+    // that processes which are gone left there: a run that uses it writes into the plugin's folder where it can. The copy
     // exists so that a build can relink the original while a copy is mapped, which matters on Windows and not for a run nobody rebuilds under.
     //
     // This opens the plugin from the path it is given, runs the SAME ABI gate on what dlopen answers (CheckPlugin, through the same function the copying
@@ -139,6 +144,9 @@ private:
 
     // LoadInPlace was used: nothing is watched, so Poll has nothing to do.
     bool m_inPlace{false};
+
+    // Set by a failed openPlugin when no file can be made where the copy goes, so no retry of the copy can work.
+    bool m_noCopyCanBeMade{false};
 
     // Set by a failed openPlugin when the failure is in the FILE - a missing entry
     // point, a different API version - rather than in getting at it. The same file

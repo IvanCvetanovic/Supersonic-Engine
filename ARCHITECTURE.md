@@ -1747,7 +1747,12 @@ passes, and unregisters the plugin's scripts *before* freeing the module. A copy
 is `<stem>.loaded<pid>-<serial><ext>`: two processes beside one plugin do not
 write the same name, and before its first load `WatchPlugin` deletes the copies
 (and `.staged` ones) that no running process owns, the pid-less names of older
-engines included. `LoadInPlace` writes and deletes nothing. The path is a
+engines included. Where no file can be made beside the plugin (a game installed
+where its player may not write, as under Program Files), there is no copy to
+load: `WatchPlugin` then loads the plugin from its own path, says so in one line
+and does not watch it. A copy that fails while a file can still be made there (a
+linker holding its output) is tried again, as ever. `LoadInPlace` writes and
+deletes nothing. The path is a
 `std::filesystem::path` all the way to the loader (`LoadLibraryW` on Windows).
 There a plugin that cannot be loaded is a line in the log and never a box on the
 screen: `HotReloadEngine::CheckImageFile` reads the file's PE headers first and

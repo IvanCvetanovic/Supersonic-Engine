@@ -108,6 +108,14 @@ bool processIsAlive(unsigned long long pid) {
 #endif
 }
 
+// Whether a file can be made at `path`. It is made empty and removed at once.
+bool canMakeFile(const fs::path& path) {
+    if (!std::ofstream(path, std::ios::binary)) return false;
+    std::error_code ec;
+    fs::remove(path, ec);
+    return true;
+}
+
 // Trampoline the plugin calls to announce a script.
 void registerScriptThunk(void* /*opaque*/, const char* name, SupersonicScriptUpdateFn update) {
     if (!name || !update) return;
@@ -163,6 +171,7 @@ std::string PluginReloadNote(uint32_t reloads) {
 
 void HotReloadEngine::WatchPlugin(const fs::path& pluginPath) {
     m_pluginPath = pluginPath;
+    m_inPlace = false;
 
     std::error_code ec;
     if (!fs::exists(m_pluginPath, ec)) {
@@ -177,6 +186,13 @@ void HotReloadEngine::WatchPlugin(const fs::path& pluginPath) {
     if (ReloadNow()) {
         m_lastWriteTime = fs::last_write_time(m_pluginPath, ec);
         m_haveWriteTime = !ec;
+    } else if (m_noCopyCanBeMade) {
+        // A folder that takes no new file: a game installed where its player may not write. No later try at the copy will work either, so the plugin is loaded
+        // from where it is and, there being no copy to leave a rebuild room, not watched.
+        const fs::path folder = m_pluginPath.parent_path().empty() ? fs::path(".") : m_pluginPath.parent_path();
+        SUPERSONIC_LOG_INFO("HotReload") << "no file can be made in " << displayPath(folder) << ", so the plugin is loaded from where it is and will not be reloaded."
+                                         << std::endl;
+        if (LoadInPlace(fs::path(m_pluginPath))) m_status += " from where it is; not reloaded";
     } else if (m_failureIsPermanent) {
         // Seen, and wrong. Poll should wait for the file to change rather than
         // meet this same write time as news and try it a second time.
@@ -299,6 +315,7 @@ bool HotReloadEngine::ReloadNow() {
     if (m_pluginPath.empty()) return false;
     ++m_loadAttempts;
     m_failureIsPermanent = false;
+    m_noCopyCanBeMade = false;
 
     // Open the NEW module before tearing down the old one.
     //
@@ -379,8 +396,11 @@ bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
     fs::copy_file(m_pluginPath, staged, fs::copy_options::overwrite_existing, ec);
     if (!ec) fs::rename(staged, shadow, ec);
     if (ec) {
+        m_status = "could not copy the plugin to load it (" + ec.message() + "); will retry";
         fs::remove(staged, ec);
-        m_status = "plugin is still locked by another process; will retry";
+        // Where a file can still be made, the plugin could not be read yet (a linker holds it) or the write died part-way, and a later try can work. Where none can,
+        // none will: WatchPlugin then loads the plugin from where it is.
+        m_noCopyCanBeMade = !canMakeFile(staged);
         return false;
     }
 

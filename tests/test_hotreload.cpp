@@ -587,7 +587,8 @@ static void testAPluginRefusedAtLaunchIsReportedInTheLogOnce() {
 // --- LoadInPlace: the plugin opened from its own path (HU17, C6) ------------------------------------------------------------------
 //
 // WatchPlugin copies the plugin to `<stem>.loaded<serial><ext>` beside it, staged as `<shadow>.staged`, under a serial that is unique only inside one process, and deletes the copy at
-// unload: two processes started together beside one plugin write the same two file names and the first to exit deletes the other's, and a read-only plugin folder fails the load.
+// unload: two processes started together beside one plugin write the same two file names and the first to exit deletes the other's, and a read-only plugin folder takes no copy
+// (WatchPlugin then loads from where the plugin is, at the end of this file).
 // A run with no window and nobody rebuilding the plugin has no need of the copy (it exists so that a build can relink the original while a copy is mapped, which matters on Windows).
 // LoadInPlace opens the plugin from its own path, runs the same ABI gate on what dlopen answers, writes nothing, deletes nothing and never watches.
 
@@ -716,15 +717,17 @@ static void testLoadInPlaceRefusesAWrongPluginWithTheVerdictOfTheCopyingPath() {
               "a plugin that is not there is not an error and is not an attempt: " + absent.GetStatus());
 }
 
-static void testLoadInPlaceLoadsFromAFolderNobodyCanWriteInAndTheCopyingPathDoesNot() {
-    // THE READ-ONLY PLUGIN FOLDER: where the copy beside the plugin cannot be made, the load in place still works. The control is the copying path in the same folder, which
-    // must FAIL, or the folder was not read-only. A process that may write there regardless (root) cannot make the contrast, and says so: NOT CHECKED, never a pass.
+static void testAPluginInAFolderNobodyCanWriteInIsLoaded() {
+    // THE READ-ONLY PLUGIN FOLDER (a game installed where its player may not write, as under Program Files): the copy beside the plugin cannot be made, so both the
+    // watching path and the load in place load it from where it is, and write nothing. A process that may write there regardless (root) cannot put the watching path
+    // there, and says so: NOT CHECKED, never a pass. testAPluginWhoseCopyCannotBeMadeIsLoadedFromWhereItIs holds the same path where any process can.
     const fs::path folder = freshFolder("in_place_readonly");
     const std::string plugin = (folder / "GameScripts.so").string();
     std::error_code ec;
     fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, plugin, fs::copy_options::overwrite_existing, ec);
     CHECK_MSG(!ec, "the test plugin was built and can be copied");
     if (ec) return;
+    const auto before = namesIn(folder);
     fs::permissions(folder, fs::perms::owner_read | fs::perms::owner_exec, ec);
     CHECK_MSG(!ec, "the folder is made read-only");
     bool writableAnyway = false;
@@ -740,11 +743,11 @@ static void testLoadInPlaceLoadsFromAFolderNobodyCanWriteInAndTheCopyingPathDoes
 #else
         const std::string why = "this process can write into a read-only folder (it is privileged)";
 #endif
-        ::test::notChecked(why + ", so the contrast with the copying path was not made: the property a read-only plugin folder loads in place and not through the copy was NOT measured");
+        ::test::notChecked(why + ", so the watching path was not tried against a folder that really is read-only");
     } else {
-        HotReloadEngine copying;
-        copying.WatchPlugin(plugin);
-        CHECK_MSG(!copying.IsLoaded(), "(the control) the copying path cannot load from a folder it cannot write into: " + copying.GetStatus());
+        HotReloadEngine watching;
+        watching.WatchPlugin(plugin);
+        CHECK_MSG(watching.IsLoaded() && namesIn(folder) == before, "the watching path loads it and writes nothing: " + watching.GetStatus());
     }
     HotReloadEngine engine;
     CHECK_MSG(engine.LoadInPlace(plugin), "the load in place does: " + engine.GetStatus());
@@ -1050,6 +1053,110 @@ static void testWatchingSweepsTheCopiesADeadProcessLeftAndNothingElse() {
     CHECK_MSG(namesIn(folder) == left, "and the engine's own copy went with it: nothing but the plugin and what was kept is left");
 }
 
+// --- a plugin whose copy cannot be made ------------------------------------------------------------------------------------------
+
+// Puts a folder with something in it where the copy of each of the next loads would be staged, so that no copy's file can be made: what a folder that takes no new
+// file looks like to the engine, and one that a process which may write anywhere can make, on every platform. The serial of a copy counts the loads of this process;
+// a case that uses this checks that two attempts were made, so a serial past these cannot pass as a load from where the plugin is.
+static void blockEveryCopy(const fs::path& folder) {
+    const std::string prefix = "GameScripts.loaded" + std::to_string(thisProcess()) + "-";
+    std::error_code ec;
+    for (int serial = 1; serial <= 1000; ++serial) {
+        const fs::path staged = folder / (prefix + std::to_string(serial) + ".so.staged");
+        fs::create_directory(staged, ec);
+        std::ofstream(staged / "x").put('x');
+    }
+}
+
+static void testAPluginWhoseCopyCannotBeMadeIsLoadedFromWhereItIs() {
+    const fs::path folder = freshFolder("copy_blocked");
+    const std::string plugin = (folder / "GameScripts.so").string();
+    std::error_code ec;
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test plugin was built and can be copied");
+    if (ec) return;
+    blockEveryCopy(folder);
+    const auto before = namesIn(folder);
+    Log::Clear();
+    {
+        HotReloadEngine engine;
+        engine.WatchPlugin(plugin);
+        CHECK_MSG(engine.IsLoaded(), "a plugin whose copy cannot be made is loaded from where it is: " + engine.GetStatus());
+        CHECK_MSG(engine.GetLoadAttempts() == 2 && engine.GetReloadCount() == 1, "one try at the copy, then one load in place");
+        CHECK_MSG(mentions(engine.GetStatus(), "not reloaded"), "the status says it will not be reloaded: " + engine.GetStatus());
+        CHECK_MSG(hotReloadLines(Log::Level::Info, {"no file can be made in", "will not be reloaded"}) == 1, "and the log says so once");
+        CHECK_MSG(ScriptRegistry::Get().Find("HotReloadProbeScript") != nullptr, "its script is registered");
+        fs::last_write_time(plugin, fs::file_time_type::clock::now() + std::chrono::seconds(30), ec);
+        for (int frame = 0; frame < 50; ++frame) engine.Poll();
+        CHECK_MSG(engine.GetLoadAttempts() == 2, "nothing is watched, so a later write time is not tried");
+        CHECK_MSG(namesIn(folder) == before, "and nothing was written");
+    }
+    CHECK_MSG(namesIn(folder) == before && fs::exists(plugin), "unloading deletes nothing: the plugin is still there");
+}
+
+static void testAWrongPluginWhoseCopyCannotBeMadeIsRefusedOnce() {
+    const fs::path folder = freshFolder("copy_blocked_wrong");
+    const std::string plugin = (folder / "GameScripts.so").string();
+    std::error_code ec;
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_OLD, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test plugin was built and can be copied");
+    if (ec) return;
+    blockEveryCopy(folder);
+    Log::Clear();
+    HotReloadEngine engine;
+    engine.WatchPlugin(plugin);
+    CHECK_MSG(!engine.IsLoaded() && mentions(engine.GetStatus(), "rebuild"), "the gate still refuses it: " + engine.GetStatus());
+    for (int frame = 0; frame < 200; ++frame) engine.Poll();
+    CHECK_MSG(engine.GetLoadAttempts() == 2, "and it is not tried again (attempts: " + std::to_string(engine.GetLoadAttempts()) + ")");
+    CHECK_MSG(hotReloadErrors({engine.GetStatus().c_str()}) == 1, "and said once");
+}
+
+static void testAPluginThatCannotBeCopiedYetIsStillWatched() {
+    // The other way a copy fails, and the one that must NOT end the watch: the folder takes files and the plugin cannot be read yet (a linker that still holds its
+    // output). A folder where the plugin should be stands in for it, on every platform and for every user.
+    const fs::path folder = freshFolder("copy_later");
+    const fs::path plugin = folder / "GameScripts.so";
+    std::error_code ec;
+    fs::create_directory(plugin, ec);
+    CHECK_MSG(!ec, "the stand-in is made");
+    HotReloadEngine engine;
+    engine.WatchPlugin(plugin);
+    CHECK_MSG(!engine.IsLoaded() && engine.GetLoadAttempts() == 1, "no load from where it is: the folder takes files, so a later copy can work");
+    CHECK_MSG(mentions(engine.GetStatus(), "could not copy") && !mentions(engine.GetStatus(), "another process"), "the status says what failed: " + engine.GetStatus());
+    fs::remove(plugin, ec);
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the plugin arrives");
+    for (int frame = 0; frame < 5; ++frame) engine.Poll();
+    size_t copies = 0;
+    for (const std::string& name : namesIn(folder)) {
+        unsigned long long pid = 0;
+        bool staged = false;
+        if (HotReloadEngine::ParseShadowName(name, "GameScripts", ".so", pid, staged) && pid == thisProcess()) ++copies;
+    }
+    CHECK_MSG(engine.IsLoaded() && copies == 1, "and the watch picks it up, from a copy: " + engine.GetStatus());
+}
+
+static void testWatchingAgainAfterALoadFromWhereItIsWatchesAgain() {
+    const fs::path blocked = freshFolder("copy_blocked_then_not");
+    const fs::path open = freshFolder("copy_open");
+    const fs::path first = blocked / "GameScripts.so";
+    const fs::path second = open / "GameScripts.so";
+    std::error_code ec;
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, first, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test plugin was built and can be copied");
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, second, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "twice");
+    if (ec) return;
+    blockEveryCopy(blocked);
+    HotReloadEngine engine;
+    engine.WatchPlugin(first);
+    engine.WatchPlugin(second);
+    CHECK_MSG(engine.IsLoaded() && engine.GetReloadCount() == 2, "the second plugin replaces the first: " + engine.GetStatus());
+    fs::last_write_time(second, fs::file_time_type::clock::now() + std::chrono::seconds(30), ec);
+    for (int frame = 0; frame < 5; ++frame) engine.Poll();
+    CHECK_MSG(engine.GetReloadCount() == 3, "and is watched: " + engine.GetStatus());
+}
+
 static void runTests() {
     const ::test::OwnTempFolder ownTemp("hotreload");
     testAPluginRefusedAtLaunchIsReportedInTheLogOnce();
@@ -1068,14 +1175,18 @@ static void runTests() {
     testLoadInPlaceNeverWatches();
     testLoadInPlaceLeavesScriptsRegisteredBeforeItAlone();
     testLoadInPlaceRefusesAWrongPluginWithTheVerdictOfTheCopyingPath();
-    testLoadInPlaceLoadsFromAFolderNobodyCanWriteInAndTheCopyingPathDoesNot();
+    testAPluginInAFolderNobodyCanWriteInIsLoaded();
     testLoadInPlaceSaysWhatItDidAndGivesBackWhatItOpened();
     testAFileThatIsNotAWholeImageIsNeverHandedToTheWindowsLoader();
     testAPluginInAFolderWithLettersOutsideAsciiLoadsAndIsNamedPlainly();
     testOnlyACopyNameOfThisPluginIsReadAsOne();
     testWatchingSweepsTheCopiesADeadProcessLeftAndNothingElse();
+    testAPluginWhoseCopyCannotBeMadeIsLoadedFromWhereItIs();
+    testAWrongPluginWhoseCopyCannotBeMadeIsRefusedOnce();
+    testAPluginThatCannotBeCopiedYetIsStillWatched();
+    testWatchingAgainAfterALoadFromWhereItIsWatchesAgain();
 }
 
-// The floor is the count (206, the same whether the read-only-folder case could make its contrast or said NOT CHECKED; Windows makes a few more): it was 8, and the six
+// The floor is the count (228, the same whether the read-only-folder case could make its contrast or said NOT CHECKED; Windows makes a few more): it was 8, and the six
 // LoadInPlace cases could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_hotreload", 206)
+TEST_MAIN("test_hotreload", 228)

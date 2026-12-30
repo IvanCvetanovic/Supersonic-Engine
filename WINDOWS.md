@@ -167,7 +167,11 @@ machines on one network (row BK.HS16.03): same hash every tick. Note any firewal
 - [ ] **12. Controllers.** You. Rows W2.70, W2.71, W2.90 to W2.93. A pad is found and drives the game. Unplugging one pad
   leaves the other in its slot. Rumble stops on Alt-Tab, pause and exit.
 - [ ] **13. Script plugin (`GameScripts.dll`).** Agent. Rows B2.05, B2.10. Not used by Penumbra or Magic Portals. An
-  exported game must run its scripts. From the code, they would not load if it is installed under Program Files.
+  exported game must run its scripts, also when its player may not write into its folder (Program Files). The 30 December
+  run did not try that; the code then would have run no script there. To check without administrator rights, take write
+  access away from a copy of the exported game, run it from that folder with `--frames 120`, and give the access back:
+  `icacls <folder> /deny "$($env:USERNAME):(WD,AD)"`, then `icacls <folder> /remove:d "$env:USERNAME"`. Pass: the lines
+  `no file can be made in` and `loaded GameScripts.dll with 27 script(s)`, and no `No script named` line.
 - [ ] **14. Other languages.** You. Row BK.HU4.02. Set Windows to that language; the game shows it.
 - [ ] **15. Loading the next level ahead of time.** Agent. Row W4.208: run its command with one of the game's `.mp3`
   files. Pass: exit 0, the line `the new level appeared in frame`, `0 failed decodes held`, and
@@ -195,6 +199,9 @@ Changed in the cloud on 30 December, after the laptop's run at `790f9abb`. None 
 
 - **Checks 1 and 13.** `test_lookup` should compile now. `tools/ShaderTool.cmake` follows symlinks and junctions itself, so
   `ctest --test-dir build -C Release -R test_shaderlock -V` should report 0 failures; with Developer Mode on, no `NOT RUN` line.
+- **Check 13, a folder the player may not write.** An exported game installed there ran none of its scripts; the engine now
+  loads the plugin from where it is. Do the new part of check 13, and `ctest --test-dir build -C Release -R test_hotreload -V`
+  (0 failures; its cases for a copy that cannot be made run on Windows).
 - **Temporary folders.** The suites now remove what they make under `%TEMP%`. Delete the old `%TEMP%\supersonic*`,
   `%TEMP%\ss_*`, `%TEMP%\hp11_*` and `%APPDATA%\Supersonic Override Test`, run `ctest`, and list what is left.
 - **Check 3, Magic Portals.** The engine now has `core/FrameRateControl.hpp`, `LaunchOptions::AllowsFrameCap` and
