@@ -286,6 +286,41 @@ one's last fetch on 11 December: Penumbra by 61 commits, Magic Portals by 125). 
   **NOT CHECKED:** I did not search either game's saved scenes, prefabs or materials for accented or non-Latin file names
   (the `UPGRADING.md` note), so I cannot say which files.
 
+**Check 3 again, on each game's current `origin/main` (run the same day, after the first report): PENUMBRA PASSES BOTH WAYS; MAGIC PORTALS PASSES WITH ITS OWN ENGINE AND DOES NOT BUILD WITH `790f9abb`.**
+Fresh clones of the two repositories from GitHub, `main` as it was at the time (scratch copies under `D:\sv\games2`, not the checkouts
+of the first run, which are 61 and 125 commits behind). Each was built and tested twice, strictly one after another: once with the
+engine commit its own `main` records, once with its `engine` submodule at `790f9abb`. Nothing was committed or changed in either
+game: `git status` of each copy shows nothing for the first pass and only the moved `engine` pin for the second. Logs:
+`check3main-*` in `D:\sv\logs`. The only compiler warning in any of the four builds is the engine's `D9025` line (14 or 15 of them).
+
+| | Game `main` | Engine commit it records | With that engine | With the engine at `790f9abb` |
+|---|---|---|---|---|
+| Penumbra | `d4725eaf` (19 November, record of release 1.0.13) | `1a051282` (engine `main`, 2036 commits before `790f9abb`) | build exits 0 (2 min 48 s); `test_pn_all`: 17 suites, **17 passed, 0 failed** | build exits 0 (4 min 36 s); **17 passed, 0 failed**, the 17 per-suite check counts identical |
+| Magic Portals | `8db9282d` (5 December) | `97e86acc` (28 November, on `origin/friction-fixed-tangent` only) | build exits 0 (6 min 44 s); `test_mp`: 103 suites, **57 passed, 46 skipped, 0 failed**; `test_mp_timebase` 319 checks, 0 failures | **build fails** (exit 2, after 4 min 11 s); `test_mp` not run |
+
+- **Penumbra:** `test_pn_render_hud` now passes, with 15443 checks and 0 failures, with either engine. At the first run's older checkout
+  it failed 18 of 14986, so WINDOWS.md's remark that it "was already failing" no longer holds on `main`. Penumbra's `tools\build.bat`
+  needed no change on this PC: it finds Visual Studio 2022, and with no glslc at its default `C:\VulkanSDK` place it builds with
+  `GLSL_COMPILER=OFF`, so the committed shaders are used as they are.
+- **Magic Portals with its own engine:** 0 failed. The 46 skipped need what is not on this PC: the converted levels (`out\levels`,
+  absent), for some also `chapters.json` and Enhanced's data (`data\` is there, `chapters.json` is not), and for two the original
+  game's extracted assets (`reference\extracted`, not in a fresh clone). So "0 failures" holds only for the 57 suites that ran.
+  `tools\parity\port_build.bat` is still tied to Visual Studio 18 BuildTools and `C:/VulkanSDK/...glslc.exe` on this `main`, so I used
+  the same wrapper as before (`D:\sv\games\mp_build.bat`: VS 2022, `GLSL_COMPILER=OFF`).
+- **Magic Portals with `790f9abb` does not build:** `game\MagicPortalsLayer.cpp(27): fatal error C1083: Cannot open include file:
+  'core/FrameRateControl.hpp'` and `game\RunKind.hpp(54): error C2039: 'AllowsFrameCap': is not a member of
+  'Supersonic::LaunchOptions'`. The engine commit the game records, `97e86acc` ("Frame rate: a game may cap it; the loop waits on a
+  fixed schedule before it reads input ...", 23 files, 1384 lines added), is **not an ancestor of `790f9abb`**: it sits on
+  `origin/friction-fixed-tangent`, one commit that `claude/beautiful-cray-qs85oy` does not have, and `790f9abb` holds 2066 commits that
+  commit's line does not. `790f9abb` has its own frame limiter (`src/core/FrameLimiter.*`, `FramePacer.hpp`, `--max-fps`) but neither
+  `core/FrameRateControl.hpp` nor `LaunchOptions::AllowsFrameCap`. I did not compare the two designs. Because of this, the
+  `test_mp_timebase` failure of the first run (4 checks at `790f9abb`, on the older game checkout) could not be repeated on
+  current `main`.
+- **Accented or non-Latin file names (the `UPGRADING.md` note):** I scanned both clones. No tracked file in either game has a non-ASCII
+  name (868 files in Penumbra, 692 in Magic Portals), and no scene, entity, prefab, material or JSON file names a file with a
+  non-ASCII letter, so there is nothing to re-save. Three of Penumbra's original data files are not valid UTF-8
+  (`extracted/app/data.enml`, `extracted/app/scenes/level1.esc`, `level3.esc`); none of them names a file. **HUSK is still not on this PC.**
+
 **Check 4, graphics on the real drivers: PASS.** `ctest -L device` in Debug with `SUPERSONIC_REQUIRE_DEVICE=1` and
 `SUPERSONIC_REQUIRE_VALIDATION=1`, four runs (plain, then with `VK_LAYER_VALIDATE_SYNC`, `SUPERSONIC_TEST_VULKAN_1_0` and
 `SUPERSONIC_TEST_COMPACT_SCENE`): none skipped, the 3060 selected, `validation: active, 0 error(s) reported` in all.
@@ -417,8 +452,11 @@ The copy was never put under Program Files (it needs administrator rights to wri
 1. `tests/test_lookup.cpp:407` does not compile with MSVC (above); the whole suite does not run.
 2. The shader-lock scratch guard cannot see a symlink on Windows (`tools/ShaderTool.cmake`, `st_real_path`); `test_shaderlock`
    fails 6 of 297 there (of 284 at the W6-1 commit, which has fewer checks).
-3. Magic Portals' `tools\parity\port_build.bat` is tied to Visual Studio 18 BuildTools and `C:\VulkanSDK`. Its
-   `test_mp_timebase` fails 4 checks with the engine at `790f9abb` (and passes at the game's own pin).
+3. Magic Portals' `tools\parity\port_build.bat` is tied to Visual Studio 18 BuildTools and `C:\VulkanSDK` (still so on `main`).
+   On its current `main` the game does not build with the engine at `790f9abb`: it records `97e86acc`, which is on
+   `friction-fixed-tangent` only and has the `FrameRateControl` API that `790f9abb` lacks (see "Check 3 again"). On the older
+   checkout, `test_mp_timebase` failed 4 checks with the engine at `790f9abb` (and passed at that game's own pin); that is not
+   repeated on current `main`.
 4. `--max-fps` 144, 200 and 240 all give about 8.33 ms in Mailbox mode on this machine, where Immediate gave 144 (check 9). Is this
    one laptop's present path, or the engine?
 5. Check 15's command as written (`--frames 420`) does not reach the level change here: the row's pass condition holds, but the
