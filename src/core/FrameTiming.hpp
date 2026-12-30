@@ -21,7 +21,7 @@ inline constexpr float kMaxFrameDelta = 0.10f;
 struct FrameDelta {
     // The elapsed seconds between the two readings as the app measured them: a float, signed (a clock that went backwards is
     // negative here), unclamped, and NOT replaced by the fixed step. The perf sample reports it, because the readout must say
-    // what the player saw, and the frame limiter takes its work seconds from it. The clamp below works on it too, and all three
+    // what the player saw, and the dynamic resolution is fed it. The clamp below works on it too, and all three
     // use the one value: Run replaces the earlier reading right after the call, so a reader that worked it out again would read 0.
     float rawDelta{0.0f};
 

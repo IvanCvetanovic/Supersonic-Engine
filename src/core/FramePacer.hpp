@@ -17,6 +17,13 @@ namespace Supersonic {
 constexpr uint32_t kMinFrameLimit = 15;
 constexpr uint32_t kMaxFrameLimit = 1000;
 
+// The order of the requests for a frame limit across both doors (WindowControl::SetFrameRateLimit and
+// FrameRateControl::RequestCap), so that the one asked last wins when both ask before one frame. Main thread only, as they are.
+inline uint64_t NextFrameLimitAsk() {
+    static uint64_t asks = 0;
+    return ++asks;
+}
+
 class FramePacer {
 public:
     // 0 or kMinFrameLimit..kMaxFrameLimit. The setters a game and a flag go through refuse anything else with a message; a value
@@ -58,8 +65,9 @@ public:
     //
     // The first call after a Reset (or a new limit) sets the deadline to `now` and waits for nothing: there is no frame before
     // it to space it from. After that each deadline is the PREVIOUS DEADLINE plus one interval, never `now` plus one, so a sleep
-    // that overshot by a millisecond does not push every later frame back by it: the rate does not drift. A frame that is
-    // already past its deadline by more than one interval is LATE: the deadline moves to `now` and nothing is waited for, so a
+    // that overshot by a millisecond does not push every later frame back by it: the rate does not drift. A frame that ends past
+    // that deadline by less than one interval waits for nothing and keeps the schedule, so the next wait is shorter and the rate
+    // holds. Past it by more than one interval the frame is LATE: the deadline moves to `now` and nothing is waited for, so a
     // hitch is not paid back as a burst of unwaited frames. Never negative; 0 with no limit (and no schedule is kept).
     double SecondsToWait(double now) {
         if (m_limit == 0) return 0.0;
@@ -73,7 +81,7 @@ public:
         }
         ++m_calls;
         double next = m_deadline + interval;
-        if (now > next) {
+        if (now > next + interval) {
             // Late by more than a whole interval: respace from here.
             m_deadline = now;
             return 0.0;
@@ -92,9 +100,9 @@ public:
     double LastSleepSeconds() const { return m_lastSleep; }
 
     // THE ONE PLACE THE SUBTRACTION LIVES, so a test can reach it. `rawDelta` is the wall time of the iteration that just ended
-    // as the loop measured it, which includes the sleep the previous call to NoteSlept recorded; DynamicResolution is fed what
-    // is left, or a player's 30 fps cap would be read as a GPU that cannot hold 58. Never negative. The simulation is NOT fed
-    // this: it gets the full real elapsed time.
+    // as the loop measured it, which includes the sleep the previous call to NoteSlept recorded; what is left is what the
+    // iteration did besides waiting. Never negative. Neither the simulation nor DynamicResolution is fed this: both get the full
+    // real elapsed time (the GPU draws during the wait; the controller is told the limit, SetFrameCap).
     double WorkSeconds(double rawDelta) const { return std::max(0.0, rawDelta - m_lastSleep); }
 
     // For the log line at the end of a --frames run: the time of the first call and of the last end passed to NoteSlept, how many

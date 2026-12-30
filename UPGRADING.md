@@ -93,6 +93,33 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A frame cap is told to the dynamic resolution, and a late frame is made up    the commit that carries this entry, 30 December 2026
+Level:      Behaviour (under a frame limit; the perf overlay's Auto preset always), API
+Changed:    The dynamic resolution is told the frame limit in force, from any source (`DynamicResolution::SetFrameCap`, `FrameCap`,
+            `EffectiveTargetFps`, `kCapTargetShare` 0.95 and `kEmergencyCapShare` 0.75, the names of `97e86ac`), and is fed the whole frame time.
+            It was fed the frame time less the limiter's wait, which hid what the GPU did during the wait. A limit changed while playing starts the
+            automatic picture again; a held size stays. The perf overlay's Auto preset starts it again too (it kept the size just measured).
+            `FramePacer`: a frame late by less than one interval keeps the schedule, so the next wait is shorter. It started the schedule again,
+            and a 30 Hz limit over frames of 40 and 20 ms by turns ran at 27.3.
+            `WindowControl::SetFrameRateLimit` and `FrameRateControl::RequestCap` both before one frame: the one asked last wins (before:
+            `FrameRateControl`). `PresentRequests` has `limitAsk`.
+Affects:    A game with dynamic resolution and a frame limit. Every speed is judged against at most 0.95 of the limit. A picture that
+            fell stays down while the limit stands, as on a display-paced loop, where the limit is below `headroomFps` (110) and either
+            the game has no `relaxedRise` or the limit is no more than the current tier's target x `riseMargin`: 72 untiered or in the
+            upper tier, 37 in a 30 fps lower tier. A tiered game without `relaxedRise` whose lower tier fell below its quality floor
+            therefore stays in that tier, under a limit below about 70, until a scene change or another limit (from about 70 up the tier
+            probe can still take it back). A limit that lowers an untiered controller's target also holds its emergency speed to
+            `kEmergencyCapShare` of that target, so a picture can rest at the pixel floor, short of the limit, where the shortfall is
+            not an emergency. With dynamic resolution and the perf overlay, Auto now starts from the start size and forgets the tier and
+            scene memory, with or without a limit.
+To do:      Nothing.
+Fallout:    not looked for: no game's source is in the cloud.
+Migrator:   none
+Switch:     none
+Verified:   Cloud (GCC 13.3, lavapipe): the controller's tests from `97e86ac` with four more for the tiers and the scene memory and one
+            for the pacer in `test_gameruntime`, and a throwaway program on the real app under Xvfb that capped and uncapped a running
+            game. Not run: Magic Portals, MSVC, a real GPU.
+
 ### What the first Windows run changed in the tools and the test harness    the commit that carries this entry, 30 December 2026
 Level:      Tooling and tests
 Changed:    `tools/shaders.sh scratch --out` follows symlinks and junctions itself. On Windows with CMake 3.31.6 the old guard
@@ -122,15 +149,14 @@ Changed:    `97e86ac` ("Frame rate: a game may cap it") landed on that line on 2
             between two polls is kept while a cap is applied.
             Different: there is one limit, whoever set it (this, `WindowControl::SetFrameRateLimit`, the manifest, `--max-fps`), the last asked wins,
             and `AppliedCap` reads it. A request over 1000 is lowered to 1000. The wait is at the END of the frame and not at the top of the next; input
-            is still read after it. `Step` takes anything with `Limit` and `SetLimit` where it took a `FramePacer`. The perf readout does not say
-            "cap N" beside the present mode.
-            Not brought over: `DynamicResolution::SetFrameCap`, `FrameCap`, `EffectiveTargetFps`, `kCapTargetShare` and `kEmergencyCapShare` (this line's
-            controller is fed the frame's work without the wait, so a capped loop does not read as a slow GPU), and `platform/PreciseWait.hpp`
-            (`platform/PreciseSleep.hpp` does its work).
+            is still read after it. `Step` takes anything with `Limit` and `SetLimit` where it took a `FramePacer`. `PressLatch::Drain` takes the
+            state alone (`SetKeeping` says whether presses are kept). The perf readout does not say "cap N" beside the present mode. What
+            `DynamicResolution` does under a cap came with the next entry above, not with this commit.
+            Not brought over: `platform/PreciseWait.hpp` (`platform/PreciseSleep.hpp` does its work).
 Affects:    Magic Portals, whose `main` records `97e86ac`: on the owner's Windows PC it did not build with this line at `790f9ab`
             (`core/FrameRateControl.hpp` and `AllowsFrameCap` missing; the build stopped there, so that list was not complete). Penumbra builds and
             passes and uses none of this.
-To do:      Nothing, unless a game names one of the things not brought over.
+To do:      Nothing, unless a game names one of the things not brought over or calls `Drain` with two arguments.
 Fallout:    not looked for: no game's source is in the cloud.
 Migrator:   none
 Switch:     none
@@ -3486,6 +3512,15 @@ Fallout:    none.
 Migrator:   none.
 Switch:     none.
 Verified:   not run against a game; the engine's suites on Linux, and `tools/verify-mingw-syntax.sh`.
+
+### S30: the script plugin's path is a `std::filesystem::path`    ec575a6, 24 December 2026 (entry added 30 December)
+Level:      API
+Changed:    `HotReloadEngine::WatchPlugin` takes, and `GetPluginPath` returns, a `std::filesystem::path`; `ScriptPluginPath` returns one.
+Affects:    A game that kept the result of one of these in a `std::string`.
+To do:      `.string()` where a string is wanted.
+Fallout:    none found in this repository.
+Migrator:   none
+Switch:     none
 
 ### S30: a loaded script plugin says its identity (`plugin identity:`, `AssetDatabase::HashFileAt`, `PluginReloadNote`)    the commit that carries this entry, 24 December 2026
 

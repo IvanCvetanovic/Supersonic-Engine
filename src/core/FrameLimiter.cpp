@@ -22,9 +22,9 @@ void FrameLimiter::SetLimit(uint32_t hz) {
     m_pacer.SetLimit(hz);
     if (m_pacer.Limit() != before) {
         // A new limit is a new run of frames: the summary counts from here, and the schedule has restarted (FramePacer::SetLimit).
-        // What the last iteration SLEPT is kept: a game asks for the change at the top of the next iteration, before the loop feeds
-        // DynamicResolution the delta that iteration measured, and that delta still contains the sleep. Forgetting it would hand the
-        // controller the whole cap as if it were work on the one frame a settings row changes it.
+        // What the last iteration SLEPT is kept: a game asks for the change at the top of the next iteration, before the delta that
+        // iteration measured is read, and that delta still contains the sleep. Forgetting it would make WorkSeconds answer the
+        // whole cap on the one frame a settings row changes it.
         const double lastSleep = m_pacer.LastSleepSeconds();
         m_pacer.Reset(0.0);
         m_pacer.NoteSlept(lastSleep);
@@ -62,7 +62,7 @@ double FrameLimiter::EndOfFrame() {
     }
     // The calibration is the limiter's time and not the frame's work: eight 1 ms sleeps, 10 ms on a machine that sleeps well and
     // 125 ms on the stock Windows tick, once. The next iteration's delta contains it, so it is counted with the sleep and comes off
-    // what DynamicResolution is fed (WorkSeconds), or one frame in its window would read as a hitch.
+    // WorkSeconds. (DynamicResolution sees it as one slow frame in a window it judges by the median.)
     double calibrationSeconds = 0.0;
     if (!m_calibrated) {
         const double calibrationStart = m_hooks.clock();

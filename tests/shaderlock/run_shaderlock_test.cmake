@@ -28,8 +28,8 @@ endif()
 set(TOOL "${ENGINE_DIR}/tools/ShaderTool.cmake")
 set(REAL_SHADERS "${ENGINE_DIR}/assets/shaders")
 set(THIS_SCRIPT "${CMAKE_CURRENT_LIST_FILE}")
-# WORK is emptied below, so it may not be the checkout or a folder the checkout is in (a -DWORK typed by hand on the owner's
-# PC could be either). The java suite avoids the question by removing only a folder it names itself. Compared as places and
+# WORK/w is emptied below, and WORK may not be the checkout or a folder the checkout is in all the same (a -DWORK typed by
+# hand on the owner's PC could be either). The java suite avoids the question by removing only a folder it names itself. Compared as places and
 # not as text, with the tool's own walk (st_real_path: links, junctions, and `..` as the system takes it), because
 # file(REMOVE_RECURSE) goes where the system goes: <a link into the checkout>/.. is the checkout on POSIX, and a CMake
 # realpath on Windows follows no link at all. The tool is the one beside this script, whatever -DENGINE_DIR says.
@@ -41,14 +41,17 @@ foreach (_protected IN ITEMS "${ENGINE_DIR}" "${THIS_SCRIPT}")
     st_real_path("${_protected}" _protectedReal _protectedErr)
     if (NOT "${_workErr}${_protectedErr}" STREQUAL "")
         message(FATAL_ERROR "run_shaderlock_test.cmake: cannot tell where -DWORK=${WORK} or ${_protected} leads, and this test "
-                            "removes everything under WORK first, so it removes nothing: ${_workErr}${_protectedErr}")
+                            "removes what is under WORK/w first, so it removes nothing: ${_workErr}${_protectedErr}")
     endif()
     st_is_or_holds("${_workReal}" "${_protectedReal}" _holds)
     if (_holds)
         message(FATAL_ERROR "run_shaderlock_test.cmake: -DWORK=${WORK} is, or holds, ${_protectedReal}, and this test would remove "
-                            "everything under WORK first. Give it a folder of its own, such as <build>/tests/test_shaderlock.")
+                            "WORK/w there first. Give it a folder of its own, such as <build>/tests/test_shaderlock.")
     endif()
 endforeach()
+# Only a folder of this test's own inside WORK is emptied: a -DWORK naming a folder of the checkout (docs, assets/shaders)
+# passes the guard above and loses nothing.
+set(WORK "${WORK}/w")
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
 
@@ -1469,6 +1472,28 @@ else()
         exists("... and writes where the link leads" "${WORK}/elsewhere/run/assets/shaders/SCRATCH-never-commit.txt")
     else()
         not_run("scratch --out through a link outside the tree: this machine cannot make a symlink")
+    endif()
+    # Another checkout's assets/shaders holds committed blobs as much as this one's: neither --out nor SHADER_WORK may write there.
+    make_tree(other)
+    blob_digest_of("${other_ROOT}" _otherBefore)
+    run_tool(SC2d "${FK}" scratch "${PINNED}" "-DSHADER_OUT=${other_ROOT}")
+    eq("scratch --out another checkout's root is refused (exit)" "${SC2d_EXIT}" 3)
+    run_tool(SC2e "${FK}" verify "${PINNED}" "-DSHADER_ANY_COMPILER=ON" "-DSHADER_WORK=${other_ROOT}/assets/shaders")
+    eq("verify with SHADER_WORK=another checkout's assets/shaders is a usage error" "${SC2e_EXIT}" 3)
+    blob_digest_of("${other_ROOT}" _otherAfter)
+    eq("... and no blob of the other checkout changed" "${_otherAfter}" "${_otherBefore}")
+    # The lowercasing the tool does on Windows and macOS is for comparing names. The blobs are still looked for under the
+    # spelling on disk, or a volume that tells case apart (macOS can) would hide another checkout. Run here with the Mac's flag.
+    if (NOT CMAKE_HOST_WIN32 AND NOT CMAKE_HOST_APPLE)
+        make_tree(OtherCase)
+        blob_digest_of("${OtherCase_ROOT}" _caseBefore)
+        run_tool(SC2f "${FK}" scratch "${PINNED}" "-DCMAKE_HOST_APPLE=1" "-DSHADER_OUT=${OtherCase_ROOT}")
+        eq("scratch --out another checkout with capitals in its path, names compared as on a Mac, is refused (exit)" "${SC2f_EXIT}" 3)
+        run_tool(SC2g "${FK}" verify "${PINNED}" "-DCMAKE_HOST_APPLE=1" "-DSHADER_ANY_COMPILER=ON"
+                 "-DSHADER_WORK=${OtherCase_ROOT}/assets/shaders")
+        eq("... and so is SHADER_WORK there" "${SC2g_EXIT}" 3)
+        blob_digest_of("${OtherCase_ROOT}" _caseAfter)
+        eq("... and no blob of it changed" "${_caseAfter}" "${_caseBefore}")
     endif()
     execute_process(COMMAND "${CMAKE_COMMAND}" -E copy "${WORK}/vert.spv.saved" "${FK}/assets/shaders/vert.spv")
     # One job only: the other blobs are the tree's committed ones, copied.

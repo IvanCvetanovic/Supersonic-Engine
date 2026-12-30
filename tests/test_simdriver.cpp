@@ -6226,7 +6226,7 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
 
     // The frame-delta arithmetic moved into ComputeFrameDelta (C2). Run makes ONE call with the two clock readings and the
     // authored step, replaces the earlier reading at once (M27: the two readings swapped; M28: the replacement dropped), and
-    // keeps the one answer whole, reading its three fields once each: the perf sample and the limiter's work seconds are handed the
+    // keeps the one answer whole, reading its three fields once each: the perf sample and the resolution controller are handed the
     // SAME rawDelta (the clamp has worked on it inside the function), so no site recomputes it (after `lastTime = currentTime` a
     // recomputation is 0). The free-running branch of the arithmetic (no --fixed-step) is taken by no pin, replay, trace, picture
     // or speed run, and by four launches of tools/check.sh validation that look at nothing it computes, so this spelling and
@@ -6243,7 +6243,8 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     has(run, "const float deltaTime = frameDelta.deltaTime;", "a --fixed-step run is fed the step; a free-running one the clamped raw delta: the answer's");
     has(run, "const double clampedAway = frameDelta.clampedAway;", "the time the clamp threw away, in seconds, and 0 under --fixed-step: the answer's (M23's clampedAway handed as 0)");
     has(run, "perfSample.frameSeconds = rawDelta;", "the perf sample reads the one rawDelta, unclamped: the readout must say what the player saw");
-    has(run, "m_limiter.WorkSeconds(rawDelta)", "the limiter's work seconds read the one rawDelta");
+    has(run, "m_dynamicResolution->ObserveFrame(rawDelta, frameWaitSeconds)",
+        "the resolution controller reads the one rawDelta, the limiter's wait included (it is told the cap instead)");
     CHECK_MSG(countOf(run, "ComputeFrameDelta(") == 1 && countOf(run, "lastTime = currentTime;") == 1,
               "one call and one replacement of the earlier reading in Run");
     CHECK_MSG(run.find("currentTime - lastTime") == std::string::npos && run.find("std::clamp(") == std::string::npos &&
@@ -6252,10 +6253,10 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     {
         const size_t call = run.find("ComputeFrameDelta(");
         const size_t sample = run.find(squeezed("perfSample.frameSeconds = rawDelta;"));
-        const size_t limiter = run.find(squeezed("m_limiter.WorkSeconds(rawDelta)"));
+        const size_t controller = run.find(squeezed("m_dynamicResolution->ObserveFrame(rawDelta, frameWaitSeconds)"));
         const size_t poll = run.find(squeezed("InputPolling::Poll(*m_window);"));
-        CHECK_MSG(call != std::string::npos && call < sample && sample < limiter && limiter < poll,
-                  "the delta is taken first in the iteration, then read by the perf sample, then by the limiter, before the devices are polled");
+        CHECK_MSG(call != std::string::npos && call < sample && sample < controller && controller < poll,
+                  "the delta is taken first in the iteration, then read by the perf sample, then by the controller, before the devices are polled");
     }
 
     // The input discard, SyncScene and the paused flag's clear are PreSimulate's since C4 (HU17): Run hands it the ORIGINAL expression of the

@@ -836,7 +836,7 @@ void testAFileThatCannotBeReadIsSaidOnceAndCached() {
     // A raw file of the wrong length: the sentence has both lengths.
     const std::string shortFile = writeRaw(folder, "short.r16", 5, 4, [](uint32_t x, uint32_t z) { return x + z; });
     CHECK_MSG(cache.Get(sourcedCollider(shortFile, 8, 8)) == nullptr, "a raw file of 40 bytes is not 8 x 8");
-    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "128") == 1 && loggedCount(Log::Level::Error, "HeightfieldCache", "40") >= 1, "the sentence says what it expected and what it got");
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "128 bytes") == 1 && loggedCount(Log::Level::Error, "HeightfieldCache", "this file is 40") >= 1, "the sentence says what it expected and what it got");
     CHECK_MSG(cache.Get(sourcedCollider(shortFile, 5, 4)) != nullptr, "and the same file is a grid at its own size");
 
     // Not a heightmap by its extension.

@@ -600,6 +600,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // Said before any layer is attached, so that a game's saved pick can be asked for as it starts. Here and not where the limiter
     // is started above: the present mode is the swapchain's.
     m_frameRateControl.Step(m_options, m_limiter, m_swapchain->PresentModeName());
+    followFrameCap(false);
     if (m_manifest.perfOverlay || m_manifest.perfLogSeconds > 0.0f) {
         PerfOverlay::Settings perf;
         perf.overlay = m_manifest.perfOverlay;
@@ -1771,6 +1772,7 @@ void SupersonicApp::Run() {
         // hidden one (WindowControl's second latch).
         applyPresentRequests(frame);
         applyFrameRateRequest();
+        followFrameCap(true);
 
         m_window->PollEvents();
 
@@ -1869,7 +1871,7 @@ void SupersonicApp::Run() {
         // The frame's delta, from the two readings of the clock and the authored step: the unclamped elapsed time, what the
         // simulation is fed (the step under --fixed-step, else the elapsed time clamped to a hitch) and the time that clamp
         // threw away. core/FrameTiming.hpp holds the arithmetic and the reasons for it. ONE call: rawDelta is read twice more
-        // below (the perf sample, the limiter's work seconds), and once lastTime is replaced it could not be worked out again.
+        // below (the perf sample, the resolution controller), and once lastTime is replaced it could not be worked out again.
         const FrameDelta frameDelta = ComputeFrameDelta(currentTime, lastTime, m_options.fixedDelta);
         lastTime = currentTime;
         const float rawDelta = frameDelta.rawDelta;
@@ -1973,6 +1975,7 @@ void SupersonicApp::Run() {
                                                           request.mode, request.fraction, paced);
                         m_dynamicResolution = std::make_unique<DynamicResolution>(config);
                         m_dynamicResolution->SetLoopPaced(paced);
+                        m_dynamicResolution->SetFrameCap(static_cast<float>(m_limiter.Limit()));
                         // E50: the new controller takes up the scene the game is in (adopted where it is, with no settle).
                         if (!m_sceneKey.empty()) m_dynamicResolution->EnterScene(m_sceneKey, m_sceneLines);
                         m_scalePinned = false;
@@ -2026,11 +2029,16 @@ void SupersonicApp::Run() {
                 const float fixed = PerfOverlay::PresetScale(preset);
                 m_scalePinned = fixed > 0.0f;
                 m_pinnedFraction = 0.0f;
-                // E50: a measurement's size, or Auto (the game's own configuration, m_resolutionConfig), lifts a ceiling.
+                // E50: a measurement's size, or Auto (the game's own configuration), lifts a ceiling.
                 m_cappedFraction = 0.0f;
-                DynamicResolutionConfig config = fixed > 0.0f ? DynamicResolution::Pinned(m_resolutionConfig, fixed) : m_resolutionConfig;
-                m_dynamicResolution->Reconfigure(config);
-                m_editorLayer->SetRenderScale(m_dynamicResolution->Scale());
+                if (fixed > 0.0f) {
+                    m_dynamicResolution->Reconfigure(DynamicResolution::Pinned(m_resolutionConfig, fixed));
+                    m_editorLayer->SetRenderScale(m_dynamicResolution->Scale());
+                } else {
+                    // Auto starts again as a launch does. A Reconfigure would keep the size the measurement held, which a loop
+                    // paced by the display or by a frame limit may never lift.
+                    restartDynamicResolution();
+                }
                 m_perf->SetActivePreset(preset);
                 SUPERSONIC_LOG_INFO("SupersonicApp") << "Perf: size " << PerfOverlay::PresetName(preset) << ", scale "
                                                      << m_dynamicResolution->Scale() << ".";
@@ -2046,10 +2054,9 @@ void SupersonicApp::Run() {
         if (sceneController && m_resumeForController) m_dynamicResolution->NoteResume();
         m_resumeForController = false;
         const bool observeFrame = m_dynamicResolution && !(sceneController && !Input::WindowFocused());
-        // What the iteration cost, not what it took: a frame limit's sleep is in rawDelta and is no sign of a slow GPU
-        // (FrameLimiter::WorkSeconds is rawDelta itself while no limit is set).
-        const bool resized = observeFrame && m_dynamicResolution->ObserveFrame(
-                                                 static_cast<float>(m_limiter.WorkSeconds(rawDelta)), frameWaitSeconds);
+        // The whole iteration, a frame limit's sleep included: the GPU draws during that sleep, so the time without it would
+        // show room that may not be there. The controller knows the cap (followFrameCap) and judges against it.
+        const bool resized = observeFrame && m_dynamicResolution->ObserveFrame(rawDelta, frameWaitSeconds);
         // A change of tier names its own scale, so a resize it made is logged once, by its own line below.
         const DynamicResolution::TierChange tierChange =
             observeFrame ? m_dynamicResolution->TakeTierChange() : DynamicResolution::TierChange::None;
@@ -2556,6 +2563,7 @@ void SupersonicApp::applyPresentRequests(long long frame) {
             // Any request a game makes while the run is live wins over BOTH starts (the command line's and the manifest's): a
             // settings row has to work, and the start values are starts, not pins. Only --fixed-step, above, refuses a game's limit.
             m_limiter.SetLimit(requests.limitHz);
+            m_frameRateControl.SupersededBy(requests.limitAsk);   // the one asked last wins, whichever door it came through
 #if SUPERSONIC_WINDOW_GLFW
             InputPolling::SetKeepShortPresses(m_limiter.Limit() > 0);
 #endif
@@ -2574,13 +2582,43 @@ void SupersonicApp::applyFrameRateRequest() {
                                          << " (asked through FrameRateControl)." << std::endl;
 }
 
+void SupersonicApp::followFrameCap(bool startAgain) {
+    if (!m_dynamicResolution) return;
+    const float cap = static_cast<float>(m_limiter.Limit());
+    if (cap == m_dynamicResolution->FrameCap()) return;
+    // A cap changed while playing starts the automatic picture again: the size it came to under the old one answered another
+    // question, and under the new one it may never be lifted. A size held stays.
+    if (startAgain && !m_scalePinned) {
+        restartDynamicResolution();
+    } else {
+        m_dynamicResolution->SetFrameCap(cap);
+    }
+}
+
+void SupersonicApp::restartDynamicResolution() {
+    // As a launch makes it: for the window as it is, under the ceiling the game asked for (if any) and the cap in force, and
+    // in the scene the game is in.
+    const std::uint32_t windowHeight = m_swapchain->GetExtent().height;
+    m_resolutionConfig = DynamicResolution::ForWindow(m_declaredResolution, windowHeight);
+    const bool paced = m_dynamicResolution->LoopPaced();
+    const DynamicResolutionConfig config =
+        m_cappedFraction > 0.0f ? DynamicResolution::ForRequest(m_declaredResolution, windowHeight, m_controllerStartScale,
+                                                                RenderScaleMode::Capped, m_cappedFraction, paced)
+                                : m_resolutionConfig;
+    m_dynamicResolution = std::make_unique<DynamicResolution>(config);
+    m_dynamicResolution->SetLoopPaced(paced);
+    m_dynamicResolution->SetFrameCap(static_cast<float>(m_limiter.Limit()));
+    if (!m_sceneKey.empty()) m_dynamicResolution->EnterScene(m_sceneKey, m_sceneLines);
+    m_editorLayer->SetRenderScale(m_dynamicResolution->Scale());
+}
+
 void SupersonicApp::reportPresentChange() {
     if (!m_swapchain || !m_windowControl || m_swapchain->BuildCount() == m_reportedPresentBuilds) return;
     m_reportedPresentBuilds = m_swapchain->BuildCount();
     const std::string& mode = m_swapchain->PresentModeName();
     m_windowControl->ReportPresent(mode, m_swapchain->PresentModesOffered());
-    // Whether the DISPLAY paces the loop, which is all this is about: a limit's own sleep is not a display pace (it is subtracted
-    // from what the controller sees, FrameLimiter::WorkSeconds).
+    // Whether the DISPLAY paces the loop, which is all this is about: a limit's own sleep is not a display pace (the controller
+    // is told of a limit as a cap, followFrameCap).
     if (m_dynamicResolution) m_dynamicResolution->SetLoopPaced(mode == "Fifo" || mode == "FifoRelaxed");
 }
 

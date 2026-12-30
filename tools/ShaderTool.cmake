@@ -528,6 +528,19 @@ function(st_compile compiler src args outFile okVar logVar)
     set(${logVar} "${_out}${_err}" PARENT_SCOPE)
 endfunction()
 
+# A folder that holds the compiler pin or the lock is a checkout's assets/shaders, this one's or another's: the blobs in it are
+# committed ones, and a run that writes compiler output there overwrites them. <path> is looked up as the disk spells it, not
+# as st_real_path lowercases it on Windows and macOS: that is for comparing two names, and a volume that tells case apart
+# would not find the lowercased one. The callers have checked that the path can be followed.
+function(st_holds_blobs path outVar)
+    st_resolve_path("${path}" dir _err)
+    set(_holds FALSE)
+    if (EXISTS "${dir}/compiler.pin" OR EXISTS "${dir}/shaders.lock")
+        set(_holds TRUE)
+    endif()
+    set(${outVar} ${_holds} PARENT_SCOPE)
+endfunction()
+
 # A folder for the compiler's output.
 macro(st_make_work)
     if (SHADER_WORK)
@@ -544,6 +557,10 @@ macro(st_make_work)
         st_is_or_holds("${_swShaders}" "${_swWork}" _swInside)
         if (_swInside)
             st_usage("SHADER_WORK leads into the tree's own assets/shaders ${_swShaders}: give a folder of its own")
+        endif()
+        st_holds_blobs("${ST_WORK}" _swBlobs)
+        if (_swBlobs)
+            st_usage("SHADER_WORK leads into a checkout's assets/shaders ${_swWork}: give a folder of its own")
         endif()
         file(MAKE_DIRECTORY "${ST_WORK}")
     else()
@@ -1074,6 +1091,11 @@ function(st_cmd_scratch)
     st_is_or_holds("${_runShadersReal}" "${_shadersReal}" _holds)
     if (_holds)
         st_usage("scratch writes outside the tree: ${_out}/assets/shaders is, or holds, the tree's own assets/shaders ${_shadersReal}")
+    endif()
+    st_holds_blobs("${_out}/assets/shaders" _otherBlobs)
+    if (_otherBlobs)
+        st_usage("scratch writes outside every checkout: ${_out}/assets/shaders leads to ${_runShadersReal}, which holds committed blobs "
+                 "(compiler.pin or shaders.lock is there). Give a folder of its own.")
     endif()
     st_collect()
     set(ST_MUST_PIN FALSE)   # any compiler: the bytes are not the pin's and are never compared with it

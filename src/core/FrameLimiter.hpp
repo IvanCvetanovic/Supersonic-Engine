@@ -53,8 +53,9 @@ public:
     double EndOfFrame();
 
     // The raw delta of the iteration that just ended, less the time the limiter spent at its end (its wait, and on the first limited
-    // frame its calibration): what DynamicResolution is to be fed. The simulation is not fed this: it gets the full real time. Kept
-    // across a change of limit, since the delta it is given was measured before the change.
+    // frame its calibration): what the iteration cost on the CPU's side. NOT what DynamicResolution is fed: the GPU draws during the
+    // wait, so the controller gets the whole delta and is told the limit instead (SetFrameCap). The simulation gets the full real
+    // time too. Kept across a change of limit, since the delta it is given was measured before the change.
     double WorkSeconds(double rawDelta) const { return m_pacer.WorkSeconds(rawDelta); }
 
     // Whether the wait is a spin because sleeping cannot be trusted at this interval, and the guard it was decided from.

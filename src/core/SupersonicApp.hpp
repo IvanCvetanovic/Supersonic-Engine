@@ -132,8 +132,14 @@ private:
     void applyPresentRequests(long long frame);
 
     // What a game asked through FrameRateControl (core/FrameRateControl.hpp) goes into the limiter, and what is in force is published
-    // back. Called once a frame, after applyPresentRequests, so that of the two doors the one asked last wins.
+    // back. Called once a frame, after applyPresentRequests, which drops a request here older than the limit it applied, so that of
+    // the two doors the one asked last wins.
     void applyFrameRateRequest();
+
+    // Tells DynamicResolution the frame limit in force (its cap), from whichever source. With `startAgain`, a changed one
+    // restarts the automatic picture (restartDynamicResolution); a held size only takes the new cap.
+    void followFrameCap(bool startAgain);
+    void restartDynamicResolution();
 
     // Tells WindowControl and DynamicResolution what the swapchain was built with, when it was rebuilt since last told (its
     // BuildCount moved): the mode in force and the modes offered, and whether the display now paces the loop. Called once an
@@ -313,8 +319,9 @@ private:
     // arithmetic the loop runs.
     TickPacer m_pacer;
 
-    // The frame limit (S9): waits at the END of an iteration, after DrawFrame and never inside a tick, and takes its own sleep off
-    // the delta DynamicResolution is fed. With no limit, the default, it reads no clock and sleeps never.
+    // The frame limit (S9): waits at the END of an iteration, after DrawFrame and never inside a tick. The resolution controller
+    // is fed the whole iteration, that wait included, and is told the limit (followFrameCap). With no limit, the default, it
+    // reads no clock and sleeps never.
     FrameLimiter m_limiter;
     // The same limiter's other front door, published into the registry context as FrameRateControl*.
     FrameRateControl m_frameRateControl;

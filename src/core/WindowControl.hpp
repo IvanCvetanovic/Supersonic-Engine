@@ -255,8 +255,8 @@ public:
     void SetPresentPreference(PresentPreference preference);
 
     // A ceiling on the frames per second, 15 to 1000, or 0 for none (the default, and today's behaviour). The engine sleeps at
-    // the END of each frame to hold it - a precise sleep and a short spin, never inside a tick - and the time it slept is taken
-    // off the delta DynamicResolution reads, so a player's 30 fps cap is not mistaken for a GPU that cannot hold 58. The
+    // the END of each frame to hold it - a precise sleep and a short spin, never inside a tick. The dynamic resolution is told
+    // of the limit (DynamicResolution::SetFrameCap), so a player's 30 fps cap is not mistaken for a GPU that cannot hold 58. The
     // simulation is unaffected: it still gets the full real elapsed time and runs the ticks it owes.
     //
     // Refused - false, an error in the log, nothing latched - for 1 to 14 and above 1000: 10 Hz is the length of the longest
@@ -269,6 +269,7 @@ public:
     // What a game asked for last, or what the app started with when it asked for nothing (InitPresent). Not what is in force:
     // that is PresentModeInForce(), which the app reports once the swapchain was built.
     PresentPreference RequestedPresentPreference() const { return m_requestedPreference; }
+    // The limit last asked for through this door; one asked through FrameRateControl reads there (AppliedCap).
     uint32_t FrameRateLimit() const { return m_frameRateLimit; }
 
     // The mode the swapchain is built with now, in the engine's spelling ("Mailbox", "Fifo", "FifoRelaxed", "Immediate"), and
@@ -319,6 +320,7 @@ public:
         PresentPreference preference{PresentPreference::Auto};
         bool setLimit{false};
         uint32_t limitHz{0};
+        uint64_t limitAsk{0};   // where the request stands in the order of both doors (NextFrameLimitAsk); 0 for none
 
         bool Any() const { return setPreference || setLimit; }
     };

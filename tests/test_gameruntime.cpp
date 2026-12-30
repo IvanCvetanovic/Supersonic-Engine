@@ -1682,6 +1682,7 @@ struct E50Device {
     bool fifo{false};
     double thermal{0.0};
     double thermalPeriodSeconds{60.0};
+    double capFps{0.0};               // a frame-rate limit: its sleep fills the frame out, and the CPU does not wait for the GPU in it
 };
 
 struct E50Frame {
@@ -1696,7 +1697,12 @@ static E50Frame e50Frame(const E50Device& device, float scale, double t, E50Lcg&
     const double cpu = device.cpuMs * (1.0 + 0.05 * rng.Next());
     double frame = std::max(cpu, gpu);
     if (device.fifo) frame = std::ceil(frame * 0.06 - 1e-9) / 0.06;
-    return {static_cast<float>(frame / 1000.0), static_cast<float>(std::max(0.0, frame - cpu) / 1000.0)};
+    double wait = std::max(0.0, frame - cpu);
+    if (device.capFps > 0.0 && frame < 1000.0 / device.capFps) {
+        frame = 1000.0 / device.capFps;
+        wait = 0.0;
+    }
+    return {static_cast<float>(frame / 1000.0), static_cast<float>(wait / 1000.0)};
 }
 
 // One stretch of a scene: 5 simulated minutes by default, the last 4 of them the rest.
@@ -4121,6 +4127,38 @@ static void testAPresentRequestRebuildsOnlyWhenThePreferenceChanges() {
 
 static bool nearlyD(double a, double b, double epsilon = 1e-9) { return std::fabs(a - b) <= epsilon; }
 
+// A frame late by less than one interval keeps the schedule: the next wait is that much shorter and the rate holds. Only a frame
+// later than that starts the schedule again (the hitch above).
+static void testTheFramePacerRepaysAFrameThatIsLessThanAnIntervalLate() {
+    constexpr double kPeriod = 1.0 / 30.0;
+    FramePacer pacer;
+    pacer.SetLimit(30);
+    double now = 0.0;
+    const auto frame = [&](double work) {
+        now += work;
+        const double wait = pacer.SecondsToWait(now);
+        now += wait;
+        return wait;
+    };
+    frame(0.005);
+    const double start = now;
+    CHECK_MSG(frame(0.040) == 0.0, "a frame 6.7 ms over its period waits for nothing");
+    const double wait = frame(0.005);
+    CHECK_MSG(nearlyD(wait, 2.0 * kPeriod - 0.045, 1e-9), "and the next wait is that much shorter: waited " + std::to_string(wait));
+    CHECK_MSG(nearlyD(now - start, 2.0 * kPeriod, 1e-9), "back on the schedule after two frames");
+
+    // Frames of 40 and 20 ms by turns average the period, so the loop holds its 30: it did 27.3 when each late frame respaced.
+    FramePacer mixed;
+    mixed.SetLimit(30);
+    now = 0.0;
+    mixed.SecondsToWait(now);
+    for (int i = 0; i < 100; ++i) {
+        now += i % 2 == 0 ? 0.040 : 0.020;
+        now += mixed.SecondsToWait(now);
+    }
+    CHECK_MSG(nearlyD(now, 100.0 * kPeriod, 1e-9), "100 frames in " + std::to_string(now) + " s");
+}
+
 static void testTheFramePacerNeverRunsAheadOfItsLimitAndDoesNotBurst() {
     constexpr double kInterval = 1.0 / 60.0;
 
@@ -4405,7 +4443,7 @@ static void testTheLimiterNeverUndershootsAndSpinsWhenSleepingCannotBeTrusted() 
     const double waited = late.EndOfFrame();
     CHECK_MSG(waited == 0.0 && slow.sleeps == sleepsBefore, "a late frame waits for nothing");
 
-    // No limit costs nothing: no clock read, no calibration, no sleep, and the delta fed to the controller is untouched.
+    // No limit costs nothing: no clock read, no calibration, no sleep, and WorkSeconds is the delta untouched.
     LimiterWorld off;
     FrameLimiter idle(off.Hooks());
     for (int frame = 0; frame < 20; ++frame) CHECK(idle.EndOfFrame() == 0.0);
@@ -4413,7 +4451,7 @@ static void testTheLimiterNeverUndershootsAndSpinsWhenSleepingCannotBeTrusted() 
     CHECK_MSG(idle.WorkSeconds(0.0166) == 0.0166, "and WorkSeconds is the delta itself");
     CHECK_MSG(idle.Summary().empty(), "and there is no summary to print");
 
-    // The limiter's own sleep comes off the delta the controller is fed, as the pacer's does.
+    // The limiter's own sleep comes off its work seconds, as the pacer's does.
     LimiterWorld work;
     FrameLimiter measured(work.Hooks());
     measured.SetLimit(30);
@@ -4425,8 +4463,8 @@ static void testTheLimiterNeverUndershootsAndSpinsWhenSleepingCannotBeTrusted() 
 
     // A game that changes its limit does it at the top of the NEXT iteration (the app takes the request before it feeds the
     // controller), so the sleep that ended the last iteration is still inside the delta that iteration is about to hand over. A
-    // new limit starts a new schedule and a new count; it does not forget what the last iteration slept, or the frame on which
-    // a settings row changes the cap would be read by the controller as a slow one. To another limit, to none, and for the
+    // new limit starts a new schedule and a new count; it does not forget what the last iteration slept, or WorkSeconds would
+    // answer the whole cap on the frame a settings row changes it. To another limit, to none, and for the
     // first limit of a run (which slept nothing, so there is nothing to take off).
     for (const uint32_t next : {60u, 15u, 0u}) {
         LimiterWorld change;
@@ -4450,7 +4488,7 @@ static void testTheLimiterNeverUndershootsAndSpinsWhenSleepingCannotBeTrusted() 
 
     // The calibration is the limiter's time too, not the frame's work: eight 1 ms sleeps cost 10 ms on a machine that sleeps well
     // and 125 ms on the stock Windows tick, once, inside the first limited EndOfFrame. The iteration after it measures that time in
-    // its delta, so it comes off what the controller is fed, or one frame in the controller's window reads as a hitch.
+    // its delta, so it comes off WorkSeconds, or the first limited frame reads as 120 ms of work.
     LimiterWorld calibrating;
     calibrating.calibrationCost = 0.120;
     FrameLimiter firstFrame(calibrating.Hooks());
@@ -4462,7 +4500,7 @@ static void testTheLimiterNeverUndershootsAndSpinsWhenSleepingCannotBeTrusted() 
     const double rawAtTheNextTop = calibrating.now - beforeTheFirstWait;
     CHECK_MSG(rawAtTheNextTop > 0.120, "the made-up delta contains the calibration");
     CHECK_MSG(nearlyD(firstFrame.WorkSeconds(rawAtTheNextTop), 0.004, 1e-4),
-              "the first limited frame's calibration is not work: " + std::to_string(firstFrame.WorkSeconds(rawAtTheNextTop)) + " s fed on");
+              "the first limited frame's calibration is not work: " + std::to_string(firstFrame.WorkSeconds(rawAtTheNextTop)) + " s left");
     // And only that frame's: the next wait is an ordinary one.
     const double secondWait = firstFrame.EndOfFrame();
     calibrating.now += 0.002;
@@ -4604,54 +4642,156 @@ static void testTheFrameLimitStartsAsTheRulesSayAndAGameCannotSlowACapture() {
 }
 
 static void testALimitedLoopIsNotMistakenForASlowOneByTheResolutionController() {
-    // A player's 30 fps cap makes every iteration 33 ms long, almost all of it the limiter's sleep. rawDelta (the iteration that
-    // ended) includes that sleep, and DynamicResolution reads a 33 ms frame as a GPU that cannot hold 58: it would shrink the
-    // picture of a game that had room to spare. The pacer takes its own sleep off before the controller sees the frame.
+    // A player's 30 fps cap makes every iteration 33 ms long. The controller is told the cap (SetFrameCap) and fed the whole
+    // iteration, as SupersonicApp does: it judges against a little under the cap and leaves a game with room alone.
     DynamicResolutionConfig config;
     config.enabled = true;
-    config.startScale = 1.0f;   // the ceiling, so the only way the scale can move is down
+    config.startScale = 1.0f;
     constexpr double kWork = 0.0023;
 
-    const auto run = [&](bool subtract) {
+    const auto run = [&](bool told) {
         DynamicResolution controller(config);
+        if (told) controller.SetFrameCap(30.0f);
         FramePacer pacer;
         pacer.SetLimit(30);
         double now = 10.0;
         pacer.Reset(now);
         int resizes = 0;
         for (int frame = 0; frame < 1000; ++frame) {
-            // The end of an iteration: its work, then the limiter's sleep, which the pacer is told of.
             now += kWork;
             const double wait = pacer.SecondsToWait(now);
             now += wait;
-            pacer.NoteSlept(wait);
-            // The top of the next one, where the loop measures the iteration that just ended: ALL of it, the sleep included. The
-            // test works that out itself from what it slept and never reads it back from the pacer, which would let a pacer that
-            // forgot its sleeps pass by being asked about nothing.
-            const double rawDelta = kWork + wait;
-            const double seen = subtract ? pacer.WorkSeconds(rawDelta) : rawDelta;
-            if (controller.ObserveFrame(static_cast<float>(seen), 0.0f)) ++resizes;
+            if (controller.ObserveFrame(static_cast<float>(kWork + wait), 0.0f)) ++resizes;
         }
         return std::make_pair(controller.Scale(), resizes);
     };
 
     const auto limited = run(true);
-    CHECK_MSG(limited.first == 1.0f && limited.second == 0, "with the sleep taken off the picture does not move: scale " + std::to_string(limited.first));
+    CHECK_MSG(limited.first == 1.0f && limited.second == 0, "told of the cap, the picture does not move: scale " + std::to_string(limited.first));
     const auto fooled = run(false);
-    CHECK_MSG(fooled.first < 1.0f && fooled.second > 0, "fed rawDelta as it was the controller shrinks the picture (the control that proves the test can see the fault): scale " +
-                                                         std::to_string(fooled.first));
+    CHECK_MSG(fooled.first < 1.0f && fooled.second > 0, "not told, a capped loop reads as a slow GPU: scale " + std::to_string(fooled.first));
 
-    // The subtraction itself.
-    FramePacer pacer;
-    CHECK_MSG(nearlyD(pacer.WorkSeconds(0.030), 0.030), "before any sleep there is nothing to take off");
-    pacer.NoteSlept(0.031);
-    CHECK_MSG(nearlyD(pacer.WorkSeconds(0.0333), 0.0023, 1e-9), "33.3 ms of which 31 slept is 2.3 ms of work");
-    CHECK_MSG(pacer.WorkSeconds(0.010) == 0.0, "never negative: a sleep that overran the iteration it was measured in is no work");
-    pacer.NoteSlept(0.0);
-    CHECK_MSG(nearlyD(pacer.WorkSeconds(0.020), 0.020), "an iteration that did not sleep takes nothing off the next");
-    pacer.NoteSlept(-1.0);
-    CHECK_MSG(nearlyD(pacer.WorkSeconds(0.020), 0.020), "and a negative reading of a clock is not a sleep");
+    // WHY THE WHOLE ITERATION and not the part that was not waited: the GPU draws during the limiter's wait. A GPU that takes
+    // 30 ms of a 33 ms period shows in the CPU's part not at all, and fed only that, the controller would raise the picture
+    // on room that is not there until the GPU passed the period.
+    DynamicResolutionConfig hidden = config;
+    hidden.startScale = 0.7f;
+    const auto gpuBound = [&](bool wholeIteration) {
+        DynamicResolution controller(hidden);
+        controller.SetFrameCap(30.0f);
+        int resizes = 0;
+        for (int frame = 0; frame < 3000; ++frame) {
+            const double scale = controller.Scale();
+            const double gpu = 0.030 * scale * scale / 0.49;   // 30 ms at 0.7
+            const bool late = gpu > 1.0 / 30.0;
+            const double iteration = late ? gpu : 1.0 / 30.0;
+            const double cpu = late ? gpu : 0.003;   // waiting on the fence once the GPU is the slower
+            if (controller.Observe(static_cast<float>(wholeIteration ? iteration : cpu))) ++resizes;
+        }
+        return resizes;
+    };
+    CHECK_EQ(gpuBound(true), 0);
+    CHECK_MSG(gpuBound(false) > 0, "fed the CPU's part, it would move the picture");
 }
+
+static void testTheTiersUnderACapJudgeAgainstTheCapsTarget() {
+    // A tiered controller on a 1080 line window under a 30 cap, its quality floor at 0.5. A heavy scene sends it to the lower
+    // tier; a light one entered after it starts no lower than the quality floor (nothing could lift it there under the cap), and
+    // the probe there sees the upper tier holding at the cap and goes back up.
+    const DynamicResolutionConfig config = e50Config(1.0f, 1080);
+    DynamicResolution controller(config);
+    controller.SetFrameCap(30.0f);
+    controller.EnterScene("heavy", 0);
+    const float q = controller.QualityScale();
+    CHECK_NEAR(q, 0.5f);
+
+    const auto drive = [&](double atFullSize, double seconds) {
+        for (double t = 0.0; t < seconds;) {
+            const double scale = controller.Scale();
+            const double gpu = atFullSize * scale * scale;
+            const double frame = std::max(1.0 / 30.0, gpu);
+            controller.ObserveFrame(static_cast<float>(frame), static_cast<float>(gpu > 1.0 / 30.0 ? gpu - 0.003 : 0.0));
+            t += frame;
+        }
+    };
+    drive(0.2, 60.0);
+    CHECK_MSG(e50InTier(controller, 30.0f), "a scene the upper tier cannot hold at its floor goes down a tier");
+    CHECK_MSG(controller.Scale() < q, "and below the quality floor: " + std::to_string(controller.Scale()));
+
+    controller.EnterScene("light", 0);
+    CHECK_MSG(controller.Scale() >= q - 0.001f, "a first visit starts no lower than the quality floor: " + std::to_string(controller.Scale()));
+    drive(0.01, 60.0);
+    CHECK_MSG(e50InTier(controller, 58.0f), "and the probe finds the upper tier holding at the cap");
+    CHECK(controller.Scale() >= q - 0.001f);
+
+    // Held by the cap, the upper tier is not a miss: it stays where it is.
+    drive(0.01, 60.0);
+    CHECK(e50InTier(controller, 58.0f));
+    CHECK(!controller.WindowMissedTheTarget());
+}
+
+// The lower tier holds lowTierFps by every means it has, the emergency floor among them, under a limit as without one. The share
+// of the emergency speed is for an untiered controller, where a limit brings the target down onto that speed.
+static void testTheLowerTierKeepsItsEmergencyFloorUnderACap() {
+    // A 720 line window: a pixel floor of 0.5 with the emergency floor under it, and a GPU making 25 frames a second there.
+    for (const float cap : {0.0f, 30.0f}) {
+        E50Device device = e50Device(0.9216, 2.0, 165.0, 10.0);
+        device.capFps = cap;
+        DynamicResolution controller(e50Config(1.0f, 720));
+        controller.SetFrameCap(cap);
+        E50Lcg rng{777u};
+        const E50Run run = e50Drive(controller, device, e50Stretch(180.0, 120.0), rng);
+        const std::string under = "under a cap of " + std::to_string(std::lround(cap)) + ": scale " +
+                                  std::to_string(controller.Scale()) + ", " + std::to_string(run.RestFps()) + " fps";
+        CHECK_MSG(e50InTier(controller, 30.0f), "the lower tier " + under);
+        CHECK_MSG(controller.Scale() < 0.49f, "below the pixel floor " + under);
+        CHECK_MSG(run.RestFps() >= kE50SteadyFps, "and a steady 30 there " + under);
+    }
+}
+
+// With the relaxed rise and a limit above lowTierFps x riseMargin the lower tier has a way up: a first visit is not lifted to the
+// quality floor, the picture rises by itself and the probe takes it back up.
+static void testUnderALimitWithRoomTheLowerTierStillRises() {
+    DynamicResolution controller(e50Config(1.0f, 1080));
+    controller.SetFrameCap(60.0f);
+    controller.EnterScene("heavy", 0);
+    const float q = controller.QualityScale();
+
+    const auto drive = [&](double atFullSize, double seconds) {
+        for (double t = 0.0; t < seconds;) {
+            const double scale = controller.Scale();
+            const double gpu = atFullSize * scale * scale;
+            const double frame = std::max(1.0 / 60.0, gpu);
+            controller.ObserveFrame(static_cast<float>(frame), static_cast<float>(gpu > 1.0 / 60.0 ? gpu - 0.003 : 0.0));
+            t += frame;
+        }
+    };
+    drive(0.2, 60.0);
+    CHECK_MSG(e50InTier(controller, 30.0f) && controller.Scale() < q, "a heavy scene: " + std::to_string(controller.Scale()));
+
+    controller.EnterScene("light", 0);
+    CHECK_MSG(controller.Scale() < q, "a first visit is not lifted where the tier can rise: " + std::to_string(controller.Scale()));
+    drive(0.01, 120.0);
+    CHECK_MSG(e50InTier(controller, 58.0f), "and it rises back to the upper tier");
+    CHECK(controller.Scale() >= q - 0.001f);
+}
+
+// What a scene learned under one cap answers another question under the next, so a change of cap drops it.
+static void testADifferentCapForgetsWhatTheScenesLearned() {
+    DynamicResolution controller(e50Config(1.0f, 1080));
+    controller.SetFrameCap(60.0f);
+    controller.EnterScene("a", 0);
+    controller.EnterScene("b", 0);
+    controller.EnterScene("a", 0);
+    CHECK(controller.LastSceneRemembered());
+    controller.SetFrameCap(60.0f);
+    controller.EnterScene("b", 0);
+    CHECK_MSG(controller.LastSceneRemembered(), "the same cap again changes nothing");
+    controller.SetFrameCap(30.0f);
+    controller.EnterScene("a", 0);
+    CHECK_MSG(!controller.LastSceneRemembered(), "a scene left under the old cap is a first visit under the new one");
+}
+
 
 // ---- The friction line's frame-rate cap (core/FrameRateControl.hpp). The three functions below are its own tests, copied as they stood at
 // 97e86ac: a game written against them must find the same answers here, where the cap goes into FrameLimiter's pacer.
@@ -4769,6 +4909,252 @@ static void testTheFrameStepCapsAPlayedRunAndNeverOneThatIsMeasuredOrHidden() {
 }
 
 // What is this line's own: one limiter behind two doors, so the other door's limit is what this one reports, and the range is the limiter's.
+// Frames of `frameSeconds` each whatever the picture's size - what a loop held by a cap looks like to the controller - for
+// `seconds`. Reports the smallest scale seen, and the changes if asked.
+static float driveSteadyFrames(DynamicResolution& controller, double frameSeconds, double seconds, int* changes = nullptr) {
+    float lowest = controller.Scale();
+    for (double t = 0.0; t < seconds; t += frameSeconds) {
+        if (controller.Observe(static_cast<float>(frameSeconds)) && changes != nullptr) ++*changes;
+        lowest = std::min(lowest, controller.Scale());
+    }
+    return lowest;
+}
+
+static void testALoopHeldByACapIsNotAShortfall() {
+    DynamicResolutionConfig config;
+    config.enabled = true;
+
+    // Not told of the cap, the controller reads 30 frames a second as a GPU a long way under 58 and makes the picture smaller
+    // for nothing. This is what telling it prevents.
+    DynamicResolution untold(config);
+    int changes = 0;
+    CHECK(driveSteadyFrames(untold, 1.0 / 30.0, 120.0, &changes) < 0.9f);
+    CHECK(changes >= 1);
+
+    DynamicResolution told(config);
+    told.SetFrameCap(30.0f);
+    CHECK_NEAR(told.FrameCap(), 30.0f);
+    CHECK_NEAR(told.EffectiveTargetFps(), 28.5f);
+    changes = 0;
+    driveSteadyFrames(told, 1.0 / 30.0, 120.0, &changes);
+    // A capped frame that ends a little late is still the cap at work.
+    driveSteadyFrames(told, 1.0 / 29.0, 120.0, &changes);
+    CHECK_EQ(changes, 0);
+    CHECK_NEAR(told.Scale(), 1.0f);
+    CHECK(!told.WindowMissedTheTarget());
+
+    // A cap far above the game's own target leaves the target alone.
+    DynamicResolution far(config);
+    far.SetFrameCap(240.0f);
+    CHECK_NEAR(far.EffectiveTargetFps(), config.targetFps);
+}
+
+static void testUnderACapAPictureTheGpuCannotDrawInTimeStillShrinks() {
+    DynamicResolutionConfig config;
+    config.enabled = true;
+
+    // 50 ms at full size under a 30 cap: 20 frames a second, a real shortfall. The scale falls until the frame meets the
+    // cap's target - and no further, where a controller still after 58 would go on.
+    DynamicResolution slow(config);
+    slow.SetFrameCap(30.0f);
+    int changes = 0;
+    for (int i = 0; i < 3000; ++i) {
+        const float scale = slow.Scale();
+        if (slow.Observe(static_cast<float>(std::max(1.0 / 30.0, 0.05 * scale * scale)))) ++changes;
+    }
+    CHECK(changes >= 1 && changes <= 4);
+    CHECK_MSG(slow.Scale() > 0.7f && slow.Scale() < 0.9f, "to about 0.81, the largest size that keeps the cap");
+    CHECK(!slow.WindowMissedTheTarget());
+}
+
+static void testTheEmergencySpeedFollowsTheCap() {
+    DynamicResolutionConfig config;
+    config.enabled = true;
+    config.minScale = 0.5f;
+    config.startScale = 0.5f;
+    config.emergencyScale = 0.3f;
+    config.emergencyBelowFps = 30.0f;
+
+    // With no cap, 25 frames a second at the floor is under 30: the floor gives way.
+    DynamicResolution uncapped(config);
+    CHECK(driveSteadyFrames(uncapped, 1.0 / 25.0, 20.0) < 0.49f);
+
+    // Under a 30 cap 25 is a shortfall (under 26.8) and not an emergency (0.75 x 28.5 = 21.4): the floor holds.
+    DynamicResolution capped(config);
+    capped.SetFrameCap(30.0f);
+    CHECK_NEAR(driveSteadyFrames(capped, 1.0 / 25.0, 120.0), 0.5f);
+    CHECK(capped.WindowMissedTheTarget());
+
+    // 20 frames a second under the same cap is a third short of it, and an emergency: a pick of 30 must not run slower than a
+    // pick of 60 would.
+    DynamicResolution third(config);
+    third.SetFrameCap(30.0f);
+    CHECK(driveSteadyFrames(third, 1.0 / 20.0, 20.0) < 0.49f);
+
+    // Under a 60 cap the share is above the game's own 30, so the game's word stands: either side of it.
+    DynamicResolution sixtyUnder(config);
+    sixtyUnder.SetFrameCap(60.0f);
+    CHECK(driveSteadyFrames(sixtyUnder, 1.0 / 29.5, 20.0) < 0.49f);
+    DynamicResolution sixtyOver(config);
+    sixtyOver.SetFrameCap(60.0f);
+    CHECK_NEAR(driveSteadyFrames(sixtyOver, 1.0 / 30.5, 120.0), 0.5f);
+
+    // A cap that leaves the target alone leaves the emergency speed alone, even one set higher than the share of the target.
+    DynamicResolutionConfig modest = config;
+    modest.targetFps = 30.0f;
+    modest.emergencyBelowFps = 28.0f;
+    DynamicResolution farAbove(modest);
+    farAbove.SetFrameCap(240.0f);
+    CHECK(driveSteadyFrames(farAbove, 1.0 / 25.0, 20.0) < 0.49f);
+}
+
+static void testACapWithNoRoomAboveItStandsTheRelaxedRiseDown() {
+    DynamicResolutionConfig config;
+    config.enabled = true;
+    config.startScale = 0.3f;
+    config.relaxedRise = true;
+    config.riseMargin = 1.5f;   // the way up opens at 87 frames a second
+
+    // Frames a hair over that line: with no cap they raise the scale...
+    DynamicResolution free(config);
+    driveSteadyFrames(free, 1.0 / 88.0, 60.0);
+    CHECK(free.Scale() > 0.31f);
+
+    // ...and under a cap of 85, which leaves no room to show, the same frames are the cap's jitter and raise nothing.
+    DynamicResolution capped(config);
+    capped.SetFrameCap(85.0f);
+    driveSteadyFrames(capped, 1.0 / 88.0, 60.0);
+    CHECK_NEAR(capped.Scale(), 0.3f);
+    CHECK_MSG(!capped.LoopPaced(), "the display's pacing is a separate word");
+
+    // A cap with room above the line keeps the rise.
+    DynamicResolution roomy(config);
+    roomy.SetFrameCap(120.0f);
+    driveSteadyFrames(roomy, 1.0 / 100.0, 60.0);
+    CHECK(roomy.Scale() > 0.31f);
+}
+
+static void testWithNoCapTheControllerDecidesAsItAlwaysDid() {
+    DynamicResolutionConfig config;
+    config.enabled = true;
+    config.startScale = 0.8f;
+    config.minScale = 0.5f;
+    config.relaxedRise = true;
+    config.emergencyScale = 0.3f;
+    config.emergencyBelowFps = 30.0f;
+
+    DynamicResolution plain(config);
+    DynamicResolution zero(config);
+    DynamicResolution negative(config);
+    DynamicResolution nonsense(config);
+    zero.SetFrameCap(0.0f);
+    negative.SetFrameCap(-30.0f);
+    nonsense.SetFrameCap(std::nanf(""));
+    // A cap far above the target is a change, so it forgets and settles as any new configuration does; after that it decides
+    // as one given the same configuration at the same moment.
+    DynamicResolution settled(config);
+    DynamicResolution farAbove(config);
+    settled.Reconfigure(config);
+    farAbove.SetFrameCap(1000.0f);
+
+    // Heavy in pixels, then light, then limited by something a smaller picture does not cure, then unplayably slow, over and
+    // over, with a hitch now and then: every rule the controller has gets a turn.
+    int changes = 0;
+    int differences = 0;
+    for (int i = 0; i < 40000; ++i) {
+        const double scale = plain.Scale();
+        const int phase = (i / 2500) % 4;
+        double frame = phase == 0   ? 0.004 + 0.060 * scale * scale
+                       : phase == 1 ? 0.002 + 0.006 * scale * scale
+                       : phase == 2 ? 0.025
+                                    : 0.220 * scale * scale;
+        if (i % 977 == 0) frame = 2.0;
+        const bool changed = plain.Observe(static_cast<float>(frame));
+        if (changed) ++changes;
+        for (DynamicResolution* other : {&zero, &negative, &nonsense}) {
+            if (other->Observe(static_cast<float>(frame)) != changed || other->Scale() != plain.Scale()) ++differences;
+        }
+    }
+    CHECK_MSG(changes >= 10, "the run exercised the controller: " + std::to_string(changes) + " changes");
+    CHECK_EQ(differences, 0);
+
+    // The second pair, over the same kind of run, each driven by its own frames.
+    int farChanges = 0;
+    int farDifferences = 0;
+    for (int i = 0; i < 40000; ++i) {
+        const double scale = settled.Scale();
+        const int phase = (i / 2500) % 4;
+        double frame = phase == 0   ? 0.004 + 0.060 * scale * scale
+                       : phase == 1 ? 0.002 + 0.006 * scale * scale
+                       : phase == 2 ? 0.025
+                                    : 0.220 * scale * scale;
+        if (i % 977 == 0) frame = 2.0;
+        const bool changed = settled.Observe(static_cast<float>(frame));
+        if (changed) ++farChanges;
+        if (farAbove.Observe(static_cast<float>(frame)) != changed || farAbove.Scale() != settled.Scale()) ++farDifferences;
+    }
+    CHECK(farChanges >= 10);
+    CHECK_EQ(farDifferences, 0);
+
+    // All of the above compares this controller with itself, so a rule that changed for every run would pass it. These are
+    // numbers instead, either side of each line with no cap. The shortfall: 94% of 58 is 54.5.
+    DynamicResolution shortOfIt(config);
+    CHECK(driveSteadyFrames(shortOfIt, 1.0 / 54.0, 20.0) < 0.79f);
+    DynamicResolution onTarget(config);
+    int onTargetChanges = 0;
+    driveSteadyFrames(onTarget, 1.0 / 55.0, 120.0, &onTargetChanges);
+    CHECK_EQ(onTargetChanges, 0);
+
+    // The relaxed rise: it opens at 58 x 1.25 = 72.5.
+    DynamicResolution room(config);
+    driveSteadyFrames(room, 1.0 / 74.0, 60.0);
+    CHECK(room.Scale() > 0.81f);
+    DynamicResolution noRoom(config);
+    driveSteadyFrames(noRoom, 1.0 / 71.0, 60.0);
+    CHECK_NEAR(noRoom.Scale(), 0.8f);
+
+    // The emergency speed: the game's own 30, from the floor.
+    DynamicResolutionConfig atTheFloor = config;
+    atTheFloor.startScale = 0.5f;
+    DynamicResolution under(atTheFloor);
+    CHECK(driveSteadyFrames(under, 1.0 / 29.5, 20.0) < 0.49f);
+    DynamicResolution over(atTheFloor);
+    CHECK_NEAR(driveSteadyFrames(over, 1.0 / 30.5, 120.0), 0.5f);
+}
+
+static void testADifferentCapForgetsTheStepBeingJudged() {
+    DynamicResolutionConfig config;
+    config.enabled = true;
+    DynamicResolution controller(config);
+
+    // A step down, not yet judged.
+    for (int i = 0; i < 500 && !controller.Observe(1.0f / 20.0f); ++i) {
+    }
+    const float stepped = controller.Scale();
+    CHECK(stepped < 1.0f);
+
+    // A cap arrives and the frames stay slow. Judged against the speed before it, the step would be taken back as one that
+    // did not pay; forgotten, the next window is a shortfall like any other and steps on down.
+    controller.SetFrameCap(30.0f);
+    for (int i = 0; i < 500 && !controller.Observe(1.0f / 20.0f); ++i) {
+    }
+    CHECK(!controller.LastChangeWasARevert());
+    CHECK(controller.Scale() < stepped);
+
+    // The cap is no part of the configuration: a new one keeps it.
+    controller.Reconfigure(config);
+    CHECK_NEAR(controller.FrameCap(), 30.0f);
+
+    // The same cap said again every frame forgets nothing, or no window would ever fill.
+    DynamicResolution repeated(config);
+    bool changed = false;
+    for (int i = 0; i < 500 && !changed; ++i) {
+        repeated.SetFrameCap(30.0f);
+        changed = repeated.Observe(1.0f / 20.0f);
+    }
+    CHECK(changed);
+}
+
 static void testTheTwoDoorsShareOneLimit() {
     const LaunchOptions played;
     FrameRateControl control;
@@ -4790,6 +5176,38 @@ static void testTheTwoDoorsShareOneLimit() {
     CHECK(!control.Step(measured, limiter, "Mailbox"));
     CHECK_EQ(limiter.Limit(), kMaxFrameLimit);
     CHECK(!control.Available());
+
+    // Both doors asked before one frame: the one asked last wins, whichever it is. The app applies WindowControl's first
+    // (SupersonicApp::applyPresentRequests), which drops an older request of the other door.
+    for (const bool controlLast : {true, false}) {
+        StandInWindow window;
+        FrameRateControl other;
+        FrameLimiter shared;
+        other.Step(played, shared, "Mailbox");
+        if (controlLast) {
+            CHECK(window.SetFrameRateLimit(60));
+            other.RequestCap(30);
+        } else {
+            other.RequestCap(30);
+            CHECK(window.SetFrameRateLimit(60));
+        }
+        const WindowControl::PresentRequests requests = window.TakePresentRequests();
+        shared.SetLimit(requests.limitHz);
+        other.SupersededBy(requests.limitAsk);
+        other.Step(played, shared, "Mailbox");
+        CHECK_MSG(shared.Limit() == (controlLast ? 30u : 60u),
+                  std::string(controlLast ? "FrameRateControl asked last: " : "WindowControl asked last: ") + std::to_string(shared.Limit()));
+    }
+    // A refused request of one door is no request: it drops nothing of the other's.
+    StandInWindow refused;
+    FrameRateControl kept;
+    FrameLimiter sharedKept;
+    kept.Step(played, sharedKept, "Mailbox");
+    kept.RequestCap(30);
+    CHECK(!refused.SetFrameRateLimit(5));
+    kept.SupersededBy(refused.TakePresentRequests().limitAsk);
+    kept.Step(played, sharedKept, "Mailbox");
+    CHECK_EQ(sharedKept.Limit(), 30u);
 }
 
 static void runTests() {
@@ -4797,6 +5215,12 @@ static void runTests() {
     testTheFrameRateControlLatchesTheLastRequestAndDropsOneWithNothingToAsk();
     testTheFrameStepCapsAPlayedRunAndNeverOneThatIsMeasuredOrHidden();
     testTheTwoDoorsShareOneLimit();
+    testALoopHeldByACapIsNotAShortfall();
+    testUnderACapAPictureTheGpuCannotDrawInTimeStillShrinks();
+    testTheEmergencySpeedFollowsTheCap();
+    testACapWithNoRoomAboveItStandsTheRelaxedRiseDown();
+    testWithNoCapTheControllerDecidesAsItAlwaysDid();
+    testADifferentCapForgetsTheStepBeingJudged();
     testRoundTrip();
     testTitleWithQuotesSurvives();
     testAbsentGameKeyIsNotAGame();
@@ -4910,9 +5334,14 @@ static void runTests() {
     testPresentAndLimitRequestsLatchBesideTheWindowOnes();
     testThePresentAndLimitFieldsAreTodaysByDefaultAndNeverInTheManifestText();
     testTheFramePacerNeverRunsAheadOfItsLimitAndDoesNotBurst();
+    testTheFramePacerRepaysAFrameThatIsLessThanAnIntervalLate();
     testTheLimiterNeverUndershootsAndSpinsWhenSleepingCannotBeTrusted();
     testTheRealSleepNeverReturnsEarlyAndTheRealLimiterHoldsItsRate();
     testALimitedLoopIsNotMistakenForASlowOneByTheResolutionController();
+    testTheTiersUnderACapJudgeAgainstTheCapsTarget();
+    testTheLowerTierKeepsItsEmergencyFloorUnderACap();
+    testUnderALimitWithRoomTheLowerTierStillRises();
+    testADifferentCapForgetsWhatTheScenesLearned();
     testTheFrameLimitStartsAsTheRulesSayAndAGameCannotSlowACapture();
     testHidingAConfinedPointerLeavesItAlone();
     testAManifestNamesAFontTableOnlyWhenItHasOneAndTheRunPicksItByTheRules();
@@ -4937,4 +5366,4 @@ static void runTests() {
 // (HK5 steps 3 and 4: the lamp shadow sizes and the quality control add thirteen and eighteen, and the --shadow-maps override four, 4131 to 4166.)
 // (HK8 steps 1 and 4: the lamp shadow budget and the memory it takes, thirty-five; 4201.)
 // (Wave 6 integration: with the gather lane's twenty-seven cases, 4201 to 4228.)
-TEST_MAIN("test_gameruntime", 4406)
+TEST_MAIN("test_gameruntime", 4493)

@@ -56,6 +56,7 @@ public:
     void RequestCap(int fps) {
         m_requestedCap = fps > 0 ? fps : 0;
         m_pending = true;
+        m_asked = NextFrameLimitAsk();
     }
 
     // ---- The engine's side.
@@ -83,6 +84,11 @@ public:
         if (m_presentModeName != presentModeName) m_presentModeName = presentModeName;
         if (!available) m_pending = false;   // nothing to ask: a request that arrived is dropped, not kept for later
     }
+    // The other door's request, `ask` in the order of both (WindowControl::PresentRequests::limitAsk), was applied: an older one
+    // latched here gives way to it, so that the one asked last wins.
+    void SupersededBy(uint64_t ask) {
+        if (ask > m_asked) m_pending = false;
+    }
     // The request latched since the last call, if there is one and it may be applied; taking it clears it.
     bool TakeRequest(int* outFps) {
         if (!m_pending || !m_available) return false;
@@ -94,6 +100,7 @@ public:
 private:
     bool m_available{false};
     bool m_pending{false};
+    uint64_t m_asked{0};
     int m_appliedCap{0};
     int m_requestedCap{0};
     std::string m_presentModeName;

@@ -173,9 +173,12 @@ public:
         std::error_code ec;
         const fs::path base = fs::temp_directory_path(ec);
         if (ec) return;
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count() % 1000000;
+        // Letters, and no vowels: a suite searches its log for numbers, and a run of digits in the folder's name would match them.
+        std::string stamp;
+        for (auto t = static_cast<unsigned long long>(std::chrono::steady_clock::now().time_since_epoch().count()); stamp.size() < 5; t /= 20)
+            stamp += "bcdfghjklmnpqrstvwxz"[t % 20];
         for (int n = 0; n < 100 && m_path.empty(); ++n) {
-            const fs::path candidate = base / ("ss_" + suite + "_" + std::to_string(stamp) + "_" + std::to_string(n));
+            const fs::path candidate = base / ("ss_" + suite + "_" + stamp + "_" + std::to_string(n));
             if (fs::create_directory(candidate, ec)) m_path = candidate;
         }
         if (m_path.empty()) return;   // nothing was made, so nothing is moved and nothing will be removed

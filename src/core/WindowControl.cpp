@@ -128,6 +128,7 @@ bool WindowControl::SetFrameRateLimit(uint32_t hz) {
     }
     m_pendingPresent.setLimit = true;
     m_pendingPresent.limitHz = hz;
+    m_pendingPresent.limitAsk = NextFrameLimitAsk();
     m_frameRateLimit = hz;
     return true;
 }

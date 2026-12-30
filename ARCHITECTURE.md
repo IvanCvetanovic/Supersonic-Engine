@@ -2310,7 +2310,7 @@ away) are `ComputeFrameDelta` (`core/FrameTiming.hpp`, HU17 C2), a pure function
 two clock readings and the authored step that `Run` calls once a frame. Its answer
 has three fields: `rawDelta`, the elapsed time as measured, which the clamp works on
 inside the function and which `Run` hands, the same value, to the perf sample and to
-the limiter's work seconds (the earlier reading is replaced right after the call, so
+the dynamic resolution (the earlier reading is replaced right after the call, so
 no site can work it out again); `deltaTime`, what the simulation is fed; and
 `clampedAway`, the time the clamp threw away. It is held bit for bit against the old
 statements in `tests/test_simdriver.cpp` (`LegacyFrameDelta`). The free-running
@@ -4995,14 +4995,17 @@ main and not read from `game.manifest`), else today's; a later call by a game wi
 **Its other front door, `FrameRateControl`** (`core/FrameRateControl.hpp`), published into the registry context beside
 `WindowControl`, is the `friction-fixed-tangent` line's name for the same thing, so that a game written against that line builds
 and behaves: `Available`, `RequestCap(int)`, `AppliedCap`, `RequestedCap`, `PresentModeName`. It has no limiter of its own: its
-request goes into `FrameLimiter` once a frame (`applyFrameRateRequest`, after `WindowControl`'s requests, so the one asked last
-wins) and `AppliedCap` reads that limiter whoever set it. It keeps one rule of its own, the one it came with: it applies nothing
+request goes into `FrameLimiter` once a frame (`applyFrameRateRequest`, after `WindowControl`'s requests) and `AppliedCap` reads
+that limiter whoever set it. Of two requests before one frame the one asked last wins, whichever door it came through: both
+stamp theirs from one counter (`NextFrameLimitAsk`), and a newer limit from `WindowControl` drops an older one waiting in
+`FrameRateControl`. It keeps one rule of its own, the one it came with: it applies nothing
 in a reproducible or a `--hidden` run (`LaunchOptions::AllowsFrameCap`), where `SetFrameRateLimit` is refused only under
 `--fixed-step`.
 
 **The frame limiter.** `FramePacer` (`core/FramePacer.hpp`) is the arithmetic and sleeps never: the first call after a
 reset waits for nothing, each deadline is the previous deadline plus one interval (no drift from a sleep that
-overshot), a frame already more than an interval late respaces from now (no burst of unwaited frames), and the
+overshot), a frame late by less than an interval waits for nothing and keeps the schedule, so the next wait is shorter and
+the rate holds, one later than that respaces from now (no burst of unwaited frames), and the
 guard (how early to stop sleeping) is 1.25 times the median overshoot of eight 1 ms calibration sleeps plus 0.2 ms,
 floored at 0.3 ms and NOT capped below the measurement, with a machine whose guard is 0.9 of the interval or more
 spinning the whole wait. `FrameLimiter` joins it to a clock, `src/platform/PreciseSleep.hpp` (a Windows high-resolution
@@ -5010,15 +5013,22 @@ waitable timer, written from memory and never compiled, `sleep_for` elsewhere) a
 the deadlines are on, so a wait overshoots by a clock read and cannot undershoot. It runs at the end of the
 iteration because a sleep in a tick would hold up the world and let what a tick computes depend on the wall clock;
 at the end it only moves when the next iteration begins, and the accumulator pays the ticks that owes by the real
-elapsed time, so the limit changes how many frames are drawn per second and never what a tick computes. The
-sleep comes off the delta `DynamicResolution` is fed (`WorkSeconds`): a player's 30 fps cap would otherwise read as
-a GPU that cannot hold 58; so does the first limited frame's calibration, and the last sleep survives a change of
-limit (the delta that is fed was measured before the change). Under `--fixed-step` only a command line's `--max-fps`
+elapsed time, so the limit changes how many frames are drawn per second and never what a tick computes. Under `--fixed-step` only a command line's `--max-fps`
 limits, so captures and replays do not slow to real time; the start rules (`GameRuntime::ResolveStartLimit`,
 `GameLimitIsHonoured`) are pure and held by `test_gameruntime`. The floor is 15 Hz because 10 Hz is the length of the longest frame the app lets the
 simulation see (0.10 s), so any overshoot at 10 would be a dropped frame. A `--frames` run that had a limit logs
 one line: `Frame limit 60 Hz: 601 frames in 10.096 s from the first frame to the last, mean 16.826 ms, calibration
 0.32 ms, spinning no`, the span at least (frames - 1) / limit.
+
+**The limit and the dynamic resolution.** The controller is fed the whole iteration, the wait included, because the GPU
+draws during the wait and the time without it shows room that may not be there. It is told the limit
+(`DynamicResolution::SetFrameCap`, from `followFrameCap`, whoever set it) and judges every speed against at most 0.95 of
+it: a 30 fps cap is not a GPU that cannot hold 58. Under a lowered target an untiered controller's emergency speed is at
+most 0.75 of that target (the lower tier keeps the game's own), and a cap with no room above the current tier's target
+turns the relaxed rise off, as a loop the display paces does, so under a cap a size once lost may not come back. The
+limiter's wait is inside the frame time, so under a cap below about 70 the tier probe predicts nothing from it either. A
+limit changed while playing starts the automatic picture again (`restartDynamicResolution`), as the perf overlay's Auto
+preset does; a held size stays.
 
 Fullscreen is at the monitor's *current* mode, which GLFW recognises and does
 not switch: no black screen while the display resynchronises, and leaving is as

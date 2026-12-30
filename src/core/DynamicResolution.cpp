@@ -72,7 +72,17 @@ float DynamicResolution::FloorFor(float fps) const {
     // "At the floor" with the controller's own 0.01 tolerance: a fall from 0.51 to a 0.50 floor is a step the 0.01 test below
     // swallows (in float it is 0.0099999905), and a scale held at 0.51 by that is at the floor for every purpose here.
     if (m_scale > m_config.minScale + 0.015f) return m_config.minScale;
-    if (fps < m_config.emergencyBelowFps) return m_config.emergencyScale;
+    // "Unplayably slow" is a speed of its own and stays what the game said, unless a cap brings the target so near it that the
+    // two could not be told apart: then it is kEmergencyCapShare of that target. Not lowered in proportion to the target
+    // (30 x 28.5 / 58 = 14.7 under a 30 cap): that left a GPU making 20 frames a second at the floor there, a third under its
+    // cap, where no cap and a 60 cap let it go on down. A cap that leaves the target alone leaves this alone.
+    // With tiers it does not apply: the one view with an emergency floor is the lower tier's, whose target already is the rate
+    // the game asked to have held, so a cap may not let that view rest below it.
+    float emergencyBelowFps = m_config.emergencyBelowFps;
+    if (!Tiered() && EffectiveTargetFps() < m_config.targetFps) {
+        emergencyBelowFps = std::min(emergencyBelowFps, kEmergencyCapShare * EffectiveTargetFps());
+    }
+    if (fps < emergencyBelowFps) return m_config.emergencyScale;
     return std::min(m_scale, m_config.minScale);
 }
 
@@ -314,7 +324,8 @@ bool DynamicResolution::Observe(float frameSeconds) {
     ++m_windowsEnded;
     m_lastWindowSeconds = elapsed;
 
-    const bool shortfall = fps < m_config.targetFps * kShortfallTolerance;
+    const float target = EffectiveTargetFps();
+    const bool shortfall = fps < target * kShortfallTolerance;
     m_windowMedianMs = median * 1000.0f;
     m_windowMissed = shortfall;
 
@@ -326,8 +337,10 @@ bool DynamicResolution::Observe(float frameSeconds) {
     }
 
     // THE RELAXED RISE (E47), when it is on and the loop is not paced by the display: the way up opens at a fraction of the
-    // fall's own target instead of at 110 fps, on trial for a while after each rise.
-    const bool relaxed = m_config.relaxedRise && !m_loopPaced;
+    // fall's own target instead of at 110 fps, on trial for a while after each rise. A cap with no room above it for that
+    // paces the loop as a display does.
+    const bool capPaced = m_frameCap > 0.0f && m_frameCap <= m_config.targetFps * m_config.riseMargin;
+    const bool relaxed = m_config.relaxedRise && !m_loopPaced && !capPaced;
     if (relaxed) {
         if (m_riseHoldSeconds > 0.0) m_riseHoldSeconds = std::max(0.0, m_riseHoldSeconds - elapsed);
         if (m_riseOnTrial) {
@@ -343,7 +356,7 @@ bool DynamicResolution::Observe(float frameSeconds) {
             }
         }
     }
-    const float riseFps = relaxed ? std::min(m_config.headroomFps, m_config.targetFps * m_config.riseMargin)
+    const float riseFps = relaxed ? std::min(m_config.headroomFps, target * m_config.riseMargin)
                                   : m_config.headroomFps;
 
     float next = m_scale;
@@ -377,7 +390,7 @@ bool DynamicResolution::Observe(float frameSeconds) {
         if (shortfall) {
             m_calmSeconds = 0.0;
             if (m_holdSeconds <= 0.0) {
-                next = ScaleAfterShortfall(m_scale, fps, m_config.targetFps, FloorFor(fps));
+                next = ScaleAfterShortfall(m_scale, fps, target, FloorFor(fps));
                 stepDown = true;
             }
         } else if (fps >= riseFps) {
@@ -385,7 +398,7 @@ bool DynamicResolution::Observe(float frameSeconds) {
             // (A rise held back after one that did not hold keeps its calm: it goes the window the hold ends.)
             if (m_calmSeconds >= m_config.upAfterSeconds && !(relaxed && m_riseHoldSeconds > 0.0)) {
                 m_calmSeconds = 0.0;
-                next = ScaleAfterHeadroom(m_scale, fps, m_config.targetFps, m_config.maxScale);
+                next = ScaleAfterHeadroom(m_scale, fps, target, m_config.maxScale);
                 // 0 unless a tier view asks for more (kLowTierMinRiseStep): E47's rise is untouched.
                 if (m_minRiseStep > 0.0f) next = std::min(m_config.maxScale, std::max(next, Rounded(m_scale + m_minRiseStep)));
                 rose = true;
@@ -535,7 +548,7 @@ void DynamicResolution::JudgeTier(bool changedThisWindow, float waitMedian, floa
         }
     }
     m_tierHold = std::max(0.0, m_tierHold - elapsed);
-    const float target = m_declared.targetFps;
+    const float target = UnderTheCap(m_declared.targetFps);
     const float probeFrame = 1.0f / (kProbeHeadroom * target);
 
     if (!m_lowTier) {
@@ -554,7 +567,7 @@ void DynamicResolution::JudgeTier(bool changedThisWindow, float waitMedian, floa
         // such a window counts for nothing. A probe's miss is the exception: its way down is the lower tier's own size.
         const bool measuredAtFloor = measuredScale <= AbsoluteFloor() + 0.005f;
         const bool stuck = missed && (m_onTrial || (!m_judging && (measuredAtFloor || m_holdSeconds > 0.0)));
-        const bool hopeless = measuredAtFloor && fps < kShortfallTolerance * m_declared.lowTierFps;
+        const bool hopeless = measuredAtFloor && fps < kShortfallTolerance * UnderTheCap(m_declared.lowTierFps);
         m_tierDown = (stuck && !inGrace) ? m_tierDown + elapsed : 0.0;
         const double needed = (m_onTrial || hopeless) ? kTierQuickDownSeconds : kTierDownAfterSeconds;
         if (m_tierDown >= needed) {
@@ -582,6 +595,9 @@ void DynamicResolution::JudgeTier(bool changedThisWindow, float waitMedian, floa
     // Would the upper tier hold at the quality floor? Seen directly (the lower tier's view is not paced, so a frame can run
     // far above its target), or predicted: the part of the frame the CPU spent not waiting is exact whatever the size, and
     // the GPU's part (the whole frame, when it waited) follows the pixel count. Both from the size the window was drawn at.
+    // Under a frame limit that binds, the part not waited holds the limiter's sleep too: the whole frame is then only an upper
+    // bound on the work, so the prediction errs on the side of staying down. Under a limit below kProbeHeadroom x the target
+    // (about 70) it cannot fire at all; above that it can.
     const bool direct = measuredScale >= m_q - 0.005f && fps >= kShortfallTolerance * target;
     bool predicted = false;
     if (!m_loopPaced && waitMedian >= 0.0f && median > 0.0f && measuredScale > 0.0f) {
@@ -673,11 +689,11 @@ bool DynamicResolution::EnterScene(std::string_view key, std::uint32_t sceneLine
         // for a while. Its holds start empty.
         m_fastRiseLeft = kSceneFastRiseSeconds;
         m_lastSceneRemembered = false;
-        // On a loop the display paces, the lower tier below the quality floor has no way up (no relaxed rise, no
-        // prediction, and the direct probe is seen only at the floor), so a heavy scene's size would decide a light one's
-        // for the session. There a first visit starts no lower than its own quality floor, and the lower tier's rules lower
-        // it again where lowTierFps does not hold at it.
-        if (m_loopPaced && Tiered() && lowTier) scale = std::max(scale, m_q);
+        // On a loop the display paces, or under a cap with no room to rise, the lower tier below the quality floor has no way
+        // up (no rise; no prediction on a paced loop or under a cap below about 70; and the direct probe is seen only at the
+        // floor), so a heavy scene's size would decide a light one's for the session. There a first visit starts no lower than its own quality floor, and the lower tier's
+        // rules lower it again where lowTierFps does not hold at it.
+        if (LowTierCannotRise() && Tiered() && lowTier) scale = std::max(scale, m_q);
     }
     m_lowTier = Tiered() && lowTier;
     m_onTrial = false;
@@ -698,6 +714,25 @@ bool DynamicResolution::EnterScene(std::string_view key, std::uint32_t sceneLine
     StartSettle();
     if (Tiered()) m_tierGrace = kTierGraceSeconds;
     return Moved(before, m_scale);
+}
+
+bool DynamicResolution::LowTierCannotRise() const {
+    if (m_loopPaced) return true;
+    if (m_frameCap <= 0.0f || m_frameCap >= m_declared.headroomFps) return false;
+    return !(m_declared.relaxedRise && m_frameCap > m_declared.lowTierFps * m_declared.riseMargin);
+}
+
+void DynamicResolution::SetFrameCap(float fps) {
+    const float cap = fps > 0.0f ? fps : 0.0f;
+    if (cap == m_frameCap) return;
+    m_frameCap = cap;
+    // A step taken under one cap and judged under another would be judged against a speed the cap decided, and what the scenes
+    // learned under it answers the same other question.
+    ForgetScenes();
+    ForgetJudgement();
+    m_tierDown = 0.0;
+    m_tierUp = 0.0;
+    m_trialSeconds = 0.0;
 }
 
 void DynamicResolution::ForgetScenes() {

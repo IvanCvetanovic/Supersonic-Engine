@@ -201,7 +201,8 @@ promises (see Shaders below): a `cmake -P` script, `tests/shaderlock/run_shaderl
 nor a glslc. What its compiler legs need from a compiler is a stand-in built beside it
 (`tests/shaderlock/fake_glslc.cpp`), and every tree it works on is a copy under its scratch directory. A run that leaves a group out (no stand-in given, no git, a machine that cannot make a symlink) ends with a `SKIPPED:` line
 and ctest lists it as **Skipped**, never as a pass; a `-DFAKE_GLSLC` that names a file that is not there (a build of a
-subset of the targets) is a failure. It refuses a `-DWORK` that is, or holds, the checkout, because it empties WORK first; like `scratch`'s own guard, it
+subset of the targets) is a failure. It works in a folder `w` of its own inside `-DWORK`, which it empties first, and removes nothing
+else there; it also refuses a `-DWORK` that is, or holds, the checkout. Like `scratch`'s own guard, that refusal
 follows symlinks and junctions with the tool's own walk and not with CMake's realpath, which on Windows (3.31.6) follows
 neither. It was run under CMake 3.20.5 (the floor), 3.28.3, 3.31.6 and 4.3.1, on Linux. The other, `test_reporttext`, is the
 Android crash report's wording, which is Java (`tests/java/`). It needs a JDK, not a
@@ -1484,7 +1485,7 @@ the PC included; its header says everything):
 | `verify` | Recompiles every job with the PINNED compiler and compares with the committed bytes. A compiler that is not the pin is refused with the words "not the pin" |
 | `build` | The pinned compiler rewrites exactly the jobs that are not clean (`--all`: every job), through a temp file, so a blob whose bytes do not change keeps its modification time. It does not touch the lock |
 | `lock` | `verify`, then writes the lock |
-| `scratch --out <dir>` | ANY compiler, writing outside the tree: a run folder with the tree's assets and blobs made by whatever compiler there is, for iterating on a machine that has none of the pin. Never committed |
+| `scratch --out <dir>` | ANY compiler, writing outside the tree: a run folder with the tree's assets and blobs made by whatever compiler there is, for iterating on a machine that has none of the pin. Refused where `<dir>/assets/shaders` is this checkout's or another's (the pin or the lock is there), and so is `SHADER_WORK`. Never committed |
 | `consistency` | The pin against every `Install Vulkan SDK` step of `.github/workflows/ci.yml`, and a populated lock against the table. `tools/check.sh docs` runs it |
 
 A `cmake -P` script cannot choose its exit status, so the tool ends every run with `shadertool-exit: <code> <word>` and the

@@ -197,14 +197,17 @@ Changed in the cloud on 30 December, after the laptop's run at `790f9abb`. None 
   `ctest --test-dir build -C Release -R test_shaderlock -V` should report 0 failures; with Developer Mode on, no `NOT RUN` line.
 - **Temporary folders.** The suites now remove what they make under `%TEMP%`. Delete the old `%TEMP%\supersonic*`,
   `%TEMP%\ss_*`, `%TEMP%\hp11_*` and `%APPDATA%\Supersonic Override Test`, run `ctest`, and list what is left.
-- **Check 3, Magic Portals.** The engine now has `core/FrameRateControl.hpp` and `LaunchOptions::AllowsFrameCap`
-  (`UPGRADING.md`). Build the game again with the engine at this branch's tip and report **every** compile error, not only the
-  first: build with `cmake --build build --config Release -- /p:StopOnFirstFailure=false` or, with Ninja, `-- -k 0`. Then run
-  `test_mp`.
+- **Check 3, Magic Portals.** The engine now has `core/FrameRateControl.hpp`, `LaunchOptions::AllowsFrameCap` and
+  `DynamicResolution::SetFrameCap` (`UPGRADING.md`). Build the game's current `main` again with the engine at this branch's tip, the
+  way you did before, and report **every** compile error, not only the first: build with
+  `cmake --build <build folder> --config Release -- /p:StopOnFirstFailure=false` or, with Ninja, `-- -k 0`. Then run `test_mp`.
+- **Check 3, HUSK.** Clone the current `main` of `Test-Game` (not the stale copy at `D:\Test Game`) and run check 3 on it too.
+  Commit nothing.
 - **The four `test_mp_timebase` failures on the older checkout** are not Windows: Linux gives the same numbers. They measure
   two physics defects fixed since (a box at rest that walked, and a bounce that happened across a gap). The game's current
   `main` expects the new behaviour.
 - **Checks 8, 9 and 15.** The commands above are corrected. Check 9's new line tells the limiter apart from the display path.
+  The frame limiter now makes up a frame that ran late by less than one interval, so run check 9 again.
 
 ## Results: Windows 11, RTX 3060 laptop, 30 December 2026
 
