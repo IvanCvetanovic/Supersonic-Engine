@@ -11,6 +11,7 @@
 // tick that made them.
 
 #include "TestHarness.hpp"
+#include "core/FrameRateControl.hpp"
 #include "core/DynamicResolution.hpp"
 #include "core/FramePerf.hpp"
 #include "core/PerfOverlay.hpp"
@@ -4652,7 +4653,150 @@ static void testALimitedLoopIsNotMistakenForASlowOneByTheResolutionController() 
     CHECK_MSG(nearlyD(pacer.WorkSeconds(0.020), 0.020), "and a negative reading of a clock is not a sleep");
 }
 
+// ---- The friction line's frame-rate cap (core/FrameRateControl.hpp). The three functions below are its own tests, copied as they stood at
+// 97e86ac: a game written against them must find the same answers here, where the cap goes into FrameLimiter's pacer.
+
+static void testARequestIsMendedIntoACap() {
+    CHECK_EQ(FramePacer::MendedCap(0), 0);
+    CHECK_EQ(FramePacer::MendedCap(-30), 0);
+    // Under the lowest cap the loop would throw simulation time away.
+    CHECK_EQ(FramePacer::MendedCap(1), FramePacer::kLowestCapFps);
+    CHECK_EQ(FramePacer::MendedCap(FramePacer::kLowestCapFps - 1), FramePacer::kLowestCapFps);
+    CHECK_EQ(FramePacer::MendedCap(FramePacer::kLowestCapFps), FramePacer::kLowestCapFps);
+    CHECK_EQ(FramePacer::MendedCap(30), 30);
+    CHECK_EQ(FramePacer::MendedCap(240), 240);
+
+    FramePacer pacer;
+    pacer.SetCap(3);
+    CHECK_EQ(pacer.Cap(), FramePacer::kLowestCapFps);
+    pacer.SetCap(-1);
+    CHECK_EQ(pacer.Cap(), 0);
+}
+
+static void testTheFrameRateControlLatchesTheLastRequestAndDropsOneWithNothingToAsk() {
+    FrameRateControl control;
+    int fps = -1;
+    CHECK_MSG(!control.Available() && control.AppliedCap() == 0 && control.RequestedCap() == 0, "no cap before anything asks");
+    CHECK(control.PresentModeName().empty() && !control.PresentPaced());
+
+    // A request the engine will not apply (a capture, a --hidden run) is dropped, not kept for later.
+    control.RequestCap(30);
+    CHECK(!control.TakeRequest(&fps));
+    control.Publish(false, 0, "Fifo");
+    CHECK(!control.TakeRequest(&fps));
+    control.Publish(true, 0, "Fifo");
+    CHECK(!control.TakeRequest(&fps));
+    CHECK_EQ(control.RequestedCap(), 30);
+    CHECK(control.Available() && control.PresentPaced());
+
+    // The last request before the frame wins; taking it clears it; the applied cap is what the engine says, not what was asked.
+    control.RequestCap(60);
+    control.RequestCap(90);
+    CHECK(control.TakeRequest(&fps));
+    CHECK_EQ(fps, 90);
+    CHECK(!control.TakeRequest(&fps));
+    CHECK_EQ(control.AppliedCap(), 0);
+    control.Publish(true, 90, "Mailbox");
+    CHECK_EQ(control.AppliedCap(), 90);
+    CHECK(control.PresentModeName() == "Mailbox" && !control.PresentPaced());
+
+    // Less than nothing is no cap, which is a request like any other.
+    control.RequestCap(-5);
+    CHECK(control.TakeRequest(&fps));
+    CHECK_EQ(fps, 0);
+    CHECK_EQ(control.RequestedCap(), 0);
+
+    CHECK(FrameRateControl::IsDisplayPaced("Fifo") && FrameRateControl::IsDisplayPaced("FifoRelaxed"));
+    CHECK(!FrameRateControl::IsDisplayPaced("Mailbox") && !FrameRateControl::IsDisplayPaced("Immediate") &&
+          !FrameRateControl::IsDisplayPaced(""));
+}
+
+// The step the loop takes each frame, with the run's own flags and the pacer it waits by.
+static void testTheFrameStepCapsAPlayedRunAndNeverOneThatIsMeasuredOrHidden() {
+    const LaunchOptions played;
+    FrameRateControl control;
+    FramePacer pacer;
+    // The engine's start, before any layer attaches: nothing asked, nothing changed, and a game is told it may ask.
+    CHECK(!control.Step(played, pacer, "Fifo"));
+    CHECK(control.Available() && control.AppliedCap() == 0 && control.PresentPaced());
+    CHECK_EQ(pacer.Cap(), 0);
+
+    control.RequestCap(5);
+    CHECK(control.Step(played, pacer, "Fifo"));
+    CHECK_EQ(pacer.Cap(), FramePacer::kLowestCapFps);
+    CHECK_EQ(control.AppliedCap(), FramePacer::kLowestCapFps);
+
+    // A frame with nothing asked keeps the cap and the schedule, and follows the swapchain's present mode.
+    CHECK(pacer.SecondsToWait(1.0) == 0.0);
+    CHECK(!control.Step(played, pacer, "Mailbox"));
+    CHECK_EQ(pacer.Cap(), FramePacer::kLowestCapFps);
+    CHECK(control.PresentModeName() == "Mailbox");
+    CHECK(pacer.SecondsToWait(1.001) > 0.0);
+
+    // The cap in force asked again is no change; taking it off is one.
+    control.RequestCap(FramePacer::kLowestCapFps);
+    CHECK(!control.Step(played, pacer, "Mailbox"));
+    control.RequestCap(0);
+    CHECK(control.Step(played, pacer, "Mailbox"));
+    CHECK_EQ(pacer.Cap(), 0);
+    CHECK_EQ(control.AppliedCap(), 0);
+
+    // A run that must reproduce, whichever flag makes it so, and a hidden one: never a cap and never a wait, however often
+    // the game asks - before the first step too.
+    std::vector<LaunchOptions> refusedRuns(7);
+    refusedRuns[0].maxFrames = 10;
+    refusedRuns[1].fixedDelta = 1.0f / 60.0f;
+    refusedRuns[2].screenshotPath = "a.png";
+    refusedRuns[3].screenshotUiPath = "a.png";
+    refusedRuns[4].recordPath = "a.replay";
+    refusedRuns[5].replayPath = "a.replay";
+    refusedRuns[6].hidden = true;
+    for (const LaunchOptions& run : refusedRuns) {
+        FrameRateControl refused;
+        FramePacer still;
+        refused.RequestCap(30);
+        for (int frame = 0; frame < 3; ++frame) {
+            CHECK(!refused.Step(run, still, "Fifo"));
+            CHECK(!refused.Available());
+            // Refused a cap, and still told what its present mode is.
+            CHECK(refused.PresentModeName() == "Fifo" && refused.PresentPaced());
+            CHECK_EQ(still.Cap(), 0);
+            CHECK_EQ(refused.AppliedCap(), 0);
+            CHECK(still.SecondsToWait(1.0 + 0.001 * frame) == 0.0);
+            refused.RequestCap(30);
+        }
+    }
+}
+
+// What is this line's own: one limiter behind two doors, so the other door's limit is what this one reports, and the range is the limiter's.
+static void testTheTwoDoorsShareOneLimit() {
+    const LaunchOptions played;
+    FrameRateControl control;
+    FrameLimiter limiter;
+    limiter.SetLimit(90);   // as WindowControl, a manifest or --max-fps would
+    CHECK(!control.Step(played, limiter, "Mailbox"));
+    CHECK_EQ(control.AppliedCap(), 90);
+    CHECK_EQ(control.RequestedCap(), 0);
+    control.RequestCap(5000);
+    CHECK(control.Step(played, limiter, "Mailbox"));
+    CHECK_EQ(limiter.Limit(), kMaxFrameLimit);
+    CHECK_EQ(control.AppliedCap(), static_cast<int>(kMaxFrameLimit));
+    CHECK_EQ(control.RequestedCap(), 5000);
+
+    // A run this door never caps keeps what the other put there.
+    LaunchOptions measured;
+    measured.maxFrames = 10;
+    control.RequestCap(30);
+    CHECK(!control.Step(measured, limiter, "Mailbox"));
+    CHECK_EQ(limiter.Limit(), kMaxFrameLimit);
+    CHECK(!control.Available());
+}
+
 static void runTests() {
+    testARequestIsMendedIntoACap();
+    testTheFrameRateControlLatchesTheLastRequestAndDropsOneWithNothingToAsk();
+    testTheFrameStepCapsAPlayedRunAndNeverOneThatIsMeasuredOrHidden();
+    testTheTwoDoorsShareOneLimit();
     testRoundTrip();
     testTitleWithQuotesSurvives();
     testAbsentGameKeyIsNotAGame();
@@ -4793,4 +4937,4 @@ static void runTests() {
 // (HK5 steps 3 and 4: the lamp shadow sizes and the quality control add thirteen and eighteen, and the --shadow-maps override four, 4131 to 4166.)
 // (HK8 steps 1 and 4: the lamp shadow budget and the memory it takes, thirty-five; 4201.)
 // (Wave 6 integration: with the gather lane's twenty-seven cases, 4201 to 4228.)
-TEST_MAIN("test_gameruntime", 4228)
+TEST_MAIN("test_gameruntime", 4406)

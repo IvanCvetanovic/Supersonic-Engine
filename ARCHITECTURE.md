@@ -4992,6 +4992,14 @@ display now paces the loop (a limit's own sleep is not a display pace). The star
 main and not read from `game.manifest`), else today's; a later call by a game wins over both, and
 `--cursor-mode` is an initial request in the same way and not a pin.
 
+**Its other front door, `FrameRateControl`** (`core/FrameRateControl.hpp`), published into the registry context beside
+`WindowControl`, is the `friction-fixed-tangent` line's name for the same thing, so that a game written against that line builds
+and behaves: `Available`, `RequestCap(int)`, `AppliedCap`, `RequestedCap`, `PresentModeName`. It has no limiter of its own: its
+request goes into `FrameLimiter` once a frame (`applyFrameRateRequest`, after `WindowControl`'s requests, so the one asked last
+wins) and `AppliedCap` reads that limiter whoever set it. It keeps one rule of its own, the one it came with: it applies nothing
+in a reproducible or a `--hidden` run (`LaunchOptions::AllowsFrameCap`), where `SetFrameRateLimit` is refused only under
+`--fixed-step`.
+
 **The frame limiter.** `FramePacer` (`core/FramePacer.hpp`) is the arithmetic and sleeps never: the first call after a
 reset waits for nothing, each deadline is the previous deadline plus one interval (no drift from a sleep that
 overshot), a frame already more than an interval late respaces from now (no burst of unwaited frames), and the

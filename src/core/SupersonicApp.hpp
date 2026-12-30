@@ -45,6 +45,7 @@
 #include "core/SceneManager.hpp"
 #include "core/UISystem.hpp"
 #include "core/FrameLimiter.hpp"
+#include "core/FrameRateControl.hpp"
 #include "core/TickPacer.hpp"
 
 namespace Supersonic {
@@ -129,6 +130,10 @@ private:
     // `--present a,b`, the one switch, made through the same call a game makes at a frame that is not owed a capture. Called once
     // a frame with the number of the frame about to be drawn, after the window's own requests and before anything is polled.
     void applyPresentRequests(long long frame);
+
+    // What a game asked through FrameRateControl (core/FrameRateControl.hpp) goes into the limiter, and what is in force is published
+    // back. Called once a frame, after applyPresentRequests, so that of the two doors the one asked last wins.
+    void applyFrameRateRequest();
 
     // Tells WindowControl and DynamicResolution what the swapchain was built with, when it was rebuilt since last told (its
     // BuildCount moved): the mode in force and the modes offered, and whether the display now paces the loop. Called once an
@@ -311,6 +316,8 @@ private:
     // The frame limit (S9): waits at the END of an iteration, after DrawFrame and never inside a tick, and takes its own sleep off
     // the delta DynamicResolution is fed. With no limit, the default, it reads no clock and sleeps never.
     FrameLimiter m_limiter;
+    // The same limiter's other front door, published into the registry context as FrameRateControl*.
+    FrameRateControl m_frameRateControl;
     bool m_overlayCapReported{false};   // HP2: said once that a scene has more overlay cameras than are drawn
     // The swapchain's build count the last time WindowControl was told (reportPresentChange).
     uint32_t m_reportedPresentBuilds{0};

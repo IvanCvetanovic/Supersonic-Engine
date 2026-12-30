@@ -32,6 +32,15 @@ public:
         }
     }
     uint32_t Limit() const { return m_limit; }
+
+    // The names the `friction-fixed-tangent` line gave the same things (core/FrameRateControl.hpp): a cap in whole frames a second, asked
+    // for and read back as an int. MendedCap is what a request for `fps` becomes: 0 (none) for 0 or less, else within the valid limits.
+    static constexpr int kLowestCapFps = static_cast<int>(kMinFrameLimit);
+    static constexpr int MendedCap(int fps) {
+        return fps <= 0 ? 0 : std::clamp(fps, kLowestCapFps, static_cast<int>(kMaxFrameLimit));
+    }
+    void SetCap(int fps) { SetLimit(static_cast<uint32_t>(MendedCap(fps))); }
+    int Cap() const { return static_cast<int>(m_limit); }
     // The time one frame is to take at the limit, in seconds; 0 with no limit.
     double Interval() const { return m_limit == 0 ? 0.0 : 1.0 / static_cast<double>(m_limit); }
 

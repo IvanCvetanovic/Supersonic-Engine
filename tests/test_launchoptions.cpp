@@ -1724,7 +1724,30 @@ static void testFailOnEnsureIsOffUnlessAsked() {
     CHECK_MSG(std::string(LaunchOptions::Usage()).find("--fail-on-ensure") != std::string::npos, "the usage text names the flag");
 }
 
+static void testWhichRunsAreCappedAndWhichMustReproduce() {
+    // A game's frame-rate cap is applied to a run a person plays...
+    CHECK(!parse({}).IsReproducibleRun() && parse({}).AllowsFrameCap());
+    CHECK(parse({"--window", "1280x720", "--windowed"}).AllowsFrameCap());
+    CHECK(parse({"--fullscreen"}).AllowsFrameCap());
+    CHECK(parse({"--scene", "a.scene"}).AllowsFrameCap());
+
+    // ...never to one that is measured or compared, whichever of the flags makes it so...
+    const auto reproducible = [](const LaunchOptions& o) { return o.ok && o.IsReproducibleRun() && !o.AllowsFrameCap(); };
+    CHECK(reproducible(parse({"--frames", "10"})));
+    CHECK(reproducible(parse({"--fixed-step"})));
+    CHECK(reproducible(parse({"--screenshot", "a.png"})));
+    CHECK(reproducible(parse({"--screenshot-ui", "a.png"})));
+    CHECK(reproducible(parse({"--screenshot", "a.png", "--screenshot-every", "30"})));
+    CHECK(reproducible(parse({"--record", "a.replay"})));
+    CHECK(reproducible(parse({"--replay", "a.replay"})));
+
+    // ...nor to one nobody is watching, which need not reproduce.
+    const auto hidden = parse({"--hidden"});
+    CHECK(hidden.ok && !hidden.IsReproducibleRun() && !hidden.AllowsFrameCap());
+}
+
 static void runTests() {
+    testWhichRunsAreCappedAndWhichMustReproduce();
     // "Nothing given, nothing set" is a statement about a process with no SUPERSONIC_USER_DATA: an ambient one is taken away for the run and put back.
     ::test::ScopedUnsetEnv ambientOverride("SUPERSONIC_USER_DATA");
     testRecordAndReplayTakePaths();
@@ -1816,4 +1839,4 @@ static void runTests() {
 // (S21 and HS17 merged: the background-load case and --state-dump with its tick; 6700.) (--record-limit and its refusals; 6755.)
 // (HK8 step 2: --shadow-casters takes up to four spot lamps, three more checks, 6758.)
 // (HK8 step 3: --shadow-casters takes up to four point lamps, one more check, 6759.)
-TEST_MAIN("test_launchoptions", 6759)
+TEST_MAIN("test_launchoptions", 6771)

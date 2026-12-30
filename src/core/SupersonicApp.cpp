@@ -597,6 +597,9 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
                                              << tierNote << ").";
     }
     m_renderScaleControl.Publish(m_dynamicResolution != nullptr, startScale);
+    // Said before any layer is attached, so that a game's saved pick can be asked for as it starts. Here and not where the limiter
+    // is started above: the present mode is the swapchain's.
+    m_frameRateControl.Step(m_options, m_limiter, m_swapchain->PresentModeName());
     if (m_manifest.perfOverlay || m_manifest.perfLogSeconds > 0.0f) {
         PerfOverlay::Settings perf;
         perf.overlay = m_manifest.perfOverlay;
@@ -816,6 +819,9 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // requests and the queries and not the applying, which is the frame's job.
     m_registry.ctx().insert_or_assign<WindowControl*>(
         static_cast<WindowControl*>(m_windowControl.get()));
+
+    // And how many frames a second to draw at most, by the other name (FrameRateControl.hpp).
+    m_registry.ctx().insert_or_assign<FrameRateControl*>(&m_frameRateControl);
 
     // And the size of the scene target, for a game's options screen (RenderScaleControl.hpp).
     m_registry.ctx().insert_or_assign<RenderScaleControl*>(&m_renderScaleControl);
@@ -1058,6 +1064,7 @@ SupersonicApp::~SupersonicApp() {
     // The same, for the window control and the window it holds a reference
     // to, both of which go below.
     m_registry.ctx().erase<WindowControl*>();
+    m_registry.ctx().erase<FrameRateControl*>();
     m_registry.ctx().erase<RenderScaleControl*>();
     m_registry.ctx().erase<ResourceControl*>();
     m_registry.ctx().erase<ShadowQualityControl*>();
@@ -1763,6 +1770,7 @@ void SupersonicApp::Run() {
         // The present mode and the frame limit, which neither of the above takes: not held back by a minimised window or dropped by a
         // hidden one (WindowControl's second latch).
         applyPresentRequests(frame);
+        applyFrameRateRequest();
 
         m_window->PollEvents();
 
@@ -2553,6 +2561,17 @@ void SupersonicApp::applyPresentRequests(long long frame) {
 #endif
         }
     }
+}
+
+void SupersonicApp::applyFrameRateRequest() {
+    // Every frame, asked or not: the present mode changes with a new swapchain, and the limit through the other door.
+    if (!m_frameRateControl.Step(m_options, m_limiter, m_swapchain->PresentModeName())) return;
+#if SUPERSONIC_WINDOW_GLFW
+    InputPolling::SetKeepShortPresses(m_limiter.Limit() > 0);
+#endif
+    SUPERSONIC_LOG_INFO("SupersonicApp") << "Frame rate: "
+                                         << (m_limiter.Limit() > 0 ? "capped at " + std::to_string(m_limiter.Limit()) + " Hz" : std::string("no cap"))
+                                         << " (asked through FrameRateControl)." << std::endl;
 }
 
 void SupersonicApp::reportPresentChange() {

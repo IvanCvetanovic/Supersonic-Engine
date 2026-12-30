@@ -93,6 +93,33 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The friction line's last commit joins: a game may cap the frame rate through `FrameRateControl`    97e86ac, the commit that carries this entry, 30 December 2026
+Level:      API (additive on this line; a game coming from `friction-fixed-tangent` at `97e86ac` reads it as a change under it)
+Changed:    `97e86ac` ("Frame rate: a game may cap it") landed on that line on 28 November, after the two lines had been joined, so this line did not have
+            it. It is now in this line's history, and what a game calls is offered over this line's own limiter (S9), not beside it.
+            Kept, with the same names: `core/FrameRateControl.hpp` and `FrameRateControl*` in the registry context (`Available`, `AppliedCap`,
+            `RequestedCap`, `RequestCap`, `PresentModeName`, `PresentPaced`, `IsDisplayPaced`, `Step`, `Publish`, `TakeRequest`);
+            `LaunchOptions::AllowsFrameCap` and `IsReproducibleRun`; `FramePacer::kLowestCapFps`, `MendedCap`, `SetCap` and `Cap`; a press and release
+            between two polls is kept while a cap is applied.
+            Different: there is one limit, whoever set it (this, `WindowControl::SetFrameRateLimit`, the manifest, `--max-fps`), the last asked wins,
+            and `AppliedCap` reads it. A request over 1000 is lowered to 1000. The wait is at the END of the frame and not at the top of the next; input
+            is still read after it. `Step` takes anything with `Limit` and `SetLimit` where it took a `FramePacer`. The perf readout does not say
+            "cap N" beside the present mode.
+            Not brought over: `DynamicResolution::SetFrameCap`, `FrameCap`, `EffectiveTargetFps`, `kCapTargetShare` and `kEmergencyCapShare` (this line's
+            controller is fed the frame's work without the wait, so a capped loop does not read as a slow GPU), and `platform/PreciseWait.hpp`
+            (`platform/PreciseSleep.hpp` does its work).
+Affects:    Magic Portals, whose `main` records `97e86ac`: on the owner's Windows PC it did not build with this line at `790f9ab`
+            (`core/FrameRateControl.hpp` and `AllowsFrameCap` missing; the build stopped there, so that list was not complete). Penumbra builds and
+            passes and uses none of this.
+To do:      Nothing, unless a game names one of the things not brought over.
+Fallout:    not looked for: no game's source is in the cloud.
+Migrator:   none
+Switch:     none
+Verified:   Cloud (GCC 13.3, lavapipe): the interface's own tests from `97e86ac`, copied unchanged, in `test_gameruntime` and `test_launchoptions`,
+            with one more for the shared limit; and a throwaway program on the real app under Xvfb, where a request of 5 ran at 15 (67 ms a frame),
+            `SetFrameRateLimit(25)` then held 25, and 0 took the cap off; under `--frames` nothing asked through `FrameRateControl` was applied. Not
+            run: Magic Portals, MSVC, any real display.
+
 ### Numbers that are not finite, or are far out, are bounded on their way to the shaders    the commit that carries this entry, 30 December 2026
 Level:      Behaviour (picture, only where a number was not finite or far outside what a person sets)
 Changed:    C++ only; no shader and no blob. The numbers named here are bounded or replaced where they are uploaded; the registry and the scene file keep

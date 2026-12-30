@@ -394,6 +394,12 @@ struct LaunchOptions {
                !replayPath.empty();
     }
 
+    // The same question, and the one a game's frame cap turns on, by the names the `friction-fixed-tangent` line gave them
+    // (core/FrameRateControl.hpp): a cap asked through FrameRateControl is never applied to a reproducible run, which is measured and
+    // compared and must not sit out time, nor to a --hidden one, which nobody is watching.
+    bool IsReproducibleRun() const { return reproducible(); }
+    bool AllowsFrameCap() const { return !reproducible() && !hidden; }
+
     // Whether the app loads an HDRI or a reflection probe in a job (S21 A2): only for a run a person watches. A reproducible run draws the environment
     // from the frame that first asks, as it always did, and so does a --hidden capture; neither reads the disk cache of baked environments.
     bool loadsEnvironmentsInBackground() const { return !reproducible() && wantsPrefetch(); }
