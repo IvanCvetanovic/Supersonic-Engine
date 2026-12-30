@@ -19,6 +19,7 @@
 #include "renderer/VulkanDevice.hpp"
 #include "renderer/DebugLabels.hpp"
 #include "renderer/GpuTimer.hpp"
+#include "renderer/ImageFrames.hpp"
 #include "renderer/VulkanSwapchain.hpp"
 #include "renderer/VulkanPipeline.hpp"
 #include "renderer/UIImageStore.hpp"
@@ -752,7 +753,7 @@ private:
     std::vector<vk::Semaphore> m_imageAvailableSemaphores;
     std::vector<vk::Semaphore> m_renderFinishedSemaphores;
     std::vector<vk::Fence> m_inFlightFences;
-    std::vector<vk::Fence> m_imagesInFlight;
+    ImageFrames m_imageFrames{MAX_FRAMES_IN_FLIGHT};
 
     std::unique_ptr<MeshRegistry> m_meshRegistry;
     std::unique_ptr<TextureRegistry> m_textureRegistry;

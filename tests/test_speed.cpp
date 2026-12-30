@@ -28,6 +28,7 @@
 #include "core/ScriptEngine.hpp"
 #include "core/SimCounts.hpp"
 #include "core/TransformSystem.hpp"
+#include "renderer/ImageFrames.hpp"
 #include "renderer/VulkanRenderer.hpp"
 
 #include <cctype>
@@ -634,6 +635,45 @@ void testTheRingReturnsFrameNMinusTwoAndNeverTwiceAndNeverAnUnwrittenSlot() {
     CHECK_MSG(!ring.Take(0, frame), "a cleared ring reads nothing");
 }
 
+// ---- Which frame a swapchain image still has to be waited for ---------------------------------------------------------------
+
+void testAnImageTakenInTurnIsNeverWaitedFor() {
+    // Two frames in flight over three images taken in turn: when an image comes round, the frame that drew into it is three
+    // submissions old, and the slot's own fence wait has already covered it. Its slot's fence belongs by now to the frame just
+    // before this one, so waiting on it would let the CPU run no further ahead than one frame.
+    ImageFrames frames(2);
+    frames.Reset(3);
+    int waits = 0;
+    for (std::uint32_t frame = 0; frame < 12; ++frame) {
+        if (frames.SlotToWaitOn(frame % 3)) ++waits;
+        frames.Submitted(frame % 3, frame % 2);
+    }
+    CHECK_EQ(waits, 0);
+
+    // Control: an image drawn by the frame just before this one is the one case its slot's fence wait has not covered.
+    frames.Submitted(1, 0);
+    const std::optional<std::uint32_t> same = frames.SlotToWaitOn(1);
+    CHECK_MSG(same.has_value() && *same == 0, "an image taken twice running waits for the slot that drew it");
+    CHECK_MSG(!frames.SlotToWaitOn(0), "and no other image does");
+    frames.Submitted(2, 1);
+    CHECK_MSG(!frames.SlotToWaitOn(1), "one submission later the slot's own wait covers it");
+
+    // With three slots, the two newest submissions may still be running.
+    ImageFrames three(3);
+    three.Reset(4);
+    three.Submitted(0, 0);
+    three.Submitted(1, 1);
+    CHECK(three.SlotToWaitOn(0).has_value() && *three.SlotToWaitOn(0) == 0);
+    CHECK(three.SlotToWaitOn(1).has_value() && *three.SlotToWaitOn(1) == 1);
+    three.Submitted(2, 2);
+    CHECK(!three.SlotToWaitOn(0));
+    CHECK(three.SlotToWaitOn(1).has_value());
+
+    // A swapchain rebuild waits for the device and makes new fences: nothing is left to wait for.
+    frames.Reset(3);
+    for (std::size_t image = 0; image < 3; ++image) CHECK(!frames.SlotToWaitOn(image));
+}
+
 // ---- The four scenes ------------------------------------------------------------------------------------------------------
 //
 // Each is built from a fixed seed (tests/SpeedScenes.hpp) and stepped for its own number of frames; the SimCounts of the last
@@ -1129,6 +1169,7 @@ static void runTests() {
     testTheGpuBlockHasARowPerZone();
     testTicksBecomeMillisecondsMaskedToTheValidBits();
     testTheRingReturnsFrameNMinusTwoAndNeverTwiceAndNeverAnUnwrittenSlot();
+    testAnImageTakenInTurnIsNeverWaitedFor();
     testASceneDrawsItsRandomNumbersInTheOrderTheSourceNamesThem();
     testTheFourScenesHoldTheirCounts();
     testTheTenMaterialVariantOfTheCubesIsTenBatchesOfTheSameGrid();

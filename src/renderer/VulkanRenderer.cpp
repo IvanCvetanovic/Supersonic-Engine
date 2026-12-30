@@ -364,7 +364,6 @@ void VulkanRenderer::destroySyncObjects() {
     m_inFlightFences.clear();
     m_renderFinishedSemaphores.clear();
     m_imageAvailableSemaphores.clear();
-    m_imagesInFlight.clear();
 }
 
 void VulkanRenderer::cleanupSwapchain() {
@@ -576,8 +575,8 @@ void VulkanRenderer::createSyncObjects() {
     // present wait had not been consumed yet on a 3-image swapchain.
     m_renderFinishedSemaphores.resize(imageCount);
 
-    // Tracks which fence, if any, is currently guarding each swapchain image.
-    m_imagesInFlight.assign(imageCount, vk::Fence{});
+    // Which frame last drew into each swapchain image: nothing yet, and the fences below are new.
+    m_imageFrames.Reset(imageCount);
 
     vk::SemaphoreCreateInfo semaphoreInfo{};
     vk::FenceCreateInfo fenceInfo{};
@@ -2430,15 +2429,14 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         throw std::runtime_error("Failed to acquire Vulkan swapchain image!");
     }
 
-    // If a previous frame is still using this image, wait on its fence before
-    // reusing the image's renderFinished semaphore.
-    if (m_imagesInFlight[imageIndex]) {
-        vk::Result imgWait = device.waitForFences(1, &m_imagesInFlight[imageIndex], VK_TRUE, UINT64_MAX);
+    // If the frame that last drew into this image may still be running, wait for it.
+    // After the slot's own fence wait above that is only an image taken twice running.
+    if (const std::optional<uint32_t> slot = m_imageFrames.SlotToWaitOn(imageIndex)) {
+        vk::Result imgWait = device.waitForFences(1, &m_inFlightFences[*slot], VK_TRUE, UINT64_MAX);
         if (imgWait != vk::Result::eSuccess) {
             throw std::runtime_error("Failed to wait for in-flight image fence!");
         }
     }
-    m_imagesInFlight[imageIndex] = m_inFlightFences[m_currentFrame];
     waitZone.Stop();
 
     // The frame two before this one is finished (the fence this slot waits on is its), so what it stamped into this slot's pool
@@ -3322,6 +3320,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     if (submitRes != vk::Result::eSuccess) {
         throw std::runtime_error("Failed to submit command buffer to Vulkan graphics queue!");
     }
+    m_imageFrames.Submitted(imageIndex, m_currentFrame);
     // Only now is what this frame stamped worth reading: the commands that write the slot's pool were handed to the queue.
     if (m_gpuTimer) m_gpuTimer->Submitted(m_currentFrame, m_absoluteFrame);
 

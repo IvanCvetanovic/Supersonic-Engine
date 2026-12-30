@@ -93,6 +93,22 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The renderer keeps two frames in flight when the graphics card is the slower side    the commit that carries this entry, 30 December 2026
+Level:      Behaviour (frame time and input delay on a GPU-bound run; no picture, hash or file format is meant to change)
+Changed:    After acquiring a swapchain image, `VulkanRenderer::DrawFrame` waited on the fence that had last drawn into it. A fence belongs
+            to one of the two frame slots and is submitted again every second frame, so with an odd number of swapchain images (three is
+            what the owner's Windows laptop gets) it had since been submitted by the frame just before, and every frame waited for the one
+            before it. It now waits on an image only if the frame that drew into it can still be running (`renderer/ImageFrames.hpp`).
+Affects:    Both live games, where the GPU is the slower side and the swapchain has three or five images: the CPU now records a frame while
+            the GPU draws the one before, so the frame time can drop and input can reach the screen up to a frame later, which is what the
+            two frame slots were for. With two or four images nothing changes (four is what Xvfb with lavapipe gives).
+To do:      Nothing.
+Fallout:    None expected: nothing a run computes reads the frame pacing.
+Migrator:   none.
+Switch:     none.
+Verified:   Cloud only: `test_speed`'s new case failed against the old rule. Overlap cannot be seen on the cloud box (lavapipe's present waits
+            for the frame it shows), so what two frames at once share was checked by reading the code. Not run on a real GPU, and no game suite was run.
+
 ### A script plugin in a folder that cannot be written is loaded from where it is    the commit that carries this entry, 30 December 2026
 Level:      Behaviour (where loading failed), API
 Changed:    `HotReloadEngine::WatchPlugin` loads a copy of the plugin, made beside it. Where no file can be made there (a game installed where
