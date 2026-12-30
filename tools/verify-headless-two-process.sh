@@ -6,7 +6,7 @@
 #
 # THE CLAIM. The windowed app loads the plugin through HotReloadEngine::WatchPlugin, which COPIES it to `<stem>.loaded<pid>-<serial><ext>` beside it (staged as
 # `<shadow>.staged`) so that the file being rebuilt is never the one mapped, deletes the copy at unload and sweeps the copies dead processes left. It writes into
-# the plugin's folder, so a plugin folder that is read-only cannot be loaded from at all (S30 put the pid in the name, so two processes no longer collide). A headless host
+# the plugin's folder wherever a file can be made there, and loads the plugin in place only where none can (S30 put the pid in the name, so two processes no longer collide). A headless host
 # loads the plugin IN PLACE (HotReloadEngine::LoadInPlace) and never watches it, so two of them started together beside one plugin must both run, with the same
 # result, and no `*.loaded*` or `*.staged` file may appear beside the plugin at ANY poll of the folder while they do.
 #

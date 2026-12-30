@@ -1056,8 +1056,9 @@ static void testWatchingSweepsTheCopiesADeadProcessLeftAndNothingElse() {
 // --- a plugin whose copy cannot be made ------------------------------------------------------------------------------------------
 
 // Puts a folder with something in it where the copy of each of the next loads would be staged, so that no copy's file can be made: what a folder that takes no new
-// file looks like to the engine, and one that a process which may write anywhere can make, on every platform. The serial of a copy counts the loads of this process;
-// a case that uses this checks that two attempts were made, so a serial past these cannot pass as a load from where the plugin is.
+// file looks like to the engine, and one that a process which may write anywhere can make, on every platform. The serial in a name counts the names this process has
+// taken (one for each try at a copy, one more for the probe after a try that failed); a case that uses this checks that two attempts were made, so a serial past
+// these cannot pass as a load from where the plugin is.
 static void blockEveryCopy(const fs::path& folder) {
     const std::string prefix = "GameScripts.loaded" + std::to_string(thisProcess()) + "-";
     std::error_code ec;
@@ -1248,6 +1249,6 @@ static void runTests() {
     testAWrongPluginWatchedAfterALoadFromWhereItIsIsOnlyRefused();
 }
 
-// The floor is the count (228, the same whether the read-only-folder case could be tried or said NOT CHECKED; Windows makes a few more): it was 8, and the six
+// The floor is the count (238, the same whether the read-only-folder case could be tried or said NOT CHECKED; Windows makes a few more): it was 8, and the six
 // LoadInPlace cases could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_hotreload", 228)
+TEST_MAIN("test_hotreload", 238)
