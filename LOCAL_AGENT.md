@@ -8,9 +8,11 @@ Last updated by the cloud session: 30 December 2026.
 
 ## What is on the branch, and what is not built
 
-Branch `claude/beautiful-cray-qs85oy`. Built and pushed, and **not verified on Windows or with MSVC**. One run on the owner's
-Linux PC (28 December 2026, `08e75646`, GCC 15.2, two Radeons; `docs/planning/2026-12-28-linux-r9700-local-report.md`) built
-it and found the pins of `tools/check.sh` equal to the cloud's; it ticked no box of the testing queue. On the branch:
+Branch `claude/beautiful-cray-qs85oy`. Built and pushed. One run on the owner's Linux PC (28 December 2026, `08e75646`, GCC
+15.2, two Radeons; `docs/planning/2026-12-28-linux-r9700-local-report.md`) built it and found the pins of `tools/check.sh`
+equal to the cloud's. The Windows laptop built and ran it with MSVC on 30 December 2026, at `790f9abb` and then `34b102b`
+(`WINDOWS.md`, "Results"); **what was pushed after that has not been built there**. Neither ticked a box of the testing queue.
+On the branch:
 
 - Waves 0 to 5 of the plan (`docs/planning/2026-11-27-plan-tracker.md`; "in review" there means built, waiting for you).
 - Round A: 16 smaller items that needed nothing local.
@@ -119,8 +121,6 @@ under "The order of work", item 3.
 3. **Built nowhere yet. Ask the owner before starting any of these:**
    - Carrying the two games' Arabic shaping tests across and running them against the engine. HU5 built Arabic shaping and
      right-to-left text in the engine; the games' sources were not on the cloud box.
-   - Windows MP3 through `dr_mp3` for loose files played whole (S11 step 8, `docs/planning/2026-11-27-plan/cards/S11.md`):
-     only after the measurement the queue asks for. Streamed MP3s (HK19) and packed ones (HU12) already use it on Windows.
    - Building and fixing the Android, iOS and macOS code, which is written and was never compiled. iOS haptics are not
      written at all (`Gamepads::Vibrate` does nothing there).
    - What Wave 6 left out: HK4, HK16, HK14's soft particles, HK10's projected decal (stage B), HK9's lit hook, and the
@@ -136,32 +136,18 @@ A cloud session built the engine with MinGW and ran it under Wine. That is neith
 matched there, and Windows defects found that way and by CI were fixed (`UPGRADING.md`, the entries dated 27 December
 2026).
 
-CI then ran the MSVC Debug build and its 155 suites once, on 27 December 2026 at `bded123`: 142 passed, 5 were skipped
-and 8 failed. Two of the eight are the MP3 failures below. The other six were changed afterwards, and **those changes
-have not run on MSVC** (unless a later CI run or the owner says so), so check each:
-
-- `test_orderindependence` should now end Skipped: two of its digests hold the order libstdc++ lists contact Exit events
-  in. The same digests with the events sorted must match.
-- `test_tilecollision` and `test_camerarig3d` each had a control that could not fail with Microsoft's library; both
-  should pass.
-- `test_hotreload` hung until the 300 s timeout, inside `LoadLibraryW` on a file that is not a library (the reason,
-  a hidden error box, is inferred). It should now finish, and end Skipped.
-- `test_userdata` wrote a path over Windows' 259 characters; the engine also had a real defect there, in the name of a
-  save's temporary file. It should pass.
-- `test_ai` passed the 300 s timeout. It is slow in a checked Debug build, not stuck, and its timeout is now 900 s. Its
-  long run has never finished under MSVC, so its pinned hash (`kAiPin`) is unproven there: a mismatch is a finding
-  about determinism, not a value to change.
+CI ran the MSVC Debug build and its 155 suites once, on 27 December 2026 at `bded123`: 142 passed, 5 were skipped and 8
+failed. Two of the eight were the MP3 failures (below), and the other six were changed afterwards. The laptop's runs of 30
+December then had `test_ai` pass (267 s in Debug, so its pinned hash `kAiPin` has been checked under Visual Studio),
+`test_camerarig3d` and `test_tilecollision` pass, and `test_hotreload`, `test_orderindependence` and `test_userdata` end
+Skipped. `WINDOWS.md` has the whole result; a mismatch with a pinned value is a finding about determinism, not a value to
+change.
 
 And on any Windows run:
 
-- `test_audio` (the streamed-against-whole MP3 checks) and `test_packedassets` (`tone.mp3`) are expected to **fail**: a
-  loose MP3 played whole is decoded by Media Foundation, a streamed or packed one by `dr_mp3`, and the two suites require
-  the same samples. CI's MSVC run of 27 December 2026 failed 55 checks in the first and 1 in the second, all this known
-  difference; their messages now say "Windows", so another count, or a failure without that note, is new. Queue rows
-  W2.58 and W2.59 measure the difference on the games' files, and card S11 step 8 would remove it. Report what you see.
-  Until then a loose MP3 played whole differs from the same file streamed or from a pack. With a LAME header it starts
-  39 ms later (at 44.1 kHz) and runs longer by an amount that depends on the file's padding (54 ms for the test's stream).
-  Without a header it is 12 ms shorter, cut at the front.
+- `test_audio` and `test_packedassets` **failed** on Windows (55 checks and 1) while a loose MP3 was decoded by Media
+  Foundation. Since 30 December 2026 the engine decodes MP3 with `dr_mp3` on every platform, so **both should pass**; an MP3
+  failure there is now a finding. No MSVC has run them since: see "Changed since the second report" in `WINDOWS.md`.
 - `test_userdata` ("8 writers and a reader") may now and then fail one write with "Permission denied": 3 runs in 12 under
   Wine. Run it several times and report the count.
 - `test_crowd` takes minutes in a Debug build. Its timeout is 900 s.

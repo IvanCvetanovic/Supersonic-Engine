@@ -93,6 +93,38 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Windows decodes MP3 with dr_mp3, as every other platform does    the commit that carries this entry, 30 December 2026
+Level:      Behaviour (Windows: where an MP3 starts and how long it is), Compile (three functions this branch added since 13 December)
+Changed:    `AudioClip::LoadMp3`, and so `Load`, the engine's cache and the prefetch, decode a loose MP3 with `dr_mp3` on Windows too, where
+            Media Foundation decoded it (card S11 step 8, the owner's decision). Each file is now the same clip on every platform. Streamed and
+            packed MP3s already were. Media Foundation is still there as `AudioClip::LoadMp3System` (Windows only), which nothing in the engine
+            calls. `AudioClip::LoadMp3Portable`, `LoadForLength` and `LoadMatchesLoadForLength` are gone: use `LoadMp3` and `Load`.
+Affects:    Windows builds of both live games, in every MP3 played whole from a loose file.
+            With a LAME header: the silent header frame and the encoder's delay are no longer in the clip, so the sound starts earlier
+            (39 ms on the engine's 44.1 kHz fixture; it depends on the file) and the clip is shorter. With a Xing or Info header and no LAME
+            data (not measured), the header frame goes and the delay, which cannot be known, stays.
+            Without one: the first 528 samples, which Media Foundation cut, are back, so the sound starts 12 ms later at 44.1 kHz. An earlier
+            measurement of one game's 46 header-less files (Magic Portals', by the S11 card) found just that; the first Windows round could
+            not repeat it, since that repository holds no audio.
+            Penumbra's 16 effects, measured on the owner's laptop before this change: all decode with both; 12 differ in length by more than one
+            MP3 frame, by at most 2291 frames (52 ms). A stand-in folder of 12 files from another project differed by 58 to 79 ms.
+            A loop point, a cue or anything else placed by time or frame inside such a file on Windows moves by the same amount.
+            An MP3 that decodes to more than 256 MiB is now refused on Windows too. A file named `.mp3` that holds no MPEG audio is refused
+            there too, whatever Media Foundation made of it (Wine's plays a WAV renamed to `.mp3` by its content). A game that decodes MP3 itself on other platforms (card S11 says Penumbra
+            does) still gets its own decoder's clip there: using the engine's on every platform gives one clip.
+To do:      Nothing to build. Listen to a looping track and an effect on Windows. A sound that needs the old Windows clip:
+            `AudioClip::LoadMp3System` and `AudioEngine::AddClip`, one file at a time. Not for a sound a tick plays through the audio ledger
+            (the script `audio` block): `AddClip` tells the ledger that clip's length, so it would end at another tick on Windows than
+            elsewhere.
+Fallout:    No hash or replay is meant to move: the audio ledger already measured an MP3 with `dr_mp3` on every platform, and now plays what it
+            measures. Penumbra's `test_pn_audio` compares its own decode with the engine's within 0.1 s: expected to stay inside that, not run.
+Migrator:   none
+Switch:     none for the engine; `LoadMp3System` per file (above).
+Verified:   Cloud only. Linux (GCC 13.3): `test_audio`, `test_audiotransport`, `test_audiospatial`, `test_packedassets`, `test_scripts`.
+            The same four audio suites cross-built with MinGW and run under Wine, whose Media Foundation is not Windows': before the change
+            45 checks of `test_audio` and 1 of `test_packedassets` failed on the two decoders' difference, after it none did. Not run: MSVC,
+            real Windows, a listening test, either game's suites.
+
 ### The renderer keeps two frames in flight when the graphics card is the slower side    the commit that carries this entry, 30 December 2026
 Level:      Behaviour (frame time and input delay on a GPU-bound run; no picture, hash or file format is meant to change)
 Changed:    After acquiring a swapchain image, `VulkanRenderer::DrawFrame` waited on the fence that had last drawn into it. A fence belongs

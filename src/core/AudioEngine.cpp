@@ -1560,13 +1560,7 @@ const AudioClip* AudioEngine::LoadClip(const std::string& path) {
               << clip.durationSeconds() << "s)." << std::endl;
 
     auto [it, inserted] = m_clips.emplace(path, std::move(clip));
-    // The length service is told what this decode measures only where it is what the ledger would measure (AudioClip::LoadForLength): an MP3 on
-    // Windows is decoded here by Media Foundation, whose clip is another length than dr_mp3's, and the ledger's must be the same on every machine.
-    // There the name is left to be measured the portable way on the first ask, and a stale answer for it (a cached failure) is dropped.
-    if (!readAgain) {
-        if (AudioClip::LoadMatchesLoadForLength(path)) rememberLength(path, it->second, true);
-        else AudioClipInfo::ForgetDecoded(path);
-    }
+    if (!readAgain) rememberLength(path, it->second, true);
     m_clipUses[path] = ResourceLedger::NextUseStamp();
     return &it->second;
 }

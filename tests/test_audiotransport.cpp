@@ -1488,7 +1488,7 @@ void testADeclaredStreamIsMeasuredWithoutDecodingItWhole() {
     AudioClipInfo::Declare(damaged.string(), true);
     AudioClip whole;
     std::string error;
-    CHECK(AudioClip::LoadForLength(damaged.string(), whole, error));
+    CHECK(AudioClip::Load(damaged.string(), whole, error));
     CHECK(AudioClipInfo::Get(damaged.string(), info));
     CHECK_EQ(AudioClipInfo::WholeDecodes(), before + 1);
     CHECK_EQ(info.frames, whole.frames());
@@ -4855,31 +4855,28 @@ bool writeBytesFile(const fs::path& path, const uint8_t* bytes, size_t size) {
     return static_cast<bool>(out);
 }
 
-void testAnMp3IsMeasuredByDrMp3OnEveryPlatformWhateverPlaysIt() {
-    // Review findings 1, 5 and 20. A clip's length is what the ledger's finish tick, its wasFinished edge and the state hash are made of, and the
-    // two MP3 decoders do not agree on it: Media Foundation (Windows) cuts 528 samples of a stream with no header and plays a LAME header's
-    // Info frame as silence (15600 frames against 13230 for kStereo44k, the card's own figure), dr_mp3 trims what the header says. A ledger
-    // that measured a file with what plays would answer differently on Windows from everywhere else, and a recording made on one would diverge
-    // on the other at the first checkpoint after the play. So a file is MEASURED with dr_mp3 on every platform.
+void testAnMp3IsTheSameClipOnEveryPlatformAndMeasuredAsItPlays() {
+    // Review findings 1, 5 and 20 (S11), then card step 8. A clip's length is what the ledger's finish tick, its wasFinished edge and the state
+    // hash are made of. Windows used to play an MP3 through Media Foundation, whose clip is another length (15600 frames against 13230 for
+    // kStereo44k), so the length was measured with dr_mp3 and could differ from what was heard. There is one decoder now: what plays is what is
+    // measured, on every platform.
+    // Fails under: Load asking Media Foundation for an MP3 on Windows (13230 and the ledger's 20th tick); LoadClip not telling the length
+    // service what it decoded (the length read after the file is gone).
     AudioClipInfo::Clear();
     const std::string file = (scratchDir() / "measured.mp3").string();
     CHECK(writeBytesFile(file, Mp3Fixtures::kStereo44k, sizeof(Mp3Fixtures::kStereo44k)));
 
-    AudioClip portable;
+    AudioClip played;
     std::string error;
-    CHECK_MSG(AudioClip::LoadMp3Portable(file, portable, error), error);
-    CHECK_EQ(portable.frames(), uint64_t{13230});   // the length that was encoded, which the LAME header's delay and padding make dr_mp3 trim to
-    CHECK_EQ(portable.sampleRate, 44100u);
-    CHECK_EQ(portable.channels, uint16_t{2});
-
-    AudioClip measured;
-    CHECK_MSG(AudioClip::LoadForLength(file, measured, error), error);
-    CHECK_MSG(measured.pcm == portable.pcm && measured.sampleRate == portable.sampleRate, "an MP3 is measured with the portable decode");
+    CHECK_MSG(AudioClip::Load(file, played, error), error);
+    CHECK_EQ(played.frames(), uint64_t{13230});   // the length that was encoded, which the LAME header's delay and padding make dr_mp3 trim to
+    CHECK_EQ(played.sampleRate, 44100u);
+    CHECK_EQ(played.channels, uint16_t{2});
 
     AudioClipInfo::Info info;
     CHECK(AudioClipInfo::Get(file, info));
     CHECK_MSG(info.frames == 13230u && info.sampleRate == 44100u && info.channels == 2,
-              "the length service reads an MP3 as dr_mp3 does, on every platform");
+              "the length service reads an MP3 as it plays");
     {
         LedgerWorld w;
         const AudioHandle h = w.ledger().Play(file, AudioPlayParams{});
@@ -4889,43 +4886,48 @@ void testAnMp3IsMeasuredByDrMp3OnEveryPlatformWhateverPlaysIt() {
         // the 15600 frames Media Foundation makes of it would end in the 23rd.)
         CHECK_EQ(w.ticksToFinish(h), 20);
     }
+#if defined(_WIN32)
+    // Windows' own decoder, for a game that asks for it. Its length is printed, not asserted: it is Windows' to give. On a copy, because Media Foundation
+    // can hold a file for a moment after the load has returned and `file` is removed below.
+    const std::string copy = (scratchDir() / "measured-system.mp3").string();
+    CHECK(writeBytesFile(copy, Mp3Fixtures::kStereo44k, sizeof(Mp3Fixtures::kStereo44k)));
+    AudioClip system;
+    CHECK_MSG(AudioClip::LoadMp3System(copy, system, error), error);
+    std::printf("  Media Foundation (LoadMp3System) decodes the stereo MP3 fixture to %llu frames; the engine to 13230\n",
+                static_cast<unsigned long long>(system.frames()));
+#endif
     {
-        // What the ENGINE decodes and holds does not move it: LoadClip tells the service only what agrees with the measure.
+        // The engine's load tells the length service what it decoded, so the answer outlives the file.
         AudioClipInfo::Clear();
         AudioEngine engine(headlessOptions());
         CHECK(engine.LoadClip(file) != nullptr);
+        std::error_code ignored;
+        fs::remove(file, ignored);
+        CHECK(!fs::exists(file));
         CHECK(AudioClipInfo::Get(file, info));
-        CHECK_MSG(info.frames == 13230u, "an engine that loaded the MP3 leaves the length the portable decode's");
+        CHECK_MSG(info.frames == 13230u, "an engine that loaded the MP3 told the length it plays");
     }
-    // A file that is not an MP3 is read by Load, as it was, and the three agree for it.
     {
+        // The other format the same way: what the length service measures is what Load returns, and an engine's load agrees with it.
+        AudioClipInfo::Clear();
         const std::string wav = (scratchDir() / "measured.wav").string();
         CHECK(writeWavFile(wav, levelClip(1000, 3000)));
-        AudioClip a, b;
-        CHECK(AudioClip::Load(wav, a, error) && AudioClip::LoadForLength(wav, b, error));
-        CHECK(a.pcm == b.pcm);
-        CHECK(AudioClip::LoadMatchesLoadForLength(wav));
+        AudioClip loaded;
+        CHECK_MSG(AudioClip::Load(wav, loaded, error), error);
+        CHECK(AudioClipInfo::Get(wav, info));
+        CHECK_EQ(info.frames, loaded.frames());
+        CHECK_EQ(info.sampleRate, loaded.sampleRate);
+        AudioClipInfo::Clear();
+        AudioEngine engine(headlessOptions());
+        CHECK(engine.LoadClip(wav) != nullptr);
         std::error_code ignored;
         fs::remove(wav, ignored);
+        CHECK(AudioClipInfo::Get(wav, info));
+        CHECK_EQ(info.frames, loaded.frames());
     }
-    // Off Windows what plays IS the portable decode, and says so; on Windows it is Media Foundation's and the two are told apart.
-#if defined(_WIN32)
-    CHECK_MSG(!AudioClip::LoadMatchesLoadForLength(file), "on Windows an MP3 is played by Media Foundation, which is not what is measured");
-    // What plays is Media Foundation's clip. Its length is read here and printed, not asserted: the card recorded 15600 frames for this fixture, which
-    // nothing here could check (written on Linux), and the number is what the owner decides card step 8 with. The ledger's own answer above does not depend on it.
-    AudioClip played;
-    CHECK_MSG(AudioClip::Load(file, played, error), error);
-    std::printf("  Media Foundation decodes the stereo MP3 fixture to %llu frames; the ledger measures it as 13230 (the card recorded 15600 for Media Foundation)\n",
-                static_cast<unsigned long long>(played.frames()));
-#else
-    CHECK(AudioClip::LoadMatchesLoadForLength(file));
-    AudioClip loaded;
-    CHECK(AudioClip::Load(file, loaded, error));
-    CHECK_MSG(loaded.pcm == portable.pcm, "off Windows what plays is the portable decode, byte for byte");
-#endif
     // A file that is not there is refused, as every loader refuses it, and measured as zero frames.
     AudioClip none;
-    CHECK(!AudioClip::LoadMp3Portable((scratchDir() / "not-here.mp3").string(), none, error));
+    CHECK(!AudioClip::LoadMp3((scratchDir() / "not-here.mp3").string(), none, error));
     CHECK(none.pcm.empty());
     CHECK_MSG(error.find("cannot open") != std::string::npos, error);
     std::error_code ignored;
@@ -5156,7 +5158,7 @@ static void runTests() {
     testTheLedgerNeverMakesANaNOrANegativeZeroOfItsOwn();
     testAResetStopsTheLedgersVoicesAndGivesBackItsGroupsAtOnceNotAtTheNextFrame();
     testAResetGivesAGroupBackToTheGainTheGameHadAndNotToOne();
-    testAnMp3IsMeasuredByDrMp3OnEveryPlatformWhateverPlaysIt();
+    testAnMp3IsTheSameClipOnEveryPlatformAndMeasuredAsItPlays();
     testWhatAGameTellsTheLengthServiceIsNotForgottenByAnUnloadOrAReload();
     testWhatTheLedgerAndTheLengthServiceBoundAndDropIsSaidOnce();
     // Card HK19: what the ledger's length service costs

@@ -355,7 +355,7 @@ Teardown order is load-bearing: `EditorLayer` must be destroyed before
 | Meshes | `MeshRegistry` | Cube/Sphere/Plane/Terrain primitives, OBJ, and glTF |
 | glTF/GLB | `GltfLoader` (tinygltf) | Bakes each node's transform chain into its primitives |
 | Textures | `TextureRegistry` (stb_image) | Cached by path; one material descriptor set per triple of maps, given back to a freeable pool of 1024 when a texture is dropped |
-| Audio | `AudioClip` | RIFF/WAVE (8, 16, 24 and 32-bit, with `smpl` loop points); Ogg Vorbis (stb_vorbis, with `LOOPSTART`/`LOOPLENGTH` tags); FLAC (dr_flac); MP3 (Media Foundation on Windows, dr_mp3 elsewhere). All decoded whole to PCM |
+| Audio | `AudioClip` | RIFF/WAVE (8, 16, 24 and 32-bit, with `smpl` loop points); Ogg Vorbis (stb_vorbis, with `LOOPSTART`/`LOOPLENGTH` tags); FLAC (dr_flac); MP3 (dr_mp3). All decoded whole to PCM, by the same code on every platform |
 
 Both registries cache failures so a missing or broken asset is not reopened
 every frame, and both fall back to something visible (unit cube, checkerboard)
@@ -6991,12 +6991,11 @@ chunk, wherever it sits among the others, gives the clip its loop (below).
 `AudioClip::Load` chooses the decoder by extension, case-insensitively, and
 refuses any other name by name rather than handing it to the WAV parser, whose
 "not a RIFF/WAVE file" would send the reader to the wrong place. `.mp3` goes
-through Media Foundation on Windows, which ships with the system — no
-dependency — and through `dr_mp3` everywhere else (below). `.ogg` goes through
+through `dr_mp3` (below). `.ogg` goes through
 `stb_vorbis`, a vendored codec: a single public-domain file, compiled once in
 `StbVorbisImplementation.cpp` so its warnings are silenced without silencing the
-loader, and the same on every platform. `.flac` goes through `dr_flac` (S11,
-below). The compressed formats decode to 16-bit PCM (a FLAC deeper than 16 bits
+loader. `.flac` goes through `dr_flac` (S11,
+below). All three are vendored and the same on every platform. The compressed formats decode to 16-bit PCM (a FLAC deeper than 16 bits
 decodes to 24-bit packed, see below) and take one or two channels, as the WAV
 reader does. `LoadOgg` reads the whole file and decodes
 it from memory, so a missing file, a file that is not Ogg, one cut short after
@@ -7009,25 +7008,25 @@ than a copy, so the first-play hitch described next is larger for them: a game
 with long Ogg or MP3 clips calls `AudioEngine::LoadClip` for them before it
 plays them.
 
-Off Windows, `LoadMp3` reads the file whole, as `LoadOgg` does, and hands the
+`LoadMp3` reads the file whole, as `LoadOgg` does, and hands the
 bytes to `detail::DecodeMp3` (`Mp3Decode.cpp`, internal), which drives `dr_mp3` —
 the second vendored codec, one public-domain / MIT-0 header in
 `third_party/dr_libs/`, compiled once in `DrMp3Implementation.cpp` on the same
-terms as `stb_vorbis`. A game that ships only MP3 therefore no longer gets an
-error from `LoadMp3` off Windows: it gets a clip. That the clip is then heard is
-the audio backend's business, as for any clip.
+terms as `stb_vorbis`. It does so on every platform, Windows included, so an MP3
+is the same clip everywhere. That the clip is then heard is the audio backend's
+business, as for any clip.
 
 What has been run: the decoder and the whole test suite on Linux (GCC 13);
 `test_audio`, its directory mode and a fuzz of damaged streams again under ASan
 and UBSan, the rest of the suite not; and a game's 46 files through it there. For
 Android only the NDK compiler's syntax check has been run, for macOS and iOS
-nothing has been built with it, and dr_mp3's NEON path has never executed. The
-decoder is compiled on Windows too, though `LoadMp3` does not call it there:
-`test_audio` decodes the same bytes through both and compares them, and its
-`--mp3-dir <folder>` mode does that over a folder of a game's own files.
+nothing has been built with it, and dr_mp3's NEON path has never executed. On
+Windows, `test_audio` also decodes the same bytes through Media Foundation
+(`LoadMp3System`) and compares them, and its `--mp3-dir <folder>` mode does that
+over a folder of a game's own files.
 
 Its limits: one or two channels and 8 to 48 kHz; a format that changes part way
-through is refused, as the Media Foundation path refuses it (a stretch of another
+through is refused (a stretch of another
 format shorter than about eleven frames never gets that far: dr_mp3
 resynchronises past it and the clip simply lacks it); a file past `INT_MAX`
 bytes is refused, because dr_mp3 counts them in an `int`; and so is a stream that
@@ -7082,8 +7081,11 @@ engine's archive, the two coexist; an object file placed AFTER the archive is a
 `dr_mp3.c`; MSVC's linker was not tried). Such a game can drop its copy when it
 moves to an engine that has this one.
 
-The two decoders do not trim the same way, and the engine does not make them.
-Where a stream carries a LAME header, dr_mp3 drops its Info frame and trims the
+**Windows' own decoder.** `LoadMp3` went through Media Foundation on Windows
+until step 8 of card S11; it is still there as `LoadMp3System`, which nothing in
+the engine calls, for a game that needs the clip it used to get (hand it to
+`AudioEngine::AddClip`). The two decoders do not trim the same way. Where a
+stream carries a LAME header, dr_mp3 drops its Info frame and trims the
 encoder's delay and padding, which gives a gapless loop its exact length. Media
 Foundation's clip of the same stream comes out as if the header frame had been
 played as a frame of silence and the delay and the padding kept: the test's
@@ -7092,15 +7094,14 @@ starts 1729 samples later. For a stream with no header it comes out as if the
 first 528 samples (the decoder's own delay) had been cut, which dr_mp3 does not
 do. Measured over the 46 files of one game, none of which has a header: the same
 rate and channels, every file 528 samples (12 ms at 44.1 kHz) shorter at the
-front on Windows, and otherwise the same waveform to 0.05% RMS error. These are
+front there, and otherwise the same waveform to 0.05% RMS error. These are
 frame counts and alignments measured on Windows 11 Pro (10.0.26300), not read out
-of Media Foundation, so the mechanism is inferred. A game that needs the same loop
-point on every platform has to supply its own decoded clip
-(`AudioEngine::AddClip`).
+of Media Foundation, so the mechanism is inferred.
 
-Clips are decoded whole into memory the first time something plays them, on the
-game thread, inside `AudioSystem::Update`. A long ambient track is a hitch on
-the frame it starts; nothing streams and nothing preloads. Decode failures are
+A clip is decoded whole into memory the first time something plays it, on the
+game thread, inside `AudioSystem::Update`, so a long ambient track is a hitch on
+the frame it starts, unless it is asked to stream (`AudioPlayParams::stream`,
+below) or a level's `Prepare` decoded it ahead. Decode failures are
 cached so a missing file is not reopened every frame — and that cache is never
 cleared, so the inspector's *Retry Load*, which only clears the component's
 `failedToLoad`, re-enters `LoadClip`, finds the cached empty clip, and sets the
@@ -7260,13 +7261,9 @@ on the first command and never at start-up, and answers from the tick clock and 
   does not advance the ledger, as it does not run the scripts or advance the world's seconds. A registry with no ledger is one lookup.
 - The clip's length is not the engine's to say. `AudioClipInfo` (`core/AudioClipInfo.hpp`) is a process-wide, mutex-guarded cache of three numbers a
   name (`frames`, `sampleRate`, `channels`), filled by `AudioEngine::AddClip` (TOLD: a clip a game made, which an unload or a reload of the engine's does not drop) and `LoadClip` (DECODED: dropped by `UnloadClip` and `AudioSystem::ReloadClip`, which look at the file again),
-  by a game's own `Remember`, and on a miss by decoding the file through `AudioClip::LoadForLength` - `AudioClip::Load`, the code playback uses, so the
-  length is the voice's by construction, **except that an MP3 is measured with dr_mp3 on every platform** (`AudioClip::LoadMp3Portable`): Windows plays
-  an MP3 through Media Foundation, whose clip is another length (528 samples fewer for a stream with no header, and a LAME header's Info frame played
-  as silence: 15600 frames against 13230 for the test fixture), and a ledger that measured what plays would answer differently there, so a recording made
-  on Linux would diverge on Windows at the first checkpoint after the play. On Windows the voice of an MP3 therefore ends a decoder delay (or the length of an
-  Info frame) away from the tick the ledger finishes it in: the two clocks, by design, until Windows also decodes with dr_mp3 (card step 8, not landed).
-  `AudioEngine::LoadClip` tells the service the length it decoded only where it is what would be measured (`AudioClip::LoadMatchesLoadForLength`). A file that
+  by a game's own `Remember`, and on a miss by decoding the file through `AudioClip::Load`, the code playback uses, so the
+  length is the voice's by construction, on every platform: each format has one decoder, the engine's own (an MP3 is dr_mp3's everywhere, card S11 step 8),
+  so a recording that played a sound through the ledger reproduces on another platform. A file that
   cannot be decoded is defined as ZERO frames, and the failure is cached (and said, once per name, in a warning that names the file and why): the entry is finished in the tick it starts,
   a handle was still minted, and the answer is the same on every run of a machine whose file is as it was (`Forget` makes the next ask look at the file again).
   `AudioLedger::Warm(path)` pays for a first decode at a scene load and not in a tick; it cannot change an answer.
@@ -7301,8 +7298,7 @@ in memory compressed, and a ring holds two seconds of it decoded, 4,096 frames a
 the whole decode's, so at pitch 1, with loop points on whole frames, a stream voice gives the whole clip's samples exactly; at any other pitch only a
 loop's seam differs (a stream interpolates its last frame toward the loop's first). Loop points of a stream are whole frames: one set in seconds is
 rounded to the nearest, where a whole clip keeps the fraction, so a loop point between two frames gives other samples from the first wrap on. A .wav, a name already held whole and a file whose length
-cannot be settled are played whole, the last saying so in the log. An MP3 stream is dr_mp3's on every platform, Windows included, where a whole MP3 is
-Media Foundation's. A streamed track is not in the clip cache: `HasClip`, `UnloadClip` and `AudioStats::clipCount` do not see it.
+cannot be settled are played whole, the last saying so in the log. A streamed track is not in the clip cache: `HasClip`, `UnloadClip` and `AudioStats::clipCount` do not see it.
 An MP3 is moved by decoding forward to the frame (from the start when going back), which costs about a quarter of a second five minutes in: a `Play`
 with a late start offset pays it on the calling thread (less than decoding the file whole would), and a move or a loop change on a device is silent
 that long.

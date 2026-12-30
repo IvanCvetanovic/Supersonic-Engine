@@ -134,8 +134,8 @@ build\tests\Release\test_audio.exe --mp3-dir "<Magic Portals' sound folder>" > .
 Pass: no `output ran dry N time(s)` line, `backend xaudio2`, `underruns 0`.
 You: no clicks or stuck sounds; Pause and Stop work; left and right are right. Unplug the headphones while it plays (never
 tried). Centred sounds may be 3 dB quieter than with the old output: is that fine?
-MP3: a loose file and a packed or streamed one use different decoders on Windows. Expect about 12 ms difference per Magic
-Portals file. Over 100 ms in Penumbra would break its audio test. You: keep this, or use one decoder.
+MP3: the engine decodes it with `dr_mp3` here as everywhere. `--mp3-dir` also says, file by file, how that differs from
+Windows' own decoder, which played loose files before. You: listen to a looping track and an effect.
 
 - [ ] **9. Window, mouse and screen.** Agent, then You. Rows 9.23, 9.24, 10.06, 10.53, W4.161 to W4.165, BK.HS21.02.
 ```powershell
@@ -181,7 +181,8 @@ machines on one network (row BK.HS16.03): same hash every tick. Note any firewal
 
 The last full Visual Studio run is the laptop's of 30 December, at the bottom of this file.
 
-- `test_audio` and `test_packedassets` still fail on the MP3 difference (55 and 1 checks). Another count is new.
+- `test_audio` and `test_packedassets` failed on the two MP3 decoders' difference until the engine used one. They should
+  pass now; no MSVC has run them since.
 - `test_savegame`, `test_userdata`, `test_hotreload`, `test_orderindependence` and `test_textshaping` end Skipped, and
   `test_netsock` did in CI. Without Developer Mode, so do `test_packaging`, `test_exportpreset` and `test_assetio`. Others
   may, and say why.
@@ -219,6 +220,16 @@ Before you pull, keep the engine you have: `Copy-Item -Recurse build\Release ..\
   the engine is fine; about 8.3 ms means something else holds it at 120; report any other number as it is.
 - **Files left in the checkout.** `git status --short --ignored` before and after `ctest`: the three files the second report
   named should not appear.
+- **One MP3 decoder** (`UPGRADING.md`, "Windows decodes MP3 with dr_mp3"). Windows now plays a loose MP3 with the decoder
+  every other platform uses; the cloud could only try it under Wine.
+  - `ctest --test-dir build -C Release -R "test_audio|test_packedassets" --output-on-failure -V`. Pass: 0 failures (55 and 1
+    before). Keep the lines `Media Foundation N frames, dr_mp3 N` from `test_audio` and the one `test_audiotransport` prints.
+  - `test_audio.exe --mp3-dir` again on Penumbra's sound folder (and Magic Portals' if it holds audio by now): no `FAIL` line.
+  - Penumbra's `test_pn_audio` with `engine\` at the new tip, as check 3 does. Pass: the same verdict as at the pin. It compares
+    lengths within 0.1 s; report the difference if it fails.
+  - **You:** play a looping track and a few effects in Penumbra built with `engine\` at the new tip (at its pin a game still
+    uses the old decoder), and in Magic Portals the same way if its audio is on this PC. Each starts a few hundredths of a
+    second earlier or later than before. Say if anything sounds wrong.
 
 ## Results: Windows 11, RTX 3060 laptop, 30 December 2026
 

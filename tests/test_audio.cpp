@@ -870,9 +870,7 @@ void testAnUnknownSoundExtensionIsRefusedByName() {
 
 void testAMissingMp3FailsWithAReasonRatherThanCrashing() {
     // The path is decided by the extension, so this reaches LoadMp3 on every
-    // platform: on Windows it is a file Media Foundation cannot open, and
-    // elsewhere one the loader cannot open. Either way it must say so and
-    // leave the clip empty.
+    // platform. A file that is not there must say so and leave the clip empty.
     AudioClip clip;
     std::string error;
     CHECK(!AudioClip::LoadMp3("no_such_sound_file_here.mp3", clip, error));
@@ -1113,12 +1111,11 @@ void testAFileThatIsNotOggVorbisIsRefusedCleanly() {
 
 // --- MP3 ------------------------------------------------------------------
 //
-// Off Windows the engine decodes MP3 itself (dr_mp3, through detail::DecodeMp3);
-// on Windows LoadMp3 asks Media Foundation, and the same decoder is still
-// compiled so the two can be compared on the same bytes. What can be said of both
-// is said by the same code on both: the comparison of LoadMp3 with the decoder
-// runs on Linux too, where they are one decoder and must agree exactly, which
-// keeps the Windows half of it from being code that only ever ran once.
+// The engine decodes MP3 itself (dr_mp3, through detail::DecodeMp3) on every
+// platform, and LoadMp3 is held to the decoder byte for byte. Windows also has
+// LoadMp3System (Media Foundation), which nothing in the engine calls; it is
+// compared with the decoder on the same bytes, so the figures in ARCHITECTURE.md
+// stay true and a game that asks for it gets what it says.
 //
 // The streams are synthetic (Mp3Fixtures.hpp). No game's sound is in this
 // repository. A game's own are decoded by this executable's manual mode:
@@ -1133,9 +1130,9 @@ namespace {
 using Bytes = std::vector<uint8_t>;
 
 #if defined(_WIN32)
-constexpr bool kDecodedByMediaFoundation = true;
+constexpr bool kHasSystemMp3Decoder = true;
 #else
-constexpr bool kDecodedByMediaFoundation = false;
+constexpr bool kHasSystemMp3Decoder = false;
 #endif
 
 // 1152 samples in an MPEG-1 frame (32, 44.1 and 48 kHz), 576 in MPEG-2 and 2.5.
@@ -1173,8 +1170,8 @@ constexpr size_t kLameFrontTrim = 576 + 529;
 // round their last bit differently agree to a fraction of a percent; 2% of the
 // signal's own RMS is a wrong filterbank, a wrong gain or the wrong channel, not
 // rounding.
-constexpr double kMaxNormalizedRmsError = 0.02;
-constexpr double kMinCorrelation = 0.999;
+[[maybe_unused]] constexpr double kMaxNormalizedRmsError = 0.02;   // used where there is a second decoder to compare with (Windows)
+[[maybe_unused]] constexpr double kMinCorrelation = 0.999;
 
 Bytes bytesOf(const uint8_t* first, size_t count) {
     return Bytes(first, first + count);
@@ -1455,28 +1452,30 @@ Alignment alignAndCompare(const std::vector<int16_t>& a, const std::vector<int16
     return r;
 }
 
-// --- The engine's own load of an MP3 against its own decoder ---------------
+// --- A load of an MP3 against the engine's decoder --------------------------
 
 struct Mp3Comparison {
     bool loadOk{false};
     bool decodeOk{false};
     std::string loadError;
     std::string decodeReason;
-    AudioClip clip;           // what AudioClip::LoadMp3 returned
+    AudioClip clip;           // what the loader returned
     detail::Mp3Pcm decoded;   // what detail::DecodeMp3 returned for the same bytes
     double loadMs{0.0};
     double decodeMs{0.0};
     Alignment alignment;
 };
 
-// AudioClip::LoadMp3 (Media Foundation on Windows, dr_mp3 elsewhere) against
-// detail::DecodeMp3 (dr_mp3 everywhere), on one file.
-Mp3Comparison compareLoadWithDecoder(const std::string& path) {
+using Mp3Loader = bool (*)(const std::string&, AudioClip&, std::string&);
+
+// A loader (AudioClip::LoadMp3, or on Windows LoadMp3System) against
+// detail::DecodeMp3, on one file.
+Mp3Comparison compareWithDecoder(const std::string& path, Mp3Loader load) {
     using Clock = std::chrono::steady_clock;
     Mp3Comparison c;
 
     auto t0 = Clock::now();
-    c.loadOk = AudioClip::LoadMp3(path, c.clip, c.loadError);
+    c.loadOk = load(path, c.clip, c.loadError);
     c.loadMs = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
 
     const Bytes bytes = readBinary(path);
@@ -2088,14 +2087,14 @@ static void testTheComparisonFindsATrimmedStartOnRealCodecOutput() {
 }
 
 static void testLoadMp3AgreesWithTheDecoder() {
-    // The engine's own load against its own decoder, on each fixture. On Linux and
-    // the rest they are the same decoder and agree to the byte. On Windows one is
-    // Media Foundation: same rate and channels, lengths within the allowance above,
-    // waveforms within kMaxNormalizedRmsError once lined up.
-    // Fails under: LoadMp3 changing what the decoder returned (the byte comparison
-    // off Windows); the decoder's channel count or rate recorded wrongly; on
-    // Windows, a Media Foundation load that disagrees with dr_mp3 about what the
-    // stream says.
+    // The engine's own load against its own decoder, on each fixture: the same
+    // bytes on every platform. On Windows LoadMp3System too: the same rate and
+    // channels, a length within the allowance above, a waveform within
+    // kMaxNormalizedRmsError once lined up, and the same tone.
+    // Fails under: LoadMp3 changing what the decoder returned, or asking another
+    // decoder (on Windows this failed while it asked Media Foundation); the
+    // decoder's channel count or rate recorded wrongly; on Windows, a Media
+    // Foundation load that disagrees with dr_mp3 about what the stream says.
     struct Case {
         const char* name;
         Bytes bytes;
@@ -2116,55 +2115,60 @@ static void testLoadMp3AgreesWithTheDecoder() {
         const std::string label = std::string(c.name) + ": ";
         const std::string path = freshTempPath("test_audio_mp3_", ".mp3");
         writeBinary(path, c.bytes);
-        const Mp3Comparison r = compareLoadWithDecoder(path);
+        const Mp3Comparison r = compareWithDecoder(path, &AudioClip::LoadMp3);
+#if defined(_WIN32)
+        const Mp3Comparison system = compareWithDecoder(path, &AudioClip::LoadMp3System);
+#endif
         std::remove(path.c_str());
+
+        // What holds of a clip from either loader: the stream's format, and the tone that was encoded.
+        const auto checkClip = [&](const Mp3Comparison& got, const std::string& who) {
+            CHECK_EQ(got.clip.bitsPerSample, uint16_t{16});
+            CHECK_MSG(got.clip.valid(), who + "the clip is valid");
+            CHECK_EQ(got.clip.channels, static_cast<uint16_t>(c.channels));
+            CHECK_EQ(got.clip.sampleRate, c.rate);
+            CHECK_EQ(got.decoded.channels, got.clip.channels);
+            CHECK_EQ(got.decoded.sampleRate, got.clip.sampleRate);
+            const ToneStats left = measureTone(got.clip.pcm, c.channels, 0, c.rate);
+            CHECK_MSG(within(left.hz, c.leftHz, 0.01), who + "left " + std::to_string(left.hz) + " Hz");
+            CHECK_MSG(left.peak >= 14745 && left.peak <= 18022, who + "left peak " + std::to_string(left.peak));
+            if (c.channels == 2) {
+                const ToneStats right = measureTone(got.clip.pcm, 2, 1, c.rate);
+                CHECK_MSG(within(right.hz, c.rightHz, 0.01), who + "right " + std::to_string(right.hz) + " Hz");
+            }
+        };
 
         CHECK_MSG(r.loadOk, label + "AudioClip::LoadMp3 failed: " + r.loadError);
         CHECK_MSG(r.decodeOk, label + "the decoder failed: " + r.decodeReason);
         if (!r.loadOk || !r.decodeOk) continue;
+        CHECK_MSG(r.clip.pcm == r.decoded.pcm, label + "LoadMp3 returns the decoder's bytes unchanged");
+        checkClip(r, label);
 
-        CHECK_EQ(r.clip.bitsPerSample, uint16_t{16});
-        CHECK_MSG(r.clip.valid(), label + "the clip is valid");
-        CHECK_EQ(r.clip.channels, static_cast<uint16_t>(c.channels));
-        CHECK_EQ(r.clip.sampleRate, c.rate);
-        CHECK_EQ(r.decoded.channels, r.clip.channels);
-        CHECK_EQ(r.decoded.sampleRate, r.clip.sampleRate);
-
-        const size_t loadFrames = r.clip.pcm.size() / (2u * c.channels);
-        const size_t decodeFrames = r.decoded.pcm.size() / (2u * c.channels);
-        const size_t difference = loadFrames > decodeFrames ? loadFrames - decodeFrames : decodeFrames - loadFrames;
-        if constexpr (!kDecodedByMediaFoundation) {
-            CHECK_MSG(r.clip.pcm == r.decoded.pcm, label + "LoadMp3 returns the decoder's bytes unchanged");
-        } else {
-            const size_t allowed = allowedLengthDifference(c.rate, c.lameHeader);
-            CHECK_MSG(difference <= allowed, label + "Media Foundation gave " + std::to_string(loadFrames) +
-                                                 " frames, dr_mp3 " + std::to_string(decodeFrames) +
-                                                 " (allowed difference " + std::to_string(allowed) + ")");
-            CHECK_MSG(r.alignment.correlation >= kMinCorrelation,
-                      label + "correlation " + std::to_string(r.alignment.correlation));
-            CHECK_MSG(r.alignment.normalizedError() <= kMaxNormalizedRmsError,
-                      label + "normalised RMS error " + std::to_string(r.alignment.normalizedError()));
-            std::printf("  note: %s: Media Foundation %zu frames, dr_mp3 %zu, lag %d, error %.4f, correlation %.5f\n",
-                        c.name, loadFrames, decodeFrames, r.alignment.lag, r.alignment.normalizedError(),
-                        r.alignment.correlation);
-        }
-
-        // What either decoder plays is the tone that was encoded.
-        const ToneStats left = measureTone(r.clip.pcm, c.channels, 0, c.rate);
-        CHECK_MSG(within(left.hz, c.leftHz, 0.01), label + "left " + std::to_string(left.hz) + " Hz");
-        CHECK_MSG(left.peak >= 14745 && left.peak <= 18022, label + "left peak " + std::to_string(left.peak));
-        if (c.channels == 2) {
-            const ToneStats right = measureTone(r.clip.pcm, 2, 1, c.rate);
-            CHECK_MSG(within(right.hz, c.rightHz, 0.01), label + "right " + std::to_string(right.hz) + " Hz");
-        }
+#if defined(_WIN32)
+        const std::string who = label + "Media Foundation: ";
+        CHECK_MSG(system.loadOk, who + "AudioClip::LoadMp3System failed: " + system.loadError);
+        if (!system.loadOk) continue;
+        checkClip(system, who);
+        const size_t systemFrames = system.clip.pcm.size() / (2u * c.channels);
+        const size_t decodeFrames = system.decoded.pcm.size() / (2u * c.channels);
+        const size_t difference = systemFrames > decodeFrames ? systemFrames - decodeFrames : decodeFrames - systemFrames;
+        const size_t allowed = allowedLengthDifference(c.rate, c.lameHeader);
+        CHECK_MSG(difference <= allowed, who + std::to_string(systemFrames) + " frames, dr_mp3 " + std::to_string(decodeFrames) +
+                                             " (allowed difference " + std::to_string(allowed) + ")");
+        CHECK_MSG(system.alignment.correlation >= kMinCorrelation, who + "correlation " + std::to_string(system.alignment.correlation));
+        CHECK_MSG(system.alignment.normalizedError() <= kMaxNormalizedRmsError,
+                  who + "normalised RMS error " + std::to_string(system.alignment.normalizedError()));
+        std::printf("  note: %s: Media Foundation %zu frames, dr_mp3 %zu, lag %d, error %.4f, correlation %.5f\n", c.name,
+                    systemFrames, decodeFrames, system.alignment.lag, system.alignment.normalizedError(), system.alignment.correlation);
+#endif
     }
 }
 
 static void testBrokenMp3FilesAreRefusedThroughLoad() {
     // The end-to-end path: AudioClip::Load on a file, by its name. Each refusal
-    // names the file, and the clip handed in comes back empty. What a platform's
-    // decoder makes of a damaged stream is its own (Media Foundation may play what
-    // dr_mp3 refuses), so those cases hold either answer to the same rules.
+    // names the file, and the clip handed in comes back empty. A cut stream must
+    // play as far as it goes; the other damaged ones may be refused, and either
+    // answer is held to the same rules.
     // Fails under: an error that does not name the path (the prefix in LoadMp3
     // removed), a clip left holding the previous sound.
     struct Case {
@@ -2186,6 +2190,17 @@ static void testBrokenMp3FilesAreRefusedThroughLoad() {
         CHECK_MSG(!ok, std::string(c.what) + " is not a sound");
         CHECK_MSG(error.find(path) != std::string::npos, std::string(c.what) + ": the reason names the file: " + error);
         CHECK_MSG(!clip.valid(), std::string(c.what) + " leaves the clip empty");
+#if defined(_WIN32)
+        // Windows' own decoder, for the game that asks for it, keeps the same promise.
+        writeBinary(path, c.bytes);
+        clip = someOtherClip();
+        error.clear();
+        const bool systemOk = AudioClip::LoadMp3System(path, clip, error);
+        std::remove(path.c_str());
+        CHECK_MSG(!systemOk, std::string(c.what) + " is not a sound to Media Foundation either");
+        CHECK_MSG(error.find(path) != std::string::npos, std::string(c.what) + ": and names the file: " + error);
+        CHECK_MSG(!clip.valid(), std::string(c.what) + " leaves the clip empty through LoadMp3System");
+#endif
     }
 
     // Damaged but partly there: a refusal or a clip, never a crash, and a clip is
@@ -2199,44 +2214,52 @@ static void testBrokenMp3FilesAreRefusedThroughLoad() {
         {"claiming 0xFFFFFFFF frames", withClaimedFrameCount(whole, 0xFFFFFFFFu)},
         {"claiming none", withClaimedFrameCount(whole, 0u)},
     };
-    for (const Case& c : mayDecode) {
-        const std::string path = freshTempPath("test_audio_mp3_damaged_", ".mp3");
-        writeBinary(path, c.bytes);
-        AudioClip clip = someOtherClip();
-        std::string error;
-        const bool ok = AudioClip::Load(path, clip, error);
-        std::remove(path.c_str());
-        if (ok) {
-            CHECK_MSG(clip.valid() && clip.channels == 2 && clip.sampleRate == 44100,
-                      std::string(c.what) + ": a clip, in the stream's format");
-            CHECK_MSG(clip.pcm.size() / 4 <= wholeFrames, std::string(c.what) + ": no longer than the stream");
-        } else {
-            CHECK_MSG(error.find(path) != std::string::npos, std::string(c.what) + ": the reason names the file: " + error);
-            CHECK_MSG(!clip.valid(), std::string(c.what) + ": and the clip is empty");
-        }
-        if constexpr (!kDecodedByMediaFoundation) {
-            if (std::strstr(c.what, "cut") != nullptr) {
-                CHECK_MSG(ok, std::string(c.what) + ": dr_mp3 plays a cut stream as far as it goes");
+    // What follows holds for Load, and on Windows for Windows' own decoder too.
+    const std::pair<const char*, Mp3Loader> loaders[] = {
+        {"Load", &AudioClip::Load},
+#if defined(_WIN32)
+        {"LoadMp3System", &AudioClip::LoadMp3System},
+#endif
+    };
+    for (const auto& [loaderName, load] : loaders) {
+        for (const Case& c : mayDecode) {
+            const std::string what = std::string(c.what) + " through " + loaderName;
+            const std::string path = freshTempPath("test_audio_mp3_damaged_", ".mp3");
+            writeBinary(path, c.bytes);
+            AudioClip clip = someOtherClip();
+            std::string error;
+            const bool ok = load(path, clip, error);
+            std::remove(path.c_str());
+            if (ok) {
+                CHECK_MSG(clip.valid() && clip.channels == 2 && clip.sampleRate == 44100, what + ": a clip, in the stream's format");
+                CHECK_MSG(clip.pcm.size() / 4 <= wholeFrames, what + ": no longer than the stream");
+            } else {
+                CHECK_MSG(error.find(path) != std::string::npos, what + ": the reason names the file: " + error);
+                CHECK_MSG(!clip.valid(), what + ": and the clip is empty");
+            }
+            if (load == &AudioClip::Load && std::strstr(c.what, "cut") != nullptr) {
+                CHECK_MSG(ok, what + ": dr_mp3 plays a cut stream as far as it goes");
             }
         }
+
+        // Missing, and a directory that is called something.mp3.
+        AudioClip clip = someOtherClip();
+        std::string error;
+        CHECK(!load("no_such_sound_file_here.mp3", clip, error));
+        CHECK_MSG(error.find("no_such_sound_file_here.mp3") != std::string::npos,
+                  std::string(loaderName) + ": a missing file is named: " + error);
+        CHECK(!clip.valid());
+
+        const std::string directory = tempPath("test_audio_mp3_dir_tmp.mp3");
+        std::error_code ec;
+        std::filesystem::create_directory(directory, ec);
+        clip = someOtherClip();
+        error.clear();
+        CHECK_MSG(!load(directory, clip, error), std::string(loaderName) + ": a directory is not a sound");
+        CHECK_MSG(error.find(directory) != std::string::npos, std::string(loaderName) + ": and is named: " + error);
+        CHECK(!clip.valid());
+        std::filesystem::remove(directory, ec);
     }
-
-    // Missing, and a directory that is called something.mp3.
-    AudioClip clip = someOtherClip();
-    std::string error;
-    CHECK(!AudioClip::Load("no_such_sound_file_here.mp3", clip, error));
-    CHECK_MSG(error.find("no_such_sound_file_here.mp3") != std::string::npos, "a missing file is named: " + error);
-    CHECK(!clip.valid());
-
-    const std::string directory = tempPath("test_audio_mp3_dir_tmp.mp3");
-    std::error_code ec;
-    std::filesystem::create_directory(directory, ec);
-    clip = someOtherClip();
-    error.clear();
-    CHECK_MSG(!AudioClip::Load(directory, clip, error), "a directory is not a sound");
-    CHECK_MSG(error.find(directory) != std::string::npos, "and is named: " + error);
-    CHECK(!clip.valid());
-    std::filesystem::remove(directory, ec);
 }
 
 static void testAnMp3IsRecognisedWhateverTheCaseOfItsName() {
@@ -3173,8 +3196,8 @@ static void testTheLoopHelpersAgreeOnWhatIsUsable() {
 static int runMp3Directory(const std::string& directory, std::FILE* out = stdout);
 
 static void testTheMp3FolderToolFailsWhereItShouldAndPassesWhereItShould() {
-    // `test_audio --mp3-dir <folder>` is the tool the local agent runs over a game's own files before the MP3 decoder on Windows is
-    // changed (S11, step 8), and a tool that is only ever run by hand is one nobody has seen fail. It must pass on a folder of
+    // `test_audio --mp3-dir <folder>` is the tool a person runs over a game's own files (on Windows it also says how Media Foundation's
+    // clip differed, S11 step 8), and a tool that is only ever run by hand is one nobody has seen fail. It must pass on a folder of
     // files that decode, and fail on a folder that is missing, one with no .mp3 in it and one holding a file that is not an MP3.
     namespace fs = std::filesystem;
     const fs::path root = fs::current_path() / "test_audio_mp3dir_tmp";
@@ -3232,9 +3255,9 @@ static void testTheMp3FolderToolFailsWhereItShouldAndPassesWhereItShould() {
 // Decodes every .mp3 in the folder through the engine's own path, prints a line
 // for each and a summary, and fails on any file that does not decode, on a folder
 // that cannot be read and on one with no .mp3 in it. On Windows it also decodes
-// each file with dr_mp3 and compares the two: Media Foundation against the decoder
-// every other platform uses, which is what tells whether a game's recordings sound
-// the same on both. No file is copied or kept: the folder is the person's own.
+// each file with Media Foundation (LoadMp3System) and says how that clip differs:
+// what Windows played before the engine decoded its own MP3s there. No file is
+// copied or kept: the folder is the person's own.
 
 namespace {
 
@@ -3280,60 +3303,48 @@ static int runMp3Directory(const std::string& directory, std::FILE* out) {
         return 1;
     }
 
-    std::fprintf(out, "decoding %zu .mp3 files from %s with %s\n", files.size(), directory.c_str(),
-                kDecodedByMediaFoundation ? "Media Foundation (AudioClip::Load), compared with dr_mp3" : "dr_mp3 (AudioClip::Load)");
+    std::fprintf(out, "decoding %zu .mp3 files from %s with dr_mp3 (AudioClip::Load)%s\n", files.size(), directory.c_str(),
+                kHasSystemMp3Decoder ? ", compared with Media Foundation" : "");
     size_t failures = 0;
     size_t decoded = 0;
-    size_t findings = 0;
-    [[maybe_unused]] size_t refusedOnlyByMediaFoundation = 0;
+    [[maybe_unused]] size_t findings = 0;
+    [[maybe_unused]] size_t refusedByMediaFoundation = 0;
     size_t largestBytes = 0;
     std::string largestName;
     double totalMs = 0.0;
     double totalSeconds = 0.0;
-    size_t worstFrames = 0;
-    double worstError = 0.0;
-    double worstCorrelation = 1.0;
+    [[maybe_unused]] size_t worstFrames = 0;
+    [[maybe_unused]] double worstError = 0.0;
+    [[maybe_unused]] double worstCorrelation = 1.0;
 
     for (const fs::path& file : files) {
         const std::string path = utf8Of(file);
         const std::string name = utf8Of(file.filename());
-        const Mp3Comparison r = compareLoadWithDecoder(path);
-        // The engine's path is AudioClip::Load; compareLoadWithDecoder times
-        // LoadMp3, which is what Load calls for this extension.
+        // The engine's path is AudioClip::Load; this times LoadMp3, which is what Load calls for this extension.
+        const Mp3Comparison r = compareWithDecoder(path, &AudioClip::LoadMp3);
         if (!r.loadOk) {
-            std::fprintf(out, "FAIL %-44s %s", name.c_str(), r.loadError.c_str());
-            if constexpr (kDecodedByMediaFoundation) {
-                // What the other platforms' decoder makes of it, since a file that
-                // Media Foundation refuses is exactly where the two need comparing.
-                if (r.decodeOk) {
-                    ++refusedOnlyByMediaFoundation;
-                    std::fprintf(out, "  | dr_mp3 DECODES it: %u Hz %u ch %zu frames", r.decoded.sampleRate,
-                                static_cast<unsigned>(r.decoded.channels),
-                                r.decoded.pcm.size() / (2u * std::max<unsigned>(r.decoded.channels, 1)));
-                } else {
-                    std::fprintf(out, "  | dr_mp3 also fails: %s", r.decodeReason.c_str());
-                }
-            }
-            std::fprintf(out, "\n");
+            std::fprintf(out, "FAIL %-44s %s\n", name.c_str(), r.loadError.c_str());
             ++failures;
+#if defined(_WIN32)
+            AudioClip old;
+            std::string oldError;
+            std::fprintf(out, "     %-44s Media Foundation, the decoder before, %s\n", name.c_str(),
+                         AudioClip::LoadMp3System(path, old, oldError) ? "DECODES it" : "refuses it too");
+#endif
             continue;
         }
         ++decoded;
-        // The header probe a streamed track's length comes from (card HK19), against the decode it must equal (dr_mp3's, on every platform).
+        // The header probe a streamed track's length comes from (card HK19), against the decode it must equal.
         {
-            AudioClip whole;
             AudioLength length;
-            std::string wholeError;
             std::string probeError;
-            if (AudioClip::LoadForLength(path, whole, wholeError)) {
-                if (!AudioClip::ProbeLength(path, length, probeError)) {
-                    std::fprintf(out, "note %-44s the length cannot be probed, so a streamed track of it is decoded whole for its length: %s\n",
-                                 name.c_str(), probeError.c_str());
-                } else if (length.frames != whole.frames() || length.sampleRate != whole.sampleRate || length.channels != whole.channels) {
-                    std::fprintf(out, "FAIL %-44s the probe says %llu frames, the decode %llu\n", name.c_str(),
-                                 static_cast<unsigned long long>(length.frames), static_cast<unsigned long long>(whole.frames()));
-                    ++failures;
-                }
+            if (!AudioClip::ProbeLength(path, length, probeError)) {
+                std::fprintf(out, "note %-44s the length cannot be probed, so a streamed track of it is decoded whole for its length: %s\n",
+                             name.c_str(), probeError.c_str());
+            } else if (length.frames != r.clip.frames() || length.sampleRate != r.clip.sampleRate || length.channels != r.clip.channels) {
+                std::fprintf(out, "FAIL %-44s the probe says %llu frames, the decode %llu\n", name.c_str(),
+                             static_cast<unsigned long long>(length.frames), static_cast<unsigned long long>(r.clip.frames()));
+                ++failures;
             }
         }
         const size_t frames = r.clip.pcm.size() / (2u * r.clip.channels);
@@ -3345,38 +3356,40 @@ static int runMp3Directory(const std::string& directory, std::FILE* out) {
         }
         std::fprintf(out, "ok   %-44s %5u Hz %u ch %9zu frames %8.2f s %8.1f ms", name.c_str(), r.clip.sampleRate,
                     static_cast<unsigned>(r.clip.channels), frames, static_cast<double>(frames) / r.clip.sampleRate, r.loadMs);
-        if constexpr (kDecodedByMediaFoundation) {
-            if (!r.decodeOk) {
-                std::fprintf(out, "  | dr_mp3 FAILED: %s\n", r.decodeReason.c_str());
-                ++failures;
-                continue;
-            }
-            const size_t other = r.decoded.pcm.size() / (2u * std::max<unsigned>(r.decoded.channels, 1));
-            const size_t diff = other > frames ? other - frames : frames - other;
-            const bool formatSame = r.decoded.channels == r.clip.channels && r.decoded.sampleRate == r.clip.sampleRate;
-            const bool lengthFinding = diff > mpegFrameSamples(r.clip.sampleRate);
-            const bool waveFinding = !formatSame || r.alignment.normalizedError() > kMaxNormalizedRmsError ||
-                                     r.alignment.correlation < kMinCorrelation;
-            std::fprintf(out, "  | dr_mp3 %u Hz %u ch %9zu frames %7.1f ms  d=%zu (%.2f ms) lag=%d err=%.4f corr=%.5f%s%s", r.decoded.sampleRate,
-                        static_cast<unsigned>(r.decoded.channels), other, r.decodeMs, diff,
-                        1000.0 * static_cast<double>(diff) / std::max<unsigned>(r.clip.sampleRate, 1u), r.alignment.lag,
-                        r.alignment.normalizedError(), r.alignment.correlation, lengthFinding ? "  FINDING:length" : "",
-                        waveFinding ? "  FINDING:waveform" : "");
-            findings += (lengthFinding || waveFinding) ? 1 : 0;
-            worstFrames = std::max(worstFrames, diff);
-            worstError = std::max(worstError, r.alignment.normalizedError());
-            worstCorrelation = std::min(worstCorrelation, r.alignment.correlation);
+#if defined(_WIN32)
+        const Mp3Comparison system = compareWithDecoder(path, &AudioClip::LoadMp3System);
+        if (!system.loadOk) {
+            // Not a failure: the engine plays it. Windows did not, before.
+            ++refusedByMediaFoundation;
+            std::fprintf(out, "  | Media Foundation refuses it: %s\n", system.loadError.c_str());
+            continue;
         }
+        const size_t other = system.clip.pcm.size() / (2u * std::max<unsigned>(system.clip.channels, 1));
+        const size_t diff = other > frames ? other - frames : frames - other;
+        const bool formatSame = system.clip.channels == r.clip.channels && system.clip.sampleRate == r.clip.sampleRate;
+        const bool lengthFinding = diff > mpegFrameSamples(r.clip.sampleRate);
+        const bool waveFinding = !formatSame || system.alignment.normalizedError() > kMaxNormalizedRmsError ||
+                                 system.alignment.correlation < kMinCorrelation;
+        std::fprintf(out, "  | Media Foundation %u Hz %u ch %9zu frames %7.1f ms  d=%zu (%.2f ms) lag=%d err=%.4f corr=%.5f%s%s",
+                    system.clip.sampleRate, static_cast<unsigned>(system.clip.channels), other, system.loadMs, diff,
+                    1000.0 * static_cast<double>(diff) / std::max<unsigned>(r.clip.sampleRate, 1u), system.alignment.lag,
+                    system.alignment.normalizedError(), system.alignment.correlation, lengthFinding ? "  FINDING:length" : "",
+                    waveFinding ? "  FINDING:waveform" : "");
+        findings += (lengthFinding || waveFinding) ? 1 : 0;
+        worstFrames = std::max(worstFrames, diff);
+        worstError = std::max(worstError, system.alignment.normalizedError());
+        worstCorrelation = std::min(worstCorrelation, system.alignment.correlation);
+#endif
         std::fprintf(out, "\n");
     }
 
     std::fprintf(out, "\n%zu files: %zu decoded, %zu failed; %.1f s of audio in %.0f ms; largest %s decodes to %.2f MB\n",
                 files.size(), decoded, failures, totalSeconds, totalMs, largestName.c_str(),
                 static_cast<double>(largestBytes) / (1024.0 * 1024.0));
-    if constexpr (kDecodedByMediaFoundation) {
-        std::fprintf(out, "against dr_mp3: %zu with a finding; worst length difference %zu frames, worst normalised RMS error %.4f, "
-                    "lowest correlation %.5f; %zu refused by Media Foundation that dr_mp3 decodes\n",
-                    findings, worstFrames, worstError, worstCorrelation, refusedOnlyByMediaFoundation);
+    if constexpr (kHasSystemMp3Decoder) {
+        std::fprintf(out, "against Media Foundation: %zu with a finding; worst length difference %zu frames, worst normalised RMS error %.4f, "
+                    "lowest correlation %.5f; %zu it refuses that the engine decodes\n",
+                    findings, worstFrames, worstError, worstCorrelation, refusedByMediaFoundation);
     }
     return failures == 0 ? 0 : 1;
 }
@@ -4031,7 +4044,7 @@ static std::vector<ProbeCase> probeCases() {
     return cases;
 }
 
-// Writes the bytes to a file, asks both ways, and removes it. `decoded` is what LoadForLength made of it.
+// Writes the bytes to a file, asks both ways, and removes it. `decoded` is what AudioClip::Load made of it.
 struct Asked {
     bool decoded{false};
     bool probed{false};
@@ -4045,7 +4058,7 @@ static Asked askBothWays(const char* extension, const Bytes& bytes) {
     const std::string path = std::string("test_audio_probe_tmp") + extension;
     writeBinary(path, bytes);
     Asked a;
-    a.decoded = AudioClip::LoadForLength(path, a.clip, a.decodeError);
+    a.decoded = AudioClip::Load(path, a.clip, a.decodeError);
     a.probed = AudioClip::ProbeLength(path, a.length, a.probeError);
     std::remove(path.c_str());
     return a;
@@ -4260,7 +4273,7 @@ static AudioClip wholeOf(const ProbeCase& c) {
     writeBinary(path, c.bytes);
     AudioClip clip;
     std::string error;
-    CHECK_MSG(AudioClip::LoadForLength(path, clip, error), c.what + ": " + error);
+    CHECK_MSG(AudioClip::Load(path, clip, error), c.what + ": " + error);
     std::remove(path.c_str());
     return clip;
 }
@@ -4576,15 +4589,6 @@ static std::string streamFile(const ProbeCase& c) {
     return path;
 }
 
-// What a failing check of an MP3 case is told on Windows, where the two sides are two decoders: an MP3 played whole from a loose file is Media
-// Foundation's clip and a streamed one dr_mp3's (card S11 step 8 is the change that would make them one, and is not built). Empty everywhere else.
-static std::string knownMp3Difference(const ProbeCase& c) {
-    if constexpr (kDecodedByMediaFoundation) {
-        if (std::strcmp(c.extension, ".mp3") == 0) return " [Windows: the whole clip is Media Foundation's, the stream dr_mp3's; card S11 step 8]";
-    }
-    return {};
-}
-
 // A headless engine at the clip's own rate, with a ring of `chunk` frames and as few places as there can be when `chunk` is not zero.
 static AudioEngineOptions streamEngine(uint32_t rate, uint32_t chunk = 0) {
     AudioEngineOptions options = headlessEngine(rate);
@@ -4659,10 +4663,10 @@ static void testAStreamedVoiceIsTheWholeClipSampleForSample() {
                 const auto a = heard(path, true, params, rate, chunk, script, &streamedEvents, &stats);
                 const auto b = heard(path, false, params, rate, chunk, script, &wholeEvents);
                 const std::string what = c.what + (loop ? " looped" : " once") + " chunk " + std::to_string(chunk);
-                sameBits(a, b, what + knownMp3Difference(c));
+                sameBits(a, b, what);
                 CHECK_MSG(loudest(b) > 0.01f, what + ": there is something to hear");
                 CHECK_MSG(streamedEvents.size() == wholeEvents.size(), what + ": " + std::to_string(streamedEvents.size()) + " events streamed, " +
-                                                                           std::to_string(wholeEvents.size()) + " whole" + knownMp3Difference(c));
+                                                                           std::to_string(wholeEvents.size()) + " whole");
                 for (size_t i = 0; i < std::min(streamedEvents.size(), wholeEvents.size()); ++i) CHECK(streamedEvents[i].kind == wholeEvents[i].kind);
                 CHECK_EQ(stats.streamUnderruns, uint64_t{0});
                 CHECK_EQ(stats.clipCount, uint32_t{0});
@@ -4739,12 +4743,12 @@ static void testAStreamedVoiceIsMovedToTheFrameAskedFor() {
                 engine.SetVoiceMode(voice, false, AudioGroups::Music, 10);
                 pump(engine, out, static_cast<size_t>(n) + 100);
                 CHECK_MSG(!engine.IsVoicePlaying(voice),
-                          c.what + ": the " + (engine.HasClip(path) ? "whole" : "streamed") + " voice is still playing" + knownMp3Difference(c));
+                          c.what + ": the " + (engine.HasClip(path) ? "whole" : "streamed") + " voice is still playing");
             };
             AudioStats stats;
             const auto a = heard(path, true, params, rate, chunk, script, nullptr, &stats);
             const auto b = heard(path, false, params, rate, chunk, script);
-            sameBits(a, b, c.what + " moved, chunk " + std::to_string(chunk) + knownMp3Difference(c));
+            sameBits(a, b, c.what + " moved, chunk " + std::to_string(chunk));
             CHECK_EQ(stats.streamUnderruns, uint64_t{0});
         }
         std::remove(path.c_str());
@@ -4776,7 +4780,7 @@ static void testAStreamedVoiceFollowsTheLoopFlagItsSourceSets() {
             };
             const auto a = heard(path, true, AudioPlayParams{}, rate, chunk, script);
             const auto b = heard(path, false, AudioPlayParams{}, rate, chunk, script);
-            sameBits(a, b, c.what + " loop flag set by its source, chunk " + std::to_string(chunk) + knownMp3Difference(c));
+            sameBits(a, b, c.what + " loop flag set by its source, chunk " + std::to_string(chunk));
         }
         std::remove(path.c_str());
     }
@@ -5033,7 +5037,7 @@ static void testAStreamTheWorkerFillsIsTheWholeClipToo() {
             CHECK_EQ(engine.GetStats().streamUnderruns, uint64_t{0});
             return out;
         };
-        sameBits(run(true), run(false), c.what + " with the worker" + knownMp3Difference(c));
+        sameBits(run(true), run(false), c.what + " with the worker");
         std::remove(path.c_str());
     }
 }

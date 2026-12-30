@@ -23,7 +23,7 @@
 #include <stb_vorbis.c>
 
 #if defined(_WIN32)
-// Media Foundation decodes MP3 and ships with Windows, so this costs no
+// Media Foundation, for LoadMp3System only: it ships with Windows, so this costs no
 // third-party dependency - the same bargain the XAudio2 backend strikes.
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -87,9 +87,8 @@ bool readWholeFile(const std::string& path, std::vector<uint8_t>& bytes, std::st
         return true;
     }
 #if defined(_WIN32)
-    // The engine's paths are UTF-8 (the Media Foundation path of LoadMp3 converts them the same way), and a narrow std::ifstream reads them in
-    // the ANSI code page: a file whose name is not ASCII was found by Media Foundation and not here. LoadMp3Portable reads through this on
-    // Windows too, now that the ledger measures an MP3 with dr_mp3 there (S11 review), so the sound the ledger could measure is the one that plays.
+    // The engine's paths are UTF-8 (LoadMp3System converts them the same way), and a narrow std::ifstream reads them in the ANSI code page: a
+    // file whose name is not ASCII would be found by Media Foundation and not here. LoadMp3 reads through this.
     std::ifstream file;
     const int wide = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
     if (wide > 0) {
@@ -184,7 +183,7 @@ std::string vorbisRefusal(const std::string& path, int code, const std::vector<u
 bool startMediaFoundation(std::string& error) {
     // Once, by call_once (card X4, step 2): these were three function-local statics read and written with no lock (`tried`, `started`, `failure`), which is a race the day a clip
     // decodes on a worker while another decodes on the main thread. call_once makes every caller wait for the first to finish and then read what it left. Not compiled on the cloud
-    // box (it is the Windows branch): the hand-off asks for the MSVC build and a clip decoded on a worker.
+    // box (it is the Windows branch). Since the engine decodes MP3 with dr_mp3 everywhere, only LoadMp3System comes here, and no worker calls that.
     static std::once_flag once;
     static bool started = false;
     static std::string failure;
@@ -660,7 +659,7 @@ bool FromVorbisTags(const std::vector<std::string>& comments, uint64_t frames, u
 
 } // namespace AudioLoopPoints
 
-bool AudioClip::LoadMp3Portable(const std::string& path, AudioClip& out, std::string& error) {
+bool AudioClip::LoadMp3(const std::string& path, AudioClip& out, std::string& error) {
     out = AudioClip{};
 
     // dr_mp3 (Mp3Decode.cpp), on every platform. The file is read whole and decoded from memory, as LoadOgg and LoadFlac do, so the path
@@ -683,31 +682,13 @@ bool AudioClip::LoadMp3Portable(const std::string& path, AudioClip& out, std::st
     return true;
 }
 
-bool AudioClip::LoadForLength(const std::string& path, AudioClip& out, std::string& error) {
-    if (extensionOf(path) == ".mp3") return LoadMp3Portable(path, out, error);
-    return Load(path, out, error);
-}
-
-bool AudioClip::LoadMatchesLoadForLength(const std::string& path) {
 #if defined(_WIN32)
-    return extensionOf(path) != ".mp3";   // Media Foundation plays an MP3 there, and its length is not the portable one
-#else
-    (void)path;
-    return true;
-#endif
-}
-
-bool AudioClip::LoadMp3(const std::string& path, AudioClip& out, std::string& error) {
-#if !defined(_WIN32)
-    // dr_mp3 wherever Media Foundation is not. Windows keeps Media Foundation, below: it ships with the system, and what it decodes is
-    // what Windows games have always been given.
-    return LoadMp3Portable(path, out, error);
-#else
-    // Every refusal leaves the clip empty, as LoadWav and LoadMp3Portable do. Most of the refusals below never reached `out`, so a failed load into a
+bool AudioClip::LoadMp3System(const std::string& path, AudioClip& out, std::string& error) {
+    // Every refusal leaves the clip empty, as LoadWav and LoadMp3 do. Most of the refusals below never reached `out`, so a failed load into a
     // clip that already held a sound left that sound in place, and a caller could play it under the new name.
     out = AudioClip{};
     // Media Foundation opens a path of the disk, so an MP3 a mounted source holds is decoded by dr_mp3 here too (HU12).
-    if (AssetIO::Mounted(path)) return LoadMp3Portable(path, out, error);
+    if (AssetIO::Mounted(path)) return LoadMp3(path, out, error);
     using Microsoft::WRL::ComPtr;
 
     if (!startMediaFoundation(error)) return false;
@@ -816,8 +797,8 @@ bool AudioClip::LoadMp3(const std::string& path, AudioClip& out, std::string& er
     out.bitsPerSample = static_cast<uint16_t>(bits);
     out.pcm = std::move(pcm);
     return true;
-#endif
 }
+#endif
 
 bool AudioClip::LoadWav(const std::string& path, AudioClip& out, std::string& error) {
     out = AudioClip{};

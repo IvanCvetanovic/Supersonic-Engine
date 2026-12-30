@@ -436,8 +436,8 @@ target_include_directories(SupersonicCore PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imguizmo
 )
 
-# dr_mp3, which decodes MP3 wherever Media Foundation is not, and dr_flac, which decodes
-# FLAC everywhere (S11). PRIVATE, unlike the paths above: only Mp3Decode.cpp,
+# dr_mp3, which decodes MP3, and dr_flac, which decodes
+# FLAC, on every platform (S11). PRIVATE, unlike the paths above: only Mp3Decode.cpp,
 # DrMp3Implementation.cpp, FlacDecode.cpp and DrFlacImplementation.cpp include them, and no
 # public header does, so a consumer of SupersonicCore has no use for the path
 # (and a game that wants its own copy of dr_mp3 or dr_flac is not handed this one's include
@@ -492,9 +492,9 @@ set(VENDORED_SOURCES
     # stb_vorbis, which decodes AudioClip::LoadOgg's files. The loader includes
     # only its declarations, so its warnings are confined to this one TU.
     ${CMAKE_CURRENT_SOURCE_DIR}/src/core/StbVorbisImplementation.cpp
-    # dr_mp3, which decodes MP3 wherever Media Foundation is not (Mp3Decode.cpp,
-    # reached from AudioClip::LoadMp3). The same arrangement: the decoder includes
-    # only the declarations.
+    # dr_mp3, which decodes MP3 on every platform (Mp3Decode.cpp, reached from
+    # AudioClip::LoadMp3). The same arrangement: the decoder includes only the
+    # declarations.
     ${CMAKE_CURRENT_SOURCE_DIR}/src/core/DrMp3Implementation.cpp
     # dr_flac, which decodes FLAC on every platform (FlacDecode.cpp, reached from AudioClip::LoadFlac, S11). The same
     # arrangement again.
@@ -762,9 +762,9 @@ endif()
 # links it, so the executable gets them without the link interface advertising
 # an XAudio2 dependency to every test target.
 if (WIN32)
-    # Media Foundation decodes MP3 (AudioClip::LoadMp3) and, like XAudio2,
-    # ships with Windows - so recorded audio in a compressed format costs no
-    # third-party dependency either.
+    # Media Foundation is what AudioClip::LoadMp3System asks, for a game that
+    # wants Windows' own MP3 decoder (LoadMp3 does not use it). Like XAudio2 it
+    # ships with Windows.
     target_link_libraries(SupersonicCore PRIVATE xaudio2 ole32 mfplat mfreadwrite mfuuid)
     # Winsock (S26, round 3): the UDP transport's socket calls. A system library like the ones above, so a game that builds the engine as a subproject on Windows gains an unused link and nothing
     # is opened until it constructs a UdpTransport (SocketRuntime, core/net/UdpTransport.cpp, owns WSAStartup and WSACleanup). PRIVATE like them: a static library still forwards it to what links it.

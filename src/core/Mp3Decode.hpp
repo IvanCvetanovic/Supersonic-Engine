@@ -3,11 +3,10 @@
 // MP3 held in memory -> interleaved 16-bit PCM, through dr_mp3.
 //
 // INTERNAL. It is not part of the engine's API: AudioClip::LoadMp3 is, and this
-// is how it decodes everywhere but Windows (where it asks Media Foundation, and
-// never reaches this file). It is declared in a header, and compiled on every
-// platform including Windows, for one reason: the engine's own test can then
-// decode the same bytes twice, once through Media Foundation and once through
-// this, and say whether the two agree. Nothing else on Windows calls it.
+// is how it decodes, on every platform. It is declared in a header so the
+// engine's own test can decode the same bytes directly and hold the loader to it
+// (and, on Windows, compare them with what Media Foundation makes of them,
+// through AudioClip::LoadMp3System).
 
 #include <cstddef>
 #include <cstdint>
@@ -52,8 +51,8 @@ struct Mp3Pcm {
 // What it refuses, each with its own reason: no data, more than INT_MAX bytes
 // (dr_mp3 counts them in an int), nothing that starts an MPEG audio frame, no
 // audio at all after the first frame, a channel count or sample rate outside
-// what the backends handle, a format that changes part way through (the same
-// refusal the Media Foundation path makes), and PCM beyond `maxPcmBytes`.
+// what the backends handle, a format that changes part way through (LoadMp3System
+// refuses it too), and PCM beyond `maxPcmBytes`.
 //
 // Nothing the stream says about its own length is believed. The Xing header's
 // frame count and the LAME tag's delay and padding steer dr_mp3's trimming, but

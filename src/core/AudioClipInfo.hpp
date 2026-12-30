@@ -10,12 +10,8 @@ namespace Supersonic {
 // The simulation may not ask the audio device anything (core/AudioLedger.hpp), but it has to know when a sound is over, and that
 // is a function of the clip's length, which is a fact about a FILE and not about a machine. So the length comes from here: a
 // small process-wide, mutex-guarded cache of three numbers per name that answers from what it has been told or, on a miss,
-// decodes the file through AudioClip::LoadForLength - the code playback uses, so a length is the same as the voice's by
-// construction, with ONE exception: an MP3 is measured with dr_mp3 on every platform, and Windows plays it through Media Foundation,
-// whose clip is another length (it cuts 528 samples of a stream with no header and plays a LAME header's Info frame as silence: the
-// card's figure for its fixture is 15600 frames against 13230). The ledger's answers must be the same on every machine, so the
-// number it is given is the portable one, and on Windows the voice of an MP3 can end a decoder delay before or after the ledger
-// says it did (the two clocks, core/AudioLedger.hpp). It keeps only the three numbers, never the samples.
+// decodes the file through AudioClip::Load - the code playback uses, so a length is the same as the voice's by construction,
+// on every platform. It keeps only the three numbers, never the samples.
 //
 // A file that cannot be decoded is defined as ZERO FRAMES, and the failure is cached with it: the ledger finishes such a sound in
 // the tick it starts, and says the same on every run, instead of being a different answer on the machine where the file is

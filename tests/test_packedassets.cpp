@@ -354,17 +354,6 @@ std::vector<Probe> probes() {
     return out;
 }
 
-// What a Windows run is told beside the one probe that differs there by design of the loaders: a loose MP3 is Media Foundation's and a packed one dr_mp3's
-// (card S11 step 8 is the change that would make them one, and is not built). Empty everywhere else.
-std::string knownWindowsDifference(const std::string& probe) {
-#if defined(_WIN32)
-    if (probe == "audio clip tone.mp3") return " [Windows: the loose MP3 is decoded by Media Foundation, the packed one by dr_mp3; card S11 step 8]";
-#else
-    (void)probe;
-#endif
-    return {};
-}
-
 void everyLoader() {
     const Scratch temp("supersonic_packed");
     const fs::path loose = temp.path / "loose";
@@ -404,8 +393,24 @@ void everyLoader() {
         }
         CHECK_MSG(fromPack == fromFolder,
                   probe.name + ": out of the pack it answers as out of the folder. Folder: " + fromFolder.substr(0, 200) +
-                      " | pack: " + fromPack.substr(0, 200) + knownWindowsDifference(probe.name));
+                      " | pack: " + fromPack.substr(0, 200));
     }
+#if defined(_WIN32)
+    {
+        // Windows' own decoder cannot open a file inside a pack: LoadMp3System hands a packed one to the engine's.
+        const CurrentDir in(empty);
+        std::string why;
+        const std::shared_ptr<const PackSource> source = PackSource::OpenFile(pack, why);
+        CHECK_MSG(source != nullptr, "the pack opens: " + why);
+        if (source) {
+            const AssetIO::ScopedMount mount(source);
+            AudioClip engineClip, systemClip;
+            CHECK_MSG(AudioClip::Load("assets/audio/tone.mp3", engineClip, why), why);
+            CHECK_MSG(AudioClip::LoadMp3System("assets/audio/tone.mp3", systemClip, why), why);
+            CHECK_MSG(!systemClip.pcm.empty() && systemClip.pcm == engineClip.pcm, "LoadMp3System plays a packed MP3 with the engine's decoder");
+        }
+    }
+#endif
 }
 
 // A worker's decode out of the pack (X4): the prefetch cache asks the same interface from a job.

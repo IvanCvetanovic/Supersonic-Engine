@@ -79,7 +79,7 @@ bool Get(const std::string& path, Info& info) {
     if (!measured) {
         g_wholeDecodes.fetch_add(1);
     }
-    if (!measured && AudioClip::LoadForLength(path, clip, error) && clip.valid()) {
+    if (!measured && AudioClip::Load(path, clip, error) && clip.valid()) {
         entry.info.frames = clip.frames();
         entry.info.sampleRate = clip.sampleRate;
         entry.info.channels = clip.channels;

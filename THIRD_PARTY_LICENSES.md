@@ -72,10 +72,8 @@ with its licence: `assets/shaders/bloom_composite_fx.frag` and its CPU twin `src
 ## dr_mp3
 
 `third_party/dr_libs/dr_mp3.h` is the decoder behind `AudioClip::LoadMp3` on
-every platform but Windows (Windows plays an MP3 through Media Foundation), and
-behind the length the audio ledger measures an MP3 as on every platform, Windows
-included (`AudioClip::LoadForLength`). It
-is kept byte for byte as it was taken, and `.gitattributes` marks it `-text` so
+every platform, and so behind the length the audio ledger measures an MP3 as.
+It is kept byte for byte as it was taken, and `.gitattributes` marks it `-text` so
 no checkout rewrites its line endings.
 
 | | |

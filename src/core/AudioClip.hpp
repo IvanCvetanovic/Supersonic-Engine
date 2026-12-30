@@ -24,11 +24,11 @@ struct AudioLength {
 // uncompressed-WAV reader: enough to make AudioSourceComponent mean something
 // without pulling in a codec dependency.
 //
-// It has since grown two compressed formats, each decoded whole into the same
-// PCM so nothing downstream learns a new format: MP3 (through Media Foundation
-// on Windows, through the vendored dr_mp3 everywhere else), and Ogg Vorbis
-// through stb_vorbis. Both codecs are single public-domain files compiled in a
-// translation unit of their own, beside stb_image.
+// It has since grown compressed formats, each decoded whole into the same PCM
+// so nothing downstream learns a new format: MP3 through the vendored dr_mp3,
+// Ogg Vorbis through stb_vorbis, FLAC through dr_flac. Each is a single
+// public-domain file compiled in a translation unit of its own, beside
+// stb_image, and each decodes with the same code on every platform.
 struct AudioClip {
     uint16_t channels{0};
     uint32_t sampleRate{0};
@@ -84,22 +84,11 @@ struct AudioClip {
 
     // Decodes an MP3 to 16-bit PCM.
     //
-    // On Windows through Media Foundation, which ships with the system - so that
-    // path adds no third-party dependency, exactly as the XAudio2 backend adds
-    // none. On every other platform through dr_mp3 (third_party/dr_libs, compiled
-    // in DrMp3Implementation.cpp), because no system decoder is assumed to be
-    // there and a game that ships only MP3 would otherwise have no clips at all.
-    // Off Windows a stream that decodes to more than 256 MiB is refused, and one cut
-    // short or damaged part way through decodes as far as it can be followed.
-    //
-    // The two decoders agree on sample rate, channel count and waveform but not on
-    // where a clip starts or how long it is: Media Foundation's clip comes out as if
-    // the first 528 samples of any stream had been cut and a LAME header's Info
-    // frame played as silence, while dr_mp3 drops the Info frame, trims the delay
-    // and padding the header names, and keeps the first 528 samples of a stream with
-    // no header. ARCHITECTURE.md has the measurements. A game that needs the same
-    // loop point on every platform decodes its own clips and hands them over with
-    // AudioEngine::AddClip.
+    // Through dr_mp3 (third_party/dr_libs, compiled in DrMp3Implementation.cpp, driven by Mp3Decode.cpp) on EVERY platform,
+    // Windows included, so a file is the same clip everywhere: the same number of frames, the same place for a loop point,
+    // the same answer from the audio ledger (core/AudioLedger.hpp). It drops a LAME header's Info frame and trims the encoder
+    // delay and padding that header names, and keeps the start of a stream with no header. A stream that decodes to more
+    // than 256 MiB is refused, and one cut short or damaged part way through decodes as far as it can be followed.
     //
     // Why at all: the one game in the tree that has recorded audio is Magic
     // Portals, and the original ships 46 mp3s. Converting them would leave
@@ -107,30 +96,23 @@ struct AudioClip {
     // they are does not.
     static bool LoadMp3(const std::string& path, AudioClip& out, std::string& error);
 
-    // Decodes an MP3 through dr_mp3 on EVERY platform, Windows included (S11 review): what LoadMp3 is off Windows, and the decode whose length
-    // is the same on every machine. LoadMp3 on Windows is Media Foundation, which cuts the first 528 samples of a stream with no header and plays a
-    // LAME header's Info frame as silence (see LoadMp3), so its clip is a different length from this one; the audio ledger, whose answers must be
-    // the same on every machine (core/AudioLedger.hpp), measures a clip with THIS and not with what plays (LoadForLength). A game that needs the
-    // same loop point on every platform decodes its MP3s here and hands the clip to AudioEngine::AddClip. The refusals are LoadMp3's off Windows
-    // (the 256 MiB cap included); the path is opened as the other loaders open theirs.
-    static bool LoadMp3Portable(const std::string& path, AudioClip& out, std::string& error);
-
-    // Load, except that an MP3 is decoded by LoadMp3Portable on every platform: how a file's LENGTH is read for the audio ledger
-    // (AudioClipInfo::Get), so that a clip is the same number of frames on every machine whatever plays it.
-    static bool LoadForLength(const std::string& path, AudioClip& out, std::string& error);
-
-    // Whether Load(path) makes the clip LoadForLength(path) would, which is to say whether what plays is what is measured: true for everything
-    // but an MP3 where LoadMp3 is Media Foundation (Windows). AudioEngine::LoadClip tells the length service the length of what it decoded only
-    // when this is true.
-    static bool LoadMatchesLoadForLength(const std::string& path);
+#if defined(_WIN32)
+    // The same file through Windows' own decoder, Media Foundation, which was LoadMp3 on Windows before. Nothing in the engine
+    // calls it: it is for a game that needs the clip it used to get (hand it to AudioEngine::AddClip), and for comparing the two
+    // decoders on a folder of files (test_audio --mp3-dir). Its clip is another length than LoadMp3's: it comes out as if the
+    // first 528 samples of any stream had been cut and a LAME header's Info frame played as silence, and it keeps the encoder
+    // delay and padding (ARCHITECTURE.md has the measurements). The audio ledger is told what AddClip is handed, so a sound a
+    // tick plays through the ledger would end at another tick than on other platforms: not for those. An MP3 inside a mounted
+    // source cannot be opened by Media Foundation and is decoded by LoadMp3.
+    static bool LoadMp3System(const std::string& path, AudioClip& out, std::string& error);
+#endif
 
     // Decodes an Ogg Vorbis file to interleaved 16-bit PCM.
     //
-    // Through stb_vorbis rather than the platform, so unlike LoadMp3 on Windows
-    // it needs no system decoder to be present and decodes the same way on every
-    // platform the engine builds for. The price is a vendored codec; it is a
-    // single public-domain file, compiled in its own TU
-    // (StbVorbisImplementation.cpp).
+    // Through stb_vorbis rather than the platform, so it needs no system decoder
+    // to be present and decodes the same way on every platform the engine builds
+    // for. The price is a vendored codec; it is a single public-domain file,
+    // compiled in its own TU (StbVorbisImplementation.cpp).
     //
     // Why at all: Penumbra, the second Ethanon port on the engine, ships its
     // sound effects as .ogg, and decoding them where they are keeps the bargain
@@ -157,11 +139,11 @@ struct AudioClip {
     static bool LoadFlac(const std::string& path, AudioClip& out, std::string& error);
 
     // THE LENGTH OF A FILE WITHOUT SYNTHESISING ITS SAMPLES (card HK19): for a track that is streamed, which the ledger must measure without
-    // decoding it all. True only with exactly the numbers LoadForLength(path) would give (an MP3 through dr_mp3, on every platform). False when
+    // decoding it all. True only with exactly the numbers Load(path) would give. False when
     // the headers cannot prove them, in `error` why: the caller then decodes whole, for the length only. Not proven, among others, are an Ogg
     // stream with a page missing, damaged or added, or whose page positions are not what its packets decode to (it does not start at sample 0, it
     // was trimmed or joined by stream copy, or does not say where it ends; the frames are counted from the packets' block sizes); a FLAC whose STREAMINFO
-    // gives no total, a wrong one or whose frames do not add up to it; an MP3 whose frames change format; and anything LoadForLength refuses. One
+    // gives no total, a wrong one or whose frames do not add up to it; an MP3 whose frames change format; and anything Load refuses. One
     // exception is known: an MP3 damaged inside a frame's compressed data, with its frame headers intact, can probe a frame or two longer than it
     // decodes (the probe does not reconstruct the audio, so it cannot see that the decoder would drop a frame); that answer is the same on every
     // machine. A WAV has nothing to synthesise and is loaded.

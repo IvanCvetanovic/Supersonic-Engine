@@ -20,6 +20,10 @@ list). What it changes for you: **a Windows MP3's LENGTH is now measured with `d
 and of `readWholeFile`'s UTF-8 path; **`test_audio` and `test_audiotransport` print more** (steps 3 and 4); **step 5's labels were wrong** (they are the Inspector's real ones now); the ledger's own **hash is pinned** at ten places
 (step 11); and **steps 14 and 15 are new** (the audio thread, and a reset's effect on a real device). The pins, the corpus and `physics_bench` did not move.
 
+**30 December 2026: card step 8 is built** (the owner chose one decoder). Where this document says that what PLAYS on Windows is Media Foundation's, or that step 4 decides step 8, it no longer holds:
+`AudioClip::LoadMp3` is `dr_mp3` on every platform and Media Foundation is `LoadMp3System`. `LoadMp3Portable` and `LoadForLength` (S11.16) are gone. `test_audio --mp3-dir` still compares the two decoders
+on Windows: its first figures are now the engine's, and the `Media Foundation` columns are what Windows played before. WINDOWS.md says what to run.
+
 ## What S11 is, in the terms a game sees
 
 - **Nothing a game calls changed its signature.** Every new call is additive: on `AudioEngine`, `PauseVoice`, `ResumeVoice`, `IsVoicePaused`, `SeekVoice`, `SetVoiceLoop`, `SetVoiceLoopPoints`, `FadeVoice`,
