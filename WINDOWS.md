@@ -35,7 +35,8 @@ ctest --test-dir build -C Debug --output-on-failure
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
-Pass: no warnings, and only the known failures (at the end). Recent code has had no Release build with Visual Studio.
+Pass: no warnings and no failure (what was skipped last time is at the end). On a 16 GB laptop the Debug build can run short of
+memory with many jobs: give it `--parallel 3`.
 
 - [ ] **2. Recorded runs give the same values.** Agent. Rows 8.36, 8.37, W4.16, W4.17, RA.04, RA.07.
 ```powershell
@@ -179,57 +180,28 @@ machines on one network (row BK.HS16.03): same hash every tick. Note any firewal
 
 ## Known failures
 
-The last full Visual Studio run is the laptop's of 30 December, at the bottom of this file.
+None. The laptop's run of 31 December 2026 (at the bottom of this file) built `d85c2272` in Release and Debug without a warning,
+and in both 147 suites passed, 8 were skipped and none failed. So a failure is a finding.
 
-- `test_audio` and `test_packedassets` failed on the two MP3 decoders' difference until the engine used one. They should
-  pass now; no MSVC has run them since.
-- `test_savegame`, `test_userdata`, `test_hotreload`, `test_orderindependence` and `test_textshaping` end Skipped, and
-  `test_netsock` did in CI. Without Developer Mode, so do `test_packaging`, `test_exportpreset` and `test_assetio`. Others
-  may, and say why.
+- Skipped there: `test_netsock`, `test_userdata`, `test_savegame`, `test_audiospatial`, `test_audiotransport`,
+  `test_hotreload`, `test_textshaping` and `test_orderindependence`. Without Developer Mode, so are `test_packaging`,
+  `test_exportpreset` and `test_assetio`. Others may be, and say why.
 - `test_userdata` may now and then fail one write with "Permission denied". Run it a few times and report the count.
-- `test_ai` is slow in Debug (267 s on the laptop). A wrong recorded value in it is a real finding.
+- `test_ai` is slow in Debug (267 s on the laptop's first run). A wrong recorded value in it is a real finding.
 
 ## Not needed before shipping
 
 Android, iOS and macOS. Speed benchmarks. The look and feel of the editor. The rest of the testing queue is still worth
 doing later.
 
-## Changed since the second report: run these again
+## Left from the third run
 
-Changed in the cloud on 30 December, after the laptop's second run (`34b102b`). None of it has been built by MSVC.
+The laptop ran what had changed since its second report on 31 December, at `d85c2272`; the results are at the foot of this
+file. Nothing failed. Still open, both for a person:
 
-Before you pull, keep the engine you have: `Copy-Item -Recurse build\Release ..\engine-34b102b`. The second bullet compares with it.
-
-- **Check 13, a folder the player may not write.** An exported game installed there ran none of its scripts; the engine now
-  loads the plugin from where it is. Do the new part of check 13, and `ctest --test-dir build -C Release -R test_hotreload -V`
-  (0 failures; its cases for a copy that cannot be made run on Windows).
-- **Two frames on the graphics card at once.** With three swapchain images, which this laptop gets, every frame waited for
-  the one before it. It no longer does (`UPGRADING.md`, "The renderer keeps two frames in flight"), so work that was never on the
-  card together now can be. The cloud could not make that happen; it only read the code. Please look for anything wrong:
-  - Check 4 again, all of it, including the run with `VK_LAYER_VALIDATE_SYNC`. Then the same engine run with
-    `--present uncapped --frames 600` on `assets/scenes/MainScene.scene`. Pass: no `SYNC-HAZARD` and no validation error.
-  - `python tools/fixtures.py diff --base ..\engine-34b102b\SupersonicEngine.exe --new build\Release\SupersonicEngine.exe`.
-    Pass: every picture identical. A difference is a finding: keep both pictures (`--png-dir` outside the checkout).
-  - With each of the two engines, `--hidden --frames 3000 --window 1920x1080 --present uncapped --gpu-timers` on
-    `assets/scenes/AllPasses.scene`. Report the frame time, the `[Gpu]` total and the frame wait of both. There is no pass mark:
-    the question is whether the frame time dropped where the card is the slower side.
-- **Check 9's 8.3 ms in the default mode.** The cloud found no wait of the engine's that gives it; images coming back once a
-  refresh, two of them to each refresh of the 60 Hz panel, would. That is a guess until measured. **Only if the owner agrees**
-  to set the panel to 144 Hz and back to 60: three runs of `--frames 3000 --window 640x360 --max-fps 1000`, one with
-  `--present uncapped`, one with `--present vsync`, one with neither. In the default run, about 3.5 ms means the guess holds and
-  the engine is fine; about 8.3 ms means something else holds it at 120; report any other number as it is.
-- **Files left in the checkout.** `git status --short --ignored` before and after `ctest`: the three files the second report
-  named should not appear.
-- **One MP3 decoder** (`UPGRADING.md`, "Windows decodes MP3 with dr_mp3"). Windows now plays a loose MP3 with the decoder
-  every other platform uses; the cloud could only try it under Wine.
-  - `ctest --test-dir build -C Release -R "test_audio|test_packedassets" --output-on-failure -V`. Pass: 0 failures (55 and 1
-    before). Keep the lines `Media Foundation N frames, dr_mp3 N` from `test_audio` and the one `test_audiotransport` prints.
-  - `test_audio.exe --mp3-dir` again on Penumbra's sound folder (and Magic Portals' if it holds audio by now): no `FAIL` line.
-  - Penumbra's `test_pn_audio` with `engine\` at the new tip, as check 3 does. Pass: the same verdict as at the pin. It compares
-    lengths within 0.1 s; report the difference if it fails.
-  - **You:** play a looping track and a few effects in Penumbra built with `engine\` at the new tip (at its pin a game still
-    uses the old decoder), and in Magic Portals the same way if its audio is on this PC. Each starts a few hundredths of a
-    second earlier or later than before. Say if anything sounds wrong.
+- **You:** listen to Penumbra built with `engine\` at `d85c2272` or newer (at its pin a game still uses the old MP3
+  decoder): a looping track and a few effects. Each starts a few hundredths of a second earlier or later than before.
+- **You:** check 13 with the game installed under `C:\Program Files`. The laptop used a folder with write access taken away.
 
 ## Results: Windows 11, RTX 3060 laptop, 30 December 2026
 

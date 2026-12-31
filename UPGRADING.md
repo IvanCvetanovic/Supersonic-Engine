@@ -117,13 +117,16 @@ To do:      Nothing to build. Listen to a looping track and an effect on Windows
             (the script `audio` block): `AddClip` tells the ledger that clip's length, so it would end at another tick on Windows than
             elsewhere.
 Fallout:    No hash or replay is meant to move: the audio ledger already measured an MP3 with `dr_mp3` on every platform, and now plays what it
-            measures. Penumbra's `test_pn_audio` compares its own decode with the engine's within 0.1 s: expected to stay inside that, not run.
+            measures. Penumbra's `test_pn_audio` compares its own decode with the engine's within 0.1 s: expected to stay inside that, and it did on Windows (below).
 Migrator:   none
 Switch:     none for the engine; `LoadMp3System` per file (above).
 Verified:   Cloud only. Linux (GCC 13.3): `test_audio`, `test_audiotransport`, `test_audiospatial`, `test_packedassets`, `test_scripts`.
             The same four audio suites cross-built with MinGW and run under Wine, whose Media Foundation is not Windows': before the change
-            45 checks of `test_audio` and 1 of `test_packedassets` failed on the two decoders' difference, after it none did. Not run: MSVC,
-            real Windows, a listening test, either game's suites.
+            45 checks of `test_audio` and 1 of `test_packedassets` failed on the two decoders' difference, after it none did.
+            Then on the owner's Windows laptop (MSVC, `d85c2272`, 31 December 2026; `WINDOWS.md`): `test_audio` 3179 checks and
+            `test_packedassets` 142 with no failure, Penumbra's `test_pn_audio` 321 checks with no failure (each of its MP3s 0.01 to
+            0.05 s longer or shorter than before), and no suite of Magic Portals or HUSK failed (46 of Magic Portals' were
+            skipped). Not done: a listening test.
 
 ### The renderer keeps two frames in flight when the graphics card is the slower side    the commit that carries this entry, 30 December 2026
 Level:      Behaviour (frame time and input delay on a GPU-bound run; no picture, hash or file format is meant to change)

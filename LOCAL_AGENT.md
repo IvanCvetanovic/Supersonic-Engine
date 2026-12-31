@@ -4,14 +4,15 @@ You run on the owner's machines. The cloud sessions that built this work ran on 
 no MSVC, no real GPU, no pinned shader compiler, no sound card, gamepad or phone, and neither game's sources. Your job
 is that part.
 
-Last updated by the cloud session: 30 December 2026.
+Last updated by the cloud session: 31 December 2026.
 
 ## What is on the branch, and what is not built
 
 Branch `claude/beautiful-cray-qs85oy`. Built and pushed. One run on the owner's Linux PC (28 December 2026, `08e75646`, GCC
 15.2, two Radeons; `docs/planning/2026-12-28-linux-r9700-local-report.md`) built it and found the pins of `tools/check.sh`
-equal to the cloud's. The Windows laptop built and ran it with MSVC on 30 December 2026, at `790f9abb` and then `34b102b`
-(`WINDOWS.md`, "Results"); **what was pushed after that has not been built there**. Neither ticked a box of the testing queue.
+equal to the cloud's. The Windows laptop built and ran it with MSVC on 30 December 2026, at `790f9abb` and then `34b102b`,
+and on 31 December at `d85c2272`, where Release and Debug built without a warning and no suite failed (`WINDOWS.md`,
+"Results"); **source pushed after `d85c2272` has not been built there**. None of these runs ticked a box of the testing queue.
 On the branch:
 
 - Waves 0 to 5 of the plan (`docs/planning/2026-11-27-plan-tracker.md`; "in review" there means built, waiting for you).
@@ -147,7 +148,7 @@ And on any Windows run:
 
 - `test_audio` and `test_packedassets` **failed** on Windows (55 checks and 1) while a loose MP3 was decoded by Media
   Foundation. Since 30 December 2026 the engine decodes MP3 with `dr_mp3` on every platform, so **both should pass**; an MP3
-  failure there is now a finding. No MSVC has run them since: see "Changed since the second report" in `WINDOWS.md`.
+  failure there is now a finding. Both passed on the laptop on 31 December (3179 and 142 checks).
 - `test_userdata` ("8 writers and a reader") may now and then fail one write with "Permission denied": 3 runs in 12 under
   Wine. Run it several times and report the count.
 - `test_crowd` takes minutes in a Debug build. Its timeout is 900 s.
