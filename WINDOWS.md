@@ -764,3 +764,224 @@ NOT CHECKED in this run: Magic Portals' 46 skipped suites and the skipped cases 
 the `.flac` clip of check 15 and whether any clip is audible in the new level; `--cursor-mode confined` and the other "You" items of
 checks 8, 9, 10, 12 and 14; the two-machine halves of checks 5 and 11; the Program Files case of check 13; and `main`'s
 `test_mp_timebase` with the engine at `790f9abb`.
+
+## Results, third run: "Changed since the second report", engine `d85c22722`, Windows 11, RTX 3060 laptop, 31 December 2026
+
+The same laptop and toolchain as in "The machine" above (re-read before the run: Windows 11 Pro 10.0.26300, NVIDIA 621.01, Visual Studio
+2022 17.14.47, MSVC 19.44, CMake 3.31.6; `Get-HotFix` lists nothing installed since 30 December; on AC power, power plan Balanced, panel
+1920x1080 at 60 Hz). `claude/beautiful-cray-qs85oy` had moved from `34b102b` to
+`d85c22722b6d2e0b05c14234544f72ac0450d58a`; I copied `build\Release` to `D:\sv\engine-34b102b` first, as the section says (6 files,
+`SupersonicEngine.exe` SHA-256 `7BDCA0E1...`, the same as the source), then fast-forwarded `local-verification-windows` onto the tip
+(it already held my last report commit) and tested that commit. Everything in this section was run on that commit.
+A fresh `build` folder (the previous one is kept as `build-34b102b`):
+`cmake -B build -G "Visual Studio 17 2022" -A x64 -DSUPERSONIC_WERROR=ON -DGLSL_COMPILER=OFF`, then Release (17 min 15 s) and Debug, both
+**exit 0 with 0 compiler warnings and 0 errors** (`StopOnFirstFailure=false`, so a failure would have listed every error). **The Debug build was
+stopped part-way by Claude Code itself ("the system is running low on memory"; 16 GB machine, about 8 GB free when idle) and I did not
+restart it until the owner said yes; it was resumed with `--parallel 3` instead of 6 and finished in 1 min 55 s, exit 0, 0 warnings in
+both logs.** `git status -- assets/shaders` and `git status` of the whole tree were empty after every build and every `ctest` run, and
+at the end. Nothing was installed. Raw logs: `r3-*` in `D:\sv\logs`. The runs that measure time ran one after another with nothing else
+running on the machine (the two frame-time sets followed each other, so the second ran on a machine the first had heated; see below).
+
+The work ran on 31 December in two parts, 00:11 to 00:52 and 10:02 to 11:12; the nine hours between them were spent waiting for the owner's
+answer to two questions (the Debug build, and the 144 Hz item). Where a result differs between the two parts, it says so.
+
+### Result by bullet of the section
+
+**Check 13, a folder the player may not write: PASS, with the old behaviour reproduced as the control.**
+- A fresh package from the new Release build (`--package "D:\sv\tmp\r3\pkg é test" --package-scene assets/scenes/MainScene.scene`:
+  exit 0, `GameScripts.dll` in it, the packaged `SupersonicEngine.exe` byte for byte the build's, SHA-256 `6BBAA96F...`). Three
+  copies of it or of the old one: (a) the new package, folder writable; (b) the new package after
+  `icacls <folder> /deny "<user>:(WD,AD)"`; (c) a copy of the OLD package (the `34b102b` build's) after the same deny. Before each run
+  I tried to create a file in the folder: with the deny it failed (`False`), and after `icacls <folder> /remove:d "<user>"` it worked
+  again (`True`); the removal is in a `finally`, and the ACL listing afterwards shows no deny entry.
+- (b), the new engine, run from that folder with `--frames 120`: exit 0, the log has
+  `[HotReload] no file can be made in D:\sv\tmp\r3\new-deny, so the plugin is loaded from where it is and will not be reloaded.` and
+  `[HotReload] loaded GameScripts.dll with 27 script(s) (reload #1).`, 27 `Registered plugin script` lines, **no `No script named`
+  line**, no `still locked` line. (a) gave the same without the first line.
+- (c), the old engine under the same deny: exit 0, **no script loaded** (0 `Registered plugin script` lines) and
+  `[HotReload] plugin is still locked by another process; will retry`, which is the failure the section describes. So the setup does reach the code
+  path the fix is in.
+- `ctest --test-dir build -C Release -R test_hotreload -V`: **`test_hotreload: 245 checks, 0 failures`**. The cases for a copy that cannot be
+  made RAN on Windows: the log has `no file can be made in ...\copy_blocked`, `...\copy_blocked_wrong`, `...\copy_blocked_then_not` and
+  `...\refused_after_blocked` (and a reload in a folder named `one_copy_blocked`). The suite still ends **Skipped** (ctest status), for 1
+  case that is NOT CHECKED: "a file can be made in a folder whose read-only attribute is set (Windows does not honour it on a
+  folder), so the watching path was not tried against a folder that really is read-only". It was 1 skipped case before, too.
+  What I did instead of that case is the `icacls` run above, on an exported game, not the watching path of the test.
+- NOT CHECKED: the same game installed under `C:\Program Files` (I made no change under it); the `icacls` folder is the stand-in the
+  section asks for.
+
+**Two frames in flight: check 4 PASS and clean under synchronization validation; pictures identical; no drop in frame time seen
+(the card was not the slower side in the section's own command, and in a heavier picture of mine the numbers do not separate the
+two engines from the heat of the laptop).**
+- `git diff --stat 34b102b d85c22722 -- assets src/renderer`: 3 files, all in `src/renderer` (`ImageFrames.hpp` new, `VulkanRenderer.cpp`,
+  `.hpp`); **no asset, shader or scene changed**, so the old engine run from the new checkout reads the same files as the new one. All 54 timing
+  logs (both engines) say `Swapchain created successfully with 3 images` and `Sync primitives created (2 frames in flight, 3 images)`,
+  the case the fix is about.
+- **Check 4, Debug build, `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1 ctest --test-dir build -C Debug -L device -V`, four
+  times** (plain; with `VK_LAYER_VALIDATE_SYNC=1`; with `SUPERSONIC_TEST_VULKAN_1_0=1`; with `SUPERSONIC_TEST_COMPACT_SCENE=1`, each
+  cleared before the next): every time `test_device` and `test_gpupass` **Passed, none Skipped**, 2 lines
+  `validation: active, 0 error(s) reported`, 0 `SYNC-HAZARD`, 0 `VUID`. 51 to 54 s for `test_device` and 15 to 24 s for `test_gpupass`.
+- **The control for the sync run** (the repository defines it, `tools/check.sh`): `SUPERSONIC_TEST_SYNC_HAZARD=1` with
+  `VK_LAYER_VALIDATE_SYNC=1`: `test_device` exits 0, the log holds `SYNC-HAZARD-WRITE-AFTER-WRITE: vkCmdFillBuffer() ... ` and
+  `synchronization hazard control: 1 validation error(s) reported for one deliberate hazard`. The same run without `VK_LAYER_VALIDATE_SYNC`
+  **fails** (exit 8) with `synchronization validation did not report a deliberate write-after-write hazard`. So the layer here honours the
+  switch, and the sync runs above and below saw what they could.
+- `VK_LAYER_VALIDATE_SYNC=1 build\Debug\SupersonicEngine.exe --fixed-step --frames 120 --present vsync,uncapped --scene assets/scenes/AllPasses.scene`:
+  exit 0, `Clean exit with validation active`, 0 `SYNC-HAZARD`, 0 `VUID`. Then the same on `assets/scenes/MainScene.scene` with
+  `--present uncapped --frames 600`, **once with `--fixed-step` and once without** (the section's line does not say): both exit 0,
+  `Clean exit with validation active`, 0 `SYNC-HAZARD`, no validation error. The Debug logs' only `[Validation]` lines are loader messages
+  about a third party's layer (`GalaxyOverlayVkLayer`... "does not conform to naming standard"), not errors of the engine's.
+- **`fixtures.py diff`, Release, `34b102b` against `d85c22722`: 20 of 20 identical, exit 0.** As a control, the same command with the old engine as both
+  sides gave 20 of 20 identical too (the harness is not noisy today; the `finishing` fixture that differed in an earlier wave did not).
+  No `--png-dir` pictures were kept because nothing differed.
+- **Frame time, `[Gpu]` total and frame wait of both engines**, `--hidden --frames 3000 --window 1920x1080 --present uncapped --gpu-timers`
+  on `AllPasses.scene`. The engine prints no frame time with no limit, so I took it by wall clock: the time of a 6000-frame run minus
+  that of a 3000-frame run, divided by 3000 (this takes out start-up and shut-down; start-up varies by about a second, so one
+  such number is good to about 0.3 ms). Old and new were run in pairs, three pairs with the old engine first and three with the new
+  engine first. `[Gpu]` total and frame wait are the profiler's medians from the 3000-frame run (frame wait is "Frame Wait", which
+  covers fences and image acquire). All values:
+
+  | pair (first runner) | frame time old / new (ms) | `[Gpu]` total old / new (ms) | frame wait old / new (ms) |
+  |---|---|---|---|
+  | 1 (old) | 0.856 / 0.703 | 0.599 / 0.599 | 0.0054 / 0.0054 |
+  | 2 (old) | 1.191 / 1.027 | 0.584 / 0.599 | 0.0070 / 0.0063 |
+  | 3 (old) | 1.290 / 0.890 | 0.587 / 0.609 | 0.0067 / 0.0059 |
+  | 4 (new) | 1.148 / 1.315 | 0.948 / 1.180 | 0.0067 / 0.0068 |
+  | 5 (new) | 0.881 / 1.244 | 0.900 / 1.082 | 0.0069 / 0.0071 |
+  | 6 (new) | 1.372 / 1.401 | 0.872 / 1.203 | 0.0070 / 0.0066 |
+
+  Three more runs of exactly the section's command (no timing around them): `[Gpu]` total old 0.562, 0.560, 0.576 ms and new 0.566,
+  0.579, 0.592 ms; frame wait 0.0070, 0.0070, 0.0067 and 0.0063, 0.0060, 0.0055 ms.
+  **Reading it, as far as it goes:** at 1080p this scene is not GPU-bound on this laptop (the card needs 0.6 ms or more in the first set, the CPU zones of the profiler add up to about 0.75 ms, 0.43 ms of it the editor UI, and the CPU
+  never waits for the card: frame wait 0.006 ms). So there is nothing for
+  the change to win here, and the frame time of old and new overlap (old 0.86 to 1.37, new 0.70 to 1.40; mean of the six 1.12 and 1.10). The `[Gpu]`
+  total is higher with the new engine in all nine pairs I have (by 0.0004 ms to 0.33 ms). I do not know why. One reading I did not test: with two
+  frames in flight, the timestamps of one frame can span work of the next. Between pairs 1-3 and 4-6 the card slowed: **the
+  laptop's GPU was at 86 degrees C with its clock between 1042 and 1950 MHz (P-states P0 and P3, `nvidia-smi` before each run) during
+  the second set**, and the same engine's `[Gpu]` total moved from 0.56 to 0.95 ms, so differences of that size between engines
+  are inside what the heat does.
+- **A picture where the card IS the slower side (my addition, not in the section):** the same command with
+  `--window 3840x2160 --shadow-maps 4096,4096 --shadow-casters 4,4`. The window request was clamped by the 1080p desktop: the swapchain is
+  **1924x1061**, so this is 1080p with large shadow maps and eight casting lamps, not 4K. Same method, six pairs (three with the old engine first):
+
+  | pair (first runner) | frame time old / new (ms) | `[Gpu]` total old / new (ms) | frame wait old / new (ms) |
+  |---|---|---|---|
+  | 1 (old) | 1.995 / 2.206 | 1.675 / 1.901 | 0.217 / 1.137 |
+  | 2 (old) | 2.222 / 2.433 | 1.896 / 2.123 | 0.390 / 1.283 |
+  | 3 (old) | 2.487 / 2.484 | 2.177 / 2.401 | 0.428 / 1.473 |
+  | 4 (new) | 2.086 / 1.533 | 1.665 / 1.578 | 0.188 / 0.391 |
+  | 5 (new) | 2.431 / 2.396 | 2.274 / 1.973 | 0.549 / 1.215 |
+  | 6 (new) | 2.646 / 2.559 | 2.331 / 2.431 | 0.386 / 1.476 |
+
+  Here frame time is close to the `[Gpu]` total for both engines, so the card is the slower side. **The frame time did not drop in a way I can
+  separate from the heat**: the new engine was slower in pairs 1 and 2, equal in 3 and faster in 4, 5 and 6 (means 2.31 old, 2.27 new), and the
+  second runner of a pair was the slower one in five of the six pairs, which is what a heating GPU does. **The frame wait is larger with the new engine in all six pairs**
+  (new 0.39 to 1.48 ms against old 0.19 to 0.55 ms, medians): the CPU now spends time waiting on the card, in the zone that
+  holds the fence waits. That fits "the CPU records ahead of the GPU", but I did not check what it is waiting on. If the owner wants a number for the
+  frame time with the heat taken out, it needs a cooled laptop (or a fixed GPU clock, which I did not set) and many alternating runs; I did not go further.
+
+**Check 9's default mode: the cloud's guess holds at 144 Hz, and the 8.3 ms at 60 Hz was not there for part of today.**
+The owner agreed (in this session, 31 December) to the panel going to 144 Hz and back. I set 1920x1080 at 144 Hz dynamically through
+the Windows display API (`ChangeDisplaySettingsEx` with no flags: not saved, so a restart would also have returned it to 60 Hz), ran the
+runs, and switched back in a `finally`: the mode was read back each time (144 Hz during the runs; `1920x1080 @ 60 Hz`, controller `60 Hz` afterwards). Both engines,
+`--frames 3000 --window 640x360 --max-fps 1000`, the mean frame time from the engine's frame-limit line:
+
+| panel | `--present uncapped` | `--present vsync` | neither (Mailbox) |
+|---|---|---|---|
+| **144 Hz**, new engine | 1.010 ms | 6.939 ms | **3.470 ms** |
+| **144 Hz**, old engine (`34b102b`) | 1.015 ms | 6.938 ms | **3.474 ms** |
+| 60 Hz, new engine, 00:41 | 1.117 ms | 16.660 ms | 1.199 ms |
+| 60 Hz, old engine, 00:40 | 1.005 ms | 16.634 ms | 1.079 ms |
+
+- **At 144 Hz the default run is about 3.5 ms: "the guess holds"** in the section's words: 3.47 ms is half of the 6.944 ms refresh, two images to each
+  refresh, with the Mailbox present mode (frame wait median 0.09 and 0.16 ms, worst 14 and 18 ms). The old engine does the same, so this does not come from the
+  frames-in-flight change. Uncapped ran at the cap (1000 Hz, about 1.0 ms); vsync at one image per refresh (6.94 ms).
+- **The 8.3 ms at 60 Hz** (yesterday: 8.316, 8.323, 8.305 ms with `--max-fps 144`) is exactly half of 16.667 ms, the same relation. **But it was not
+  there for the runs I made at 00:39 to 00:41 today, with the same executables**: `--max-fps 144`, default mode, gave 6.990, 6.944, 6.944 ms (old) and
+  6.944 ms three times (new), that is the limiter's own 6.944 ms, and with `--max-fps 1000` the default mode ran at about 1.1 ms (table). After the 144 Hz round
+  trip at 10:07, the same `--max-fps 144` runs gave **8.315 to 8.321 ms** again, three times each for old and new. So the hold at two images per refresh exists, but
+  whether a 60 Hz run is held by it depended on something about the machine's state that I did not control and do not know (the three present-mode
+  and swapchain lines were the same in all of these runs: Mailbox, 3 images). The numbers of both states are in `D:\sv\logs`
+  (`r3-c9-*`, `r3-144hz-*`, `r3-60hz-after-*`, `tip-check9-*`). This is a finding about the measurement, not a failure of the engine: the
+  limiter held its rate whenever the hold was absent.
+
+**Files left in the checkout: PASS. None of the three files appeared.** Before pulling I took `git status --short --ignored` (7 ignored entries
+besides the build folders) and deleted the three leftover files my last Debug `ctest` had made, so that a re-creation would show. After the new
+Release `ctest`, after the new Debug `ctest`, and after the `-V` reruns, **`test_finite_prefab_tmp.prefab` and `test_persist_on_load_tmp.prefab.plain` in the
+checkout root and `build\tests\test_sm_switch_dial_tmp.scene` did not exist** (looked for by name, because `--ignored` folds `build/` into one
+line), and the `--ignored` list before and after each run was identical (`build-34b102b/`, `build-790f9abb/`, `build-validate-790f9abb/`, `build/`,
+`cache/`, `heightmap_out/`, `imgui.ini`). `%TEMP%` (37 entries) and `%APPDATA%` (85 entries) were also identical before and after each of
+the two full runs and the `-V` reruns, by name. The suites are `test_serialize` and `test_scenemanager`, which ran in both. (`%TEMP%` held 37 names against my 25-name baseline of 30 December; I did not look up what each of the 12 added ones is, but none starts
+`supersonic`, `ss_` or `hp11_`, and they were the same before and after each run.)
+
+**The full `ctest`, both configurations: 155 tests, 147 passed, 0 failed, 8 skipped.** Release 3 min 54 s, Debug 28 min 27 s. (ctest's own line
+says "100% tests passed, 0 tests failed out of 155", which counts the 8 Skipped as passed; they are NOT CHECKED.) Before (`34b102b`): 145
+passed, 2 failed, 8 skipped. **The two that failed, `test_audio` and `test_packedassets`, now pass**; nothing else changed state. The same 8 suites are
+Skipped as before: `test_netsock`, `test_userdata`, `test_savegame`, `test_audiospatial`, `test_audiotransport`, `test_hotreload`,
+`test_textshaping`, `test_orderindependence`, for the reasons recorded in the second run (read again this time for `test_hotreload`,
+`test_audiospatial` and `test_audiotransport`: the same reasons, the machine opened a real audio device; the others I did not read with `-V`
+again). `test_lookup` and `test_shaderlock` passed in both (no counts: no `-V` this time).
+
+**One MP3 decoder: PASS on the engine side; the listening items are NOT CHECKED.**
+- `ctest --test-dir build -C Release -R "test_audio|test_packedassets" --output-on-failure -V`: **`test_audio: 3179 checks, 0 failures`** (it was 55 of
+  3101 failing), **`packedassets: 142 checks, 0 failures`** (it was 1 of 138). The pattern also matches `test_audiostreamkeeper` (87 checks),
+  `test_audiowake` (90), `test_audiospatial` (353; Skipped for 2 cases, the real audio device) and `test_audiotransport` (1599; Skipped for 2
+  cases, the same reason), all 0 failures. The lines asked for, kept:
+  `note: stereo with a LAME header: Media Foundation 15600 frames, dr_mp3 13230, lag 1729, error 0.0001, correlation 1.00000`,
+  `note: stereo without one: Media Foundation 14448 frames, dr_mp3 14976, lag -528, ...`,
+  `note: mono, MPEG-2: Media Foundation 8112 frames, dr_mp3 6615, lag 1153, ...`,
+  `note: stereo with ID3 tags: Media Foundation 15600 frames, dr_mp3 13230, lag 1729, ...` (all four identical to the first and second runs), and the one
+  `test_audiotransport` prints: `Media Foundation (LoadMp3System) decodes the stereo MP3 fixture to 15600 frames; the engine to 13230`.
+- `test_audio.exe --mp3-dir` on Penumbra's sound folder (16 MP3 files): **exit 0, no `FAIL` line, 16 decoded, 0 failed**, 280 s of audio in 370 ms. The
+  tool now says it decoded with dr_mp3 (`AudioClip::Load`) "compared with Media Foundation", the other way round from the first run: 12 files with a finding (all of them
+  `FINDING:length`), worst length difference 2291 frames = 51.95 ms (`thunder.mp3`, the same as before), worst normalised RMS error 0.0016, lowest correlation
+  1.00000; 0 files that Media Foundation refuses. Magic Portals holds **no audio file at all on this PC** (0 `.mp3`, `.ogg`, `.wav` in its clone), so there is nothing to run
+  `--mp3-dir` on: NOT CHECKED, not passed.
+- **Penumbra, check 3 with `engine\` at `d85c22722`** (a scratch clone of its `main` `d4725eaf`, unchanged since yesterday; I fetched it at the start and again before
+  the run; nothing committed): build exit 0 in 6 min 3 s (the same 15 lines `D9025 : overriding '/W4' with '/W0'` as in the earlier runs, a command-line note and not a warning about code), and `test_pn_all`: **17
+  suites, 17 passed, 0 failed, 0 skipped, 0 not run, 35.4 s.** `test_pn_audio`: **321 checks, 0 failures**, the same as at the pin and at `34b102b`. The lengths it prints
+  are now dr_mp3's: each MP3 is shorter or longer by 0.00 to 0.05 s than in the run at `34b102b` (largest: `thunder.mp3` 6.31 s to 6.26 s, `help.mp3` 4.98 to 4.93, `sword01.mp3` 0.38 to 0.33,
+  `newgame.mp3` 3.59 to 3.54), inside the test's 0.1 s.
+- **You (the listening items): NOT CHECKED.** I cannot hear. Penumbra built with `engine\` at `d85c22722` is at `D:\sv\games2\penumbra\build`; I kept that one scratch clone for this (the other two are deleted, see
+  the owner's list below). Magic Portals has no audio here.
+
+**The other two games at the same engine commit** (scratch clones of their `main`, nothing committed; the mains were `8db9282d` and `812d4ece`, unchanged since
+the start of the round; `engine\` moved from `34b102b` to `d85c22722`, built with `-j 3`; the runs at each game's own pin were not repeated, since neither the pins nor the games' mains
+changed):
+- **Magic Portals**: build exit 0 in 10 min 1 s (15 `D9025` lines, as before); `test_mp`: **103 suites, 57 passed, 46 skipped, 0 failed**, the same as at `34b102b`. The 46 skipped
+  are the ones that need converted levels, `chapters.json` and `reference\extracted`, which this PC does not have, so they are NOT CHECKED. `test_mp_timebase` 319 checks, `test_mp_framerate` 206 checks, 0 failures
+  each. **`test_mp.exe` again left 120 folders named `supersonic-test-mp-*` in `%TEMP%` (40.8 MB), made between 11:04:17 and 11:04:36, the finding of the second run; it is unfixed in Magic Portals.**
+  I deleted them (names in `r3-temp-left-by-mp-suite.txt`), and `%TEMP%` was back to its state before the game runs.
+- **HUSK**: build exit 0 in 5 min 14 s with the one `C4127` warning at `supersonic/game/HuskScreens.cpp(490)` as before; `ctest`: **11 of 11 passed** in 55 s. The check counts are identical to
+  the run at `34b102b`: crowd 32, escape 875, foundation 84, fx 1018, layer 10754, rules 395, scenarios 154, shell 1922, all 0 failures, and the three audio level lines of
+  `test_husk_shell` are identical too. Still NOT CHECKED: `testTheEnginePlaysIt` of `test_husk_shell` (it needs `HUSK_AUDIO_DEVICE` and the log does not say it was skipped).
+
+### Things for the owner, after this run
+
+1. **Yours: the listening items.** Penumbra with `engine\` at `d85c22722` is built at `D:\sv\games2\penumbra\build` (kept for this; it can be deleted, or built again in about 6 minutes).
+   Nothing here tells me how the changed start of each MP3 (0.00 to 0.05 s) sounds.
+2. **Two frames in flight: nothing wrong found, and no gain shown.** Check 4, the sync-validation control, the sync runs on `MainScene` and the 20 pictures say the change is safe on this card. A drop in frame
+   time is not shown: the section's command is CPU-bound here (frame wait 0.006 ms), and in my heavier picture the two engines are inside the laptop's own heat drift (86 degrees C, clock 1042 to 1950 MHz). What differs
+   in the same direction in every pair is the frame wait in the GPU-bound picture (larger with the new engine) and the `[Gpu]` total at 1080p (higher with the new engine, 9 of 9 pairs). If the cloud wants a
+   frame-time figure, it needs a cooled laptop and many alternating runs, or an engine option that fixes the GPU clock; I did neither.
+3. **Check 9: the guess holds at 144 Hz; at 60 Hz the 8.3 ms was absent in the runs I made at 00:39 to 00:41.** At 144 Hz the default mode runs at 3.47 ms (two images per refresh) with both engines; at 60 Hz it
+   runs at 8.3 ms (again two per refresh) except in those runs, when the same executables ran at the limiter's own rate (6.94 ms with `--max-fps 144`, about 1.1 ms with `--max-fps 1000`). It was present
+   at 10:07, 11:11 and yesterday; I made no measurement in between. I do not know what held it back at 00:39 to 00:41; both engines behave the same at all times. The panel is back at 60 Hz (saved mode untouched).
+4. **Memory.** On this 16 GB laptop a Debug build with 6 jobs while a browser was open was stopped by Claude Code for low memory. `--parallel 3` is enough. The cloud's build instructions for the laptop
+   could say so.
+5. **Still NOT CHECKED, because nothing here could:** the exported game under `C:\Program Files` (the `icacls` folder stands in); the read-only-attribute case of `test_hotreload`; the other Skipped
+   cases of the 8 Skipped suites (the reasons are recorded in the second run); Magic Portals' 46 skipped suites and its MP3 files (none on this PC);
+   HUSK's `testTheEnginePlaysIt`; every listening item; a frame time with the laptop's heat taken out.
+6. **What I changed outside the repository on this run:** the panel's current mode (144 Hz and back, not saved), my own ignored files and the 120 Magic Portals temp folders deleted as above, `D:\sv\` scratch folders (the clones of
+   Magic Portals and HUSK are deleted by me now; the rest of `D:\sv`, including the logs, is kept). Nothing was installed. Nothing was committed in any game. Reports so far, this one included, are on
+   `local-verification-windows`; I pushed nothing to `claude/beautiful-cray-qs85oy` or `main`.
+
+### Not finished when this was pushed (31 December 2026, 11:30)
+
+The owner had to stop at short notice, so this section was pushed before it was finished. What is missing, so that someone can carry on from another computer:
+- **The independent review of this section** (three reviewers who check every number against the raw logs) had been started and had not reported. Treat the numbers above as written by the person who ran
+  the tests and not yet checked by anyone else. A second commit on this branch will say if it brought changes.
+- **The raw logs are on the laptop only**, in `D:\sv\logs` (files `r3-*`), with the scripts `D:\sv\r3-*.ps1` and `D:\sv\scripts`; nothing of them is in the repository. The numbers in the tables above are copied from them.
+- **Not done at all:** the listening items (Penumbra with the engine at `d85c22722`, built at `D:\sv\games2\penumbra\build`); a frame time with the laptop's heat taken out; everything listed as NOT CHECKED above.
+- **Clean-up not done:** the scratch clones in `D:\sv\games2` (Magic Portals, HUSK and Penumbra) are still there; so are the old build folders in `D:\sv\Supersonic-Engine` (`build-34b102b`, `build-790f9abb`, `build-validate-790f9abb`) and the copy `D:\sv\engine-34b102b`.
+- The cloud branch `claude/beautiful-cray-qs85oy` was still `d85c22722` when I last looked (11:12); everything here was run on that commit.
