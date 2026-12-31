@@ -13,6 +13,9 @@ namespace Supersonic {
 // the total from the first stamp to the last. Pass-level, not draw-level: a driver that reorders or merges passes (a tiler)
 // can book a pass's time against its neighbour, and a stamp costs a few microseconds of the GPU's own time.
 //
+// Total is this frame's own work only when the card was idle as the frame reached it. A frame queued behind the previous one
+// reads about the time between the two frames ending (renderer/GpuTimer.hpp; from the specification, not measured).
+//
 // Opt-in (GameManifest::gpuTimers, --gpu-timers): without it no query pool exists and nothing here is ever valid.
 // Published to games as `const GpuTimings*` in the registry's context beside RenderSystem::Stats. It is NOT fed to
 // DynamicResolution: that would make a picture depend on the GPU's clock, and needs reproducible-run gating of its own.

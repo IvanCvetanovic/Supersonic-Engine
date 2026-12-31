@@ -2389,19 +2389,6 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         throw std::runtime_error("Failed to wait for Vulkan inFlightFence!");
     }
 
-    // This wait is what makes deferred destruction safe, so the collection
-    // happens here rather than anywhere more convenient. The fence just waited
-    // on belongs to the frame MAX_FRAMES_IN_FLIGHT ago, so everything submitted
-    // at or before that frame number is provably finished with its resources.
-    //
-    // Queued destroys therefore survive at least two frames, which is exactly
-    // as long as a command buffer can still name a handle it recorded.
-    ++m_absoluteFrame;
-    m_deviceRef.SetFrameNumber(m_absoluteFrame);
-    if (m_absoluteFrame > MAX_FRAMES_IN_FLIGHT) {
-        m_deviceRef.CollectGarbage(m_absoluteFrame - MAX_FRAMES_IN_FLIGHT);
-    }
-
     uint32_t imageIndex = 0;
     VkResult acquireResult = vkAcquireNextImageKHR(
         static_cast<VkDevice>(device),
@@ -2438,6 +2425,20 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         }
     }
     waitZone.Stop();
+
+    // The slot's fence, waited for above, is what makes deferred destruction safe: it belongs to the submission
+    // MAX_FRAMES_IN_FLIGHT before this one, so everything queued for destruction up to that number is finished with.
+    // Queued destroys therefore survive at least two frames, which is as long as a command buffer can still name a handle
+    // it recorded.
+    //
+    // Counted here, once the frame has an image: the number stands for submissions. A frame given up at the acquire must not
+    // count, or the next call would collect one submission further than its fence covers (the surface-lost return on Android
+    // and iOS does not wait for the device itself).
+    ++m_absoluteFrame;
+    m_deviceRef.SetFrameNumber(m_absoluteFrame);
+    if (m_absoluteFrame > MAX_FRAMES_IN_FLIGHT) {
+        m_deviceRef.CollectGarbage(m_absoluteFrame - MAX_FRAMES_IN_FLIGHT);
+    }
 
     // The frame two before this one is finished (the fence this slot waits on is its), so what it stamped into this slot's pool
     // can be read without waiting. A slot nothing was submitted into reads as invalid (GpuTimerRing).
@@ -3552,6 +3553,20 @@ void VulkanRenderer::recordSwapchainCapture(vk::CommandBuffer cmd, uint32_t imag
     region.imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1};
     region.imageOffset = vk::Offset3D{0, 0, 0};
     region.imageExtent = vk::Extent3D{extent.width, extent.height, 1};
+    // One buffer serves every capture. A device wait stands between two of them (ReadSwapchainCapture), which is all the
+    // specification asks, but the validation layer (1.3.275) can still report the second copy as writing over the first.
+    // This says it where the layer reads it.
+    vk::BufferMemoryBarrier reuse{};
+    reuse.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+    reuse.dstAccessMask = vk::AccessFlagBits::eTransferWrite;
+    reuse.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    reuse.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    reuse.buffer = m_captureBuffer->GetBuffer();
+    reuse.offset = 0;
+    reuse.size = VK_WHOLE_SIZE;
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer | vk::PipelineStageFlagBits::eHost,
+                        vk::PipelineStageFlagBits::eTransfer, {}, 0, nullptr, 1, &reuse, 0, nullptr);
+
     cmd.copyImageToBuffer(image, vk::ImageLayout::eTransferSrcOptimal,
                           m_captureBuffer->GetBuffer(), 1, &region);
 

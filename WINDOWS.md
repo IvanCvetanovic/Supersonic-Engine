@@ -197,8 +197,14 @@ doing later.
 ## Left from the third run
 
 The laptop ran what had changed since its second report on 31 December, at `d85c2272`; the results are at the foot of this
-file. Nothing failed. Still open, both for a person:
+file. Nothing failed. Still open:
 
+- **Agent:** build the newest tip and run `ctest` once. Three small places in `src/renderer` changed after `d85c2272` (the two
+  capture barriers, and where a deferred destroy is counted). Then, with a Debug build and `VK_LAYER_VALIDATE_SYNC=1`:
+  `--frames 24 --fixed-step --scene assets/scenes/MainScene.scene --screenshot a.png --screenshot-ui b.png --screenshot-every 1`
+  (pictures outside the checkout). Pass: no `SYNC-HAZARD`. If the logs `D:\sv\logs\r3-*` are still there, also compare the
+  `[Profiler]` blocks of the old and new engine in the heavier picture: which zone holds, in the old engine, the time the new
+  one spends in the frame wait?
 - **You:** listen to Penumbra built with `engine\` at `d85c2272` or newer (at its pin a game still uses the old MP3
   decoder): a looping track and a few effects. Each starts a few hundredths of a second earlier or later than before.
 - **You:** check 13 with the game installed under `C:\Program Files`. The laptop used a folder with write access taken away.
@@ -830,7 +836,7 @@ two engines from the heat of the laptop).**
   total is higher with the new engine in all nine pairs I have (by 0.0004 ms to 0.33 ms). I do not know why. One reading I did not test: with two
   frames in flight, the timestamps of one frame can span work of the next. Between pairs 1-3 and 4-6 the 1080p `[Gpu]` total rose from about 0.58 to 0.60 ms to 0.87 to 0.95 ms (old engine) and from 0.60 to 0.61 ms to 1.08 to 1.20 ms (new). `nvidia-smi` before each run of the second set read 74 to 87 degrees C (74 before the first run, 85.5 to 86.7 before the other eleven), 1042 to 1950 MHz, P-states P0 and P3; I took no reading in the first set and did not test whether heat is the cause. In the second set the new engine ran first in each pair and still had the higher `[Gpu]` total, so I cannot say what separates the two engines there.
 - **A picture where the card IS the slower side (my addition, not in the section):** the same command with
-  `--window 3840x2160 --shadow-maps 4096,4096 --shadow-casters 4,4`. The swapchain was 1924x1061 (1920x1061 for the section's own command) and the engine was in editor mode, so the picture went to the editor viewport target (about 1400x730 pixels), not 4K or 1080p: this is a picture of about 1400x730 pixels with large shadow maps and eight casting lamps. Same method, six pairs (three with the old engine first):
+  `--window 3840x2160 --shadow-maps 4096,4096 --shadow-casters 4,4`. The swapchain was 1924x1061 (1920x1061 for the section's own command) and the engine was in editor mode, so the picture went to the editor viewport target (about 1400x730 pixels), not 4K or 1080p: this is a picture of about 1400x730 pixels with large shadow maps and eight casting lamps. [Cloud note: the scene has two point lamps and one directional light; `--shadow-casters 4,4` is a budget, not a count.] Same method, six pairs (three with the old engine first):
 
   | pair (first runner) | frame time old / new (ms) | `[Gpu]` total old / new (ms) | frame wait old / new (ms) |
   |---|---|---|---|

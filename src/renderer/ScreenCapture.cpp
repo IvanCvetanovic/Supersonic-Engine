@@ -85,6 +85,18 @@ bool ReadRgba(VulkanDevice& device, vk::CommandPool commandPool, vk::Image image
             vk::AccessFlagBits::eTransferRead, vk::AccessFlagBits::eShaderRead,
             vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eFragmentShader);
 
+    // And the copy visible to the host that maps the buffer: waiting for the queue does not do that by itself.
+    vk::BufferMemoryBarrier toHost{};
+    toHost.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+    toHost.dstAccessMask = vk::AccessFlagBits::eHostRead;
+    toHost.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toHost.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toHost.buffer = staging.GetBuffer();
+    toHost.offset = 0;
+    toHost.size = VK_WHOLE_SIZE;
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost, {},
+                        0, nullptr, 1, &toHost, 0, nullptr);
+
     cmd.end();
 
     vk::SubmitInfo submitInfo{};

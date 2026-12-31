@@ -93,6 +93,24 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A window capture draws no false validation report, and a given-up frame counts for no destroy    the commit that carries this entry, 31 December 2026
+Level:      Behaviour (diagnostics and lifetime bookkeeping; no picture, hash or file format changes)
+Changed:    The window capture (`--screenshot-ui`) records a barrier before it copies into its buffer again, and the offscreen capture
+            (`--screenshot`) records the host-read barrier it lacked. `DrawFrame` counts a frame, for deferred destruction and for a
+            render texture's interval, only once it has a swapchain image; the profiler's frame wait no longer holds the time the
+            queued destroys take.
+Affects:    A run under synchronization validation (`VK_LAYER_VALIDATE_SYNC=1`) with `--screenshot`, `--screenshot-ui` and
+            `--screenshot-every` could fail with `SYNC-HAZARD-WRITE-AFTER-WRITE` on three-image and four-image swapchains at some
+            capture intervals. It was not a race: a device wait stands between the two copies. By reading the code, a surface lost
+            mid-frame on Android or iOS could have let an object be destroyed one frame early; it has not been seen.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     none.
+Verified:   Cloud only (lavapipe, three and four images): the window capture's report before the change and none after, and
+            `tools/check.sh validation` now runs the case. The host-read barrier and the destroy count: by reading the code. Not
+            run: MSVC, a real GPU, Android, iOS.
+
 ### Windows decodes MP3 with dr_mp3, as every other platform does    the commit that carries this entry, 30 December 2026
 Level:      Behaviour (Windows: where an MP3 starts and how long it is), Compile (three functions this branch added since 13 December)
 Changed:    `AudioClip::LoadMp3`, and so `Load`, the engine's cache and the prefetch, decode a loose MP3 with `dr_mp3` on Windows too, where
@@ -137,12 +155,23 @@ Changed:    After acquiring a swapchain image, `VulkanRenderer::DrawFrame` waite
 Affects:    Both live games, where the GPU is the slower side and the swapchain has three or five images: the CPU now records a frame while
             the GPU draws the one before, so the frame time can drop and input can reach the screen up to a frame later, which is what the
             two frame slots were for. With two or four images nothing changes (four is what Xvfb with lavapipe gives).
+            On three or five images, once frames queue, `[Gpu]` Total (and the total in `const GpuTimings*`) can read more than
+            a frame's own work, and Shadow less (`renderer/GpuTimer.hpp`; from the specification, not measured), so do not
+            compare those from before and after. On the owner's laptop, with the card the slower side, the profiler's frame wait
+            read longer than the old engine's, and no change in frame time could be told apart from the laptop's heat.
 To do:      Nothing.
 Fallout:    None expected: nothing a run computes reads the frame pacing.
 Migrator:   none.
 Switch:     none.
 Verified:   Cloud only: `test_speed`'s new case failed against the old rule. Overlap cannot be seen on the cloud box (lavapipe's present waits
-            for the frame it shows), so what two frames at once share was checked by reading the code. Not run on a real GPU, and no game suite was run.
+            for the frame it shows), so what two frames at once share was checked by reading the code.
+            Then on the owner's laptop (RTX 3060, three images, `d85c2272`, 31 December 2026; `WINDOWS.md`): synchronization
+            validation reported nothing in the device suites and on two scenes, 20 of 20 pictures were identical to the old
+            engine's and no game suite failed (some were skipped). No shorter frame was shown. The frame wait was longer in all
+            six pairs where the card was the slower side, at about the same mean frame time; why the old engine's was so short is
+            not established. A later audit in the cloud (the code read, and short runs of the scenes in `tests/fixtures`,
+            `assets/scenes` and `tests/smoke` under synchronization validation with three images forced on lavapipe) found no
+            race that the change exposes.
 
 ### A script plugin in a folder that cannot be written is loaded from where it is    the commit that carries this entry, 30 December 2026
 Level:      Behaviour (where loading failed), API

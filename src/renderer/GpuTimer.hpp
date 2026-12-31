@@ -26,6 +26,12 @@ namespace Supersonic {
 // show: lavapipe signals the semaphore at once, so no cloud number can. If a zone's time follows the display's refresh and not
 // the work, this is the first suspect, and the stage of the Begin stamp the first thing to change (the handoff for S28, L5).
 //
+// A FRAME QUEUED BEHIND ANOTHER. With two frames in flight and the card the slower side, a frame is submitted while the one before
+// it is still being drawn. Its first stamp, BOTTOM_OF_PIPE like the rest, cannot land until that earlier work has finished, so
+// Total is then about the time from the end of the previous frame (or from the image becoming available, if that is later) to
+// the end of this one, and not this frame's own work; Shadow can lose what the card began before the stamp landed. From the
+// specification's ordering rules; not measured on a GPU.
+//
 // WHEN A READ IS SAFE. Frame N records into slot N % slots, and when the slot comes round again its pool holds frame N - slots,
 // whose in-flight fence DrawFrame has just waited on, so the results are ready with no wait: vkGetQueryPoolResults, 64-bit, no
 // WAIT flag. GpuTimerRing (core/GpuTimings.hpp) is the bookkeeping that makes that true through DrawFrame's early returns: a slot

@@ -58,7 +58,7 @@
 #                                 from an empty folder (NOT CHECKED without a display, a FAILURE under SUPERSONIC_REQUIRE_DISPLAY=1), with controls that must fail
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
-#                                 PROVEN loaded (and synchronization validation proven on), the physics debug view
+#                                 PROVEN loaded (and synchronization validation proven on), both captures at once, the physics debug view
 #                                 (--debug-draw all on MainScene, a control that its picture differs from the run without
 #                                 the flag, and the 30 Hz zero-tick scene), the present mode (a mid-run switch, S9: exactly one
 #                                 more swapchain rebuild than the run without it, every capture it owes still written, plain and
@@ -1167,6 +1167,24 @@ check_validation() {
             fi
         done
     done
+
+    # Both captures at once, frame after frame (--screenshot, --screenshot-ui, --screenshot-every), with synchronization
+    # validation. The window capture copies into one buffer every time, and the layer reported that as write-after-write until
+    # the copy had a barrier of its own (lavapipe's four images: eight reports at this interval). Nothing else runs the three
+    # flags together under the layers.
+    local cap_dir cap_out
+    cap_dir=$(mktemp -d "${TMPDIR:-/tmp}/supersonic-capture.XXXXXX")
+    echo "-- the engine with --screenshot, --screenshot-ui and --screenshot-every under the layers, with VK_LAYER_VALIDATE_SYNC=1"
+    cap_out=$(env VK_LAYER_VALIDATE_SYNC=1 ${runner[@]+"${runner[@]}"} "$tree/SupersonicEngine" \
+        --hidden --frames 12 --fixed-step --window 320x180 --scene assets/scenes/MainScene.scene \
+        --screenshot "$cap_dir/scene.png" --screenshot-ui "$cap_dir/window.png" --screenshot-every 1 2>&1) \
+        || { echo "$cap_out" | grep -m3 SYNC-HAZARD || echo "$cap_out" | tail -30; fail_msg tools/check.sh "validation: the engine with both captures exited non-zero"; rm -rf "$cap_dir"; return 1; }
+    if ! grep -qF "[Engine] Clean exit with validation active." <<< "$cap_out" || grep -qF "SYNC-HAZARD" <<< "$cap_out"; then
+        echo "$cap_out" | tail -20
+        fail_msg tools/check.sh "validation: the run with both captures reported a hazard or did not print the clean-exit line"
+        rm -rf "$cap_dir"; return 1
+    fi
+    rm -rf "$cap_dir"
 
     # The physics debug view (S22a), on, under the layers: its second shape pipeline (the depth test off, from the same options
     # function) and the two-list vertex upload are GPU work, so the layers watch them, plain and with synchronization validation.

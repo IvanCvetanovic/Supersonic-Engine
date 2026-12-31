@@ -1056,7 +1056,9 @@ suites labelled `device`) with `-DSUPERSONIC_ENABLE_VALIDATION=ON` and runs, und
    the clean-exit line, which means the layers loaded, no capture label ended without
    a begin and every timestamp query was reset before it was written (that every label
    region nests is not something the layers check: `test_gpupass` counts it), and a
-   `[Gpu]` block with a row for each of the six zones. And the physics debug view (S22a), plain and with
+   `[Gpu]` block with a row for each of the six zones. With synchronization validation, `--screenshot`,
+   `--screenshot-ui` and `--screenshot-every 1` together must report no hazard (the window capture copies into one
+   buffer every time). And the physics debug view (S22a), plain and with
    synchronization validation: `MainScene` with `--debug-draw all` must print the clean-exit line and a
    `[DebugDraw]` block with collider lines, the two pictures must be byte for byte equal, and **the control**,
    the same scene without the flag, must write a DIFFERENT picture (a flag that drew nothing would pass the

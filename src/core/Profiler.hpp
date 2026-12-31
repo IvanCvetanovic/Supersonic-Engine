@@ -42,14 +42,19 @@ enum class ProfileZone : std::size_t {
     // paced), and a number that nobody can read is a number nobody can hold the cadence to. The median is the poll's alone, the sweep is the worst.
     AssetWatch,
 
-    // The four halves of DrawFrame, which partition it exactly.
+    // Four parts of DrawFrame.
     //
     // One zone for the whole of it said 6.08 ms and answered nothing, because
     // most of that can be the CPU waiting on the GPU rather than doing
     // anything: DrawFrame opens by waiting on the fence of the frame two ago,
-    // possibly waiting again on the image's own fence, and then acquiring -
-    // which blocks on presentation. Optimising recording against that number
-    // would be optimising against a wait.
+    // then acquiring - which blocks on presentation - and possibly waiting
+    // again for the frame that last drew into that image. Optimising recording
+    // against that number would be optimising against a wait.
+    //
+    // SceneRecord runs to the end of DrawFrame, so it holds the submit and the
+    // present. In none of the four: the collection of queued destroys, the GPU
+    // timer's read and its first two stamps, and the recording of the render
+    // textures and depth prepass a game asks for.
     FrameWait,
     FramePrepare,
     ShadowRecord,
