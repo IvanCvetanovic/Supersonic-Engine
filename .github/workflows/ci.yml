@@ -240,7 +240,10 @@ jobs:
     name: Validation layers (lavapipe)
     if: ${{ inputs.legs != 'quick' && inputs.legs != 'windows' && inputs.legs != 'arm64' }}
     timeout-minutes: 45
-    runs-on: ubuntu-latest
+    # Named, not ubuntu-latest: that is Ubuntu 26.04 now, whose Mesa 26.2.4 reports 20 bytes of the 32-byte pipeline
+    # cache header and so fails two checks of test_device (AGENTS.md, "A driver bug test_device reports"). Seen here on
+    # 1 January 2027. Go back to ubuntu-latest once its Mesa is 26.2.7 or later.
+    runs-on: ubuntu-24.04
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -366,7 +369,8 @@ jobs:
   sanitizers:
     name: ASan + UBSan (Linux)
     if: ${{ inputs.legs != 'quick' && inputs.legs != 'windows' && inputs.legs != 'arm64' }}
-    timeout-minutes: 90
+    # 90 minutes was not enough by 1 January 2027: with two jobs the build stood at 77% when they ran out.
+    timeout-minutes: 180
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -386,7 +390,9 @@ jobs:
 
       # RelWithDebInfo: the sanitizers need frame pointers and symbols to
       # produce a readable report, and a -O0 build of this tree is what the OOM
-      # killer takes on this runner.
+      # killer takes on this runner. -g1 (lines and functions, no variables) is
+      # what a report needs, and keeps 150 and more programs small enough to
+      # link and to hold on the runner's disk.
       #
       # No -fno-sanitize-recover, but UBSan is made fatal at RUN time below. This
       # job used to let undefined behaviour print and carry on, so a report
@@ -405,12 +411,14 @@ jobs:
         run: |
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O2 -g1 -DNDEBUG" \
             -DGLFW_BUILD_WAYLAND=OFF \
             -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer -D_GLIBCXX_ASSERTIONS" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined,float-cast-overflow"
 
       - name: Build
-        run: cmake --build build --parallel 2
+        # As many jobs as the runner has cores, never a bare --parallel (see the build job).
+        run: cmake --build build --parallel "$(nproc)"
 
       # The suites only. The engine itself needs a device, and a driver's own
       # allocations under ASan are somebody else's report.
