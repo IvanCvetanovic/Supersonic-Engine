@@ -3,7 +3,7 @@
 **Before a game moves to `v0.9.0`, do [the release checklist](docs/RELEASE_CHECKLIST.md).** This file is the longer list.
 
 A short list of what must be done on Windows before a game can be trusted there. It holds only what Linux and the cloud
-cannot show. The full list is [the testing queue](docs/planning/2026-12-05-local-testing-queue.md); row ids point into it.
+cannot show. The full list is [the testing queue](https://github.com/IvanCvetanovic/Supersonic-Engine/blob/v0.9.0/docs/planning/2026-12-05-local-testing-queue.md); row ids point into it.
 
 ## Set up
 
@@ -17,7 +17,7 @@ cannot show. The full list is [the testing queue](docs/planning/2026-12-05-local
 - Use a fresh `build` folder. Where a queue row says `build-msvc`, read `build`; where it names another tree (`w4`, `w5`),
   use this checkout.
 
-Safety rules (more in [LOCAL_AGENT.md](LOCAL_AGENT.md)):
+Safety rules (more in [LOCAL_AGENT.md](https://github.com/IvanCvetanovic/Supersonic-Engine/blob/v0.9.0/LOCAL_AGENT.md)):
 
 - A failing check is a finding. Report it. Never weaken or skip a test, or re-record a value, picture or baseline.
 - Never commit a shader file (`.spv`) built by another compiler. After a build, `git status -- assets/shaders` is empty.

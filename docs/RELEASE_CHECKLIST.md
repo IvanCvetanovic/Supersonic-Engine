@@ -1,7 +1,7 @@
 # Release checklist: from v0.9.0 to 1.0
 
 What stands between the release `v0.9.0` and moving the two live games, Penumbra and Magic Portals, onto it. This is the
-whole of that list. The [testing queue](planning/2026-12-05-local-testing-queue.md) is much longer and is **not** a
+whole of that list. The [testing queue](https://github.com/IvanCvetanovic/Supersonic-Engine/blob/v0.9.0/docs/planning/2026-12-05-local-testing-queue.md) is much longer and is **not** a
 condition: check a feature there when a game first uses it.
 
 `v0.9.0` was built and tested in the cloud (Linux, a software graphics card) and by GitHub's CI on Linux and Windows. The

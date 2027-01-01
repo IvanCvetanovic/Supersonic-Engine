@@ -2,8 +2,6 @@
 
 Exact commands for building, testing and running **Supersonic Engine**.
 
-**An agent on the owner's own machines starts at [LOCAL_AGENT.md](LOCAL_AGENT.md).**
-
 ## Branches and releases
 
 - `main` holds releases, each tagged `vMAJOR.MINOR.PATCH`. Nothing is pushed to it but a release.
@@ -12,6 +10,10 @@ Exact commands for building, testing and running **Supersonic Engine**.
 - A release: `develop` passes its checks, `main` is moved to it, it is tagged, and the entries under *Unreleased* in
   [UPGRADING.md](UPGRADING.md) move under the release's heading. [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)
   is what stands before 1.0.
+- The planning records (`docs/planning/`), the shader handoffs of the batches that have landed and the local agent's
+  instructions (`LOCAL_AGENT.md`) left the tree after `v0.9.0`. They are whole at
+  [the tag](https://github.com/IvanCvetanovic/Supersonic-Engine/tree/v0.9.0/docs/planning), and a path under
+  `docs/planning/` in a document or in a comment of the source names a file there.
 
 ## Requirements
 
@@ -27,7 +29,7 @@ Exact commands for building, testing and running **Supersonic Engine**.
   Before 28 November it was "compiles; not run", and S7's pacer wall clock did not
   compile under it until then). libc++, arm64, macOS and Android
   have not run the determinism suites: the table of legs is
-  [docs/planning/2026-11-28-measured-determinism-legs.md](docs/planning/2026-11-28-measured-determinism-legs.md). GCC 11
+  [docs/planning/2026-11-28-measured-determinism-legs.md](https://github.com/IvanCvetanovic/Supersonic-Engine/blob/v0.9.0/docs/planning/2026-11-28-measured-determinism-legs.md). GCC 11
   and Clang 13 are the stated floor. GCC 11 was measured on 27 December 2026 (GCC 11.5.0 and its libstdc++ 11 from Ubuntu 24.04's packages, CMake 3.20.2,
   Release, `SUPERSONIC_BUILD_BENCHMARKS=ON`, `SUPERSONIC_PRECOMPILE_HEADERS=OFF`): every target builds, also with `SUPERSONIC_WERROR=ON`, `ctest` passes 154 of
   its 155 entries with `test_hotreload` Skipped (the run was as root; the two device suites on lavapipe), the window-less programs reproduce every checkpoint
@@ -36,11 +38,11 @@ Exact commands for building, testing and running **Supersonic Engine**.
   suite was run on that build. Not run with GCC 11: the windowed replay and corpus, and the sanitizers. `test_speed` has no allocation ceiling recorded for it
   and says so (what it measured equals GCC 13's). Clang 13 has not been tested: Ubuntu 24.04 has no `clang-13` package (its oldest is `clang-14`).
   GCC 15.2.0 was measured on 28 December 2026 on the owner's Linux PC (Ubuntu 26.04;
-  [the report](docs/planning/2026-12-28-linux-r9700-local-report.md)): `tools/check.sh build` builds, warnings as errors, after three warnings in
+  [the report](https://github.com/IvanCvetanovic/Supersonic-Engine/blob/v0.9.0/docs/planning/2026-12-28-linux-r9700-local-report.md)): `tools/check.sh build` builds, warnings as errors, after three warnings in
   test files were fixed, `ctest` passes 154 of its 155 entries on a Radeon in a desktop session, Skipped ones counted, and the pins of `tools/check.sh`
   agree. The failure was `test_textshaping` (FriBidi 1.0.16), and under Xvfb on llvmpipe (Mesa 26.2.4) `test_device` failed 2 pipeline cache checks as
   well (see Test below). `test_textshaping` was changed afterwards; the whole suite ran on that PC again on 29 December, 155 entries, none failed and six Skipped
-  by their own lines, this one not among them (`docs/handoffs/shaders/2026-12-26-wave-6-2.md`).
+  by their own lines, this one not among them ([docs/handoffs/shaders/2026-12-26-wave-6-2.md](https://github.com/IvanCvetanovic/Supersonic-Engine/blob/v0.9.0/docs/handoffs/shaders/2026-12-26-wave-6-2.md)).
 - **CMake**: 3.20+. The floor was built and tested with 3.20.2, in the GCC 11 run above.
 - **A JDK** (optional; 9 or newer for `javac --release`, measured on 17 only): only for
   `test_reporttext`, which is Skipped without one (see Test below).
@@ -454,7 +456,7 @@ SUPERSONIC_PLACEMENT_HOST_SCENE=2d SUPERSONIC_PLACEMENT_HOST_VIEW=front SUPERSON
 
 `tests/placement_host.cpp` is built with the suites and is not one. The rules (snapping, pivots, the axis mask, the camera's arithmetic, the grid's lines, the drop point) are
 `tests/test_camera.cpp`, which needs no window and no device; the host is for what that suite cannot say, that the grid and the gizmo draw on the real window and that Play and a
-packaged game draw no grid. A hidden window has no pointer, so a drag, an orbit, a wheel and a drop are a person's (`docs/planning/2026-12-19-s23-local-handoff.md`). It exits non-zero on a
+packaged game draw no grid. A hidden window has no pointer, so a drag, an orbit, a wheel and a drop are a person's ([docs/planning/2026-12-19-s23-local-handoff.md](https://github.com/IvanCvetanovic/Supersonic-Engine/blob/v0.9.0/docs/planning/2026-12-19-s23-local-handoff.md)). It exits non-zero on a
 validation error or a capture it owed and did not write, and prints the clean-exit line only when the validation layers were loaded (a Release tree leaves them off).
 
 ```bash
@@ -546,7 +548,7 @@ xvfb-run -a -s "-screen 0 1600x900x24" build/tests/ai_debug_host --scene assets/
 ```
 
 `tests/strategy_view_host.cpp`, `tests/player_view_host.cpp`, `tests/menu_host.cpp`, `tests/turn_peer_host.cpp`, `tests/data_tick_host.cpp`, `tests/ragdoll_host.cpp` and `tests/ai_debug_host.cpp` are built with the suites and are not ones, and
-assert no time: the suites hold what the calls they make compute; these are for a person's eyes and hands, and the [local testing queue](docs/planning/2026-12-05-local-testing-queue.md)
+assert no time: the suites hold what the calls they make compute; these are for a person's eyes and hands, and the [local testing queue](https://github.com/IvanCvetanovic/Supersonic-Engine/blob/v0.9.0/docs/planning/2026-12-05-local-testing-queue.md)
 names them in the rows they show. `level_change_host` also takes `SUPERSONIC_LEVEL_HOST_SKY=1` (BK.S21.02): the first level is given an HDRI and the next one another, with a reflection
 probe (run it packaged, as `tools/verify-prefetch-host.sh` does, to see it as a game, and with no `--frames` or `--fixed-step`, either of which bakes the sky on the main thread), and `_ROUNDS=<n>` with `_BUDGET_MB=<n>` (BK.HU13.04): the two levels by turns under a scene load budget,
 with the longest frame at each change.
@@ -871,7 +873,7 @@ exactly one line of `Simulate` once its comments are removed (`//`, `/* */`, `#i
 step added without a row fails; a statement added inside a step's own block is the step's, and is not read). It reads spelling and order and never meaning (`if (false)` over a statement, or a step
 whose function changed while its statement did not, passes), and `tests/test_simdriver.cpp` holds the same order as source-text markers (`driverPhases`, twenty-six of them: the twenty steps with
 `input-latch` as two statements, and the frame's five around them) and by behaviour; an edit that moves a step on purpose edits the table in the same commit. Nine mutants of it are kept
-(patches `c8-D1` to `c8-D9` beside `docs/planning/2026-11-29-hu17-mutants/README.md`, each caught by `tools/check.sh docs` for its own reason).
+(patches `c8-D1` to `c8-D9` beside [docs/planning/2026-11-29-hu17-mutants/README.md](https://github.com/IvanCvetanovic/Supersonic-Engine/blob/v0.9.0/docs/planning/2026-11-29-hu17-mutants/README.md), each caught by `tools/check.sh docs` for its own reason).
 
 #### `headless`: the window-less run, held by real processes (HU17, C7)
 
@@ -945,7 +947,7 @@ its last checkpoint rewritten must fail at that tick in each direction.
 **Measured on this box** (GCC 13.3, lavapipe under Xvfb, `--window 320x180`, packaged): 24 lines compared and 5 anchors refused; **every column equal on every line, `vp` and `asp` included** (the windowed window
 publishes 320x180, which is what `--window` gives the host); the recordings of the two modes are byte-identical, per-tick view lines included (the editor's panel rectangle, where the two differed in C6's by-hand
 runs, is not in a packaged game); all twelve recordings reproduced across the modes both ways with both corrupted controls caught; the headless set is also identical to the OLD binary's traces on trace,
-recording and exit, and the windowed one on every file of all 29 lines (**measured at the HU17 tip; since S1 both differ from that base in the `trk` column of the T rows, by design: 382 rows on the windowed set and 352 on the headless one, each the old trace's NEXT tick, because the tracker moved above the layers. `docs/planning/2026-12-06-s1-local-handoff-scripts/` compares them (`columndiff.py`, which allows `trk` and fails on anything else, and `shiftcheck.py`), so `compare` against that base reads DIFFERENT until the base is re-recorded**). A column that differs other than `vp` and `asp` is a FINDING with its first differing line, never a value to adjust, and neither host nor any
+recording and exit, and the windowed one on every file of all 29 lines (**measured at the HU17 tip; since S1 both differ from that base in the `trk` column of the T rows, by design: 382 rows on the windowed set and 352 on the headless one, each the old trace's NEXT tick, because the tracker moved above the layers. [docs/planning/2026-12-06-s1-local-handoff-scripts/](https://github.com/IvanCvetanovic/Supersonic-Engine/tree/v0.9.0/docs/planning/2026-12-06-s1-local-handoff-scripts) compares them (`columndiff.py`, which allows `trk` and fails on anything else, and `shiftcheck.py`), so `compare` against that base reads DIFFERENT until the base is re-recorded**). A column that differs other than `vp` and `asp` is a FINDING with its first differing line, never a value to adjust, and neither host nor any
 frozen file is edited to make it go away. `vp` and `asp` are held equal on Linux (`--view-must-match`; the window is the size it was asked for) and reported only elsewhere, because a real desktop's display scaling
 can make the framebuffer larger than `--window`: `SUPERSONIC_CORPUS_VIEW=report` or `equal` overrides either way.
 
@@ -1355,7 +1357,7 @@ that reseeds mid-run does it from simulation state, which a replay reproduces.
   `tools/fixtures.py` does; each run is refused without `[GameRuntime] Running as a packaged game`. The pins were recorded by the
   editor-mode app, where `initECS` builds the demo scene and the load then clears the registry and recycles its handles; a packaged
   game starts from a fresh registry. Measured on the unmodified app (GCC 13.3, lavapipe, 29 November 2026): MainScene, TimeStutter,
-  RandomWalk and SignalDemo record EXACTLY the pinned checkpoints as a packaged game (H6 of `docs/planning/2026-11-27-plan/cards/HU17.md`).
+  RandomWalk and SignalDemo record EXACTLY the pinned checkpoints as a packaged game (H6 of [docs/planning/2026-11-27-plan/cards/HU17.md](https://github.com/IvanCvetanovic/Supersonic-Engine/blob/v0.9.0/docs/planning/2026-11-27-plan/cards/HU17.md)).
 - `--step <s>` is `--fixed-step <s>` (absent: the bare flag, 1/60), `--window <W>x<H>` is the engine's `--window` for every run, and
   `--env VAR=VALUE` (repeatable) sets a variable in the environment of the engine runs. `--exe` may name the trace host below.
 - A **second negative control** runs after the third step: the checkpoint at tick 60 and every checkpoint after it but the last
@@ -1423,7 +1425,7 @@ machine compare `--files trace,recording.replay,exit`**. `compare` refuses a bas
 that is not a set; `record` replaces a kept set only with `--replace`, and only after the new one is made. The base is kept outside
 git because it is a same-machine oracle; to move it to another machine, archive it with its `MANIFEST` and give the archive's md5
 (`corpus-base.tar.gz`, md5 `d5158a9525f708578076197bc2cfe9b1`, 29 lines, its `MANIFEST` md5 `de5400009054ce9958b6dd620e4f8461`, is the cloud's; the laptop's own check is stronger and needs no
-archive: `docs/planning/2026-11-29-hu17-local-handoff.md`, step 14, builds the OLD tree (`83acb1e`, whose `src/` is the S9 tip's) from git there, records a base of its own with `record` and compares
+archive: [docs/planning/2026-11-29-hu17-local-handoff.md](https://github.com/IvanCvetanovic/Supersonic-Engine/blob/v0.9.0/docs/planning/2026-11-29-hu17-local-handoff.md), step 14, builds the OLD tree (`83acb1e`, whose `src/` is the S9 tip's) from git there, records a base of its own with `record` and compares
 the commit under test with it; run on the cloud box by those very commands it agrees with the kept base on every file but the wall-time `ms` ones).
 
 ### With validation layers, if the SDK is not installed system-wide
@@ -1486,7 +1488,7 @@ bytes, so the pin changes only by the owner's decision, in its own commit that r
 `assets/shaders/shaders.lock` has one row per job: the output, a digest of the job's input (its arguments, its source and
 every `#include` it reaches, CRLF as LF) and a digest of the blob. It is written by `tools/shaders.sh lock` under the pinned
 compiler and by nothing else. It has had its rows since 28 December 2026 (written on the owner's Linux PC; the Outcome of
-`docs/planning/2026-11-28-f3-local-handoff.md`); a lock with a header and no rows means "no lock yet". With rows, anyone can
+[docs/planning/2026-11-28-f3-local-handoff.md](https://github.com/IvanCvetanovic/Supersonic-Engine/blob/v0.9.0/docs/planning/2026-11-28-f3-local-handoff.md)); a lock with a header and no rows means "no lock yet". With rows, anyone can
 tell a stale blob from a clean one with no compiler: that is what makes a cloud session's GLSL edit visible.
 
 `tools/shaders.sh <command>` (a `cmake -P` script, `tools/ShaderTool.cmake`, so it runs wherever CMake does, Git Bash on
@@ -1571,4 +1573,4 @@ The scripts in `platform/` are older scaffolding. Their headers still say that
 GLFW has no Android or iOS backend, which is no longer the reason a build from
 them would fail. Whether they are repaired or removed is undecided; it is item
 3.10 of
-[docs/planning/2026-10-01-engine-hardening-plan.md](docs/planning/2026-10-01-engine-hardening-plan.md).
+[docs/planning/2026-10-01-engine-hardening-plan.md](https://github.com/IvanCvetanovic/Supersonic-Engine/blob/v0.9.0/docs/planning/2026-10-01-engine-hardening-plan.md).
