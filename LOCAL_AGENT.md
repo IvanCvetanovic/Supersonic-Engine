@@ -11,10 +11,9 @@ Last updated by the cloud session: 1 January 2027.
 - **`main`** holds releases. The first is the tag **`v0.9.0`**.
 - **`develop`** is where new work goes. Make a short-lived branch from it for a fix or a report, and delete it once it is
   merged.
-- The other branches were deleted on 1 January 2027. Older documents name some of them (`claude/beautiful-cray-qs85oy`,
-  `friction-fixed-tangent`, `local-verification-*`, `local-fixes/*`, `shaders/wave-*`): read `claude/beautiful-cray-qs85oy`
-  as `main`. The commits they name are in `main`, except the two shader branches, which are kept as the tags
-  `archive/shaders-wave-6-1` and `archive/shaders-wave-6-2`.
+- Keep no other long-lived branch. Older documents name some (`claude/beautiful-cray-qs85oy`, `friction-fixed-tangent`,
+  `local-verification-*`, `local-fixes/*`, `shaders/wave-*`): all their commits were merged into `main` on 1 January 2027,
+  so they can be deleted if they are still there. Read `claude/beautiful-cray-qs85oy` as `main`.
 - **Start with [the release checklist](docs/RELEASE_CHECKLIST.md).** It is the short list before the two live games move.
   The testing queue comes after it.
 
