@@ -49,12 +49,14 @@ on:
           not have, and a job that waits for one forever should not hold the rest.
           "windows" is the Windows job of "all" and nothing else: the MSVC build
           and every suite, without paying for the Linux jobs beside it.
+          "validation" is the validation layers job of "all" and nothing else.
         type: choice
         default: all
         options:
           - all
           - quick
           - windows
+          - validation
           - arm64
 
 # Nothing here writes to the repository or to anything it hosts.
@@ -72,7 +74,7 @@ jobs:
     # GitHub's default six hours, out of the allowance that is the reason
     # automatic runs are off. Set generously from what these builds are
     # known to cost, so a slow day is not a red one; tighten after real runs.
-    if: ${{ inputs.legs != 'quick' && inputs.legs != 'arm64' }}
+    if: ${{ inputs.legs != 'quick' && inputs.legs != 'arm64' && inputs.legs != 'validation' }}
     timeout-minutes: 90
     runs-on: ${{ matrix.name == 'Windows (MSVC)' && 'windows-latest' || 'ubuntu-latest' }}
     strategy:
@@ -112,7 +114,8 @@ jobs:
             libxcursor-dev libxi-dev libxkbcommon-dev pkg-config \
             libasound2-dev
 
-      # Supplies glslc so the shader build step runs, and the validation layers.
+      # Supplies glslc so the shader build step runs. The SDK's validation layers are not on the loader's path on
+      # Linux; the validation job below installs the system's.
       # Pinned, not "latest". glslc's output is not guaranteed bit-stable
       # across shaderc releases, and the step below compares the committed
       # SPIR-V byte for byte - so an unpinned SDK would turn an upstream
@@ -189,7 +192,7 @@ jobs:
 
   shader-check:
     name: Shaders compile from source
-    if: ${{ inputs.legs != 'windows' && inputs.legs != 'arm64' }}
+    if: ${{ inputs.legs != 'windows' && inputs.legs != 'arm64' && inputs.legs != 'validation' }}
     timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
@@ -239,7 +242,7 @@ jobs:
   validation:
     name: Validation layers (lavapipe)
     if: ${{ inputs.legs != 'quick' && inputs.legs != 'windows' && inputs.legs != 'arm64' }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     # Named, not ubuntu-latest: that is Ubuntu 26.04 now, whose Mesa 26.2.4 reports 20 bytes of the 32-byte pipeline
     # cache header and so fails two checks of test_device (AGENTS.md, "A driver bug test_device reports"). Seen here on
     # 1 January 2027. Go back to ubuntu-latest once its Mesa is 26.2.7 or later.
@@ -254,7 +257,8 @@ jobs:
           sudo apt-get install -y \
             libvulkan-dev libx11-dev libxrandr-dev libxinerama-dev \
             libxcursor-dev libxi-dev libxkbcommon-dev pkg-config \
-            libasound2-dev mesa-vulkan-drivers vulkan-tools xvfb
+            libasound2-dev mesa-vulkan-drivers vulkan-tools xvfb \
+            vulkan-validationlayers
 
       # Found, not named: Ubuntu 24.04's release Mesa installs lvp_icd.x86_64.json and
       # its updates install lvp_icd.json, and a loader pointed at a file that is not
@@ -295,10 +299,16 @@ jobs:
       # From the project root: asset paths resolve against the working
       # directory. A non-zero exit is either a validation error or a crash,
       # and this job should fail on both.
+      # The layers are proven to have loaded, not assumed to. Until 1 January 2027 this job installed no layer the
+      # loader could find: the SDK's are not on its path, the engine warned and went on without them, and every step
+      # passed having checked nothing. The engine prints the line required here only when the layers loaded.
       - name: Run 120 frames under validation
         env:
           VK_LAYER_VALIDATE_SYNC: "1"
-        run: xvfb-run -a ./build/SupersonicEngine --frames 120
+        run: |
+          set -o pipefail
+          xvfb-run -a ./build/SupersonicEngine --frames 120 2>&1 | tee validation-frames.log
+          grep -F "[Engine] Clean exit with validation active." validation-frames.log
 
       # What a renderer or simulation change can break that no unit test sees, run
       # under the same software device and the same validation layers. Each script
@@ -306,7 +316,7 @@ jobs:
       # checkpoint must be caught), so a green run means the check could have
       # failed. See the scripts for why none of it pins a picture.
       - name: Frames are repeatable, and a later frame differs
-        run: bash tools/verify-frames.sh --exe build/SupersonicEngine
+        run: bash tools/verify-frames.sh --require-validation --exe build/SupersonicEngine
 
       - name: The replay reproduces, and a corrupted checkpoint is caught
         run: bash tools/verify-replay.sh --exe build/SupersonicEngine
@@ -319,6 +329,7 @@ jobs:
       - name: Device-backed suites
         env:
           SUPERSONIC_REQUIRE_DEVICE: "1"
+          SUPERSONIC_REQUIRE_VALIDATION: "1"
         run: xvfb-run -a ctest --test-dir build -L device --no-tests=error --output-on-failure
 
   # ---------------------------------------------------------------------------
@@ -327,7 +338,7 @@ jobs:
   # `tools/check.sh package` a person runs.
   package:
     name: Command-line export (Linux)
-    if: ${{ inputs.legs != 'quick' && inputs.legs != 'windows' && inputs.legs != 'arm64' }}
+    if: ${{ inputs.legs != 'quick' && inputs.legs != 'windows' && inputs.legs != 'arm64' && inputs.legs != 'validation' }}
     timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
@@ -368,7 +379,7 @@ jobs:
   # through a hand-written JSON parser with no depth limit.
   sanitizers:
     name: ASan + UBSan (Linux)
-    if: ${{ inputs.legs != 'quick' && inputs.legs != 'windows' && inputs.legs != 'arm64' }}
+    if: ${{ inputs.legs != 'quick' && inputs.legs != 'windows' && inputs.legs != 'arm64' && inputs.legs != 'validation' }}
     # 90 minutes was not enough by 1 January 2027: with two jobs the build stood at 77% when they ran out.
     timeout-minutes: 180
     runs-on: ubuntu-latest
@@ -438,7 +449,7 @@ jobs:
   # it does not.
   options-off:
     name: Configure with tests and plugin OFF
-    if: ${{ inputs.legs != 'quick' && inputs.legs != 'windows' && inputs.legs != 'arm64' }}
+    if: ${{ inputs.legs != 'quick' && inputs.legs != 'windows' && inputs.legs != 'arm64' && inputs.legs != 'validation' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
@@ -530,7 +541,7 @@ jobs:
   # rots; this makes the build the only place the number lives.
   doc-facts:
     name: Documented counts match the build
-    if: ${{ inputs.legs != 'windows' && inputs.legs != 'arm64' }}
+    if: ${{ inputs.legs != 'windows' && inputs.legs != 'arm64' && inputs.legs != 'validation' }}
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
