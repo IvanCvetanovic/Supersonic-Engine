@@ -4,8 +4,8 @@ What stands between the release `v0.9.0` and moving the two live games, Penumbra
 whole of that list. The [testing queue](planning/2026-12-05-local-testing-queue.md) is much longer and is **not** a
 condition: check a feature there when a game first uses it.
 
-`v0.9.0` was built and tested in the cloud (Linux, a software graphics card) and built by GitHub's CI. The release notes
-say exactly what ran. Nobody has played a game on it.
+`v0.9.0` was built and tested in the cloud (Linux, a software graphics card) and by GitHub's CI on Linux and Windows. The
+release notes say exactly what ran. Nobody has played a game on it.
 
 The build commands name Visual Studio 2022, which the laptop has. Use the generator of the Visual Studio the machine has
 (`"Visual Studio 18 2026"` for 2026).

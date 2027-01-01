@@ -24,7 +24,7 @@ Built, released and on `main`. One run on the owner's Linux PC (28 December 2026
 15.2, two Radeons; `docs/planning/2026-12-28-linux-r9700-local-report.md`) built it and found the pins of `tools/check.sh`
 equal to the cloud's. The Windows laptop built and ran it with MSVC on 30 December 2026, at `790f9abb` and then `34b102b`,
 and on 31 December at `d85c2272`, where Release and Debug built without a warning and no suite failed (`WINDOWS.md`,
-"Results"); **source pushed after `d85c2272` has not been built there** (GitHub's CI built the release; the release notes say what ran). None
+"Results"); **source pushed after `d85c2272` has not been built there** (GitHub's CI built and tested the release on Windows; the release notes say what ran). None
 of these runs ticked a box of the testing queue. In the release:
 
 - Waves 0 to 5 of the plan (`docs/planning/2026-11-27-plan-tracker.md`; "in review" there means built, waiting for you).
