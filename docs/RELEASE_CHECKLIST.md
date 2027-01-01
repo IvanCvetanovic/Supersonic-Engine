@@ -67,7 +67,10 @@ foot of this file on a branch `local-verification-windows` made from `develop`, 
 
 1. Tag `v1.0.0` on `main`.
 2. Move each game's `engine` submodule to it, in the game's repository, on the owner's word. Neither game's `.gitmodules`
-   names an engine branch, and the commits the two record today are in `main` (read on 1 January 2027).
+   names an engine branch, and the commits the two record today are in `main` (read on 1 January 2027). The same change
+   adds the licence notices the engine now owes: four rows in Magic Portals' `NOTICE.md`, without which its CI fails, and
+   `engine/licences/` in Penumbra's three packaging scripts
+   ([UPGRADING.md](../UPGRADING.md), "A package that ships this engine owes four more notices").
 
 Not on this list on purpose: HUSK (a test bed), a script plugin under `C:\Program Files` (neither live game uses script
 plugins), and Android, iOS and macOS (written, never built).
