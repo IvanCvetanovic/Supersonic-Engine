@@ -4,6 +4,15 @@ Exact commands for building, testing and running **Supersonic Engine**.
 
 **An agent on the owner's own machines starts at [LOCAL_AGENT.md](LOCAL_AGENT.md).**
 
+## Branches and releases
+
+- `main` holds releases, each tagged `vMAJOR.MINOR.PATCH`. Nothing is pushed to it but a release.
+- `develop` is where new work goes. A larger piece of work gets a short-lived branch from `develop`, merged back and
+  deleted.
+- A release: `develop` passes its checks, `main` is moved to it, it is tagged, and the entries under *Unreleased* in
+  [UPGRADING.md](UPGRADING.md) move under the release's heading. [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)
+  is what stands before 1.0.
+
 ## Requirements
 
 - **Compiler**: C++20 (MSVC 2022, GCC 11+, Clang 13+). What has actually been
@@ -1517,8 +1526,8 @@ The cloud writes GLSL, C++, tests and UPGRADING entries and **never a `.spv`**: 
 compiler, batched per wave. A batch lives on a branch `shaders/wave-<n>` with one handoff file,
 `docs/handoffs/shaders/<date>-wave-<n>.md` (from `docs/handoffs/shaders/TEMPLATE.md`), whose header `plan` writes and the PC
 checks, with the exact commands, each with its expected result, and an empty `## Outcome`. The branch lands as one squash commit
-carrying source, blobs, lock, handoff and entries; `status --strict` runs again on `main` before the push, because a squash onto
-a main that moved is where a stale lock slips in. After any cloud build `git status -- assets/shaders` must show nothing.
+carrying source, blobs, lock, handoff and entries; `status --strict` runs again on `develop` before the push, because a squash onto
+a branch that moved is where a stale lock slips in. After any cloud build `git status -- assets/shaders` must show nothing.
 
 On a machine with no pinned compiler the cloud iterates with `scratch`, and earns trust in it by picture, never by bytes:
 `tools/shader-equivalence.sh --exe <engine>` renders AllPasses and MainScene twice with the committed blobs and twice with scratch

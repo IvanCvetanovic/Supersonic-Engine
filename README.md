@@ -44,6 +44,9 @@ implementation departs from the design, the departure is written down in
 [ARCHITECTURE.md](ARCHITECTURE.md) instead of being left as an aspiration the
 code quietly contradicts.
 
+Releases are tagged on `main`; work in progress is on `develop`. A game pins a release and reads
+[UPGRADING.md](UPGRADING.md) when it moves.
+
 <div align="center">
 <img src="docs/images/editor.png" alt="The Supersonic editor: dockable panels, gizmo, live statistics" width="880">
 <br>

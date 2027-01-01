@@ -4,16 +4,28 @@ You run on the owner's machines. The cloud sessions that built this work ran on 
 no MSVC, no real GPU, no pinned shader compiler, no sound card, gamepad or phone, and neither game's sources. Your job
 is that part.
 
-Last updated by the cloud session: 31 December 2026.
+Last updated by the cloud session: 1 January 2027.
 
-## What is on the branch, and what is not built
+## Where the code is, and where to start
 
-Branch `claude/beautiful-cray-qs85oy`. Built and pushed. One run on the owner's Linux PC (28 December 2026, `08e75646`, GCC
+- **`main`** holds releases. The first is the tag **`v0.9.0`**.
+- **`develop`** is where new work goes. Make a short-lived branch from it for a fix or a report, and delete it once it is
+  merged.
+- The other branches were deleted on 1 January 2027. Older documents name some of them (`claude/beautiful-cray-qs85oy`,
+  `friction-fixed-tangent`, `local-verification-*`, `local-fixes/*`, `shaders/wave-*`): read `claude/beautiful-cray-qs85oy`
+  as `main`. The commits they name are in `main`, except the two shader branches, which are kept as the tags
+  `archive/shaders-wave-6-1` and `archive/shaders-wave-6-2`.
+- **Start with [the release checklist](docs/RELEASE_CHECKLIST.md).** It is the short list before the two live games move.
+  The testing queue comes after it.
+
+## What is in `v0.9.0`, and what is not built
+
+Built, released and on `main`. One run on the owner's Linux PC (28 December 2026, `08e75646`, GCC
 15.2, two Radeons; `docs/planning/2026-12-28-linux-r9700-local-report.md`) built it and found the pins of `tools/check.sh`
 equal to the cloud's. The Windows laptop built and ran it with MSVC on 30 December 2026, at `790f9abb` and then `34b102b`,
 and on 31 December at `d85c2272`, where Release and Debug built without a warning and no suite failed (`WINDOWS.md`,
-"Results"); **source pushed after `d85c2272` has not been built there**. None of these runs ticked a box of the testing queue.
-On the branch:
+"Results"); **source pushed after `d85c2272` has not been built there** (GitHub's CI built the release; the release notes say what ran). None
+of these runs ticked a box of the testing queue. In the release:
 
 - Waves 0 to 5 of the plan (`docs/planning/2026-11-27-plan-tracker.md`; "in review" there means built, waiting for you).
 - Round A: 16 smaller items that needed nothing local.
@@ -32,22 +44,23 @@ On the branch:
   in a job with a disk cache. No shader source changed. Its rows are W6.S21.01 to .06 in the testing queue.
 - Two shader batches, whose GLSL, C++ and tests were written as held patches, because they need blobs that only the pinned
   compiler may make:
-  - W6-1 (HK7, HK8, HK11, HK12): **landed** on 29 December 2026 and is on the branch, blobs and lock with it (handoff:
+  - W6-1 (HK7, HK8, HK11, HK12): **landed** on 29 December 2026, blobs and lock with it (handoff:
     `docs/handoffs/shaders/2026-12-25-wave-6-1.md`; its first run, on 28 December, did not land).
   - W6-2 (HK9's three sample surface shaders, S21 group B: the finishing composite with the tone-map operators, and FXAA,
-    HK6's colour grade, stage A, and HU10's colour-vision filter): **landed** on 29 December 2026 and is on the branch, blobs
+    HK6's colour grade, stage A, and HU10's colour-vision filter): **landed** on 29 December 2026, blobs
     and lock with it (handoff: `docs/handoffs/shaders/2026-12-26-wave-6-2.md`; its first run, earlier that day, did not
     land). Soft particles (HK14) and projected decals (HK10 stage B) were **not** in it: they are not built.
 
 Some handoffs, cards and queue headings say a thing was built on a `cloud/...` branch. Those branches were never
-pushed: all of their commits are on this one.
+pushed: all of their commits are in `main`.
 
-A row that reads "in review" in `docs/planning/2026-11-27-plan-tracker.md` is on the branch. What is not built is listed
+A row that reads "in review" in `docs/planning/2026-11-27-plan-tracker.md` is in the release. What is not built is listed
 under "The order of work", item 3.
 
 ## Before anything
 
-1. Fetch the branch, note the commit (`git rev-parse HEAD`) and test that commit, even if the branch moves meanwhile.
+1. Fetch, check out what you are testing (the tag `v0.9.0` for the release checklist, else `develop`), note the commit
+   (`git rev-parse HEAD`) and test that commit, even if the branch moves meanwhile.
    On a clone that already existed with `core.autocrlf=true`, a pull does not rewrite two files that `.gitattributes` now keeps
    in LF. Delete `assets/input/default.inputmap` and `src/core/ScriptPluginApi.h`, run
    `git checkout -- assets/input/default.inputmap src/core/ScriptPluginApi.h`, and check that `git ls-files --eol` on the two
@@ -57,8 +70,8 @@ under "The order of work", item 3.
    the trees, the NOT CHECKED rule) and Phase 0.
 4. On the Linux PC, update Mesa to 26.2.7 or later before you run the suites. On 26.2.4 to 26.2.6 `test_device` fails two
    pipeline cache checks on llvmpipe, which is Mesa's bug (`AGENTS.md`, "Test").
-5. On Windows, do [WINDOWS.md](WINDOWS.md) first. It is the short list of what matters before a game ships there; the
-   rest of the queue can follow.
+5. Do [the release checklist](docs/RELEASE_CHECKLIST.md) first. On Windows, [WINDOWS.md](WINDOWS.md) is the next list: what
+   the engine has to do there; the rest of the queue can follow.
 
 ## The order of work
 
@@ -101,13 +114,13 @@ under "The order of work", item 3.
    CR LF. Read the line it quotes before reporting it, and try the script of the commit you fetched on the same program.
 2. **Implement what only these machines can**, as the queue reaches it:
    - Shader blobs: never compile a committed `.spv` with another `glslc`.
-   - The shader lock is written and is on this branch (first on 28 December 2026, from the Linux PC: 18 of 18 identical; the
+   - The shader lock is written and committed (first on 28 December 2026, from the Linux PC: 18 of 18 identical; the
      two shader batches have rewritten rows since, and the second added five), so `bash tools/shaders.sh status` says `23 clean, 0 stale`. Do not
-     write it again: skip the queue's rows 3.24 to 3.28, 3.45 and 3.56 to 3.58. The other checks of Phases 3 and 4 are still to run on Windows. Run them on a checkout of this branch,
+     write it again: skip the queue's rows 3.24 to 3.28, 3.45 and 3.56 to 3.58. The other checks of Phases 3 and 4 are still to run on Windows. Run them on a checkout of `develop`,
      not on the queue's `f3` tree: that tree's lock has no rows, so the shader guard is off there and a build with another
      compiler (step P6b's `glslangValidator` build) would rewrite the committed blobs. Some expected results have changed; the
-     F3 handoff lists them at its foot. `local-verification-f3` on origin is the Linux PC's, so name the branch for a Windows
-     report `local-verification-f3-windows`.
+     F3 handoff lists them at its foot. The Linux PC's F3 Outcome is in the handoff; name the branch for a Windows report
+     `local-verification-f3-windows`.
    - There is no shader batch left to build: W6-1 and W6-2 have both landed. What their handoffs leave to the second laptop
      (RTX 3060) is under "Afterwards" in the W6-2 handoff and at the foot of "What the owner's PC runs" in the W6-1 one:
      byte reproduction of the landed blobs where its SDK can be installed, and each batch's picture step on its GPU. The
@@ -168,10 +181,9 @@ And on any Windows run:
   picture or baseline to make it pass.
 - Do not run the tests of two build trees at the same time unless each has its own temporary folder (`TMPDIR`; on
   Windows `TMP`): suites use fixed folder names there, and one run deletes the other's files.
-- Do not push to `claude/beautiful-cray-qs85oy`: the cloud session owns it. Put fixes on `local-fixes/<topic>` branches
-  and reports on the `local-verification-*` branches the rows name, push them, and tell the owner. The cloud session
-  merges the fixes. The one exception is landing a shader batch by its handoff (the steps marked LAND and BEFORE PUSHING):
-  pull first, never force, and tell the owner, so that the cloud session fetches before its next push.
+- Work from `develop`. Put fixes on `local-fixes/<topic>` branches and reports on the `local-verification-*` branches the
+  rows name, made from `develop`; push them and tell the owner. They are merged into `develop` and then deleted. A shader
+  batch lands on `develop` by its handoff (the steps marked LAND and BEFORE PUSHING): pull first, never force.
 - Do not push to `main`, tag, open a pull request, or change either game's engine pin. Do not edit a game's repository
   beyond what a row says.
 - Commits follow the queue's Phase 0 rules.

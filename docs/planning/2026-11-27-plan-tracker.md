@@ -1,5 +1,7 @@
 # Plan tracker, 2026-11-27
 
+**Note, 1 January 2027.** The branch `claude/beautiful-cray-qs85oy` was released as `v0.9.0` on `main` and deleted, and so were the other branches (new work is on `develop`). Where this tracker names one of them, read `main`; the commits named are all in it, except the two shader branches' own, kept as the tags `archive/shaders-wave-6-1` and `archive/shaders-wave-6-2`.
+
 One row per plan item. Update the Status, Commit and Notes columns in the same commit as the work. Status is one of: not started, in progress, in review, done, dropped. A row is done only when the plan's definition of done holds (tests, docs gate, replay check, UPGRADING entry, laptops where the row says so). The overview is 2026-11-27-detailed-plan.md and the card for each id is listed in 2026-11-27-plan/README.md; the analysis is in 2026-11-19-capability-matrix.md.
 
 **Everything that has to be tested on the owner's machines** is listed, in the order to run it, in [2026-12-05-local-testing-queue.md](2026-12-05-local-testing-queue.md): Wave 0 today, and each later wave appends its own local checks there as it lands.

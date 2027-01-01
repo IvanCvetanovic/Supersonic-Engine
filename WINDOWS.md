@@ -1,5 +1,7 @@
 # What to check on Windows
 
+**Before a game moves to `v0.9.0`, do [the release checklist](docs/RELEASE_CHECKLIST.md).** This file is the longer list.
+
 A short list of what must be done on Windows before a game can be trusted there. It holds only what Linux and the cloud
 cannot show. The full list is [the testing queue](docs/planning/2026-12-05-local-testing-queue.md); row ids point into it.
 
@@ -9,7 +11,8 @@ cannot show. The full list is [the testing queue](docs/planning/2026-12-05-local
   Windows, Python 3, the Vulkan SDK 1.4.357.0 and current graphics drivers. If `cmake` does not know the generator, put
   Visual Studio's own first:
   `$env:PATH = "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;$env:PATH"`
-- `git fetch origin`, `git checkout claude/beautiful-cray-qs85oy`, `git pull`. Note the commit and test that one.
+- `git fetch origin`, `git checkout develop`, `git pull`. Note the commit and test that one. (The dated results at the foot
+  name older branches: `claude/beautiful-cray-qs85oy` is now `main`.)
 - On an older clone, delete `assets\input\default.inputmap` and `src\core\ScriptPluginApi.h`, then `git checkout --` both.
 - Use a fresh `build` folder. Where a queue row says `build-msvc`, read `build`; where it names another tree (`w4`, `w5`),
   use this checkout.
@@ -18,8 +21,8 @@ Safety rules (more in [LOCAL_AGENT.md](LOCAL_AGENT.md)):
 
 - A failing check is a finding. Report it. Never weaken or skip a test, or re-record a value, picture or baseline.
 - Never commit a shader file (`.spv`) built by another compiler. After a build, `git status -- assets/shaders` is empty.
-- Do not push to `claude/beautiful-cray-qs85oy` or `main`. Fixes go on `local-fixes/<topic>`, reports on the branch the
-  queue row names, else `local-verification-windows`.
+- Do not push to `main`. Fixes go on `local-fixes/<topic>`, reports on the branch the queue row names, else
+  `local-verification-windows`, each made from `develop`.
 - Write each check's result at the foot of this file on that report branch: the machine and its GPU, the commit, pass or
   fail, and for a failure the command and what you got.
 - If Smart App Control blocks a program, it did not run. Never turn it off.
@@ -197,17 +200,10 @@ doing later.
 ## Left from the third run
 
 The laptop ran what had changed since its second report on 31 December, at `d85c2272`; the results are at the foot of this
-file. Nothing failed. Still open:
-
-- **Agent:** build the newest tip and run `ctest` once. Three small places in `src/renderer` changed after `d85c2272` (the two
-  capture barriers, and where a deferred destroy is counted). Then, with a Debug build and `VK_LAYER_VALIDATE_SYNC=1`:
-  `--frames 24 --fixed-step --scene assets/scenes/MainScene.scene --screenshot a.png --screenshot-ui b.png --screenshot-every 1`
-  (pictures outside the checkout). Pass: no `SYNC-HAZARD`. If the logs `D:\sv\logs\r3-*` are still there, also compare the
-  `[Profiler]` blocks of the old and new engine in the heavier picture: which zone holds, in the old engine, the time the new
-  one spends in the frame wait?
-- **You:** listen to Penumbra built with `engine\` at `d85c2272` or newer (at its pin a game still uses the old MP3
-  decoder): a looping track and a few effects. Each starts a few hundredths of a second earlier or later than before.
-- **You:** check 13 with the game installed under `C:\Program Files`. The laptop used a folder with write access taken away.
+file. Nothing failed. What was still open then (the tip not built, the sync-validation run, listening to Penumbra) is now
+items 1 and 5 of [the release checklist](docs/RELEASE_CHECKLIST.md). Check 13 under `C:\Program Files` is not on it:
+neither live game uses script plugins. One question stays open and blocks nothing: in the heavier picture, which
+`[Profiler]` zone of the old engine holds the time the new one spends in the frame wait (the logs `D:\sv\logs\r3-*`).
 
 ## Results: Windows 11, RTX 3060 laptop, 30 December 2026
 

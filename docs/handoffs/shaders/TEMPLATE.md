@@ -50,11 +50,11 @@ result is a finding, never something to explain away. Record every output in the
 
 0. `export PATH='/c/VulkanSDK/1.4.357.0/Bin:'$PATH; glslc --version`. **Expect** a first line that starts `shaderc v2026.3`
    and is followed by a space or the end of the line. Record every line.
-1. SYNC: `git fetch origin; git switch shaders/wave-<n>; git merge origin/main`, then
-   `bash tools/shaders.sh plan --base origin/main --handoff docs/handoffs/shaders/<this file>.md`. **Expect** exit 0 and
-   `the handoff's three lists are the ones the tree gives`. Exit 1 says main moved and this handoff is stale: stop, and the
+1. SYNC: `git fetch origin; git switch shaders/wave-<n>; git merge origin/develop`, then
+   `bash tools/shaders.sh plan --base origin/develop --handoff docs/handoffs/shaders/<this file>.md`. **Expect** exit 0 and
+   `the handoff's three lists are the ones the tree gives`. Exit 1 says develop moved and this handoff is stale: stop, and the
    cloud regenerates it.
-2. `git switch --detach origin/main; bash tools/check.sh shaders`. **Expect** `18 of 18 identical` (or the count of the
+2. `git switch --detach origin/develop; bash tools/check.sh shaders`. **Expect** `18 of 18 identical` (or the count of the
    jobs then) and exit 0. It proves the compiler and the base; if it fails, stop.
 3. `git switch shaders/wave-<n>; bash tools/shaders.sh status`. **Expect** exit 0 `covered`: the stale jobs are exactly
    `Stale-jobs:` and no job is `BLOB-DRIFT`.
@@ -68,10 +68,10 @@ result is a finding, never something to explain away. Record every output in the
    fixed step, with validation and with synchronization validation on; md5 of each picture recorded; one screenshot kept for
    eyes. Record the GPU and the driver.
 8. Commit the blobs, the lock and the Outcome on the branch.
-9. LAND: on main, `git pull`, `git merge --squash origin/shaders/wave-<n>`, one commit carrying source, blobs, lock, this
+9. LAND: on develop, `git pull`, `git merge --squash origin/shaders/wave-<n>`, one commit carrying source, blobs, lock, this
    file and the UPGRADING entries.
-10. BEFORE PUSHING main: `bash tools/shaders.sh status --strict` and `bash tools/check.sh shaders` again on main as it now
-    stands. A squash onto a main that moved is exactly where a stale lock slips in. **Expect** both to pass.
+10. BEFORE PUSHING develop: `bash tools/shaders.sh status --strict` and `bash tools/check.sh shaders` again on develop as it now
+    stands. A squash onto a branch that moved is exactly where a stale lock slips in. **Expect** both to pass.
 
 The second laptop (RTX 3060): the same SDK version if it can be installed (otherwise say `byte reproduction not checked`),
 steps 0 and 2 on the committed result, then step 7 on its GPU.

@@ -62,8 +62,9 @@ Verified:   which game suites were run against it, or "not run"
    not in any entry is a break nobody recorded.
 4. **A shim or a migrator is welcome and never required.** It is not a reason to
    hold a change back, and neither is the lack of one.
-5. **Newest first.** Entries live under *Unreleased* until a game's pin is bumped
-   past them. Then they move under a heading naming the commit that game moved to.
+5. **Newest first.** Entries live under *Unreleased* until a release is tagged; then the
+   release's heading takes them. A game that moves its pin reads every entry above the
+   commit it pins.
 
 ## The games that build against this engine
 
@@ -84,7 +85,11 @@ say so in a line; what it does not get is the work of an entry, a migrator or a
 
 ## Unreleased
 
-The ledger starts here. Anything earlier than the oldest entry below is in `git log` and in
+Nothing yet.
+
+## v0.9.0, 1 January 2027
+
+The first tagged release. The ledger starts here. Anything earlier than the oldest entry below is in `git log` and in
 [docs/planning/](docs/planning/README.md). The two oldest entries (`The friction line joins main` and
 `The improvements branch joins the friction line`) are the two engine lines joining, and each is
 written for the game that was on the other line: a game on `main` (Penumbra) reads the first, a game on

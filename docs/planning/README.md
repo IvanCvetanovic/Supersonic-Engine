@@ -1,5 +1,7 @@
 # Planning records
 
+**Note, 1 January 2027.** The branch `claude/beautiful-cray-qs85oy` was released as `v0.9.0` on `main` and deleted, and so were the other branches (new work is on `develop`). Where this folder names one of them, read `main`; the commits named are all in it, except the two shader branches' own, kept as the tags `archive/shaders-wave-6-1` and `archive/shaders-wave-6-2`.
+
 Working documents that decided what got built, kept because the *reasoning* is
 the part that does not survive in a commit message. A commit says what changed.
 These say what was considered and rejected, and on what evidence — which is the
