@@ -7,6 +7,9 @@ condition: check a feature there when a game first uses it.
 `v0.9.0` was built and tested in the cloud (Linux, a software graphics card) and built by GitHub's CI. The release notes
 say exactly what ran. Nobody has played a game on it.
 
+The build commands name Visual Studio 2022, which the laptop has. Use the generator of the Visual Studio the machine has
+(`"Visual Studio 18 2026"` for 2026).
+
 Rules for all of it: a failing check is a finding, so report it, and never weaken a test or record a value, picture or
 baseline again to get a pass. "Skipped" means not checked. Commit nothing in a game's repository. Write each result at the
 foot of this file on a branch `local-verification-windows` made from `develop`, push that branch, and tell the owner.
@@ -17,7 +20,7 @@ foot of this file on a branch `local-verification-windows` made from `develop`, 
   ```powershell
   git fetch origin --tags
   git checkout v0.9.0
-  cmake -B build -G "Visual Studio 18 2026" -A x64 -DSUPERSONIC_WERROR=ON -DGLSL_COMPILER=OFF
+  cmake -B build -G "Visual Studio 17 2022" -A x64 -DSUPERSONIC_WERROR=ON -DGLSL_COMPILER=OFF
   cmake --build build --config Debug --parallel 3
   ctest --test-dir build -C Debug --output-on-failure
   cmake --build build --config Release --parallel
@@ -45,6 +48,10 @@ foot of this file on a branch `local-verification-windows` made from `develop`, 
   tools\parity\port_build.bat
   build\tests\test_mp.exe
   ```
+  `port_build.bat` is written for the Visual Studio 2026 Build Tools and the Vulkan SDK 1.4.357.0 in their default places.
+  On a machine without them, run its steps from a script of your own outside the clone, with that machine's Visual Studio
+  and `-DGLSL_COMPILER=OFF`.
+
   Pass: 0 failures, the same verdicts and check counts in both, no level, route or picture suite skipped, and every picture
   identical.
 
@@ -59,9 +66,8 @@ foot of this file on a branch `local-verification-windows` made from `develop`, 
 ## When every box is ticked
 
 1. Tag `v1.0.0` on `main`.
-2. Move each game's `engine` submodule to it, in the game's repository, on the owner's word. A `.gitmodules` with a
-   `branch =` line that names `friction-fixed-tangent` must name `main` instead: that branch is gone, its commits are in
-   `main`.
+2. Move each game's `engine` submodule to it, in the game's repository, on the owner's word. Neither game's `.gitmodules`
+   names an engine branch, and the commits the two record today are in `main` (read on 1 January 2027).
 
 Not on this list on purpose: HUSK (a test bed), a script plugin under `C:\Program Files` (neither live game uses script
 plugins), and Android, iOS and macOS (written, never built).

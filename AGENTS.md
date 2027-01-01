@@ -39,7 +39,8 @@ Exact commands for building, testing and running **Supersonic Engine**.
   [the report](docs/planning/2026-12-28-linux-r9700-local-report.md)): `tools/check.sh build` builds, warnings as errors, after three warnings in
   test files were fixed, `ctest` passes 154 of its 155 entries on a Radeon in a desktop session, Skipped ones counted, and the pins of `tools/check.sh`
   agree. The failure was `test_textshaping` (FriBidi 1.0.16), and under Xvfb on llvmpipe (Mesa 26.2.4) `test_device` failed 2 pipeline cache checks as
-  well (see Test below). `test_textshaping` was changed afterwards and has not been run on that PC since.
+  well (see Test below). `test_textshaping` was changed afterwards; the whole suite ran on that PC again on 29 December, 155 entries, none failed and six Skipped
+  by their own lines, this one not among them (`docs/handoffs/shaders/2026-12-26-wave-6-2.md`).
 - **CMake**: 3.20+. The floor was built and tested with 3.20.2, in the GCC 11 run above.
 - **A JDK** (optional; 9 or newer for `javac --release`, measured on 17 only): only for
   `test_reporttext`, which is Skipped without one (see Test below).
