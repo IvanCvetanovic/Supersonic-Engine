@@ -1,40 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Supersonic Engine mark">
   <title>Supersonic Engine</title>
   <defs>
-    <!-- Compression side of a shock: bright at the nose, deepening down the body. -->
-    <linearGradient id="m-wedge" x1="430" y1="196" x2="164" y2="336" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#FFC59A"/>
-      <stop offset="0.28" stop-color="#FF7A3D"/>
-      <stop offset="1" stop-color="#D6420A"/>
+    <!-- Upper blade: hottest at its point, cooling down the stem. -->
+    <linearGradient id="m-hot" x1="428" y1="70" x2="116" y2="294" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFE0C6"/>
+      <stop offset="0.22" stop-color="#FF7A3D"/>
+      <stop offset="1" stop-color="#C2330A"/>
     </linearGradient>
-    <linearGradient id="m-facet" x1="430" y1="270" x2="180" y2="384" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#B33307"/>
-      <stop offset="1" stop-color="#7A1F03"/>
-    </linearGradient>
-    <linearGradient id="m-shock" x1="20" y1="256" x2="150" y2="256" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#0E9AB0"/>
-      <stop offset="1" stop-color="#4FE3F2"/>
+    <!-- Lower blade: the same blade turned half a circle, in the shock's colour. -->
+    <linearGradient id="m-cold" x1="84" y1="442" x2="396" y2="218" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#C9FAFF"/>
+      <stop offset="0.22" stop-color="#35D6E8"/>
+      <stop offset="1" stop-color="#0B6676"/>
     </linearGradient>
   </defs>
 
   <rect width="512" height="512" rx="104" fill="#14171C"/>
 
-  <!-- Trailing shock front. Three fronts, bulging away from travel, thinning
-       and fading with distance - the wake reads as motion without any blur. -->
-  <g fill="none" stroke="url(#m-shock)" stroke-linecap="round">
-    <path d="M 134 158 Q 82 256 134 354" stroke-width="17" opacity="0.95"/>
-    <path d="M 100 134 Q 46 256 100 378" stroke-width="12" opacity="0.6"/>
-    <path d="M 72 114 Q 18 256 72 398" stroke-width="7" opacity="0.32"/>
+  <!-- The S-bolt: an S cut from two swept blades, one driving forward and
+       one trailing. The slash between them is the shock front. -->
+  <g transform="translate(256 256) scale(0.9) skewX(-14) translate(-256 -256)">
+    <polygon fill="url(#m-hot)" points="160,66 380,66 432,104 380,142 208,142 192,158 192,202 208,218 274,218 214,294 160,294 116,250 116,110"/>
+    <polygon fill="url(#m-cold)" points="352,446 132,446 80,408 132,370 304,370 320,354 320,310 304,294 238,294 298,218 352,218 396,262 396,402"/>
   </g>
-
-  <!-- Flight line: the undisturbed axis the shock is measured against. -->
-  <path d="M 66 256 H 452" stroke="#6B7A85" stroke-width="3" opacity="0.35"/>
-
-  <!-- Mach dart. Notched tail so the silhouette reads as swept, not as a
-       generic triangle. -->
-  <path d="M 436 256 L 158 146 L 214 256 L 158 366 Z" fill="url(#m-wedge)"/>
-  <!-- Lower facet, to give the body a lit edge and a shaded one. -->
-  <path d="M 436 256 L 214 256 L 158 366 Z" fill="url(#m-facet)" opacity="0.85"/>
-  <!-- Leading highlight along the compression edge. -->
-  <path d="M 436 256 L 158 146" stroke="#FFE0C6" stroke-width="5" stroke-linecap="round" opacity="0.75" fill="none"/>
 </svg>
